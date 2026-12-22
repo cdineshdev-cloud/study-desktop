@@ -1,0 +1,48 @@
+name: Manual practical browser backup benchmark
+on:
+  workflow_dispatch:
+    inputs:
+      fixture:
+        description: "Small smoke or 1,000 valid ~1MB images (~1GB). Both use disposable profiles."
+        required: true
+        default: smoke
+        type: choice
+        options: [smoke, practical-1000]
+permissions:
+  contents: read
+concurrency:
+  group: study-practical-benchmark
+  cancel-in-progress: false
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm run build
+      - name: Pinned browser tooling
+        run: |
+          npm ci --prefix qa/browser
+          qa/browser/node_modules/.bin/playwright install --with-deps chromium
+      - name: Disposable practical benchmark
+        timeout-minutes: 35
+        env:
+          STUDY_PLAYWRIGHT_MODULE: ${{ github.workspace }}/qa/browser/node_modules/playwright
+          STUDY_BENCH_IMAGES: ${{ inputs.fixture == 'practical-1000' && '1000' || '8' }}
+          STUDY_BENCH_ALLOW_LARGE: ${{ inputs.fixture == 'practical-1000' && 'YES' || 'NO' }}
+          STUDY_BENCH_REPORT: ${{ runner.temp }}/practical-browser-report.json
+        run: node tests/benchmark/practical-browser.mjs dist
+      # Only publish a report if the owner authorizes public repository artifacts.
+      # No fixture, download, archive, browser profile, or IDB data is ever uploaded.
+      - name: Show benchmark summary
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/practical-browser-report.json"; then
+            cat "$RUNNER_TEMP/practical-browser-report.json"
+          fi
