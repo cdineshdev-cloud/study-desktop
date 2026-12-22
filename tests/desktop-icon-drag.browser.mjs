@@ -6,14 +6,20 @@ export async function verifyMobileDesktopIconDrag(page,folderId){
  const tile=page.locator('[data-file-id='+JSON.stringify(folderId)+']')
  await tile.waitFor({state:'visible'})
  const geometry=await tile.evaluate(el=>{
-  const grid=el.parentElement,r=grid.getBoundingClientRect(),t=el.querySelector('.file-tile').getBoundingClientRect(),css=getComputedStyle(grid)
+  const grid=el.parentElement,button=el.querySelector('.file-tile'),r=grid.getBoundingClientRect(),t=button.getBoundingClientRect(),css=getComputedStyle(grid)
   const widths=css.gridTemplateColumns.split(/\s+/).map(parseFloat).filter(n=>n>0),gap=parseFloat(css.columnGap)||0,rowGap=parseFloat(css.rowGap)||0,row=parseFloat(css.gridTemplateRows)||parseFloat(css.gridAutoRows)
   const left=r.right-(parseFloat(css.paddingRight)||0)-widths.reduce((a,b)=>a+b,0)-Math.max(0,widths.length-1)*gap,top=r.top+(parseFloat(css.paddingTop)||0)
   const col=Number(el.style.gridColumnStart)-1,oldRow=Number(el.style.gridRowStart)-1
   const y=top+(oldRow+1)*(row+rowGap)+row/2,x=left+widths.slice(0,col).reduce((a,b)=>a+b+gap,0)+widths[col]/2
-  return {fromX:t.x+t.width/2,fromY:t.y+t.height/2,toX:x,toY:y,expectedRow:oldRow+2,oldRow:oldRow+1,col:col+1,valid:y<Math.min(r.bottom,innerHeight-60)&&x>=0&&x<innerWidth}
+  const fromX=t.x+t.width/2,fromY=t.y+t.height/2,sourceHit=document.elementFromPoint(fromX,fromY),destHit=document.elementFromPoint(x,y)
+  const identify=hit=>hit?{tag:hit.tagName,classes:String(hit.className?.baseVal??hit.className??''),aria:hit.closest('button')?.getAttribute('aria-label')??null}:null
+  return {fromX,fromY,toX:x,toY:y,expectedRow:oldRow+2,oldRow:oldRow+1,col:col+1,valid:y<Math.min(r.bottom,innerHeight-60)&&x>=0&&x<innerWidth,sourceHit:identify(sourceHit),destHit:identify(destHit),sourceHitsTile:!!sourceHit&&button.contains(sourceHit),destinationHitsGrid:!!destHit&&grid.contains(destHit),touchAction:getComputedStyle(button).touchAction}
  })
- assert.ok(geometry.valid,'Fixture needs a visible blank cell away from Dock')
+ assert.ok(geometry.valid,'Fixture needs a visible blank cell away from Dock '+JSON.stringify(geometry))
+ assert.ok(geometry.sourceHitsTile,'Trusted touch start is intercepted before reaching the file button '+JSON.stringify(geometry))
+ assert.ok(geometry.destinationHitsGrid,'Trusted drop target is not within the actual desktop grid '+JSON.stringify(geometry))
+ assert.equal(geometry.touchAction,'none','Desktop slot drag must own the touch gesture')
+ console.log('DESKTOP_DRAG_GEOMETRY '+JSON.stringify(geometry))
  const cdp=await page.context().newCDPSession(page)
  try{
   const {fromX:x,fromY:y,toX,toY}=geometry
@@ -22,7 +28,7 @@ export async function verifyMobileDesktopIconDrag(page,folderId){
   for(let i=1;i<=8;i++){await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+(toX-x)*i/8,y:y+(toY-y)*i/8}]});await page.waitForTimeout(25)}
   await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
   const released=Date.now()
-  await page.waitForFunction(({id,row,col})=>{const e=document.querySelector('[data-file-id='+JSON.stringify(id)+']');return e?.style.gridRowStart===String(row)&&e.style.gridColumnStart===String(col)},{id:folderId,row:geometry.expectedRow,col:geometry.col})
+  try{await page.waitForFunction(({id,row,col})=>{const e=document.querySelector('[data-file-id='+JSON.stringify(id)+']');return e?.style.gridRowStart===String(row)&&e.style.gridColumnStart===String(col)},{id:folderId,row:geometry.expectedRow,col:geometry.col})}catch(error){const diagnosis=await page.evaluate(id=>{const e=document.querySelector('[data-file-id='+JSON.stringify(id)+']');return {actualRow:e?.style.gridRowStart,actualColumn:e?.style.gridColumnStart,desktopScroll:document.querySelector('#desktop')?.scrollTop,toast:document.querySelector('#toast')?.textContent,active:document.querySelector('.window.active')?.getAttribute('aria-label')}},folderId);console.error('DESKTOP_DRAG_FAILED '+JSON.stringify({geometry,diagnosis}));throw error}
   assert.ok(await tile.isVisible())
   assert.equal(await page.locator('.window.active:not([hidden])').count(),0,'Drag must not open folder')
   // A NEW trusted pointerdown immediately after the completed drag must not

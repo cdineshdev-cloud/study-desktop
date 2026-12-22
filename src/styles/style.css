@@ -1244,10 +1244,12 @@ dialog.wallpaper-dialog>form>label{margin:8px 0 5px}
  #desktop #files.finder-grid .fileicon>.fileicon-art,.finder-window>.finder-grid .fileicon>.fileicon-art{width:100%;height:100%;padding:0;background:none;box-shadow:none;border-radius:0}
  #desktop #files.finder-grid .fileicon.folder>b,.finder-window>.finder-grid .fileicon.folder>b{top:47%;font-size:calc(var(--mobile-icon-unit) * .2)}
  #desktop #files.finder-grid .fileicon>.fav,.finder-window>.finder-grid .fileicon>.fav{width:13px;height:13px;right:2px;bottom:2px}
- /* Context actions remain in the tab/focus order and are also reachable by
-    existing long press. Avoid tiny overlapping ellipsis buttons on each icon. */
+ /* A compact mobile cell cannot fit two independent 44px horizontal
+    targets. Selection must never put an invisible/visible sibling action over
+    its central open hit target. Long press opens actions from the file;
+    keyboard/tab focus reveals the full-sized secondary action intentionally. */
  #desktop #files.finder-grid .file-actions,.finder-window>.finder-grid .file-actions{opacity:0;pointer-events:none;min-width:44px;min-height:44px;padding:8px}
- #desktop #files.finder-grid .file-actions:focus,#desktop #files.finder-grid .selected>.file-actions,.finder-window>.finder-grid .file-actions:focus,.finder-window>.finder-grid .selected>.file-actions{opacity:1;pointer-events:auto}
+ #desktop #files.finder-grid .file-actions:focus,.finder-window>.finder-grid .file-actions:focus{opacity:1;pointer-events:auto}
  .finder-window>.finder-list .file-actions{min-width:44px;min-height:44px;padding:8px}
  /* Scrollable Home still respects the safe area; the Dock remains an overlay. */
  #desktop{padding-bottom:calc(12px + var(--safe-bottom));scroll-padding-bottom:calc(44px + var(--safe-bottom))}

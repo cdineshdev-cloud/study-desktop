@@ -14,9 +14,10 @@ const bounds=async locator=>{await locator.waitFor();const r=await locator.bound
 const intersect=(a,b)=>a.x<b.x+b.width&&a.x+a.width>b.x&&a.y<b.y+b.height&&a.y+a.height>b.y
 async function assertReachable(control,phase){await control.scrollIntoViewIfNeeded();const hit=await control.evaluate(el=>{const r=el.getBoundingClientRect(),point=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {ok:!!point&&(point===el||el.contains(point)),label:el.getAttribute('aria-label')||el.textContent,hit:point?.className}});assert.ok(hit.ok,phase+' control intercepted '+JSON.stringify(hit))}
 async function assertHeaderClear(win,pill,phase){
- const header=await bounds(win.locator('header')),island=await bounds(pill)
+ const titlebar=win.locator(':scope > header')
+ const header=await bounds(titlebar),island=await bounds(pill)
  assert.ok(!intersect(header,island),phase+' pill overlaps titlebar '+JSON.stringify({header,island}))
- const targets=win.locator('header strong,header button:visible')
+ const targets=titlebar.locator('strong,button:visible')
  for(const control of await targets.all()){
   const hit=await control.evaluate(el=>{const r=el.getBoundingClientRect(),point=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {ok:!!point&&(point===el||el.contains(point)),label:el.getAttribute('aria-label')||el.textContent,hit:point?.className}})
   assert.ok(hit.ok,phase+' titlebar control intercepted '+JSON.stringify(hit))
