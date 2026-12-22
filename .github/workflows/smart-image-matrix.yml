@@ -1,0 +1,32 @@
+name: Study Desktop offline smart image matrix
+on:
+  push:
+    branches: ['benchmark/smart-image-engines-v1']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  image-compatibility:
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm ci --prefix qa/browser
+      - run: npm run build
+      - run: qa/browser/node_modules/.bin/playwright install --with-deps "${{ matrix.browser }}"
+      - name: Actual engine image and offline fallback matrix
+        env:
+          STUDY_PLAYWRIGHT_MODULE: ${{ github.workspace }}/qa/browser/node_modules/playwright
+          STUDY_BROWSER_ENGINES: ${{ matrix.browser }}
+          STUDY_SMART_IMAGE_MATRIX: '1'
+        run: node tests/browser/browser-matrix-smoke.mjs dist
