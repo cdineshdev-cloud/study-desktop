@@ -52,7 +52,10 @@ assert.ok(version&&Array.isArray(assets)&&assets.length>0&&assets.length<=4096,'
 const permitted=new Map()
 for(const asset of assets){
  validateAssetPath(asset.path);assert.match(asset.sha256,/^[0-9a-f]{64}$/)
- assert.ok(Number.isSafeInteger(asset.bytes)&&asset.bytes>0&&asset.bytes<=128*1024*1024,'Invalid built asset size')
+ // esbuild can emit legitimate zero-byte split chunks. Accept only hashed JS
+ // chunk names with the exact empty SHA, and still verify local and live bytes.
+ const emptyChunk=asset.bytes===0&&/^\.\/part-[A-Z0-9]+\.js$/.test(asset.path)&&asset.sha256===sha(Buffer.alloc(0))
+ assert.ok(Number.isSafeInteger(asset.bytes)&&asset.bytes>=0&&asset.bytes<=128*1024*1024&&(asset.bytes>0||emptyChunk),'Invalid built asset size: '+asset.path+' '+asset.bytes)
  const url=new URL(asset.path,base);assert.equal(url.origin,base.origin);assert.ok(url.pathname.startsWith(base.pathname)&&!url.search&&!url.hash)
  assert.ok(!permitted.has(url.href),'Duplicate built asset URL')
  const data=await localFile(asset.path);assert.equal(data.length,asset.bytes);assert.equal(sha(data),asset.sha256)
