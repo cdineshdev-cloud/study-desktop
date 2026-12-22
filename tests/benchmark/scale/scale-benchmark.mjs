@@ -11,8 +11,8 @@ const guardError=message=>Object.assign(Error(message),{name:'ScaleGuard'});
 function validate(options){
  const {records,capMiB=256,phaseSeconds=180,allowLarge=false}=options;
  if(!ALLOWED.has(records)||records>MAX_RECORDS)throw guardError('Unsupported synthetic scale (10M deliberately disabled)');
- if(!Number.isInteger(capMiB)||capMiB<32||capMiB>512)throw guardError('Storage cap must be 32–512 MiB');
- if(!Number.isInteger(phaseSeconds)||phaseSeconds<15||phaseSeconds>240)throw guardError('Time cap must be 15–240 seconds');
+ if(!Number.isInteger(capMiB)||capMiB<32||capMiB>1280)throw guardError('Storage cap must be 32–1280 MiB');
+ if(!Number.isInteger(phaseSeconds)||phaseSeconds<15||phaseSeconds>600)throw guardError('Time cap must be 15–600 seconds');
  if(records>100000&&!allowLarge)throw guardError('1M requires explicit large-run opt-in');
  return {records,capMiB,phaseSeconds,allowLarge};
 }

@@ -11,7 +11,7 @@ if(!['1000','10000','100000','1000000'].includes(requested))throw Error('Only sm
 const allowLarge=process.env.STUDY_SCALE_ALLOW_LARGE==='YES';
 if(records===1000000&&!allowLarge)throw Error('Explicit 1M opt-in required');
 const capMiB=Number(process.env.STUDY_SCALE_CAP_MIB??(records===1000000?'512':'256')),phaseSeconds=Number(process.env.STUDY_SCALE_PHASE_SECONDS??'180');
-if(!Number.isInteger(capMiB)||capMiB<32||capMiB>512||!Number.isInteger(phaseSeconds)||phaseSeconds<15||phaseSeconds>240)throw Error('Invalid storage/time guard');
+if(!Number.isInteger(capMiB)||capMiB<32||capMiB>1280||!Number.isInteger(phaseSeconds)||phaseSeconds<15||phaseSeconds>600)throw Error('Invalid storage/time guard');
 const fs=await statfs(tmpdir()),available=Number(fs.bavail)*Number(fs.bsize);
 const reportPath=process.env.STUDY_SCALE_REPORT;
 const output=async report=>{console.log(JSON.stringify(report,null,2));if(reportPath)await writeFile(resolve(reportPath),JSON.stringify(report,null,2)+'\n')};

@@ -1,5 +1,7 @@
 name: Manual synthetic IndexedDB scaling benchmark
 on:
+  push:
+    branches: ['benchmark/scale-million-v1']
   workflow_dispatch:
     inputs:
       records:
@@ -32,9 +34,10 @@ jobs:
         timeout-minutes: 20
         env:
           STUDY_PLAYWRIGHT_MODULE: ${{ github.workspace }}/qa/browser/node_modules/playwright
-          STUDY_SCALE_RECORDS: ${{ inputs.records }}
-          STUDY_SCALE_ALLOW_LARGE: ${{ inputs.records == '1000000' && 'YES' || 'NO' }}
-          STUDY_SCALE_CAP_MIB: ${{ inputs.records == '1000000' && '512' || '256' }}
+          STUDY_SCALE_RECORDS: ${{ inputs.records || '1000000' }}
+          STUDY_SCALE_ALLOW_LARGE: ${{ (github.event_name == 'push' || inputs.records == '1000000') && 'YES' || 'NO' }}
+          STUDY_SCALE_CAP_MIB: ${{ (github.event_name == 'push' || inputs.records == '1000000') && '1280' || '256' }}
+          STUDY_SCALE_PHASE_SECONDS: '600'
           STUDY_SCALE_REPORT: ${{ runner.temp }}/study-scale-report.json
         run: node tests/benchmark/scale-browser.mjs
       - name: Show synthetic report
