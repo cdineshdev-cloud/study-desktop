@@ -49,8 +49,10 @@ const server=createServer((req,res)=>{
  res.writeHead(200,{'Content-Type':mime[extname(leaf)]||'application/octet-stream','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
  res.end(data)
 })
-await new Promise((resolve,reject)=>server.listen(0,'127.0.0.1',resolve).once('error',reject))
-const url='http://127.0.0.1:'+server.address().port+prefix,origin=new URL(url).origin
+async function listen(port){await new Promise((resolve,reject)=>{const failed=e=>reject(e);server.once('error',failed);server.listen(port,'127.0.0.1',()=>{server.off('error',failed);resolve()})})}
+async function stopServer(){if(server.listening)await new Promise((resolve,reject)=>{server.close(e=>e?reject(e):resolve());server.closeAllConnections?.()})}
+await listen(0)
+const port=server.address().port,url='http://127.0.0.1:'+port+prefix,origin=new URL(url).origin
 const profile=await mkdtemp(join(tmpdir(),'study-pwa-update-')),contexts=new Set()
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const active=p=>p.locator('.window.active:not([hidden])')
@@ -253,7 +255,11 @@ try{
  // remains open so B must not activate during this offline lazy workflow.
  await click(page.locator('#dock'),'Show desktop')
  await page.waitForFunction(()=>!document.querySelector('.window.active:not([hidden])'))
- await context.setOffline(true);const requestsBeforeOffline=served.length
+ // Chromium's browser-level worker update check is not always affected by
+  // Playwright context.setOffline. Stop the actual HTTP origin as well, so
+  // neither app assets nor the browser update machinery can fetch bytes.
+  await stopServer();assert.equal(server.listening,false)
+  await context.setOffline(true);const requestsBeforeOffline=served.length
  const chartName='QA A offline lazy Flowchart',source='flowchart LR\n A[QA A old shell] --> B[தமிழ் offline update]'
  let chart=await createRoot(page,'Flowchart',chartName)
  await chart.getByRole('textbox',{name:'Flowchart code',exact:true}).fill(source);await chart.getByRole('textbox',{name:'Flowchart code',exact:true}).blur()
@@ -286,6 +292,6 @@ try{
  console.error('PWA_UPDATE_SAFETY_FAIL '+JSON.stringify({phase,error:String(e?.stack||e),diagnostics,errors,blocked,lastServerRequests:served.slice(-12)}));process.exitCode=1
 }finally{
  await Promise.allSettled([...contexts].map(c=>c.close()))
- await new Promise(resolve=>{server.close(resolve);server.closeAllConnections?.()})
+ await stopServer()
  await rm(profile,{recursive:true,force:true})
 }
