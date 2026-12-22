@@ -215,7 +215,9 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  await closeBackup(dlg)
  // This marker was not in exported snapshot, so successful selection must visibly differ;
  // failed verification cannot change it or the selected pointer.
- await create(page,'Note',sentinel,true);await closeWindow(await activeNamed(page,sentinel))
+ // Create a real collection marker without reloading: the worker/fallback observer
+ // intentionally spans both export and import in this exact document.
+ await create(page,'Notes File (.notes)',sentinel,true);await closeWindow(await activeNamed(page,sentinel+'.notes'))
  const live=await snapshot(page),oldPointer=await pointer(page);assert.ok(live.entries.some(e=>e.name===sentinel))
  dlg=await openBackup()
  async function importBytes(bytes){
