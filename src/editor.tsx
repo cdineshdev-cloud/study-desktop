@@ -24,8 +24,8 @@ const createMedia=(resolveAttachment?:(id:string)=>Promise<Asset|undefined>)=>No
  }}
 })
 const Indent=Extension.create({name:'indent',addGlobalAttributes(){return [{types:['paragraph','heading'],attributes:{indent:{default:0,parseHTML:el=>Math.max(0,Math.min(8,parseInt(el.style.marginLeft)||0)/24),renderHTML:a=>a.indent?{style:'margin-left:'+a.indent*24+'px'}:{}}}}]}})
-export type RichEditorProps={initial:string,onChange:(html:string)=>void,storeAttachment?:(file:File,image:boolean)=>Promise<string>,resolveAttachment?:(id:string)=>Promise<Asset|undefined>,onAttachmentBusy?:(busy:boolean)=>void,onReady?:(ready:boolean)=>void}
-export default function RichEditor({initial,onChange,storeAttachment,resolveAttachment,onAttachmentBusy,onReady}:RichEditorProps){
+export type RichEditorProps={initial:string,onChange:(html:string)=>void,storeAttachment?:(file:File,image:boolean)=>Promise<string>,resolveAttachment?:(id:string)=>Promise<Asset|undefined>,onAttachmentBusy?:(busy:boolean)=>void,onReady?:(ready:boolean)=>void,onReadHtml?:(read:(()=>string)|undefined)=>void}
+export default function RichEditor({initial,onChange,storeAttachment,resolveAttachment,onAttachmentBusy,onReady,onReadHtml}:RichEditorProps){
  const ref=useRef<HTMLDivElement>(null), editor=useRef<Editor|null>(null),change=useRef(onChange);change.current=onChange
  const [ready,setReady]=useState(false),[more,setMore]=useState(false),[active,setActive]=useState(''),[textStyle,setTextStyle]=useState('p')
  const [pending,setPending]=useState(0)
@@ -61,11 +61,11 @@ export default function RichEditor({initial,onChange,storeAttachment,resolveAtta
   };
   const enqueueFiles=(files:File[],ed:Editor)=>{queued+=files.length;updatePending();for(const f of files){queue=queue.then(()=>insertFile(f,ed)).finally(()=>{queued--;updatePending()})}}
   const ed=new Editor({element:ref.current!,extensions:[StarterKit.configure({codeBlock:false,link:{openOnClick:false}}),TextStyleKit,Highlight.configure({multicolor:true}),TextAlign.configure({types:['heading','paragraph']}),TaskList,TaskItem.configure({nested:true}),TableKit.configure({table:{resizable:false}}),CodeBlockLowlight.configure({lowlight}),createMedia(resolveAttachment),Indent],content:clean(initial||''),parseOptions:{preserveWhitespace:'full'},editorProps:{attributes:{class:'editor tiptap',role:'textbox','aria-label':'Rich text content','aria-multiline':'true'},handlePaste(_v,e){const files=Array.from(e.clipboardData?.files??[]);if(!files.length)return false;enqueueFiles(files,ed);return true},handleDrop(_v,e){const files=Array.from(e.dataTransfer?.files??[]);if(!files.length)return false;enqueueFiles(files,ed);return true},transformPastedHTML:sanitizePaste},onUpdate:({editor})=>{change.current(editor.getHTML());syncActive(editor)},onSelectionUpdate:({editor})=>syncActive(editor)})
-  editor.current=ed;syncActive(ed);setReady(true);onReady?.(true)
+  editor.current=ed;syncActive(ed);onReadHtml?.(()=>ed.getHTML());setReady(true);onReady?.(true)
   const evt=(e:Event)=>{const f=(e as CustomEvent<File>).detail;if(f)enqueueFiles([f],ed)}
   const snippet=(e:Event)=>{const heading=(e as CustomEvent<string>).detail;if(typeof heading!=='string'||!heading.trim())return;ed.commands.insertContentAt(ed.state.doc.content.size,[{type:'paragraph',content:[{type:'text',text:heading,marks:[{type:'bold'}]}]},{type:'paragraph'}]);ed.commands.focus('end')}
   surface.addEventListener('insert-study-file',evt);surface.addEventListener('insert-study-snippet',snippet)
-  return ()=>{alive=false;surface.removeEventListener('insert-study-file',evt);surface.removeEventListener('insert-study-snippet',snippet);ed.destroy();editor.current=null}
+  return ()=>{alive=false;onReadHtml?.(undefined);surface.removeEventListener('insert-study-file',evt);surface.removeEventListener('insert-study-snippet',snippet);ed.destroy();editor.current=null}
  },[])
  const run=(f:(e:Editor)=>unknown)=>{if(editor.current)f(editor.current)}
  const button=(label:string,f:(e:Editor)=>unknown,caption=label)=>{

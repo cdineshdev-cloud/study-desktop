@@ -70,6 +70,9 @@ jobs:
       - name: Desktop Finder and Dock polish regression
         timeout-minutes: 5
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/desktop-polish.mjs dist
+      - name: Real browser local note PNG and print export
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/notes-export.mjs dist
       - name: Verify GitHub Pages asset paths
         run: node scripts/verify-pages.mjs
       - name: Upload verified Pages artifact

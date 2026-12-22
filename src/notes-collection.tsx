@@ -1,5 +1,5 @@
 import React,{lazy,Suspense,useEffect,useId,useMemo,useRef,useState} from 'react'
-import {ArrowLeft,FileText,Paperclip,Pencil,Plus,Search,Trash2} from 'lucide-react'
+import {ArrowLeft,Download,FileText,Paperclip,Pencil,Plus,Search,Trash2} from 'lucide-react'
 import {B,Rich,prepareStagedAttachment,rasterMime} from './common'
 import {type Asset,type Entry,db,fresh,get,kids,markDraftPending,markDraftSaved,match,norm,patch,saveCollectionItemManual,title,trashed,type StudyChange} from './store'
 import LazyOutletBoundary from './lazy-outlet-boundary'
@@ -50,6 +50,21 @@ export default function NotesCollection({id,childId,onOpenChild,active=true}:Pro
  const [editing,setEditing]=useState<Edit|null>(null),editRef=useRef<Edit|null>(null)
  const [saving,setSaving]=useState(false),busyRef=useRef(false),[attachmentBusy,setAttachmentBusy]=useState(false),attachmentRef=useRef(false),[ready,setReady]=useState(false),[error,setError]=useState('')
  const listId=useId(),root=useRef<HTMLElement>(null)
+ const [exportStatus,setExportStatus]=useState(''),[exportBusy,setExportBusy]=useState(false)
+ const exporting=useRef(false),live=useRef(true),selectedRef=useRef(childId);selectedRef.current=childId
+ useEffect(()=>{live.current=true;return()=>{live.current=false}},[])
+ useEffect(()=>{setExportStatus('')},[childId])
+ async function exportNote(row:Entry,kind:'pdf'|'png'){
+  if(exporting.current)return
+  exporting.current=true;setExportBusy(true);setExportStatus('')
+  const current=()=>live.current&&selectedRef.current===row.id&&get(row.id)===row&&!trashed(row.id)
+  try{const mod=await import('./note-export');if(!current())return
+   const result=kind==='pdf'?await mod.printNotePdf(row,current):await mod.downloadNotePng(row,current)
+   if(!current()||!result)return
+   setExportStatus((kind==='pdf'?'Choose Save as PDF in the print dialog.':'PNG downloaded.')+(result.nonVisual?' '+result.nonVisual+' attachment or media item(s) shown as labels rather than embedded content.':''))
+  }catch(e){if(current())setExportStatus(e instanceof Error?e.message:'Unable to export this note.')}
+  finally{exporting.current=false;if(live.current)setExportBusy(false)}
+ }
  const rows=useMemo(()=>kids(id).filter(x=>x.type==='note'&&x.label!=='Study Desktop Sticky Note v1').sort((a,b)=>b.updated-a.updated||a.id.localeCompare(b.id)),[id,revision])
  const selected=rows.find(x=>x.id===childId)
  const filtered=useMemo(()=>rows.filter(x=>!query.trim()||match(x,norm(query))),[rows,query])
@@ -103,9 +118,9 @@ export default function NotesCollection({id,childId,onOpenChild,active=true}:Pro
    <fieldset className="notes-editor-fields" disabled={saving} inert={saving}><LazyOutletBoundary label="Note editor"><Suspense fallback={<p role="status">Opening editor…</p>}><Editor initial={editing.html} onChange={updateHtml} storeAttachment={stage} resolveAttachment={async asset=>editRef.current?.assets.get(asset)} onAttachmentBusy={setAttachment} onReady={setReady}/></Suspense></LazyOutletBoundary></fieldset>
    <p className="notes-meta" role="status">{attachmentBusy?'Preparing attachment locally…':saving?'Saving locally…':'Changes are kept only when you select Save.'}</p>
   </div>:selected?<article className="notes-reading">
-   <header className="notes-detail-toolbar"><B label="All notes" on={()=>{setError('');onOpenChild(undefined)}}><ArrowLeft size={16}/> All notes</B><div className="row"><B label="Edit note" on={()=>start(selected)}><Pencil size={15}/> Edit</B><B label="Move note to Trash" disabled={saving} on={()=>void remove(selected)}><Trash2 size={15}/></B></div></header>
+   <header className="notes-detail-toolbar"><B label="All notes" on={()=>{setError('');onOpenChild(undefined)}}><ArrowLeft size={16}/> All notes</B><div className="row"><B label="Print / Save as PDF" disabled={exportBusy} on={()=>void exportNote(selected,'pdf')}><Download size={15}/> PDF</B><B label="Save note as PNG" disabled={exportBusy} on={()=>void exportNote(selected,'png')}><Download size={15}/> PNG</B><B label="Edit note" on={()=>start(selected)}><Pencil size={15}/> Edit</B><B label="Move note to Trash" disabled={saving} on={()=>void remove(selected)}><Trash2 size={15}/></B></div></header>
    <h1>{title(selected)}</h1><div className="notes-meta"><NoteDate updated={selected.updated}/>{selected.label&&<span>{selected.label}</span>}</div>
-   {active&&<Rich html={selected.html??''}/>}
+   {exportBusy||exportStatus?<p className="notes-meta" role="status">{exportBusy?'Preparing local export…':exportStatus}</p>:null}{active&&<Rich html={selected.html??''}/>}
   </article>:<>
    <header className="notes-list-toolbar"><label className="notes-search"><Search size={17} aria-hidden="true"/><input type="search" aria-label="Search notes" value={query} placeholder="Search notes" onChange={e=>setQuery(e.target.value)}/></label><B label="New note" cls="primary" on={()=>start()}><Plus size={15}/> New note</B></header>
    <p className="notes-meta">{filtered.length} {filtered.length===1?'note':'notes'}</p>

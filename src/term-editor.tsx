@@ -10,8 +10,12 @@ type Lookup={definition:string,examples:string[],synonyms:string[],antonyms:stri
 export function TermEditor({ownerId,childId,onClose,active=true,onMinimize}:{ownerId:string,childId:string,onClose:()=>void,active?:boolean,onMinimize?:()=>void}){
  const base=useRef<Entry|undefined>(childId===COLLECTION_NEW_ITEM?undefined:get(childId)).current
  const draft=useRef(base??fresh('card',ownerId,'')).current
- const [text,setText]=useState(draft.name),[meaning,setMeaning]=useState(draft.answer??''),[trick,setTrick]=useState(draft.trick??''),[html,setHtml]=useState(draft.html??'')
+ const [text,setText]=useState(draft.name),[meaning,setMeaning]=useState(draft.answer??''),[trick,setTrick]=useState(draft.trick??'')
  const [ready,setReady]=useState(false),[attachmentBusy,setAttachmentBusy]=useState(false),[saving,setSaving]=useState(false),[error,setError]=useState(''),[discard,setDiscard]=useState(false),[lookup,setLookup]=useState<Lookup|null>(null),[lookupStatus,setLookupStatus]=useState(''),[looking,setLooking]=useState(false),[copyStatus,setCopyStatus]=useState('')
+ // Tiptap emits updates synchronously, but React state may not commit before
+ // a same-tick Save event. Keep latest rich HTML and a synchronous editor
+ // reader; preserve untouched legacy HTML rather than normalizing on open.
+ const htmlRef=useRef(draft.html??''),htmlEdited=useRef(false),readHtml=useRef<(()=>string)|undefined>(undefined),normalizedInitial=useRef<string|undefined>(undefined)
  const staged=useRef(new Map<string,Asset>()),dirty=useRef(false),busy=useRef(false),mounted=useRef(true),dialog=useRef<HTMLDialogElement>(null),input=useRef<HTMLInputElement>(null),extra=useRef<HTMLDivElement>(null)
  const lookupAbort=useRef<AbortController|null>(null),previous=useRef<HTMLElement|null>(null)
  const cleanDraft=()=>{dirty.current=false;staged.current.clear();markDraftSaved(ownerId)}
@@ -29,11 +33,14 @@ export function TermEditor({ownerId,childId,onClose,active=true,onMinimize}:{own
  useEffect(()=>registerCollectionGuard(ownerId,{canLeave:canDiscard,handleBack:()=>{requestClose();return true}}),[ownerId,onClose])
  async function save(e:React.FormEvent){
   e.preventDefault();if(busy.current||!ready)return
-  if(!text.trim()||!trick.trim()){setError('Text and Memory Trick are required.');if(!text.trim())input.current?.focus();return}
+  const fields=new FormData(e.currentTarget as HTMLFormElement),currentText=String(fields.get('termText')??text),currentMeaning=String(fields.get('termMeaning')??meaning),currentTrick=String(fields.get('termTrick')??trick)
+  if(!currentText.trim()||!currentTrick.trim()){setError('Text and Memory Trick are required.');if(!currentText.trim())input.current?.focus();return}
   if(childId!==COLLECTION_NEW_ITEM&&(!base||base.type!=='card'||base.parentId!==ownerId)){setError('This term is no longer in this collection.');return}
   busy.current=true;setSaving(true);setError('')
   try{
-   await saveCollectionItemManual({...draft,name:text.trim(),answer:meaning,trick,html,updated:Date.now()},Array.from(staged.current.values()),base)
+   const editorHtml=readHtml.current?.()
+   const latestHtml=editorHtml!==undefined&&(htmlEdited.current||editorHtml!==normalizedInitial.current)?editorHtml:htmlRef.current
+   await saveCollectionItemManual({...draft,name:currentText.trim(),answer:currentMeaning,trick:currentTrick,html:latestHtml,updated:Date.now()},Array.from(staged.current.values()),base)
    cleanDraft();onClose()
   }catch(e){if(mounted.current)setError(e instanceof Error?e.message:'Could not save. Your changes are still here.')}
   finally{busy.current=false;if(mounted.current)setSaving(false)}
@@ -67,16 +74,16 @@ export function TermEditor({ownerId,childId,onClose,active=true,onMinimize}:{own
  <form onSubmit={save} className="term-editor-form">
   <header className="term-editor-header"><h2>{base?'Edit term':'Add term'}</h2><div className="row">{onMinimize&&<button type="button" aria-label="Minimize Terms window" title="Minimize Terms window" onClick={onMinimize} disabled={saving||attachmentBusy}><Minus/></button>}<button type="button" aria-label="Close term editor" onClick={requestClose} disabled={saving||attachmentBusy}><X/></button></div></header>
   <div className="term-editor-scroll scroll" inert={saving}>
-   <label className="term-input-label">Text <span aria-hidden="true">*</span><input ref={input} aria-label="Text" required placeholder="Word, concept or phrase" value={text} onChange={e=>{setText(e.target.value);touch()}}/></label>
+   <label className="term-input-label">Text <span aria-hidden="true">*</span><input ref={input} aria-label="Text" name="termText" required placeholder="Word, concept or phrase" value={text} onChange={e=>{setText(e.target.value);touch()}}/></label>
    <div className="term-lookup row"><button type="button" onClick={()=>void lookUp()} disabled={!text.trim()||text.trim().length>80||looking||saving}><BookOpen/> {looking?'Looking up…':'Look up (online)'}</button><button type="button" onClick={()=>void copyPrompt()} disabled={!text.trim()||saving}><Copy/> AI Prompt</button></div>
    <small className="muted">Look up sends only the Text to the English dictionary service. AI Prompt copies locally.</small>
    {lookupStatus&&<small role="status">{lookupStatus}</small>}
    {lookup&&<div className="term-lookup-result"><strong>{lookup.definition}</strong>{lookup.examples.length>0&&<p>Examples: {lookup.examples.join(' • ')}</p>}{lookup.synonyms.length>0&&<p>Synonyms: {lookup.synonyms.join(', ')}</p>}{lookup.antonyms.length>0&&<p>Antonyms: {lookup.antonyms.join(', ')}</p>}<button type="button" onClick={()=>{setMeaning(lookup.definition);touch()}}>Use definition in Meaning</button></div>}
    {copyStatus&&<small role="status" className="term-copy-status">{copyStatus}</small>}
-   <label className="term-input-label">Meaning<textarea aria-label="Meaning" placeholder="தமிழ் / meaning in your own words" rows={2} value={meaning} onChange={e=>{setMeaning(e.target.value);touch()}}/></label>
-   <div className="term-required"><label className="term-input-label">Memory Trick <span aria-hidden="true">*</span><textarea aria-label="Memory Trick" required rows={3} placeholder="A short memory hook" value={trick} onChange={e=>{setTrick(e.target.value);touch()}}/></label><small>This is the only answer on the flashcard.</small></div>
+   <label className="term-input-label">Meaning<textarea aria-label="Meaning" name="termMeaning" placeholder="தமிழ் / meaning in your own words" rows={2} value={meaning} onChange={e=>{setMeaning(e.target.value);touch()}}/></label>
+   <div className="term-required"><label className="term-input-label">Memory Trick <span aria-hidden="true">*</span><textarea aria-label="Memory Trick" name="termTrick" required rows={3} placeholder="A short memory hook" value={trick} onChange={e=>{setTrick(e.target.value);touch()}}/></label><small>This is the only answer on the flashcard.</small></div>
    <section ref={extra} className="term-extra"><h3>Extra</h3><div className="term-extra-chips row" aria-label="Insert into Extra">{['Meaning','Examples','Synonyms','Antonyms'].map(label=><button key={label} type="button" disabled={!ready||saving} onClick={()=>snippet(label)}>{label}</button>)}</div>
-    <Suspense fallback={<p role="status">Opening editor…</p>}><RichEditor initial={draft.html??''} onChange={value=>{setHtml(value);touch()}} storeAttachment={storeAttachment} resolveAttachment={resolveAttachment} onReady={setReady} onAttachmentBusy={value=>{busy.current=value;setAttachmentBusy(value)}}/></Suspense>
+    <Suspense fallback={<p role="status">Opening editor…</p>}><RichEditor initial={draft.html??''} onChange={value=>{htmlRef.current=value;htmlEdited.current=true;touch()}} onReadHtml={read=>{readHtml.current=read;if(read&&normalizedInitial.current===undefined)normalizedInitial.current=read()}} storeAttachment={storeAttachment} resolveAttachment={resolveAttachment} onReady={setReady} onAttachmentBusy={value=>{busy.current=value;setAttachmentBusy(value)}}/></Suspense>
    </section>
    {error&&<p role="alert" className="delete">{error}</p>}
   </div>

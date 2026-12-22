@@ -84,7 +84,7 @@ try{
   await module.db.entries.bulkPut(rows)
   const set=new Set();for(const row of rows){module.items.set(row.id,row);set.add(row.id)}module.groups.set(deck.id,set);module.changed()
   await module.rate(makeId(5000),'Remembered')
-  const tile=await until(()=>button('Scale Deck.terms — '+module.names.deck),'terms tile')
+  const tile=await until(()=>button('Scale Deck.terms — Terms File'),'terms tile')
   tile.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}))
   dw=await until(()=>active()?.getAttribute('aria-label')==='Scale Deck.terms'&&active(),'terms owner')
   await until(listReady,'initial page')
