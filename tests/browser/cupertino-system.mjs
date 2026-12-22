@@ -18,7 +18,7 @@ const contrast=(a,b)=>{const x=luminance(a),y=luminance(b);return (Math.max(x,y)
 async function probe(locator){return locator.evaluate(el=>{
  const css=getComputedStyle(el),r=el.getBoundingClientRect(),c=document.createElement('canvas').getContext('2d',{willReadFrequently:true})
  const rgba=value=>{c.clearRect(0,0,1,1);c.fillStyle=value;c.fillRect(0,0,1,1);return [...c.getImageData(0,0,1,1).data]}
- return {color:rgba(css.color),background:rgba(css.backgroundColor),border:rgba(css.borderTopColor),font:css.fontFamily,outline:css.outlineStyle,outlineWidth:css.outlineWidth,backdrop:css.backdropFilter||'none',width:r.width,height:r.height}
+ return {color:rgba(css.color),background:rgba(css.backgroundColor),border:rgba(css.borderTopColor),font:css.fontFamily,outline:css.outlineStyle,outlineWidth:css.outlineWidth,backdrop:css.backdropFilter||'none',width:r.width,height:r.height,rect:{x:r.x,y:r.y,width:r.width,height:r.height},minHeight:css.minHeight,minWidth:css.minWidth,padding:css.padding,boxSizing:css.boxSizing,viewport:{width:innerWidth,height:innerHeight,coarse:matchMedia('(pointer:coarse)').matches}}
 })}
 const rgb=v=>v.slice(0,3)
 
@@ -34,7 +34,8 @@ try{
   const field=await probe(input),primary=await probe(btn(dialog,'Create')),surface=await probe(dialog)
   const fieldRatio=contrast(rgb(field.border),rgb(field.background)),buttonRatio=contrast(rgb(primary.color),rgb(primary.background))
   assert.ok(fieldRatio>=3&&buttonRatio>=4.5,JSON.stringify({name,width,field,primary,fieldRatio,buttonRatio}))
-  assert.ok(surface.background[3]===255&&surface.backdrop==='none');assert.ok(primary.height>=44)
+  assert.ok(surface.background[3]===255&&surface.backdrop==='none',JSON.stringify({name,width,surface}));const cancel=await probe(btn(dialog,'Cancel'))
+  assert.ok(primary.height>=44&&primary.width>=44&&cancel.height>=44&&cancel.width>=44,'Native modal actions below 44px touch target '+JSON.stringify({name,width,primary,cancel,fontSize:await dialog.evaluate(el=>getComputedStyle(el).fontSize)}))
   assert.match(field.font,/Noto Sans Tamil/);assert.equal(await input.inputValue(),'தமிழ் படிப்பு')
   await btn(dialog,'Close dialog').click();await dialog.waitFor({state:'hidden'})
   await btn(page,'தமிழ் QA — Folder').tap();const win=active(page);await win.waitFor()

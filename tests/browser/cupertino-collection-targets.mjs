@@ -39,6 +39,24 @@ async function viewport(v){
 async function measure(locator,label,{font=false}={}){
  await locator.waitFor({state:'visible'});await locator.scrollIntoViewIfNeeded()
  const r=await locator.evaluate(el=>{const b=el.getBoundingClientRect(),style=getComputedStyle(el),hit=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);return {width:b.width,height:b.height,left:b.left,top:b.top,right:b.right,bottom:b.bottom,viewport:{width:innerWidth,height:innerHeight},hit:!!hit&&(el===hit||el.contains(hit)),hitTarget:hit?.getAttribute('aria-label')||hit?.className?.toString()||hit?.tagName,fontSize:parseFloat(style.fontSize)}})
+ if(r.width<43.9||r.height<43.9){
+  // Native CI reports the actual active media and matching declarations, not
+  // just the rect. This is diagnostics only; the strict gate remains intact.
+  const cascade=await locator.evaluate(el=>{
+   const style=getComputedStyle(el),matches=[]
+   const walk=(rules,context=[])=>{for(const rule of rules){
+    if(rule instanceof CSSMediaRule&&!matchMedia(rule.conditionText).matches)continue
+    if(rule.selectorText){
+     let relevant=false;try{relevant=el.matches(rule.selectorText)}catch{}
+     if(relevant){const dimensions={};for(const key of ['height','width','min-height','min-width','max-height','max-width','padding','padding-block','font-size','box-sizing']){const value=rule.style?.getPropertyValue(key);if(value)dimensions[key]={value,priority:rule.style.getPropertyPriority(key)}}if(Object.keys(dimensions).length)matches.push({selector:rule.selectorText,context,dimensions})}
+    }
+    if(rule.cssRules)walk(rule.cssRules,[...context,rule.conditionText||rule.name||rule.constructor.name])
+   }}
+   for(const sheet of document.styleSheets){try{walk(sheet.cssRules)}catch{}}
+   return {media:Object.fromEntries(['(pointer:coarse)','(pointer:fine)','(any-pointer:coarse)','(orientation:landscape)','(max-height:500px) and (max-width:960px)','(max-width:360px)'].map(x=>[x,matchMedia(x).matches])),touchPoints:navigator.maxTouchPoints,inner:{width:innerWidth,height:innerHeight},computed:{height:style.height,width:style.width,minHeight:style.minHeight,minWidth:style.minWidth,boxSizing:style.boxSizing,transform:style.transform},matches}
+  })
+  console.error('CUPERTINO_TARGET_CASCADE '+JSON.stringify({label,cascade}))
+ }
  assert.ok(r.width>=43.9&&r.height>=43.9,label+' below 44×44 CSS px '+JSON.stringify(r))
  assert.ok(r.left>=-1&&r.top>=-1&&r.right<=r.viewport.width+1&&r.bottom<=r.viewport.height+1,label+' clipped '+JSON.stringify(r))
  assert.ok(r.hit,label+' center obstructed (Dock/Island/toolbar/viewport) '+JSON.stringify(r))

@@ -381,6 +381,9 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
  #menu,.context-menu,.menu-popover{max-width:calc(100vw - 16px - var(--safe-left) - var(--safe-right))}
  dialog{padding:18px;max-height:calc(92dvh - var(--safe-top) - var(--safe-bottom))}
  dialog button{min-height:44px}
+ /* The shared .actions button rule has greater specificity than dialog
+    button. Native modal actions need a real 44px touch target too. */
+ dialog .actions button{min-height:44px;min-width:44px}
  #toast{top:calc(10px + var(--safe-top))}
 }
 @media(max-width:360px){
@@ -1424,6 +1427,9 @@ dialog[data-operation-dialog] .operation-dialog-header:has(.dialog-operation-isl
    controls and shell/token styling are not changed. The controls themselves
    expand, rather than using invisible overlapping hit areas. */
 @media (pointer:coarse){
+ /* Outrank the compact window header rules at <=360px and short landscape
+    (the descendant header also includes the editors, not just the titlebar). */
+ .window :is(.notes-list-toolbar,.notes-detail-toolbar,.notes-editor-header,.collection-list-header,.collection-editor-header) button,
  .notes-list-toolbar button,.notes-detail-toolbar button,.notes-editor-header button,
  .term-editor-header button,.term-extra-chips button,.term-lookup button,
  .flowchart-toolbar button,.flowchart-export-actions button,
