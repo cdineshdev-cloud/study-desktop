@@ -122,7 +122,7 @@ export async function storeFile(f:File,image=false){
     const candidate=new Blob([result.bytes],{type:'image/webp'})
     if(candidate.size<blob.size&&await rasterMime(candidate)==='image/webp'){
      const saving=100*(blob.size-candidate.size)/blob.size
-     blob=candidate;message='Lossless WebP saved · '+saving.toFixed(1)+'% smaller'
+     blob=candidate;message=(result.mode==='photo'?'Compact photo saved · ':'Lossless WebP saved · ')+saving.toFixed(1)+'% smaller'
     }else message='Original image kept.'
    }else if(result.reason==='metadata'||result.reason==='animated')message='Original image kept to preserve metadata or animation.'
    else if(result.reason==='not-smaller')message='Original image kept (no smaller lossless copy).'

@@ -111,8 +111,15 @@ try{
   await backupPanel();await portableReady()
   assert.match(panel().textContent,/64 MiB/)
   await click('Export Study Desktop backup',panel())
-  await until(()=>downloaded?.filename?.endsWith('.sdesk'),'portable download',120000)
+  await until(()=>downloaded?.filename?.endsWith('.dc'),'portable download',120000)
   archive=downloaded.blob
+  assert.match(downloaded.filename,/^StudyDesktop-.*\.dc$/)
+  assert.equal(await archive.slice(0,8).text(),'SDESK01\n','Renaming extension must not change v1 magic')
+  const receipt=module.readLastPortableBackup();assert.ok(receipt);assert.match(receipt.name,/\.dc$/)
+  const receiptKey='study.desktop.last-portable-backup.v1'
+  localStorage.setItem(receiptKey,JSON.stringify({...receipt,name:'StudyDesktop-legacy.sdesk'}))
+  assert.equal(module.readLastPortableBackup()?.name,'StudyDesktop-legacy.sdesk','Legacy receipt survives extension change')
+  localStorage.setItem(receiptKey,JSON.stringify(receipt))
   assert.equal((await module.inspectSdesk(archive)).manifest.counts.entries,5)
   assert.equal((await module.inspectSdesk(archive)).manifest.counts.assets,2)
   assert.equal(localStorage.getItem(SELECTION),null)
@@ -130,9 +137,11 @@ try{
  await test('Direct file writer uses cancellation/abort without closing a partial backup',async()=>{
   let writeStarted=false,released,aborted=false,closed=false
   const gate=new Promise(resolve=>released=resolve)
-  Object.defineProperty(window,'showSaveFilePicker',{configurable:true,value:async()=>({name:'cancelled.sdesk',createWritable:async()=>({async write(){if(!writeStarted){writeStarted=true;await gate}},async close(){closed=true},async abort(){aborted=true}})})})
+  let pickerOptions
+  Object.defineProperty(window,'showSaveFilePicker',{configurable:true,value:async(options)=>{pickerOptions=options;return {name:'cancelled.dc',createWritable:async()=>({async write(){if(!writeStarted){writeStarted=true;await gate}},async close(){closed=true},async abort(){aborted=true}})}}})
   try{
    await click('Export Study Desktop backup',panel());await until(()=>writeStarted,'first direct write',120000)
+   assert.match(pickerOptions.suggestedName,/\.dc$/);assert.deepEqual(pickerOptions.types[0].accept,{'application/octet-stream':['.dc']});assert.equal(pickerOptions.excludeAcceptAllOption,true)
    await click('Cancel backup operation',panel());released()
    await until(()=>aborted,'partial direct writer aborted',120000)
    assert.equal(closed,false);assert.equal(localStorage.getItem(SELECTION),null);assert.equal(await previous.entries.count(),6)
@@ -147,7 +156,7 @@ try{
   assert.equal(await previous.entries.count(),6);assert.equal(localStorage.getItem(SELECTION),null)
  })
  await test('Verified import requires typed confirmation; discard removes only staging',async()=>{
-  await importUI(new File([archive],'good.sdesk'));await staged()
+  await importUI(new File([archive],'good.dc'));await staged()
   assert.equal((await portableNames()).length,1);assert.equal(localStorage.getItem(SELECTION),null)
   assert.equal(await previous.entries.count(),6)
   assert.ok(button('Replace with verified backup',panel()).disabled)

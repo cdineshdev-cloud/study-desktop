@@ -1,5 +1,6 @@
-import {createImageCodecs} from './image-codecs'
-import {optimizeRasterBlob,type NativeDecoder,type OptimizedImage} from './image-optimization'
+import {optimizeAdaptiveRaster} from './image-adaptive'
+import {createImageCodecs,type Pixels} from './image-codecs'
+import {type NativeDecoder,type OptimizedImage} from './image-optimization'
 import {OPTIMIZE_MAX_BYTES} from './raster-inspect'
 type Job={id:number;blob:Blob;mime:string}
 type Reply={id:number;result:OptimizedImage}
@@ -21,11 +22,22 @@ const native:NativeDecoder|undefined=typeof createImageBitmap==='function'&&type
    try{ctx.drawImage(bitmap,0,0);const result=ctx.getImageData(0,0,w,h);return {width:w,height:h,data:new Uint8ClampedArray(result.data)}}finally{canvas.width=1;canvas.height=1}
   }finally{bitmap.close()}
  }:undefined
+// Worker-only high-quality downsampling; never produce screen-specific variants.
+const resize=typeof OffscreenCanvas==='function'?async(p:Pixels,w:number,h:number):Promise<Pixels>=>{
+ const source=new OffscreenCanvas(p.width,p.height),target=new OffscreenCanvas(w,h)
+ try{
+  const a=source.getContext('2d',{colorSpace:'srgb'}),b=target.getContext('2d',{colorSpace:'srgb',willReadFrequently:true})
+  if(!a||!b)throw Error('Photo resizing unavailable')
+  a.putImageData(new ImageData(p.data,p.width,p.height),0,0)
+  b.imageSmoothingEnabled=true;b.imageSmoothingQuality='high';b.drawImage(source,0,0,w,h)
+  return {width:w,height:h,data:new Uint8ClampedArray(b.getImageData(0,0,w,h).data)}
+ }finally{source.width=1;source.height=1;target.width=1;target.height=1}
+}:undefined
 let queue=Promise.resolve()
 scope.onmessage=e=>{
  const job=e.data;if(!job||!Number.isSafeInteger(job.id)||!(job.blob instanceof Blob)||typeof job.mime!=='string')return
  queue=queue.then(async()=>{
-  const result:OptimizedImage=job.blob.size>OPTIMIZE_MAX_BYTES?{kind:'keep',reason:'resource-limit'}:await optimizeRasterBlob(job.blob,job.mime,codecs,native)
+  const result:OptimizedImage=job.blob.size>OPTIMIZE_MAX_BYTES?{kind:'keep',reason:'resource-limit'}:await optimizeAdaptiveRaster(job.blob,job.mime,codecs,native,resize)
   if(result.kind==='optimized')scope.postMessage({id:job.id,result},[result.bytes])
   else scope.postMessage({id:job.id,result})
  })

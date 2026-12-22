@@ -15,7 +15,7 @@ URL.createObjectURL=blob=>{const id='blob:synthetic-'+crypto.randomUUID();urls.s
 URL.revokeObjectURL=url=>{revoked.push(url);urls.delete(url)}
 Object.defineProperty(globalThis,'document',{configurable:true,value:{body:{append(){}},createElement(tag){assert.equal(tag,'a');return {href:'',download:'',click(){downloads.push({name:this.download,url:this.href})},remove(){}}}}})
 const setStorage=mock=>Object.defineProperty(globalThis,'navigator',{configurable:true,value:{storage:mock.manager}})
-const name='StudyDesktop-synthetic.sdesk',report=n=>({archiveBytes:n,transcript:'a'.repeat(64),verified:false})
+const name='StudyDesktop-synthetic.dc',report=n=>({archiveBytes:n,transcript:'a'.repeat(64),verified:false})
 async function output(mock,media=0,signal=new AbortController().signal){setStorage(mock);const result=await m.tryOpfsOutput(name,media,signal);assert.ok(result);return result}
 async function smallReady(mock){const o=await output(mock);await o.writer.write(Uint8Array.of(1,2));await o.writer.write(Uint8Array.of(3,4,5));await o.writer.close();return o.finish(report(5))}
 test('OPFS writes exact bytes, marker only after close, re-download survives module reload and explicit cleanup only',async()=>{
@@ -34,6 +34,18 @@ test('OPFS writes exact bytes, marker only after close, re-download survives mod
  assert.equal((await reopened.listTemporaryBackups()).length,1)
  await reopened.removeTemporaryBackup(item.id);assert.deepEqual(await reopened.listTemporaryBackups(),[])
  assert.ok(mock.log.removed.includes(item.id+'.sdesk'));assert.ok(mock.log.removed.includes(item.id+'.ready.json'))
+})
+test('old retained display .sdesk filenames remain downloadable with original bytes and internal UUID name',async()=>{
+ const mock=mockStorage();setStorage(mock)
+ const legacy=await m.tryOpfsOutput('StudyDesktop-previous.sdesk',3,new AbortController().signal)
+ assert.ok(legacy);await legacy.writer.write(Uint8Array.of(11,22,33));await legacy.writer.close()
+ const item=await legacy.finish(report(3));assert.equal(item.displayName,'StudyDesktop-previous.sdesk')
+ const dir=await mock.directory();assert.ok(dir.children.has(item.id+'.sdesk'))
+ assert.equal((await m.listTemporaryBackups())[0].displayName,item.displayName)
+ await m.offerTemporaryDownload(item.id)
+ const download=downloads.at(-1);assert.equal(download.name,item.displayName)
+ assert.deepEqual([...new Uint8Array(await urls.get(download.url).arrayBuffer())],[11,22,33])
+ await m.removeTemporaryBackup(item.id)
 })
 test('large compatibility path accepts 68 MiB in bounded writes without whole-file arrayBuffer/text or memory download',async()=>{
  const mock=mockStorage({sparse:true,quota:1024**3}),o=await output(mock,68*1024**2)

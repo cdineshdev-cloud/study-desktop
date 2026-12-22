@@ -106,14 +106,14 @@ try{
   button('Legacy attachment QA — Note').dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}));await until(editor,'legacy note editor')
   const download=await until(()=>[...active().querySelectorAll('figure a')].find(a=>a.download==='original.svg'),'safe SVG download')
   assert.equal(blobs.get(download.href)?.type,'application/octet-stream');const mislabeled=await until(()=>[...active().querySelectorAll('figure a')].find(a=>a.download==='mislabeled.png'),'safe mismatched PNG download');assert.equal(blobs.get(mislabeled.href)?.type,'application/octet-stream');assert.equal(active().querySelector('figure svg,figure script,figure iframe,figure img'),null)
-  await closeActive();await backupPanel();await portableReady();await click('Export Study Desktop backup',panel());await until(()=>downloaded?.filename?.endsWith('.sdesk'),'portable download',120000);archive=downloaded.blob
+  await closeActive();await backupPanel();await portableReady();await click('Export Study Desktop backup',panel());await until(()=>downloaded?.filename?.endsWith('.dc'),'portable download',120000);archive=downloaded.blob
   const candidate=await module.preparePortableImport(archive,new AbortController().signal,()=>{})
   try{assert.equal(candidate.report.verified,true);for(const f of fixtures){const restored=await candidate.stage.getAsset(f.id);assert.equal(restored.name,f.name);assert.equal(restored.blob.type,f.mime);assert.deepEqual(Buffer.from(await restored.blob.arrayBuffer()),f.bytes)}}finally{await candidate.stage.dispose()}
   assert.equal((await portableNames()).length,0);assert.equal(await module.db.assets.count(),2);assert.equal(localStorage.getItem(SELECTION),null)
  })
  await test('Mislabeled wallpaper exact bytes and original preference survive staging; old library untouched',async()=>{
   module.prefs.custom='legacy-spoof';module.prefs.wall='Custom';await module.setPrefs();await module.flushWrites();assert.equal(await module.wallpaper(),'');assert.equal(module.prefs.custom,'legacy-spoof')
-  downloaded=null;await click('Export Study Desktop backup',panel());await until(()=>downloaded?.filename?.endsWith('.sdesk'),'legacy wallpaper portable download',120000)
+  downloaded=null;await click('Export Study Desktop backup',panel());await until(()=>downloaded?.filename?.endsWith('.dc'),'legacy wallpaper portable download',120000)
   const candidate=await module.preparePortableImport(downloaded.blob,new AbortController().signal,()=>{})
   assert.equal(candidate.report.verified,true);assert.equal((await candidate.stage.get('preferences','prefs')).custom,'legacy-spoof');const asset=await candidate.stage.getAsset('legacy-spoof');assert.equal(asset.blob.type,'image/png');assert.equal(await asset.blob.text(),'not a PNG; preserve these bytes')
   assert.equal(localStorage.getItem(SELECTION),null);previous=module.db;assert.equal(await previous.assets.count(),2)

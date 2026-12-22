@@ -73,7 +73,7 @@ const button=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const click=async(scope,name)=>button(scope,name).click({timeout:30000})
 const active=p=>p.locator('.window.active:not([hidden])')
 async function snapshotStorage(){return page.evaluate(async()=>({estimate:await navigator.storage.estimate(),heap:performance.memory?{used:performance.memory.usedJSHeapSize,total:performance.memory.totalJSHeapSize,limit:performance.memory.jsHeapSizeLimit}:null}))}
-async function openBackup(){await click(page,'Create or manage desktop');await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click();const dlg=page.locator('dialog[open]').last();await dlg.getByRole('heading',{name:'Portable Study Desktop backup (.sdesk)',exact:true}).waitFor();return dlg}
+async function openBackup(){await click(page,'Create or manage desktop');await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click();const dlg=page.locator('dialog[open]').last();await dlg.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}).waitFor();return dlg}
 async function usableNote(){
  await button(page,'QA Study Workspace — Folder').dblclick()
  await button(active(page),'QA Topic group 000 — Folder').dblclick()
@@ -90,7 +90,7 @@ try{
  await stat(join(dist,'index.html'));await stat(join(dist,'image-optimizer-worker.js'));
  const appRoot=resolve(dist,'..'),encoderSource=await readFile(join(appRoot,'src/image-codecs.ts'),'utf8'),packageSource=JSON.parse(await readFile(join(appRoot,'package.json'),'utf8'))
  assert.ok(/lossless\s*:\s*1/.test(encoderSource)&&/exact\s*:\s*1/.test(encoderSource)&&/quality\s*:\s*60/.test(encoderSource)&&/method\s*:\s*1/.test(encoderSource),'Benchmark requires selected pinned lossless method1 quality60 in build source')
- report.environment.imageEncoder={sourceSha256:createHash('sha256').update(encoderSource).digest('hex'),webpDependency:packageSource.dependencies?.['@jsquash/webp'],lossless:true,exact:true,method:1,qualityEffort:60};
+ report.environment.imageEncoder={sourceSha256:createHash('sha256').update(encoderSource).digest('hex'),webpDependency:packageSource.dependencies?.['@jsquash/webp'],studyContentRoute:{lossless:true,exact:true,method:1,qualityEffort:60},photoRoute:{quality:84,method:2,maxLongSide:1920,note:'This study-only fixture must never select lossy photo route'}};
  await new Promise((r,j)=>server.listen(0,'127.0.0.1',r).once('error',j))
  const url='http://127.0.0.1:'+server.address().port+prefix
  const errors=[],workers=[]
@@ -207,6 +207,7 @@ try{
    t=performance.now();const result=await optimize(source);workerElapsedMs+=performance.now()-t
    let chosen=source,decision=result.reason||'unknown'
    if(result.kind==='optimized'){
+    if(result.mode==='photo')throw Error('Study content fixture incorrectly selected lossy photo policy: '+original.cat+' '+n)
     if(!(result.bytes instanceof ArrayBuffer)||result.bytes.byteLength>=source.size||result.width!==original.width||result.height!==original.height)throw Error('Optimizer returned invalid selected image')
     const candidate=new Blob([result.bytes],{type:'image/webp'})
     // Actual client verifies native renderability when worker lacks native
@@ -265,7 +266,7 @@ try{
    if(new Set(hashes.map(h=>h.hash)).size!==count||new Set(originalStats.map(h=>h.sha256)).size!==count)throw Error('Duplicate fixture image hash')
    const totalOptimized=Object.values(decisionGroups).reduce((n,g)=>n+g.optimized,0)
    if(totalOptimized===0)throw Error('Actual production optimizer did not choose any verified smaller image; cannot claim optimized dataset')
-   return {entries:sorted,assets:hashes,mediaBytes,originalStats,decisionGroups,pixelSamples,ingestion:{actualProductionWorker:true,workerElapsedMs:Math.round(workerElapsedMs*100)/100,generationElapsedMs:Math.round(generationElapsedMs*100)/100,independentSampleVerifyMs:Math.round(sampleVerifyElapsedMs*100)/100,totalOptimized,totalKept:count-totalOptimized},counts:{entries:sorted.length,assets:hashes.length,cards:sorted.filter(e=>e.type==='card').length,folders:sorted.filter(e=>e.type==='folder').length,concepts:sorted.filter(e=>e.type==='concept').length,flowcharts:sorted.filter(e=>e.type==='flowchart').length,stickyNotes:sorted.filter(e=>e.label==='Study Desktop Sticky Note v1').length}}
+   return {entries:sorted,assets:hashes,mediaBytes,originalStats,decisionGroups,pixelSamples,ingestion:{actualProductionWorker:true,studyFixturePhotoOptimized:0,workerElapsedMs:Math.round(workerElapsedMs*100)/100,generationElapsedMs:Math.round(generationElapsedMs*100)/100,independentSampleVerifyMs:Math.round(sampleVerifyElapsedMs*100)/100,totalOptimized,totalKept:count-totalOptimized},counts:{entries:sorted.length,assets:hashes.length,cards:sorted.filter(e=>e.type==='card').length,folders:sorted.filter(e=>e.type==='folder').length,concepts:sorted.filter(e=>e.type==='concept').length,flowcharts:sorted.filter(e=>e.type==='flowchart').length,stickyNotes:sorted.filter(e=>e.label==='Study Desktop Sticky Note v1').length}}
   }finally{stop();db.close()}
  },{count,perImage})
  report.measurements.seedMs=ms(seedStart);report.fixture={...report.fixture,...expected.counts,mediaBytes:expected.mediaBytes,minImageBytes:Math.min(...expected.assets.map(a=>a.size)),maxImageBytes:Math.max(...expected.assets.map(a=>a.size)),uniqueHashes:expected.assets.length}
@@ -314,7 +315,7 @@ try{
  report.rawBaseline={definition:'Raw selected STORED media bytes (after smart ingestion) plus canonical UTF-8 JSON of record tables and stored asset metadata; logical payload, not IDB disk usage',structuredBytes:structured,mediaBytes:expected.mediaBytes,totalBytes:structured+expected.mediaBytes,tableCounts:Object.fromEntries(Object.entries(rawTables).map(([k,v])=>[k,v.length])),assetMetadataCount:rawAssetMeta.length}
  const originalMeta=expected.originalStats.map(({id,name,mime,size})=>({id,name,mime,size}))
  const originalStructure=Buffer.byteLength(JSON.stringify({schema:'study-desktop-v2',tables:rawTables,assets:originalMeta}),'utf8')
- report.originalInputBaseline={definition:'Original upload source media plus canonical UTF-8 JSON with original asset metadata; before smart ingestion, not original-byte restore target after explicit pixel-lossless conversion',mediaBytes:originalMediaBytes,structuredBytes:originalStructure,totalBytes:originalMediaBytes+originalStructure}
+ report.originalInputBaseline={definition:'Original upload source media plus canonical UTF-8 JSON with original asset metadata; before smart ingestion, not original-byte restore target after approved image conversion',mediaBytes:originalMediaBytes,structuredBytes:originalStructure,totalBytes:originalMediaBytes+originalStructure}
 
 
  await page.evaluate(({enabled})=>{
@@ -396,7 +397,7 @@ try{
  await page.evaluate(()=>window.__studyBenchStopMarker())
  report.storageAfterExport=await snapshotStorage()
  if(await disk()<estimatedMedia*3+2*1024**3)throw Error('Disk guard before import: insufficient capacity for named download copy and staged library')
- const namedPath=join(scratch,'benchmark.sdesk'),copyStart=performance.now()
+ const namedPath=join(scratch,'benchmark.dc'),copyStart=performance.now()
  await download.saveAs(namedPath);report.measurements.namedDownloadCopyMs=ms(copyStart) // test harness only; not part of export/import timing.
  assert.equal((await stat(namedPath)).size,archive.size)
  if(await disk()<estimatedMedia*2+2*1024**3)throw Error('Disk guard after named download copy')

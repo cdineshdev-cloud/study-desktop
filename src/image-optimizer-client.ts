@@ -16,7 +16,7 @@ function job(blob:Blob,mime:string):Promise<OptimizedImage>{
    resolve(result)
   }
   try{
-   worker??=new Worker(new URL('./image-optimizer-worker.js',import.meta.url),{type:'module',name:'study-lossless-image'})
+   worker??=new Worker(new URL('./image-optimizer-worker.js',import.meta.url),{type:'module',name:'study-image-optimizer'})
    const id=++serial,active=worker
    active.onmessage=(event:MessageEvent<Reply>)=>{
     if(event.data?.id!==id||active!==worker)return

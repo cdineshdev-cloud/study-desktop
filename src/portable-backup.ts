@@ -1,3 +1,4 @@
+import {PORTABLE_EXTENSION,portableNameForExport,isPortableBackupName,isNewPortableBackupName} from './portable-name'
 import {clean,link,freezePortableSnapshot,activatePortableStage} from './store'
 import {flushAll} from './drafts'
 import {exportSdesk,importSdesk,inspectSdesk,type Progress,type Report,type Writer} from './sdesk'
@@ -10,7 +11,7 @@ const LAST_BACKUP_KEY='study.desktop.last-portable-backup.v1'
 export type LastPortableBackup={version:1;preparedAt:number;name:string;bytes:number;mode:'direct'|'opfs'|'memory';downloadOffered:boolean}
 export function readLastPortableBackup():LastPortableBackup|null{
  try{const raw=localStorage.getItem(LAST_BACKUP_KEY);if(!raw)return null;const r=JSON.parse(raw) as LastPortableBackup
-  return r.version===1&&Number.isSafeInteger(r.preparedAt)&&r.preparedAt>=0&&Number.isSafeInteger(r.bytes)&&r.bytes>0&&typeof r.name==='string'&&r.name.endsWith('.sdesk')&&['direct','opfs','memory'].includes(r.mode)&&typeof r.downloadOffered==='boolean'?r:null
+  return r.version===1&&Number.isSafeInteger(r.preparedAt)&&r.preparedAt>=0&&Number.isSafeInteger(r.bytes)&&r.bytes>0&&isPortableBackupName(r.name)&&['direct','opfs','memory'].includes(r.mode)&&typeof r.downloadOffered==='boolean'?r:null
  }catch{return null}
 }
 function recordPreparation(value:Omit<LastPortableBackup,'version'|'preparedAt'>):LastPortableBackup{
@@ -20,17 +21,17 @@ function recordPreparation(value:Omit<LastPortableBackup,'version'|'preparedAt'>
 }
 type NativeWritable={write(data:Uint8Array<ArrayBuffer>):Promise<void>;close():Promise<void>;abort(reason?:unknown):Promise<void>}
 type SaveHandle={createWritable(options?:{keepExistingData?:boolean}):Promise<NativeWritable>;name:string}
-type PickerWindow=Window&{showSaveFilePicker?:(options:{suggestedName:string;types:{description:string;accept:Record<string,string[]>}[]})=>Promise<SaveHandle>}
+type PickerWindow=Window&{showSaveFilePicker?:(options:{suggestedName:string;excludeAcceptAllOption?:boolean;types:{description:string;accept:Record<string,string[]>}[]})=>Promise<SaveHandle>}
 type Destination={kind:'direct';handle:SaveHandle;name:string}|{kind:'download';name:string}
 export type BackupProgress={phase:string;stats?:Progress;totalBytes?:number;totalMediaBytes?:number;totalRecords?:number}
-const nameForExport=()=> 'StudyDesktop-'+new Date().toISOString().replace(/[:.]/g,'-')+'.sdesk'
 export function supportsDirectSave(){return typeof (window as PickerWindow).showSaveFilePicker==='function'}
 /** Invoke synchronously in the user's click handler, before any awaited work;
  * browsers require transient activation for their save picker. */
 export async function choosePortableDestination():Promise<Destination>{
- const name=nameForExport(),picker=(window as PickerWindow).showSaveFilePicker
+ const name=portableNameForExport(),picker=(window as PickerWindow).showSaveFilePicker
  if(!picker)return {kind:'download',name}
- const handle=await picker.call(window,{suggestedName:name,types:[{description:'Study Desktop backup',accept:{'application/octet-stream':['.sdesk']}}]})
+ const handle=await picker.call(window,{suggestedName:name,excludeAcceptAllOption:true,types:[{description:'Study Desktop backup (.dc)',accept:{'application/octet-stream':[PORTABLE_EXTENSION]}}]})
+ if(!isNewPortableBackupName(handle.name))throw Error('Choose a backup filename ending in .dc. Existing data was not changed.')
  return {kind:'direct',handle,name:handle.name}
 }
 function memoryWriter():Writer&{blob():Blob}{

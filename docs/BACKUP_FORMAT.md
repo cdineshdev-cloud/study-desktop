@@ -1,4 +1,6 @@
-# Study Desktop .sdesk portable binary format — experimental candidate v1
+# Study Desktop .dc portable binary format (legacy .sdesk) — v1
+
+New files use the .dc extension; .sdesk imports remain compatible. The v1 binary signature and format below are unchanged.
 
 This is a **candidate**, not the published Study Desktop format. It must pass actual
 browser, end-to-end activation and compatibility gates before becoming the primary
