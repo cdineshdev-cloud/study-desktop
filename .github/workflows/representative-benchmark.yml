@@ -1,5 +1,7 @@
 name: Manual representative smart-WebP browser benchmark
 on:
+  push:
+    branches: ['benchmark/representative-smoke-v1']
   workflow_dispatch:
     inputs:
       fixture:
