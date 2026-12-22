@@ -1,0 +1,145 @@
+/** Focused actual Chromium collection touch layout; synthetic local-only fixture.
+ * This does not repeat the full responsive matrix, persistence or backup suite.
+ * Actual main 84b01c modern collection types only; no legacy behavior changes or future queue.
+ * Coarse pointer/viewport emulation is not physical-device/native certification. */
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {readFile,stat} from 'node:fs/promises'
+import {resolve,join,extname} from 'node:path'
+import {createRequire} from 'node:module'
+const require=createRequire(import.meta.url),{chromium}=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
+const dist=resolve(process.argv[2]||'dist'),prefix='/study-desktop/'
+const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.wasm':'application/wasm','.woff2':'font/woff2'}
+await stat(join(dist,'index.html'))
+const server=createServer(async(req,res)=>{try{const u=new URL(req.url,'http://localhost'),leaf=decodeURIComponent(u.pathname.slice(prefix.length))||'index.html';if(req.method!=='GET'||!u.pathname.startsWith(prefix)||leaf.includes('/')||leaf.includes('\\')||leaf==='.'||leaf==='..'){res.writeHead(404);return res.end('not found')}const bytes=await readFile(join(dist,leaf));res.writeHead(200,{'Content-Type':mime[extname(leaf)]||'application/octet-stream','Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});res.end(bytes)}catch{if(!res.headersSent)res.writeHead(404);res.end('not found')}})
+await new Promise((ok,bad)=>server.listen(0,'127.0.0.1',ok).once('error',bad));const url='http://127.0.0.1:'+server.address().port+prefix,origin=new URL(url).origin
+const ts=1700000000000,row=(id,parentId,type,name,fields={})=>({id,parentId,type,name,updated:ts,order:ts,...fields})
+const fixture={version:2,entries:[
+ row('notes','','notes','QA Notes'),row('note','notes','note','QA note',{html:'<p>தமிழ் content</p>'}),
+ row('terms','','deck','QA Terms'),row('term','terms','card','QA term',{trick:'தமிழ் memory',answer:'Meaning',html:'<p>Extra</p>'}),
+ row('concepts','','concepts','QA Concepts'),row('concept','concepts','concept','QA concept',{trick:'தமிழ் memory',html:'<p>Extra</p>'}),
+ row('flows','','flowcharts','QA Flows'),row('flow','flows','flowchart','QA diagram',{answer:'flowchart LR\n A[தமிழ்] --> B[Review]'}),
+ row('stickies','','stickies','QA Stickies'),row('sticky','stickies','note','QA sticky',{label:'Study Desktop Sticky Note v1',color:'yellow',html:'<p>தமிழ் sticky</p>'})
+],prefs:{id:'prefs',theme:'Light',wall:'Lake',custom:'',size:74,gap:12,opacity:94,reduce:true,view:'grid',sort:'Manual',migrated:true},progress:[],positions:[],history:[],assets:[]}
+const viewports=[
+ {width:320,height:780,top:12,right:0,bottom:18,left:0},
+ {width:390,height:844,top:20,right:8,bottom:24,left:8},
+ {width:844,height:390,top:8,right:8,bottom:15,left:56},
+ {width:820,height:1180,top:0,right:0,bottom:0,left:0}
+]
+const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
+const active=(page,id)=>page.locator('.window.active:not([hidden])[data-entry-id='+JSON.stringify(id)+']')
+let browser,context,page,phase='launch';const results=[],errors=[],offsite=[]
+async function viewport(v){
+ await page.setViewportSize({width:v.width,height:v.height})
+ await page.waitForFunction(v=>innerWidth===v.width&&innerHeight===v.height,v)
+ await page.evaluate(v=>{for(const k of ['top','right','bottom','left'])document.documentElement.style.setProperty('--safe-'+k,v[k]+'px')},v)
+ assert.ok(await page.evaluate(()=>matchMedia('(pointer:coarse)').matches),'Chromium touch emulation required')
+}
+async function measure(locator,label,{font=false}={}){
+ await locator.waitFor({state:'visible'});await locator.scrollIntoViewIfNeeded()
+ const r=await locator.evaluate(el=>{const b=el.getBoundingClientRect(),style=getComputedStyle(el),hit=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);return {width:b.width,height:b.height,left:b.left,top:b.top,right:b.right,bottom:b.bottom,viewport:{width:innerWidth,height:innerHeight},hit:!!hit&&(el===hit||el.contains(hit)),hitTarget:hit?.getAttribute('aria-label')||hit?.className?.toString()||hit?.tagName,fontSize:parseFloat(style.fontSize)}})
+ assert.ok(r.width>=43.9&&r.height>=43.9,label+' below 44×44 CSS px '+JSON.stringify(r))
+ assert.ok(r.left>=-1&&r.top>=-1&&r.right<=r.viewport.width+1&&r.bottom<=r.viewport.height+1,label+' clipped '+JSON.stringify(r))
+ assert.ok(r.hit,label+' center obstructed (Dock/Island/toolbar/viewport) '+JSON.stringify(r))
+ if(font)assert.ok(r.fontSize>=15.9,label+' touch form font below 16px '+JSON.stringify(r))
+ return {label,...r}
+}
+const intersects=(a,b)=>a.x<b.x+b.width&&a.x+a.width>b.x&&a.y<b.y+b.height&&a.y+a.height>b.y
+async function shellGeometry(win,label){
+ phase=label+' shell geometry'
+ const pill=page.locator('.island-pill'),header=win.locator(':scope > header'),handle=btn(page,'Show open windows'),dock=page.locator('#dock:not([hidden])')
+ const original=await win.boundingBox()
+ assert.ok(original,label+' missing window geometry')
+ await measure(pill,label+' Island')
+ assert.ok(!intersects(await header.boundingBox(),await pill.boundingBox()),label+' Island overlaps titlebar')
+ const wasOpen=await dock.isVisible()
+ if(!wasOpen){
+  await measure(handle,label+' Dock handle')
+  assert.ok(!intersects(await handle.boundingBox(),await pill.boundingBox()),label+' Dock handle overlaps Island')
+  await handle.click()
+  await dock.waitFor()
+ }
+ await page.waitForFunction(()=>{
+  const dock=document.querySelector('#dock:not([hidden])'),pill=document.querySelector('.island-pill'),island=document.querySelector('.dynamic-island')
+  if(!dock||!pill||!island)return false
+  const d=dock.getBoundingClientRect(),p=pill.getBoundingClientRect()
+  return parseFloat(getComputedStyle(island).getPropertyValue('--island-dock-height'))>=d.height-1&&p.bottom<=d.top-6
+ },null,{timeout:10000})
+ await measure(pill,label+' Island with Dock')
+ const d=await dock.boundingBox(),is=await pill.boundingBox()
+ assert.ok(!intersects(d,is)&&is.y+is.height<=d.y-6,label+' Dock intersects Island')
+ assert.deepEqual(await win.boundingBox(),original,label+' Dock resized window')
+ const dockHits=await dock.evaluate(el=>{const d=el.getBoundingClientRect();return [...el.querySelectorAll('button')].flatMap(b=>{const r=b.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;if(!r.width||!r.height||getComputedStyle(b).visibility==='hidden'||x<d.left||x>d.right||y<d.top||y>d.bottom)return [];const hit=document.elementFromPoint(x,y);return [{label:b.getAttribute('aria-label')||b.textContent,width:r.width,height:r.height,hit:!!hit&&(hit===b||b.contains(hit))}]})})
+ assert.ok(dockHits.length>0,label+' no visible Dock controls')
+ for(const hit of dockHits)assert.ok(hit.hit&&hit.width>=43.9&&hit.height>=43.9,label+' Dock target '+JSON.stringify(hit))
+ if(!wasOpen)await btn(dock,'Hide open windows').click()
+ assert.deepEqual(await win.boundingBox(),original,label+' closing Dock resized window')
+}
+async function checks(label,controls,{win,flow=false,modal=false}={}){
+ phase=label
+ for(const v of viewports){
+  await viewport(v)
+  if(win&&!modal)await shellGeometry(win,label+' '+v.width)
+  phase=label+' '+v.width
+  if(flow){
+   const back=btn(win,'Back to code')
+   if(await back.isVisible())await back.click()
+  }
+  const measured=[];for(const [name,locator,opts] of controls){
+   if(flow&&name==='Zoom out'){
+    const show=btn(win,'Preview')
+    if(await show.isVisible()){measured.push(await measure(show,'Show diagram preview'));await show.click()}
+   }
+   measured.push(await measure(locator,name,opts))
+  }
+  const layout=await page.evaluate(()=>({root:document.documentElement.scrollWidth,body:document.body.scrollWidth,width:innerWidth}))
+  assert.ok(layout.root<=layout.width+1&&layout.body<=layout.width+1,label+' horizontal viewport overflow '+JSON.stringify(layout))
+  results.push({editor:label,width:v.width,height:v.height,controls:measured.map(x=>({name:x.label,width:x.width,height:x.height,font:x.fontSize}))})
+  console.log('CUPERTINO_COLLECTION_TARGETS '+JSON.stringify(results.at(-1)))
+ }
+}
+async function open(id,filename,kind){await viewport(viewports[1]);const tile=btn(page,filename+' — '+kind);await tile.waitFor();await tile.tap();const win=active(page,id);await win.waitFor();return win}
+async function close(win){const key=await win.getAttribute('data-win');await win.locator('button[aria-label="Close window"]:visible').click();await page.locator('[data-win='+JSON.stringify(key)+']').waitFor({state:'detached'})}
+async function richControls(scope){
+ await scope.locator('.editor.tiptap[contenteditable=true]').waitFor()
+ const toolbar=scope.getByRole('toolbar',{name:'Formatting'}),more=btn(toolbar,'More formatting')
+ if(await more.getAttribute('aria-expanded')==='false')await more.click()
+ return [['Bold',btn(toolbar,'Bold')],['Text style',toolbar.getByRole('combobox',{name:'Text style'}),{font:true}],['Insert image',btn(toolbar,'Insert image')],['More formatting',more],['Find and replace',btn(scope,'Find and replace')],['Font size',scope.getByRole('combobox',{name:'Font size'}),{font:true}],['Text color',scope.locator('input[aria-label="Text color"]')]]
+}
+try{
+ browser=await chromium.launch({headless:true});context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1,reducedMotion:'reduce',serviceWorkers:'allow'})
+ page=await context.newPage();page.setDefaultTimeout(45000);page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{const u=new URL(r.url());if(/^https?:$/.test(u.protocol)&&(u.origin!==origin||!u.pathname.startsWith(prefix)))offsite.push(r.url())})
+ await page.goto(url);await page.locator('#files').waitFor();assert.equal(await page.locator('#files [data-file-id]').count(),0)
+ const create=btn(page,'Create or manage desktop');await create.focus();await create.click();await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click()
+ const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await btn(backup,'Import JSON backup').click();await (await chooser).setFiles({name:'touch-fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))})
+ const replace=page.getByRole('dialog',{name:'Replace this desktop?'});await replace.waitFor();await btn(replace,'Replace').click()
+ await btn(page,'QA Notes.notes — Notes File').waitFor()
+
+ let win=await open('notes','QA Notes.notes','Notes File');await btn(win,'Open note QA note').click();await btn(win,'Edit note').click()
+ await checks('Note editor', [['Note title',win.getByRole('textbox',{name:'Note title'}),{font:true}],['Save note',btn(win,'Save note')],['Cancel note editing',btn(win,'Cancel note editing')],...await richControls(win)],{win})
+ await btn(win,'Cancel note editing').click();await close(win)
+
+ win=await open('terms','QA Terms.terms','Terms File');for(const v of viewports){await viewport(v);await shellGeometry(win,'Terms window '+v.width)}await viewport(viewports[1]);await btn(win,'Add term').click()
+ const term=page.getByRole('dialog',{name:'Add term'});await term.waitFor()
+ await term.getByRole('textbox',{name:'Text',exact:true}).fill('தமிழ் term');await term.getByRole('textbox',{name:'Memory Trick',exact:true}).fill('தமிழ் memory')
+ await checks('Terms editor',[['Close term editor',btn(term,'Close term editor')],['Minimize Terms window',btn(term,'Minimize Terms window')],['Term Text',term.getByRole('textbox',{name:'Text',exact:true}),{font:true}],['Term Meaning',term.getByRole('textbox',{name:'Meaning',exact:true}),{font:true}],['Term Memory Trick',term.getByRole('textbox',{name:'Memory Trick',exact:true}),{font:true}],['Meaning chip',btn(term,'Meaning')],['Save term',btn(term,'Save')],['Cancel term',btn(term,'Cancel')],...await richControls(term)],{win,modal:true})
+ await btn(term,'Cancel').click();await btn(term,'Discard').click();await term.waitFor({state:'hidden'});await close(win)
+
+ win=await open('concepts','QA Concepts.concept','Concept File');await btn(win,'Edit QA concept').click()
+ await checks('Concept editor',[['Concept title',win.getByRole('textbox',{name:'Concept text'}),{font:true}],['Concept topic',win.getByRole('textbox',{name:'Concept topic'}),{font:true}],['Back to concepts',btn(win,'Back to concepts')],['Save concept',btn(win,'Save')],['Cancel concept edit',btn(win,'Cancel concept edit')],...await richControls(win)],{win})
+ await btn(win,'Cancel concept edit').click();await close(win)
+
+ win=await open('flows','QA Flows.flowchart','Flowchart File');await btn(win,'Open QA diagram').click();await btn(win,'Edit flowchart').click()
+ await win.locator('.flowchart-diagram').waitFor()
+ await checks('Flowchart editor',[['Flowchart title',win.getByRole('textbox',{name:'Flowchart title'}),{font:true}],['Flowchart code',win.getByRole('textbox',{name:'Flowchart code'}),{font:true}],['Zoom out',btn(win,'Zoom out diagram')],['Zoom in',btn(win,'Zoom in diagram')],['Fit diagram',btn(win,'Fit diagram to width')],['SVG',btn(win,'Export diagram SVG')],['PNG',btn(win,'Export diagram PNG')],['Save flowchart',btn(win,'Save')],['Cancel flowchart',btn(win,'Cancel flowchart edit')]],{win,flow:true})
+ await btn(win,'Cancel flowchart edit').click();await close(win)
+
+ win=await open('stickies','QA Stickies.sticky','Sticky File');await btn(win,'Edit sticky: QA sticky').click()
+ await checks('Sticky editor',[['Sticky title',win.getByRole('textbox',{name:'Sticky title'}),{font:true}],['Sticky Bold',btn(win,'Bold')],['Sticky Underline',btn(win,'Underline')],['Sticky yellow',btn(win,'yellow sticky colour')],['Save sticky',btn(win,'Save sticky')],['Cancel sticky',btn(win,'Cancel sticky')]],{win})
+ await btn(win,'Cancel sticky').click();await close(win)
+
+ assert.deepEqual(errors,[]);assert.deepEqual(offsite,[]);assert.equal(results.length,20)
+ console.log('PASS_CUPERTINO_COLLECTION_TARGETS '+JSON.stringify({checks:results.length,controls:results.reduce((n,r)=>n+r.controls.length,0),device:'Chromium touch emulation, not physical devices'}))
+}catch(error){console.error('FAIL_CUPERTINO_COLLECTION_TARGETS '+JSON.stringify({phase,error:String(error?.stack||error),errors,offsite,checks:results.length}));process.exitCode=1}
+finally{await context?.close();await browser?.close();server.closeAllConnections?.();await new Promise(ok=>server.close(ok))}
