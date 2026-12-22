@@ -12,7 +12,18 @@ let browser,context
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const bounds=async locator=>{await locator.waitFor();const r=await locator.boundingBox();assert.ok(r);return r}
 const intersect=(a,b)=>a.x<b.x+b.width&&a.x+a.width>b.x&&a.y<b.y+b.height&&a.y+a.height>b.y
-async function assertReachable(control,phase){await control.scrollIntoViewIfNeeded();const hit=await control.evaluate(el=>{const r=el.getBoundingClientRect(),point=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {ok:!!point&&(point===el||el.contains(point)),label:el.getAttribute('aria-label')||el.textContent,hit:point?.className}});assert.ok(hit.ok,phase+' control intercepted '+JSON.stringify(hit))}
+async function assertReachable(control,phase){
+ await control.scrollIntoViewIfNeeded()
+ const hit=await control.evaluate(el=>{
+  const rect=node=>{if(!node)return null;const r=node.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}}
+  const r=rect(el),point=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2),form=el.closest('form')
+  return {ok:!!point&&(point===el||el.contains(point)),label:el.getAttribute('aria-label')||el.textContent,control:r,
+   hit:point&&{tag:point.tagName,id:point.id,className:String(point.className),aria:point.getAttribute('aria-label'),rect:rect(point)},
+   island:rect(document.querySelector('.island-pill')),dockHandle:rect(document.querySelector('#dock-trigger')),footer:rect(el.closest('.sticky-collection-actions,.collection-editor-actions')),
+   scroll:form&&{top:form.scrollTop,height:form.clientHeight,fullHeight:form.scrollHeight},viewport:{width:innerWidth,height:innerHeight}}
+ })
+ assert.ok(hit.ok,phase+' control intercepted '+JSON.stringify(hit))
+}
 async function assertDockClear(page,phase){
  const actual=await page.evaluate(()=>{
   const island=document.querySelector('.dynamic-island'),pill=island?.querySelector('.island-pill'),dock=document.querySelector('#dock:not([hidden])')
@@ -87,7 +98,14 @@ try{
  await btn(win,'Add sticky').click();await win.getByRole('textbox',{name:'Sticky title',exact:true}).fill('Manual footer QA')
  await page.waitForFunction(()=>document.querySelector('.island-pill')?.textContent.includes('1 unsaved'))
  await assertReachable(btn(win,'Save sticky'),'Sticky Save, narrow short viewport');await assertReachable(btn(win,'Cancel sticky'),'Sticky Cancel, narrow short viewport')
- const leftPill=await bounds(pill);assert.ok(leftPill.x<12,'footer action mode must anchor left')
+ const leftPill=await bounds(pill);assert.ok(leftPill.x<12&&leftPill.width===44&&leftPill.height>=44,'footer action mode must retain a compact accessible left pill')
+ for(const [width,height,L,R,T,B] of [[568,320,110,8,12,22],[390,844,0,0,0,0],[320,420,0,0,0,0]]){
+  await page.setViewportSize({width,height});await page.evaluate(({L,R,T,B})=>{for(const [side,value] of Object.entries({left:L,right:R,top:T,bottom:B}))document.documentElement.style.setProperty('--safe-'+side,value+'px')},{L,R,T,B})
+  await page.waitForFunction(w=>innerWidth===w,width)
+  for(const name of ['Save sticky','Cancel sticky'])await assertReachable(btn(win,name),'Sticky '+name+' at '+width+'×'+height)
+  await assertReachable(btn(page,'Show open windows'),'Dock handle beside Sticky footer')
+  await assertReachable(pill,'Compact activity beside Sticky footer')
+ }
  page.once('dialog',d=>d.accept());await btn(win,'Cancel sticky').click();await btn(win,'Add sticky').waitFor()
  await win.locator('header button[aria-label="Close window"]:visible').click();await win.waitFor({state:'hidden'})
  await page.setViewportSize({width:390,height:844})

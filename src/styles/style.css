@@ -1353,7 +1353,22 @@ dialog[data-operation-dialog] .operation-dialog-header:has(.dialog-operation-isl
 }
 @media(max-width:650px),(max-height:480px) and (pointer:coarse){
  .dynamic-island{left:calc(50% + (var(--safe-left) - var(--safe-right)) / 2)}
+ /* The inline footer and centered Dock must have independent hit targets.
+    Keep the Island readable as a compact numeric activity/timer control. */
  #root:has(.window.active:not([hidden]) :is(.collection-editor-actions,.sticky-collection-actions)) .dynamic-island .island-pill{
-  max-width:max(44px,min(130px,calc(100vw - var(--safe-left) - var(--safe-right) - 160px)))
+  width:44px;min-width:44px;max-width:44px;padding:3px;gap:0
  }
+ #root:has(.window.active:not([hidden]) :is(.collection-editor-actions,.sticky-collection-actions)) .island-pill:has(.island-tiny-summary)>:not(.island-tiny-summary),
+ #root:has(.window.active:not([hidden]) :is(.collection-editor-actions,.sticky-collection-actions)) .island-pill .island-chevron{display:none}
+ #root:has(.window.active:not([hidden]) :is(.collection-editor-actions,.sticky-collection-actions)) .island-tiny-summary{display:inline;font-size:.7rem;line-height:1;font-variant-numeric:tabular-nums}
+ /* Split only the Sticky footer around the fixed center gesture handle.
+    At the shortest viewport, scroll end clearance and a sticky lower
+    boundary keep both buttons above that handle, even in narrow safe areas.
+    This does not change the window geometry or reserve Dock space. */
+ .sticky-collection-actions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:80px}
+ .sticky-collection-actions>button:first-child{justify-self:end}
+ .sticky-collection-actions>button:last-child{justify-self:start}
+ .sticky-collection-form{scroll-padding-bottom:54px;padding-bottom:54px}
+ .sticky-collection-actions{position:sticky;bottom:54px;background:var(--sheet);z-index:1}
 }
+.island-tiny-summary{display:none}

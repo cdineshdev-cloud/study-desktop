@@ -83,10 +83,11 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
  const measurableLabel=progress?.phase==='Exporting media'?'Media':progress?.phase==='Preparing backup records'?'Records':progress?.phase==='Reading and staging backup file'?'Reading':operationLabel
  const operationText=progress?(progress.percent===null?operationLabel+'…':measurableLabel+' '+Math.round(progress.percent)+'%'):''
  const compactText=progress?operationText:rows.length?rows.length+' unsaved':timerActive?(complete?'Done':timerLabel(left)):'Focus'
+ const tinyText=progress?(progress.percent===null?'…':Math.round(progress.percent)+'%'):rows.length?String(rows.length):timerActive?(complete?'Done':timerLabel(left)):''
  const CompactIcon=progress?progress.kind==='import'?Upload:progress.kind==='export'?Download:Image:rows.length?Save:Clock
  return <div ref={host} className={'dynamic-island'+(expanded?' expanded':'')+(!progress&&!rows.length&&!timerActive?' idle':'')}>
   <button ref={trigger} type="button" className="island-pill" aria-label={'Dynamic Island: '+compactText} aria-expanded={expanded} aria-controls={panelId} title="Focus timer and activity" onClick={()=>setExpanded(v=>!v)}>
-   <CompactIcon size={15} aria-hidden="true"/><span className="island-summary">{compactText}</span>{progress&&rows.length>0&&<span className="island-badge" aria-label={rows.length+' unsaved files'}>{rows.length}</span>}<ChevronDown className="island-chevron" size={13} aria-hidden="true"/>
+   <CompactIcon size={15} aria-hidden="true"/><span className="island-summary">{compactText}</span>{tinyText&&<span className="island-tiny-summary" aria-hidden="true">{tinyText}</span>}{progress&&rows.length>0&&<span className="island-badge" aria-label={rows.length+' unsaved files'}>{rows.length}</span>}<ChevronDown className="island-chevron" size={13} aria-hidden="true"/>
   </button>
   {expanded&&<section id={panelId} className="island-panel" aria-label="Activity and focus timer">
    {progress&&<div className="island-operation" role="status"><div className="row"><strong>{operationLabel}</strong><span>{progress.percent===null?'Working…':Math.round(progress.percent)+'%'}</span></div>
