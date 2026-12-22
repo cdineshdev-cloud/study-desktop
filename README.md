@@ -1,6 +1,6 @@
-# Study Desktop — Ultimate development candidate
+# Study Desktop
 
-Local-first learning workspace. Public source; personal data stays in the current browser. React, TypeScript, Dexie/IndexedDB, TipTap and CSS in the original implementation. No authentication or backend is required for the core local workflow. The V3-derived source is currently a development candidate, not a released or migrated database. The existing private Site remains unchanged.
+Local-first learning workspace. Public source; personal data stays in the current browser. React, TypeScript, Dexie/IndexedDB, TipTap and CSS in the original implementation. No authentication or backend is required for the core local workflow. The verified GitHub Pages release is available at https://cdineshdev-cloud.github.io/study-desktop/. The existing private Site remains unchanged.
 
 ## Reproducible local verification
 
@@ -13,7 +13,7 @@ npm run build
 npm test
 ```
 
-The app is built into `dist/` from source and static assets in `public/`. Vercel static hosting configuration is included. GitHub Actions runs the build, test and real Chromium offline gate; successful release changes on main deploy to GitHub Pages. A separate Vercel Hobby project may also build the same verified main revision. No manual deployment or paid service is needed. Development branch is never published.
+The app is built into `dist/` from source and static assets in `public/`. Vercel static hosting configuration is included. GitHub Actions runs the build, test and real Chromium offline gate; successful release changes on main deploy to GitHub Pages. The connected Vercel Hobby project also builds the same verified main branch using `vercel.json`: `npm ci`, local QA and production build, `dist/` static output; Git deployment is enabled only on `main`. Verify the Vercel production deployment's commit and public URL after each release; a connected Git repository alone does not prove a deployment. No manual deployment or paid service is needed. Draft development branches are not published.
 
 ## Local data and origin migration
 
