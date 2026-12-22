@@ -58,7 +58,7 @@ const wait=async l=>{await l.waitFor({state:'visible',timeout:45000});return l}
 const click=async(scope,name)=>{await (await wait(btn(scope,name))).click()}
 let phase='initial launch',primary
 function watch(p,label){p.setDefaultTimeout(45000);p.on('pageerror',e=>errors.push({label,error:e.message}));p.on('request',r=>{const u=new URL(r.url());if(/^https?:$/.test(u.protocol)){requests.push(r.url());if(u.origin!==origin||!u.pathname.startsWith(prefix)||r.method()!=='GET')blocked.push({label,url:r.url(),method:r.method()})}})}
-async function launch(){const context=await chromium.launchPersistentContext(profile,{headless:true,viewport:{width:1280,height:800},serviceWorkers:'allow'});contexts.add(context);const page=context.pages()[0]||await context.newPage();watch(page,'primary');primary=page;return {context,page}}
+async function launch(){const context=await chromium.launchPersistentContext(profile,{headless:true,viewport:{width:1280,height:800},serviceWorkers:'allow',acceptDownloads:true});contexts.add(context);const page=context.pages()[0]||await context.newPage();watch(page,'primary');primary=page;return {context,page}}
 async function closeContext(context){await context.close();contexts.delete(context)}
 async function navigate(page,offline=false){const r=await page.goto(url,{waitUntil:'domcontentloaded',timeout:90000});assert.equal(r?.status(),200);if(offline)assert.equal(r.fromServiceWorker(),true);await wait(btn(page,'Create or manage desktop'))}
 // Await actual browser evaluation results in Node. A Promise returned by
@@ -155,6 +155,42 @@ async function exactWaitingB(page){
  assert.equal(snapshot.status?.version,versionA);assert.equal(snapshot.status?.ready,true);assert.equal(snapshot.status?.expected,assetsA.length);assert.equal(snapshot.status?.cached,assetsA.length)
  return snapshot
 }
+// Mermaid v13 wraps a long label into multiple SVG tspans, so raw XML
+// substring matching is not a semantic label check. Verify the actual user
+// preview and SVG download, then parse XML and join rendered text lines.
+// This avoids fetch(blob:) under offline browser emulation entirely.
+async function verifyFlowchartPreviewAndExport(page,chart,source,expectedLabels,phase){
+ assert.equal(await chart.getByRole('textbox',{name:'Flowchart code',exact:true}).inputValue(),source,'Flowchart source changed')
+ const diagram=await wait(chart.locator('.flowchart-diagram'))
+ await diagram.scrollIntoViewIfNeeded()
+ const preview=await diagram.evaluate(async img=>{
+  let timer
+  try{await Promise.race([img.decode(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Flowchart preview decode timeout')),20000)})])}
+  finally{clearTimeout(timer)}
+  const r=img.getBoundingClientRect()
+  return {naturalWidth:img.naturalWidth,naturalHeight:img.naturalHeight,complete:img.complete,srcScheme:img.src.split(':')[0],width:r.width,height:r.height,visibleInViewport:r.right>0&&r.left<innerWidth&&r.bottom>0&&r.top<innerHeight,alt:img.alt}
+ })
+ assert.ok(preview.complete&&preview.naturalWidth>0&&preview.naturalHeight>0&&preview.width>0&&preview.height>0&&preview.visibleInViewport,'Actual flowchart image not decoded/visible: '+JSON.stringify(preview))
+ assert.equal(preview.srcScheme,'blob','Preview is not a local SVG blob')
+ const [file]=await Promise.all([page.waitForEvent('download',{timeout:45000}),click(chart,'Export diagram SVG')])
+ assert.match(file.suggestedFilename(),/\.svg$/);assert.equal(await file.failure(),null)
+ const data=await readFile(await file.path());assert.ok(data.length>0&&data.length<=2*1024*1024,'Invalid exported SVG size')
+ const semantic=await page.evaluate(svg=>{
+  const doc=new DOMParser().parseFromString(svg,'image/svg+xml'),root=doc.documentElement,ns='http://www.w3.org/2000/svg'
+  if(doc.querySelector('parsererror')||root.namespaceURI!==ns||root.localName!=='svg')throw Error('Exported diagram is not valid SVG XML')
+  const normalize=s=>s.normalize('NFC').replace(/\s+/gu,' ').trim()
+  const labels=[...root.getElementsByTagNameNS(ns,'text')].map(t=>{
+   const spans=[...t.getElementsByTagNameNS(ns,'tspan')]
+   return normalize(spans.length?spans.map(s=>s.textContent||'').join(' '):t.textContent||'')
+  }).filter(Boolean)
+  return {labels,width:Number(root.getAttribute('width')),height:Number(root.getAttribute('height')),mermaidVersion:root.getAttribute('data-mermaid-version')}
+ },data.toString('utf8'))
+ console.log('PWA_FLOWCHART_EXPORT_PROOF '+JSON.stringify({phase,preview,semantic,bytes:data.length,sha256:sha(data)}))
+ assert.ok(semantic.width>0&&semantic.height>0&&Math.abs(semantic.width-preview.naturalWidth)<=1&&Math.abs(semantic.height-preview.naturalHeight)<=1,'Visible preview and exported SVG intrinsic dimensions differ')
+ for(const label of expectedLabels)assert.ok(semantic.labels.includes(label.normalize('NFC')),'Semantic SVG label missing: '+label+'; labels='+JSON.stringify(semantic.labels))
+ assert.equal(await chart.getByRole('textbox',{name:'Flowchart code',exact:true}).inputValue(),source,'Flowchart source changed after export')
+ return semantic
+}
 async function recordDirtyDuringWaiting(page,win,editor,text){
  await page.evaluate(async()=>{
   const reg=await navigator.serviceWorker.ready,controller=navigator.serviceWorker.controller
@@ -221,8 +257,7 @@ try{
  const chartName='QA A offline lazy Flowchart',source='flowchart LR\n A[QA A old shell] --> B[தமிழ் offline update]'
  let chart=await createRoot(page,'Flowchart',chartName)
  await chart.getByRole('textbox',{name:'Flowchart code',exact:true}).fill(source);await chart.getByRole('textbox',{name:'Flowchart code',exact:true}).blur()
- await pollAwaited('exact offline Mermaid labels',()=>page.evaluate(async()=>{const img=document.querySelector('.window.active .flowchart-diagram');if(!img)return false;try{const svg=await fetch(img.src).then(r=>r.text());return svg.includes('QA A old shell')&&svg.includes('தமிழ் offline update')}catch{return false}}),Boolean,120000)
- const diagram=await wait(chart.locator('.flowchart-diagram'));await diagram.evaluate(img=>img.decode())
+ await verifyFlowchartPreviewAndExport(page,chart,source,['QA A old shell','தமிழ் offline update'],'A offline while B waits')
  assert.ok(workers.some(u=>u.endsWith('/flow-worker.js'))||page.workers().some(w=>w.url().endsWith('/flow-worker.js')),'Actual lazy Flowchart worker absent')
  await save(chart);await assertShell(page,versionA,assetsA.length,{waiting:true})
  await closeWin(chart);await click(page.locator('#dock'),'Show '+note);win=await named(page,note);editor=win.locator('.editor.tiptap')
@@ -242,7 +277,7 @@ try{
  const unrelated=await page.evaluate(async()=>{const r=await(await caches.open('qa-unrelated-synthetic-cache')).match(new URL('qa-unrelated.txt',location.href));return r?.text()});assert.equal(unrelated,'preserve unrelated synthetic cache')
  win=await openRoot(page,note,'Note');editor=await wait(win.locator('.editor.tiptap[contenteditable=true]'));assert.equal((await editor.innerText()).trim(),finalText);await closeWin(win)
  chart=await openRoot(page,chartName,'Flowchart');assert.equal(await chart.getByRole('textbox',{name:'Flowchart code',exact:true}).inputValue(),source)
- await pollAwaited('exact offline Mermaid labels',()=>page.evaluate(async()=>{const img=document.querySelector('.window.active .flowchart-diagram');if(!img)return false;try{const svg=await fetch(img.src).then(r=>r.text());return svg.includes('QA A old shell')&&svg.includes('தமிழ் offline update')}catch{return false}}),Boolean,120000)
+ await verifyFlowchartPreviewAndExport(page,chart,source,['QA A old shell','தமிழ் offline update'],'B reopened saved Flowchart')
  await closeWin(chart);await closeContext(context)
  assert.deepEqual(errors,[],'Browser page errors');assert.deepEqual(blocked,[],'Unexpected requests')
  console.log('PWA_UPDATE_SAFETY_PASS '+JSON.stringify({versionA,versionB,interruptedBRetainedA:true,dirtyWhileWaiting:true,oldLazyFlowchartOffline:true,secondTabRefused:true,exactDataAfterB:true,unrelatedCachePreserved:true,serverRequests:served.length}))
