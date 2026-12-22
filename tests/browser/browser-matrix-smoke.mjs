@@ -47,6 +47,25 @@ async function readCollectionNote(page,collection,name){
   }finally{db.close()}
  },{collection,name})
 }
+// Independent durable read for the legacy standalone manual editor.
+async function readLegacyNote(page,note){
+ return page.evaluate(async note=>{
+  const pointer=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null')
+  const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(pointer?.active.name||'study-desktop');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Unexpected DB creation'))}})
+  try{
+   const rows=await new Promise((resolve,reject)=>{const r=db.transaction('entries','readonly').objectStore('entries').getAll();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})
+   const matching=rows.filter(x=>x.type==='note'&&x.parentId===''&&x.name===note)
+   if(matching.length!==1)throw Error('Expected one legacy note fixture')
+   return matching[0]
+  }finally{db.close()}
+ },note)
+}
+async function saveLegacyNote(win){
+ const actions=win.locator('.legacy-manual-actions')
+ await actions.getByText('Unsaved changes',{exact:true}).waitFor({state:'visible',timeout:45000})
+ await click(actions,'Save')
+ await actions.getByText('Saved · This browser only',{exact:true}).waitFor({state:'visible',timeout:45000})
+}
 async function createManualNote(page,collection,name,text){
  await click(page,'Create or manage desktop')
  await page.getByRole('menuitem',{name:'New Notes File (.notes)',exact:true}).click()
@@ -127,9 +146,14 @@ async function run(name){
   const collection='Matrix collection '+name,manualTitle='Manual note '+name,manualText='தமிழ் manual collection '+name
   let manual=await createManualNote(page,collection,manualTitle,manualText)
   await closeNote(manual)
-  let win=await createLegacyNote(page,note);const editor=await wait(win.locator('.editor.tiptap[contenteditable=true]'))
+  let win=await createLegacyNote(page,note);const editor=await wait(win.locator('.editor.tiptap[contenteditable=true]'));const legacyBefore=await readLegacyNote(page,note)
   await editor.fill(text);await editor.press('Control+a');await click(win,'Bold');await editor.locator('strong').waitFor();assert.equal((await editor.locator('strong').innerText()).trim(),text)
-  await editor.blur();await win.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:45000})
+  await editor.blur()
+  assert.deepEqual(await readLegacyNote(page,note),legacyBefore,'blur must not commit legacy draft')
+  assert.equal((await editor.locator('strong').innerText()).trim(),text,'rich draft retained after blur')
+  await saveLegacyNote(win)
+  const legacySaved=await readLegacyNote(page,note);assert.equal(legacySaved.id,legacyBefore.id)
+  assert.ok(legacySaved.html.includes('<strong>'+text+'</strong>'),'manual Save did not durably preserve rich text')
   await closeNote(win);await close(context)
   stages.push({name:'actual manual collection save (no durable draft) and legacy rich-text formatting/local save'})
   phase='safe failure without Web Locks (capability simulation)'
@@ -164,8 +188,12 @@ async function run(name){
   await closeNote(manual)
   win=await openNote(page,note)
   const bold=await wait(win.locator('.editor.tiptap strong'));assert.equal((await bold.innerText()).trim(),text)
-  const offlineText=' Offline edit';const ed=win.locator('.editor.tiptap');await ed.press('End');await ed.press('ArrowRight');await page.keyboard.insertText(offlineText)
-  await ed.blur();await win.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:45000})
+  const offlineText=' Offline edit';const ed=win.locator('.editor.tiptap');const offlineBefore=await readLegacyNote(page,note);await ed.press('End');await ed.press('ArrowRight');await page.keyboard.insertText(offlineText)
+  await ed.blur()
+  assert.deepEqual(await readLegacyNote(page,note),offlineBefore,'offline edit/blur must not auto-save')
+  assert.ok((await ed.innerText()).includes(offlineText.trim()),'offline draft retained')
+  await saveLegacyNote(win)
+  const offlineSaved=await readLegacyNote(page,note);assert.equal(offlineSaved.id,legacyBefore.id);assert.ok(offlineSaved.html.includes(offlineText.trim()),'offline explicit Save did not persist edit')
   assert.ok((await ed.innerText()).includes(offlineText.trim()))
   if(process.env.STUDY_SMART_IMAGE_MATRIX==='1'){phase='actual smart image uploads during offline cold restart';naturalImages=await runSmartImageUploads({page,win,note,engine:name,offlineText});stages.push({name:'actual offline consecutive image uploads; smaller lossless WebP or exact original',decision:naturalImages.second.decision})}
   await closeNote(win)
@@ -211,7 +239,7 @@ async function run(name){
   // must retain the unsimulated local database and its offline edit.
   phase='actual offline persistence after second cold restart'
   await close(context);({context,page}=await launch('actual'));if(naturalImages)await installImageWorkerFailure(context);await page.goto(url,{waitUntil:'domcontentloaded',timeout:60000})
-  await wait(btn(page,'Create or manage desktop'));manual=await openManualNote(page,collection,manualTitle);assert.ok((await manual.locator('.notes-reading').innerText()).includes('Offline collection edit'));await closeNote(manual);win=await openNote(page,note);assert.ok((await win.locator('.editor.tiptap').innerText()).includes(offlineText.trim()))
+  await wait(btn(page,'Create or manage desktop'));manual=await openManualNote(page,collection,manualTitle);assert.ok((await manual.locator('.notes-reading').innerText()).includes('Offline collection edit'));await closeNote(manual);win=await openNote(page,note);assert.ok((await win.locator('.editor.tiptap').innerText()).includes(offlineText.trim()));const afterRestart=await readLegacyNote(page,note);assert.equal(afterRestart.id,legacyBefore.id);assert.ok(afterRestart.html.includes(offlineText.trim()))
   if(naturalImages){phase='actual image persistence and simulated unavailable optimizer worker';const fallback=await verifySmartImagesAndFallback({page,win,note,engine:name,offlineText,natural:naturalImages});stages.push({name:'actual exact image persistence; simulated unavailable image worker kept original',decision:fallback.forced.decision,attempts:fallback.instrumentation.attempts})}
   await close(context);assert.equal(badRequests.length,0,JSON.stringify(badRequests));assert.equal(pageErrors.length,0,JSON.stringify(pageErrors))
   stages.push({name:'actual second offline cold restart and persisted offline edit'})
