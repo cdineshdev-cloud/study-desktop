@@ -3,9 +3,8 @@ import Dexie,{type Table} from 'dexie'
 import DOMPurify from 'dompurify'
 import {DEFAULT_LIBRARY,CONTENT_SCHEMA,PORTABLE_SCHEMA,parseSelection,selectionRaw,switchSelection,inspectExistingLibrary,hasVerifiedPortableLibrary,discoverRetainedLibraries} from './library-pointer'
 import type {IdbSdeskStage} from './idb-stage'
-export const types=['folder','note','deck','card','concept','flowchart'] as const
-export type Kind=typeof types[number]
-export const names={folder:'Folder',note:'Note',deck:'Flashcard File',card:'Card',concept:'Concept',flowchart:'Flowchart'}
+import {types,names,allowedParent,isCollection,collectionFilename,type Kind} from './entry-model'
+export * from './entry-model'
 export type Entry={id:string,parentId:string,type:Kind,name:string,updated:number,order:number,slot?:number,trash?:number,star?:boolean,color?:string,symbol?:string,label?:string,html?:string,answer?:string,trick?:string,session?:string,mode?:string,sort?:string,view?:string}
 export const states=['New','Learning','Difficult','Remembered','Mastered'] as const
 export type Level=typeof states[number]
@@ -173,7 +172,7 @@ export async function saveUploadedAsset(name:string,blob:Blob,deduplicateRaster=
 // Bounded on-demand text cache only. Never build a global trigram index at startup.
 const decoder=document.createElement('textarea')
 function plain(html:string){if(!html)return '';decoder.innerHTML=html.replace(/<[^>]*>/g,' ');return decoder.value}
-function content(x:Entry){return norm([x.name,x.label,x.answer,x.trick,plain(x.html||'')].join(' '))}
+function content(x:Entry){return norm([x.name,collectionFilename(x.name,x.type),x.label,x.answer,x.trick,plain(x.html||'')].join(' '))}
 const textCache=new Map<string,{entry:Entry,text:string}>()
 let textUnits=0
 const textLimit=512*1024
@@ -261,7 +260,7 @@ function validateUpdates(a:Entry[]){
   if(!validEntryShape(x))throw Error('Invalid study entry.')
   if(x.trash&&!get(x.id)?.trash&&(pendingDraftIds.has(x.id)||(pendingDraftIds.size>0&&tree([x.id]).some(id=>pendingDraftIds.has(id)))))throw Error('Save the open draft before moving this note to Trash.')
   const parent=lookup(x.parentId)
-  if(x.type==='card'?parent?.type!=='deck':x.parentId&&parent?.type!=='folder')throw Error('Invalid destination.')
+  if(!allowedParent(x,parent,x.parentId===''))throw Error('Invalid destination.')
   if(get(x.id)&&get(x.id)!.type!==x.type)throw Error('An entry type cannot be changed.')
   const seen=new Set<string>();let id=x.id
   while(id&&!visited.has(id)){const y=lookup(id);if(seen.has(id)||!y)throw Error('A folder cannot contain itself.');seen.add(id);id=y.parentId}for(const k of seen)visited.add(k)
@@ -302,6 +301,47 @@ export function put(...a:Entry[]){
   changed(detail)
  })
 }
+/** Explicit-save collection item API. Staged assets are memory-only until this
+ * transaction; discard unreferenced ones by releasing caller-owned references.
+ * The caller must retain its draft on errors and clear draft state only on save
+ * success or deliberate cancel. Existing assets are never overwritten. */
+export function saveCollectionItemManual(entry:Entry,assets:readonly Asset[]=[],expected?:Entry):Promise<Entry>{
+ assertWrite()
+ const snapshot=sanitizeEntry(entry)
+ const staged=new Map<string,Asset>()
+ for(const a of assets){
+  if(!a||!validId(a.id)||typeof a.name!=='string'||!(a.blob instanceof Blob)||staged.has(a.id))throw Error('Invalid staged attachment.')
+  staged.set(a.id,{...a})
+ }
+ return enqueue(async()=>{
+  assertWrite()
+  if(get(snapshot.id)!==expected)throw Error('This item changed while editing. Reopen it before saving.')
+  if(expected&&(expected.parentId!==snapshot.parentId||expected.type!==snapshot.type||snapshot.trash!==expected.trash))throw Error('A collection edit cannot move or delete an item.')
+  const parent=get(snapshot.parentId)
+  if(!parent||!isCollection(parent.type)||trashed(parent.id)||snapshot.trash||!allowedParent(snapshot,parent,false))throw Error('The original collection is unavailable or incompatible.')
+  // Disallow unknown persistent fields rather than creating an unreadable backup.
+  const supported=new Set(['id','parentId','type','name','updated','order','slot','trash','star',...stringFields])
+  if(Object.keys(snapshot).some(k=>!supported.has(k)))throw Error('Unsupported collection item field.')
+  if(recoverableEntries.has(snapshot.id)||recoverablePatches.has(snapshot.id))throw Error('Retry the existing unsaved edit before saving this item.')
+  validateUpdates([snapshot])
+  const refs=[...new Set(assetRefs(snapshot.html||''))]
+  await safe(db.transaction('rw',[db.entries,db.assets],async()=>{
+   // Check database existence as well as committed map (e.g. imported collision).
+   const current=await db.entries.get(snapshot.id)
+   if(Boolean(current)!==Boolean(expected)||current&&expected&&[...new Set([...Object.keys(current),...Object.keys(expected)])].some(key=>!Object.is(current[key as keyof Entry],expected[key as keyof Entry])))throw Error('This item changed while saving. Reopen it before saving.')
+   const found=await db.assets.bulkGet(refs),additions:Asset[]=[]
+   for(let i=0;i<refs.length;i++){
+    const candidate=staged.get(refs[i])
+    if(candidate){if(found[i])throw Error('Attachment ID already exists. Insert its file again.');additions.push(candidate)}
+    else if(!found[i])throw new MissingAssetError('Attachment unavailable. Remove the missing attachment or insert its file again. Nothing was saved.')
+   }
+   if(additions.length)await db.assets.bulkAdd(additions)
+   if(expected)await db.entries.put(snapshot);else await db.entries.add(snapshot)
+  }))
+  const detail=entryChange([snapshot]);add(snapshot);index(snapshot);changed(detail)
+  return snapshot
+ })
+}
 export function patch(id:string,fields:Partial<Entry>){
  assertWrite();const changes={...fields};if(changes.id!==undefined&&changes.id!==id)throw Error('Entry ID cannot be changed.')
  if(changes.html!==undefined){if(typeof changes.html!=='string')throw Error('Invalid study entry.');changes.html=clean(changes.html)}
@@ -318,26 +358,49 @@ export function patch(id:string,fields:Partial<Entry>){
 export function setPrefs(){assertWrite();const snapshot={...prefs};prefsDirty=true;return enqueue(async()=>{await safe(db.preferences.put(snapshot));if(Object.keys(snapshot).every(k=>snapshot[k as keyof typeof snapshot]===prefs[k as keyof typeof prefs]))prefsDirty=false})}
 export function pos(p:Position){assertWrite();if(p.id!=='desktop'&&!get(p.id))return;if(![p.x,p.y,p.w,p.h].every(Number.isFinite)||p.w<=0||p.h<=0||typeof p.max!=='boolean'||(p.snap!==undefined&&(p.max||!['left','right'].includes(p.snap))))throw Error('Invalid window position.');const snapshot={...p};positions.set(p.id,snapshot);dirtyPositions.add(p.id);void enqueue(async()=>{if(p.id!=='desktop'&&!get(p.id)){positions.delete(p.id);dirtyPositions.delete(p.id);return}await safe(db.positions.put(snapshot));if(positions.get(p.id)===snapshot)dirtyPositions.delete(p.id)}).catch(()=>{})}
 export function fresh(type:Kind,parentId:string,name:string):Entry{return {id:uid(),name,type,parentId,order:Date.now(),updated:Date.now()}}
-export function uniqueName(name:string,parent:string,skip=''){
- const used=new Set(kids(parent).filter(x=>x.id!==skip).map(x=>norm(x.name)))
- let n=name,i=2;while(used.has(norm(n)))n=name+' '+i++;return n
+/** Only two distinct explicit collection extensions can share the same raw
+ * base name. All legacy/noncollection naming behavior remains conservative. */
+function collectionNamesConflict(a:{name:string;type?:Kind},b:{name:string;type?:Kind}){
+ if(isCollection(a.type)&&isCollection(b.type))return a.type===b.type&&norm(collectionFilename(a.name,a.type))===norm(collectionFilename(b.name,b.type))
+ return norm(a.name)===norm(b.name)||norm(collectionFilename(a.name,a.type))===norm(collectionFilename(b.name,b.type))
 }
-export function validParent(x:Entry,id:string){return (x.type==='card'?get(id)?.type==='deck':!id||get(id)?.type==='folder')&&!trashed(id)&&!chain(id).some(y=>y.id===x.id)}
+export function nameTaken(name:string,parent:string,skip='',kind?:Kind){
+ return kids(parent).some(x=>x.id!==skip&&collectionNamesConflict({name,type:kind},x))
+}
+function indexedNames(rows:readonly Entry[]){
+ const allRaw=new Set<string>(),legacyRaw=new Set<string>(),legacyDisplay=new Set<string>(),allDisplay=new Set<string>(),collectionDisplays=new Map<Kind,Set<string>>()
+ const add=(name:string,kind:Kind)=>{
+  const raw=norm(name),display=norm(collectionFilename(name,kind))
+  allRaw.add(raw);allDisplay.add(display)
+  if(isCollection(kind)){let names=collectionDisplays.get(kind);if(!names){names=new Set();collectionDisplays.set(kind,names)}names.add(display)}
+  else{legacyRaw.add(raw);legacyDisplay.add(display)}
+ }
+ rows.forEach(x=>add(x.name,x.type))
+ return {add,taken(name:string,kind?:Kind){
+  const raw=norm(name),display=norm(collectionFilename(name,kind))
+  return isCollection(kind)?legacyRaw.has(raw)||legacyDisplay.has(display)||!!collectionDisplays.get(kind)?.has(display):allRaw.has(raw)||allDisplay.has(display)
+ }}
+}
+export function uniqueName(name:string,parent:string,skip='',kind?:Kind){
+ const siblings=indexedNames(kids(parent).filter(x=>x.id!==skip))
+ let n=name,i=2;while(siblings.taken(n,kind))n=name+' '+i++;return n
+}
+export function validParent(x:Entry,id:string){return allowedParent(x,get(id),id==='')&&!trashed(id)&&!chain(id).some(y=>y.id===x.id)}
 /** Inspect the entire destination ancestry, not just its immediate parent.
  * A damaged or hidden hierarchy must not silently lose an item from Trash. */
 export function restoreLocation(x:Entry,to=x.parentId):'available'|'trashed'|'missing'{
- if(!to)return x.type==='card'?'missing':'available'
- let id=to,expected:Kind=x.type==='card'?'deck':'folder',seen=new Set([x.id])
+ if(!to)return allowedParent(x,undefined,true)?'available':'missing'
+ let id=to,child=x,seen=new Set([x.id])
  while(id){
   if(seen.has(id))return 'missing';seen.add(id)
-  const parent=get(id);if(!parent||parent.type!==expected)return 'missing'
+  const parent=get(id);if(!parent||!allowedParent(child,parent,false))return 'missing'
   if(parent.trash)return 'trashed'
-  expected='folder';id=parent.parentId
+  child=parent;id=parent.parentId
  }
- return 'available'
+ return allowedParent(child,undefined,true)?'available':'missing'
 }
 export function restoreNameTaken(x:Entry,parent=x.parentId,name=x.name){
- return kids(parent).some(y=>y.id!==x.id&&norm(title(y))===norm(name.trim()||title({...x,name})))
+ return kids(parent).some(y=>y.id!==x.id&&collectionNamesConflict({name:name.trim()||title({...x,name}),type:x.type},{...y,name:title(y)}))
 }
 export function restoreSuggestedName(x:Entry,parent=x.parentId){
  const base=title(x).slice(0,145);let name=base,i=2
@@ -372,7 +435,7 @@ export function restoreTrash(id:string,choice:{name?:string;destination?:string}
 export async function transfer(ids:string[],to:string,copy=false){
  assertWrite();return enqueue(async()=>{
  assertNoFailedWrites();const roots=topIds([...ids]);if(!roots.length||roots.some(id=>trashed(id)||!validParent(get(id)!,to)))throw Error('Choose another destination outside the selection.')
- const out:Entry[]=[],used=new Set(kids(to).filter(x=>copy||!roots.includes(x.id)).map(x=>norm(x.name)))
+ const out:Entry[]=[],used=indexedNames(kids(to).filter(x=>copy||!roots.includes(x.id)))
  for(const id of roots){
   const x=get(id)!,map=new Map<string,string>()
   for(const k of copy?tree([id]):[id]){
@@ -381,7 +444,7 @@ export async function transfer(ids:string[],to:string,copy=false){
    if(copy)y.session=undefined
    map.set(k,y.id)
    if(k===id){y.updated=Date.now();y.order=y.updated+out.length/1000;if(y.type!=='card'||copy){
-    const base=title(x)+(copy&&to===x.parentId?' copy':'');let n=base,i=2;while(used.has(norm(n)))n=base+' '+i++;used.add(norm(n));y.name=n}}
+    const base=title(x)+(copy&&to===x.parentId?' copy':'');let n=base,i=2;while(used.taken(n,y.type))n=base+' '+i++;used.add(n,y.type);y.name=n}}
    out.push(y)
   }
  }
@@ -494,7 +557,10 @@ async function encodeSnapshot(snapshot:Awaited<ReturnType<typeof snapshotRecords
  for(const a of snapshot.assets)data.assets.push({id:a.id,name:a.name,mime:a.blob.type,data:await encode(a.blob)})
  return data
 }
-export async function makeBackup(){if(attachmentIngestions)throw Error('Wait for attachments to finish saving.');return encodeSnapshot(await enqueue(()=>{if(attachmentIngestions)throw Error('Wait for attachments to finish saving.');return snapshotRecords()}))}
+function assertNoManualCollectionDrafts(){
+ for(const id of pendingDraftIds)if(isCollection(get(id)?.type)||isCollection(get(get(id)?.parentId||'')?.type))throw Error('Save or cancel the open collection item before exporting a backup.')
+}
+export async function makeBackup(){if(attachmentIngestions)throw Error('Wait for attachments to finish saving.');assertNoManualCollectionDrafts();return encodeSnapshot(await enqueue(()=>{if(attachmentIngestions)throw Error('Wait for attachments to finish saving.');assertNoManualCollectionDrafts();return snapshotRecords()}))}
 function download(blob:Blob,filename:string){
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
 }
@@ -566,7 +632,7 @@ export async function readBackup(file:File){
  }
  const visited=new Set<string>()
  for(const x of map.values()){
-  if(x.type==='card'?map.get(x.parentId)?.type!=='deck':x.parentId&&map.get(x.parentId)?.type!=='folder')bad()
+  if(!allowedParent(x,map.get(x.parentId),x.parentId===''))bad()
   const seen=new Set<string>();let k=x.id;while(k&&!visited.has(k)){if(seen.has(k)||!map.has(k))bad();seen.add(k);k=map.get(k)!.parentId}for(const s of seen)visited.add(s)
  }
  for(const k of Object.keys(defaults) as (keyof typeof defaults)[])if(typeof d.prefs[k]!==typeof defaults[k])bad()

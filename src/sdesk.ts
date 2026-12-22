@@ -1,3 +1,4 @@
+import {types as entryTypes,allowedParent,STICKY_LABEL,type Kind} from './entry-model'
 /**
  * Study Desktop portable binary archive v1 — isolated candidate.
  * Codec only: never reads/writes the active database. The caller supplies an
@@ -91,7 +92,6 @@ function manifestCheck(value:unknown,opts:Options):Manifest {
   const counts=countsEmpty();for(const k of countKeys)counts[k]=c[k] as number
   return {schema:'study-desktop-v2',counts,mediaBytes:x.mediaBytes as number}
 }
-const entryTypes=['folder','note','deck','card','concept','flowchart']
 const states=['New','Learning','Difficult','Remembered','Mastered']
 const entryStrings=['color','symbol','label','html','answer','trick','session','mode','sort','view']
 const prefsFields={id:'string',theme:'string',wall:'string',custom:'string',size:'number',gap:'number',opacity:'number',reduce:'boolean',view:'string',sort:'string',migrated:'boolean'} as const
@@ -103,7 +103,7 @@ export function validateRow(table:Table, value:unknown):Row {
   switch(table){
   case 'entries':
     keysAllowed(x,['id','type','parentId','name','updated','order','slot','trash','star',...entryStrings])
-    assert((x.parentId===''||validID(x.parentId))&&typeof x.name==='string'&&typeof x.type==='string'&&entryTypes.includes(x.type)&&finite(x.updated)&&finite(x.order),'Invalid study entry')
+    assert((x.parentId===''||validID(x.parentId))&&typeof x.name==='string'&&typeof x.type==='string'&&entryTypes.includes(x.type as Kind)&&finite(x.updated)&&finite(x.order),'Invalid study entry')
     for(const k of entryStrings)assert(x[k]===undefined||typeof x[k]==='string','Invalid entry text field')
     assert(x.slot===undefined||checkedInt(x.slot,0,Number.MAX_SAFE_INTEGER),'Invalid entry slot')
     assert(x.trash===undefined||(finite(x.trash)&&x.trash>0),'Invalid Trash metadata')
@@ -383,7 +383,7 @@ export async function validateStagedWorkspace(manifest:Manifest,store:StagedLook
  // Metadata-only bounded caches avoid repeating parent, mark and asset-key
  // transactions for large siblings/decks. No note bodies or Blobs are cached.
  const CACHE=8192,LINK_BATCH=128,KEY_BATCH=256,MARK_BATCH=1024
- type Link={id:string;type:string;parentId:string}
+ type Link={id:string;type:string;parentId:string;label?:string}
  const links=new Map<string,Link>(),verified=new Map<string,true>(),assetCache=new Map<string,true>()
  const pendingMarks=new Set<string>(),pendingRefs=new Set<string>()
  function remember<T>(map:Map<string,T>,id:string,value:T){
@@ -394,8 +394,8 @@ export async function validateStagedWorkspace(manifest:Manifest,store:StagedLook
   const value=map.get(id);if(value!==undefined)remember(map,id,value);return value
  }
  function cacheLink(row:Row):Link{
-  const link={id:row.id,type:String(row.type),parentId:String(row.parentId)},old=links.get(row.id)
-  assert(!old||(old.type===link.type&&old.parentId===link.parentId),'Staged parent metadata changed during validation')
+  const link={id:row.id,type:String(row.type),parentId:String(row.parentId),label:row.label===STICKY_LABEL?STICKY_LABEL:undefined},old=links.get(row.id)
+  assert(!old||(old.type===link.type&&old.parentId===link.parentId&&old.label===link.label),'Staged parent metadata changed during validation')
   remember(links,row.id,link);return link
  }
  async function getLink(id:string):Promise<Link|undefined>{
@@ -446,10 +446,10 @@ export async function validateStagedWorkspace(manifest:Manifest,store:StagedLook
    while(current&&!await marked(current.id)){
     check();assert(!seen.has(current.id),'Circular folder relationship')
     seen.add(current.id);path.push(current.id)
-    if(current.parentId===''){assert(current.type!=='card','A card must belong to a flashcard file');break}
+    if(current.parentId===''){assert(allowedParent(current,undefined,true),'A card must belong to a flashcard file');break}
     assert(validID(current.parentId),'Invalid parent reference')
     const parent=await getLink(current.parentId)
-    assert(parent&&(current.type==='card'?parent.type==='deck':parent.type==='folder'),'Broken parent relationship')
+    assert(parent&&allowedParent(current,parent,false),'Broken parent relationship')
     current=parent
    }
    // Only a fully resolved ancestor chain may be marked. Strict insert IDs

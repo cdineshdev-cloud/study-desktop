@@ -26,9 +26,9 @@ export async function runWheelGate({page,url,phone,openTile,activeNamed,click,cl
  await assertFileScroll(page,note,{owner:'.document.scroll',target:'.editor.tiptap',phone})
  await closeWindow(note)
  folder=await activeNamed(page,'Wheel Fixture')
- await openTile(folder,'Wheel Long Deck — Flashcard File',phone)
- const deck=await activeNamed(page,'Wheel Long Deck')
- await deck.locator('.deck-scroll[aria-busy=false]').waitFor({state:'visible'})
- await assertFileScroll(page,deck,{owner:'.deck-scroll',target:'.deck-list',phone})
+ await openTile(folder,'Wheel Long Deck.terms — Terms File',phone)
+ const deck=await activeNamed(page,'Wheel Long Deck.terms')
+ await deck.locator('.term-scroll[aria-busy=false]').waitFor({state:'visible'})
+ await assertFileScroll(page,deck,{owner:'.term-scroll',target:'.term-list',phone})
  console.log('PASS long folder, note and flashcard windows native '+(phone?'touch':'mouse wheel')+' scroll only inside file')
 }

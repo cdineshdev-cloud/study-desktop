@@ -1,0 +1,39 @@
+/** Synthetic actual Chromium Notes visual export gate. No user data. */
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {readFile,stat} from 'node:fs/promises'
+import {resolve,join,extname} from 'node:path'
+import {createRequire} from 'node:module'
+const require=createRequire(import.meta.url),{chromium}=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
+const dist=resolve(process.argv[2]||'dist'),prefix='/study-desktop/'
+const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.wasm':'application/wasm','.woff2':'font/woff2'}
+await stat(join(dist,'index.html'));const server=createServer(async(req,res)=>{try{const u=new URL(req.url,'http://localhost'),leaf=decodeURIComponent(u.pathname.slice(prefix.length))||'index.html';if(req.method!=='GET'||!u.pathname.startsWith(prefix)||leaf.includes('/')||leaf.includes('\\')||leaf==='.'||leaf==='..'){res.writeHead(404);return res.end('not found')}const data=await readFile(join(dist,leaf));res.writeHead(200,{'Content-Type':mime[extname(leaf)]||'application/octet-stream','Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});res.end(data)}catch{if(!res.headersSent)res.writeHead(404);res.end('not found')}})
+await new Promise((ok,bad)=>server.listen(0,'127.0.0.1',ok).once('error',bad));const url='http://127.0.0.1:'+server.address().port+prefix
+let browser,context
+const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
+try{
+ browser=await chromium.launch({headless:true});context=await browser.newContext({viewport:{width:1280,height:800},acceptDownloads:true});const page=await context.newPage();page.setDefaultTimeout(45000)
+ const offOrigin=[];page.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith(url))offOrigin.push(r.url())})
+ await page.goto(url);await btn(page,'Create or manage desktop').waitFor()
+ await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000})
+ await context.setOffline(true)
+ await btn(page,'Create or manage desktop').click();await page.getByRole('menuitem',{name:'New Notes File (.notes)',exact:true}).click()
+ const d=page.locator('dialog[open]');await d.locator('input[name=name]').fill('Export fixture');await d.getByRole('button',{name:'Create',exact:true}).click();await d.waitFor({state:'hidden'})
+ await btn(page,'New note').click();await page.getByRole('textbox',{name:'Note title',exact:true}).fill('தமிழ் Study')
+ const editor=page.locator('.editor.tiptap');await editor.waitFor();await editor.evaluate(el=>el.editor.commands.setContent('<h2>தமிழ் heading</h2><p><strong>Bold</strong> <em>italic</em></p><table><tbody><tr><th><p>Term</p></th><td><p>தமிழ்</p></td></tr></tbody></table><p><a href="https://example.invalid/private">External reference</a></p>',{emitUpdate:true}))
+ const image=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=32;c.height=32;const g=c.getContext('2d');g.fillStyle='#f02040';g.fillRect(0,0,32,32);return c.toDataURL('image/png').split(',')[1]})
+ const choose=page.waitForEvent('filechooser');await btn(page,'Insert image').click();await (await choose).setFiles({name:'fixture-red.png',mimeType:'image/png',buffer:Buffer.from(image,'base64')})
+ await page.waitForFunction(()=>document.querySelector('.editor.tiptap figure[data-asset]')||document.querySelector('.editor.tiptap figure .row'))
+ await btn(page,'Save note').click();await btn(page,'Print / Save as PDF').waitFor()
+ // Intercept native print only, inspect isolated self-contained frame. This
+ // tests the actual application preparation but not physical printer dialogs.
+ await page.evaluate(()=>{window.__printCapture=null;new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export'){node.addEventListener('load',()=>{node.contentWindow.print=()=>{const doc=node.contentDocument;window.__printCapture={text:doc.body.textContent,images:[...doc.images].map(i=>({src:i.src,naturalWidth:i.naturalWidth})),bold:!!doc.querySelector('strong'),table:!!doc.querySelector('table'),csp:doc.querySelector('meta[http-equiv="Content-Security-Policy"]').content};node.contentWindow.dispatchEvent(new Event('afterprint'))}},true)}}).observe(document.body,{childList:true})})
+ await btn(page,'Print / Save as PDF').click();await page.waitForFunction(()=>!!window.__printCapture)
+ const printed=await page.evaluate(()=>window.__printCapture);assert.match(printed.text,/தமிழ் heading/);assert.match(printed.text,/https:\/\/example.invalid\/private/);assert.ok(printed.bold&&printed.table);assert.equal(printed.images.length,1);assert.ok(printed.images[0].src.startsWith('data:image/'));assert.equal(printed.images[0].naturalWidth,32);assert.match(printed.csp,/default-src 'none'/)
+ await page.getByText('Choose Save as PDF in the print dialog.',{exact:false}).waitFor()
+ const dl=page.waitForEvent('download');await btn(page,'Save note as PNG').click()
+ const downloaded=await dl,bytes=await readFile(await downloaded.path());assert.ok(downloaded.suggestedFilename().endsWith('.png'));assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(bytes.readUInt32BE(16),800);assert.ok(bytes.readUInt32BE(20)>200)
+ // Confirm visibly rendered red local image and dark text, not a blank PNG.
+ const pixels=await page.evaluate(async base64=>{const img=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:'image/png'}));const c=new OffscreenCanvas(img.width,img.height),ctx=c.getContext('2d');ctx.drawImage(img,0,0);const rgba=ctx.getImageData(0,0,img.width,img.height).data;let red=0,dark=0;for(let i=0;i<rgba.length;i+=4){if(rgba[i]>200&&rgba[i+1]<80&&rgba[i+2]<110)red++;if(rgba[i]<80&&rgba[i+1]<80&&rgba[i+2]<80)dark++}img.close();return {red,dark}},bytes.toString('base64'))
+ assert.ok(pixels.red>1000&&pixels.dark>100,JSON.stringify(pixels));assert.deepEqual(offOrigin,[]);console.log('NOTES_EXPORT_VERIFIED '+JSON.stringify({pngBytes:bytes.length,pixels,offline:true,printPrepared:true,localRaster:true,tamil:true}))
+}finally{await context?.close();await browser?.close();server.closeAllConnections?.();await new Promise(ok=>server.close(ok))}

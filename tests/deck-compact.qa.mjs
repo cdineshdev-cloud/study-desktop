@@ -84,58 +84,70 @@ try{
   await until(()=>active()?.getAttribute('aria-label')==='QA Folder','folder window')
   assert.ok(document.querySelector('#dock'))
  })
- await test('Create note within folder and actual editor autosaves Tamil rich content',async()=>{
-  await create('Note','QA Note')
-  note=await until(()=>[...module.items.values()].find(x=>x.name==='QA Note'),'note entry')
-  assert.equal(note.parentId,folder.id)
-  const ed=await until(editor,'rich editor')
-  ed.commands.setContent('<p>தமிழ் QA note</p><p><strong>bold</strong></p>',{emitUpdate:true})
-  await until(()=>module.get(note.id).html?.includes('தமிழ் QA note'),'autosave')
-  assert.match((await module.db.entries.get(note.id)).html,/<strong>bold<\/strong>/)
-  await closeActive()
-  assert.equal(active().getAttribute('aria-label'),'QA Folder')
- })
- await test('Create deck/card through UI and persist title, answer and rich Extra',async()=>{
-  await create('Flashcard File','QA Deck')
-  deck=await until(()=>[...module.items.values()].find(x=>x.name==='QA Deck'),'deck entry')
+ await test('Create Terms file and manually save text, meaning, required trick and rich Extra without extra window',async()=>{
+  await create('Terms File (.terms)','QA Deck')
+  deck=await until(()=>[...module.items.values()].find(x=>x.name==='QA Deck'&&x.type==='deck'),'terms entry')
   assert.equal(deck.parentId,folder.id)
-  await click('Add flashcard',await until(active,'deck window'))
-  card=await until(()=>[...module.items.values()].find(x=>x.parentId===deck.id&&x.type==='card'),'card draft')
-  const title=await until(()=>active()?.querySelector('input[aria-label="Card title"]'),'card title')
-  setValue(title,'QA Question')
-  const fields=active().querySelectorAll('textarea')
-  assert.equal(fields.length,2)
-  setValue(fields[0],'QA Answer');setValue(fields[1],'QA Trick')
-  const ed=await until(editor,'card rich editor');ed.commands.setContent('<p>Extra தமிழ்</p>',{emitUpdate:true})
-  await until(()=>{const c=module.get(card.id);return c.name==='QA Question'&&c.answer==='QA Answer'&&c.trick==='QA Trick'&&c.html?.includes('Extra தமிழ்')},'card autosave')
-  await closeActive()
-  assert.equal((await module.db.entries.get(card.id)).name,'QA Question')
+  const dw=await until(()=>active()?.getAttribute('aria-label')==='QA Deck.terms'&&active(),'terms owner')
+  const before=module.kids(deck.id).length
+  await click('Add term',dw)
+  const form=await until(()=>document.querySelector('dialog.term-editor-dialog[open]'),'term editor')
+  assert.equal(module.kids(deck.id).length,before)
+  setValue(form.querySelector('[aria-label="Text"]'),'QA Question')
+  setValue(form.querySelector('[aria-label="Meaning"]'),'QA Answer')
+  setValue(form.querySelector('[aria-label="Memory Trick"]'),'QA Trick')
+  const ed=await until(()=>form.querySelector('.editor.tiptap')?.editor,'rich Extra');ed.commands.setContent('<p><strong>Extra தமிழ்</strong></p>',{emitUpdate:true})
+  assert.equal(module.kids(deck.id).length,before)
+  await assert.rejects(module.freezePortableSnapshot(),/unsaved/i)
+  const windows=document.querySelectorAll('[data-win]').length
+  // Accessible explicit minimize: native modal closes, same unsaved owner and
+  // in-memory fields return without creating or saving a separate card window.
+  await click('Minimize Terms window',form)
+  await until(()=>!document.querySelector('dialog.term-editor-dialog[open]'),'modal hidden')
+  assert.equal(document.querySelectorAll('[data-win]').length,windows)
+  assert.equal(module.kids(deck.id).length,before)
+  await assert.rejects(module.freezePortableSnapshot(),/unsaved/i)
+  await click('Show QA Deck.terms',document.querySelector('#dock'))
+  const restored=await until(()=>document.querySelector('dialog.term-editor-dialog[open]'),'same editor restored')
+  assert.equal(restored.querySelector('[aria-label="Text"]').value,'QA Question')
+  assert.equal(restored.querySelector('[aria-label="Memory Trick"]').value,'QA Trick')
+  await submit('Save');await until(()=>!document.querySelector('dialog.term-editor-dialog[open]'),'explicit save')
+  card=await until(()=>module.kids(deck.id).find(c=>c.name==='QA Question'),'saved term')
+  assert.equal(card.answer,'QA Answer');assert.equal(card.trick,'QA Trick');assert.match(card.html,/Extra தமிழ்/)
+  assert.equal((await module.db.entries.get(card.id)).parentId,deck.id)
+  assert.equal(document.querySelectorAll('[data-win]').length,windows)
+  const f=await module.freezePortableSnapshot();f.release()
+  // Legacy review data remains valid even though Revision UI was removed.
+  await module.rate(card.id,'Remembered')
  })
- await test('Flashcard study question untouched by body click, explicit flip reveals answer',async()=>{
-  const dw=await until(()=>active()?.getAttribute('aria-label')==='QA Deck'&&active(),'deck window')
-  const tab=await until(()=>[...dw.querySelectorAll('[role=tab]')].find(x=>x.textContent==='Flashcards'),'study tab');tab.click()
-  const face=await until(()=>dw.querySelector('.deck-face'),'study face')
-  assert.match(face.textContent,/QA Question/);assert.doesNotMatch(face.textContent,/QA Answer/)
-  face.querySelector('h2').click();await sleep(30)
-  assert.doesNotMatch(face.textContent,/QA Answer/)
-  const flip=button('Tap here to flip',dw);flip.focus();await click('Tap here to flip',dw);
-  assert.equal(document.activeElement,flip);assert.equal(flip.getAttribute('aria-pressed'),'true');
-  assert.equal(face.querySelector('.deck-paper').dataset.side,'answer');assert.ok(face.querySelector('.deck-paper').classList.contains('deck-paper-turn'))
-  assert.match(face.textContent,/QA Answer/);assert.match(face.textContent,/QA Trick/);assert.match(face.textContent,/Extra தமிழ்/)
-  await click('Flip to question',dw);assert.equal(face.querySelector('.deck-paper').dataset.side,'question');assert.doesNotMatch(face.textContent,/QA Answer/)
-  const panel=dw.querySelector('.deck-review');panel.focus();
-  panel.dispatchEvent(new KeyboardEvent('keydown',{key:' ',bubbles:true,cancelable:true}));await sleep(60);
-  assert.equal(face.querySelector('.deck-paper').dataset.side,'answer');
-  panel.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));await sleep(60);
-  assert.equal(face.querySelector('.deck-paper').dataset.side,'question');
-  const rev=[...dw.querySelectorAll('[role=tab]')].find(x=>x.textContent==='Revision');rev.click();await sleep(70);
-  await click('Tap here to flip',dw);await click('Mark Remembered',dw);
-  await until(()=>module.progress.get(card.id)?.level==='Remembered','review saved');
-  const normal=[...dw.querySelectorAll('[role=tab]')].find(x=>x.textContent==='Cards');normal.click();await sleep(50);
-  await click('More actions for QA Question',dw);await click('Duplicate card',dialog());await until(()=>module.kids(deck.id).length===2,'card duplicated');
-
-  await closeActive();await closeActive()
-  assert.equal(document.querySelector('#dock'),null)
+ await test('One Terms list, individual dedicated flip and optional full details; old review progress unchanged',async()=>{
+  const dw=await until(()=>active()?.getAttribute('aria-label')==='QA Deck.terms'&&active(),'terms owner')
+  const sw=dw.querySelector('[role=switch][aria-label="Flashcard mode"]');assert.ok(sw);sw.click()
+  const face=await until(()=>dw.querySelector('.term-paper[data-side=question]'),'front')
+  assert.match(face.textContent,/QA Question/);assert.doesNotMatch(face.textContent,/QA Answer|QA Trick|Extra தமிழ்/)
+  face.querySelector('h3').click();await sleep(30);assert.equal(face.dataset.side,'question')
+  const flip=button('Tap here to flip QA Question',dw);flip.focus();assert.equal(document.activeElement,flip)
+  // JSDOM does not generate native keyboard click defaults; verify focusable
+  // button semantics and keyboard-like zero-detail activation; real browser
+  // tests cover actual Enter/Space/touch.
+  flip.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:0}))
+  const back=await until(()=>dw.querySelector('.term-paper[data-side=answer]'),'back')
+  assert.match(back.textContent,/QA Trick/);assert.doesNotMatch(back.textContent,/QA Question|QA Answer|Extra தமிழ்/)
+  assert.equal(flip.getAttribute('aria-pressed'),'true')
+  await click('Show all details for QA Question',dw)
+  const info=await until(()=>document.querySelector('dialog.term-info-dialog[open]'),'details popup')
+  assert.match(info.textContent,/QA Answer/);assert.match(info.textContent,/QA Trick/);assert.match(info.textContent,/Extra தமிழ்/)
+  await click('Close dialog',info)
+  await click('Flip to text for QA Question',dw)
+  await until(()=>dw.querySelector('.term-paper[data-side=question]'),'front again')
+  const t=new Event('touchstart',{bubbles:true});Object.defineProperty(t,'touches',{value:[{clientX:50,clientY:50}]});dw.querySelector('.term-paper').dispatchEvent(t)
+  const end=new Event('touchend',{bubbles:true});Object.defineProperty(end,'changedTouches',{value:[{clientX:50,clientY:50}]});dw.querySelector('.term-paper').dispatchEvent(end)
+  assert.equal(dw.querySelector('.term-paper').dataset.side,'question')
+  assert.equal(module.progress.get(card.id)?.level,'Remembered')
+  sw.click();await until(()=>dw.querySelector('.term-card-head'),'normal list')
+  await click('More actions for QA Question',dw);await click('Duplicate term',dialog());await until(()=>module.kids(deck.id).length===2,'term duplicated')
+  assert.equal(module.progress.get(card.id)?.level,'Remembered')
+  await closeActive();await closeActive();assert.equal(document.querySelector('#dock'),null)
  })
 }finally{
  module?.db.close();dom.window.close();await rm(bundleDir,{recursive:true,force:true})

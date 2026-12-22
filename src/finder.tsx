@@ -4,9 +4,9 @@ import {initialOverlayStyle,placeFixedOverlay} from './safe-area'
 import {ArrowLeft,ArrowRight,ChevronRight,Grid2X2,List,Search,Plus,MoreHorizontal,FolderPlus,FileText,Layers3,Check,Star,Trash2,Palette,Download,Copy,Clipboard,Scissors,Info,Folder,Edit3,Move,Settings,ArrowUpDown,X,StickyNote,Lightbulb,GitBranch} from 'lucide-react'
 import {Icon,B,modal,field} from './common'
 import {flushAll} from './drafts'
-import StickyBoard,{createSticky,isSticky} from './sticky'
-import {DEFAULT_FLOW} from './flowchart'
-import {type Entry,type Kind,names,items,prefs,get,kids,chain,path,tree,topIds,trashed,transfer,validParent,fresh,norm,title,uniqueName,put,setPrefs,toast,changed,match} from './store'
+import StickyBoard,{isSticky} from './sticky'
+import {displayFileName,displayPath,collectionInputName,displayKindName} from './collection-routing'
+import {type Entry,type Kind,type StudyChange,names,isCollection,collectionExtensions,nameTaken,items,prefs,get,kids,chain,path,tree,topIds,trashed,transfer,validParent,fresh,norm,title,uniqueName,put,setPrefs,toast,changed,match} from './store'
 
 export type FinderProps={id:string,onOpen:(id:string)=>void,onBack?:()=>void,onForward?:()=>void,canBack?:boolean,canForward?:boolean,onNavigate:(id:string)=>void,desktop?:boolean,onTrash?:()=>void,onAppearance?:()=>void,onBackup?:()=>void,onSpotlight?:()=>void}
 type Action={label:string,run:()=>unknown,icon?:React.ReactNode,disabled?:boolean,danger?:boolean}
@@ -26,7 +26,7 @@ const flush=()=>flushAll()
 const now=()=>Date.now()
 const canWrite=(parent:string)=>parent===''||get(parent)?.type==='folder'&&!trashed(parent)
 function ordered(entries:Entry[],sort:Sort,desktop=false){
- const result=entries.slice(),name=(a:Entry,b:Entry)=>nameCollator.compare(title(a),title(b))||a.id.localeCompare(b.id)
+ const result=entries.slice(),name=(a:Entry,b:Entry)=>nameCollator.compare(displayFileName(a),displayFileName(b))||a.id.localeCompare(b.id)
  return result.sort((a,b)=>{
   if(sort==='Name')return name(a,b)
   if(sort==='Kind')return a.type.localeCompare(b.type)||name(a,b)
@@ -42,24 +42,26 @@ function DestinationPicker({choices}:{choices:string[]}){
 }
 export function createItem(parent:string,kind:Exclude<Kind,'card'>,onCreate?:(entry:Entry)=>void){
  if(!canWrite(parent)){toast('Choose an existing folder.');return}
- modal('New '+names[kind],<><label>Name<input name="name" required placeholder={kind==='folder'?'Folder name':names[kind]+' title'} maxLength={160} autoComplete="off"/></label>{kind==='folder'&&<label>Label (optional)<select name="label"><option value="">None</option>{['Subject','Chapter','Module','Concept','Topic','Project','Category','Collection'].map(x=><option key={x}>{x}</option>)}</select></label>}</>,'Create',async f=>{
+ if(kind!=='folder'&&!isCollection(kind)){toast('Choose a collection file type.');return}
+ modal('New '+displayKindName(kind),<><label>Name<input name="name" required placeholder={kind==='folder'?'Folder name':displayKindName(kind)+' title'} maxLength={160} autoComplete="off"/>{isCollection(kind)&&<small>File extension: {collectionExtensions[kind]}</small>}</label>{kind==='folder'&&<label>Label (optional)<select name="label"><option value="">None</option>{['Subject','Chapter','Module','Concept','Topic','Project','Category','Collection'].map(x=><option key={x}>{x}</option>)}</select></label>}</>,'Create',async f=>{
   if(!canWrite(parent))throw Error('The destination is no longer available.')
-  const n=field(f,'name')
+  const n=collectionInputName(field(f,'name'),kind)
   if(!n)throw Error('Enter a name.')
-  const e=fresh(kind,parent,uniqueName(n,parent))
+  const e=fresh(kind,parent,uniqueName(n,parent,'',kind))
   if(kind==='folder'){e.label=field(f,'label');e.symbol=''}
-  if(kind==='note'||kind==='concept')e.html=''
-  if(kind==='concept')e.label=''
-  if(kind==='flowchart')e.answer=DEFAULT_FLOW
   if(parent===''){e.slot=kids('').reduce((max,x)=>Math.max(max,Number.isFinite(x.slot)?x.slot!:-1),-1)+1}
   await put(e);onCreate?.(e)
  })
 }
 
-export default function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,desktop=false,onTrash,onAppearance,onBackup,onSpotlight}:FinderProps){
+function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,desktop=false,onTrash,onAppearance,onBackup,onSpotlight}:FinderProps){
  const [rev,setRev]=useState(0),[,setClipboardRev]=useState(0)
- useEffect(()=>{const update=()=>setRev(n=>n+1),clipboardUpdate=()=>setClipboardRev(n=>n+1);window.addEventListener('study-change',update);window.addEventListener('study-clipboard',clipboardUpdate);return()=>{window.removeEventListener('study-change',update);window.removeEventListener('study-clipboard',clipboardUpdate)}},[])
- const [focusSticky,setFocusSticky]=useState('')
+ useEffect(()=>{const update=(event:Event)=>{
+  const detail=(event as CustomEvent<StudyChange>).detail
+  // Preferences/global restore retain the broad invalidation. Entry mutations
+  // affect this folder's children, its own settings or its breadcrumb ancestry.
+  if(!detail||detail.kind==='entries'&&(detail.parents.includes(id)||detail.ids.includes(id)||id&&chain(id).some(x=>detail.ids.includes(x.id))))setRev(n=>n+1)
+ },clipboardUpdate=()=>setClipboardRev(n=>n+1);window.addEventListener('study-change',update);window.addEventListener('study-clipboard',clipboardUpdate);return()=>{window.removeEventListener('study-change',update);window.removeEventListener('study-clipboard',clipboardUpdate)}},[id])
  const [selection,setSelection]=useState<Set<string>>(new Set()),anchor=useRef('')
  const [focusedId,setFocusedId]=useState('')
  const [q,setQ]=useState(''),[page,setPage]=useState(0),[selecting,setSelecting]=useState(false),[favorites,setFavorites]=useState(false)
@@ -72,7 +74,6 @@ export default function Finder({id,onOpen,onBack,onForward,canBack,canForward,on
  const clipboard=fileClipboard,cutIds=useMemo(()=>new Set(clipboard?.cut?clipboard.ids:[]),[clipboard])
  const scrollRef=useRef<HTMLDivElement>(null)
  const stickies=useMemo(()=>desktop?ordered(kids('').filter(x=>isSticky(x)&&!trashed(x.id)),'Manual',true):[],[desktop,rev])
- const addSticky=async()=>{const x=await createSticky(id);if(desktop)setFocusSticky(x.id);else onOpen(x.id)}
  // Storage still owns the in-memory source. Avoid re-sorting an unchanged folder
  // on unrelated document saves and do not rescan content on selection/clipboard.
  const orderCache=useRef<{folder:string,sort:Sort,desktop:boolean,source:Entry[],ordered:Entry[]}|null>(null)
@@ -94,7 +95,7 @@ export default function Finder({id,onOpen,onBack,onForward,canBack,canForward,on
   const step=()=>{
    if(stopped)return
    const end=performance.now()+6,stop=Math.min(offset+searchBatch,candidates.length)
-   do{const entry=candidates[offset++];if(entry&&match(entry,query))matches.push(entry)}
+   do{const entry=candidates[offset++];if(entry&&(match(entry,query)||norm(displayFileName(entry)).includes(query)))matches.push(entry)}
    while(offset<stop&&performance.now()<end)
    if(offset>=candidates.length)setResult({source:candidates,query,matches})
    else timer=window.setTimeout(step,0)
@@ -132,19 +133,19 @@ export default function Finder({id,onOpen,onBack,onForward,canBack,canForward,on
   await flush();if(!id||desktop){const old=prefs[key];prefs[key]=value;try{await setPrefs()}catch(e){prefs[key]=old;throw e}changed()}else {const x=get(id);if(!x||trashed(id))throw Error('This folder is no longer available.');await put({...x,[key]:value})}
  }
  function rename(entry:Entry){
-  modal('Rename '+(isSticky(entry)?'Sticky Note':names[entry.type]),<label>Name<input name="name" required maxLength={160} defaultValue={title(entry)} autoComplete="off"/></label>,'Rename',async f=>{
+  modal('Rename '+(isSticky(entry)?'Sticky Note':displayKindName(entry.type)),<label>Name<input name="name" required maxLength={160} defaultValue={title(entry)} autoComplete="off"/></label>,'Rename',async f=>{
    await flush();const x=get(entry.id);if(!x||trashed(x.id))throw Error('This item no longer exists.')
-   const name=field(f,'name');if(!name)throw Error('Enter a name.')
-   if(kids(x.parentId).some(s=>s.id!==x.id&&norm(s.name)===norm(name)))throw Error('This name is already used here.')
+   const raw=field(f,'name'),name=raw===x.name?raw:collectionInputName(raw,x.type);if(!name)throw Error('Enter a name.')
+   if(nameTaken(name,x.parentId,x.id,x.type))throw Error('This name is already used here.')
    await put({...x,name,updated:now()})
   })
  }
  function properties(entry:Entry){
   const isFolder=entry.type==='folder'
-  modal('Properties',<><dl className="finder-properties"><dt>Type</dt><dd>{isSticky(entry)?'Sticky Note':names[entry.type]}</dd><dt>Location</dt><dd>{path(entry.parentId)}</dd><dt>Modified</dt><dd>{new Date(entry.updated).toLocaleString()}</dd>{isFolder&&<><dt>Contains</dt><dd>{kids(entry.id).length} items</dd><dt>Descendants</dt><dd>{tree([entry.id]).length-1}</dd></>}</dl><label>Name<input name="name" required maxLength={160} defaultValue={title(entry)}/></label>{isFolder&&<label>Label (optional)<input name="label" defaultValue={entry.label??''} maxLength={80} placeholder="e.g. Subject"/></label>}<label className="row"><input type="checkbox" name="favorite" defaultChecked={entry.star}/>Favourite</label></>,'Apply',async f=>{
+  modal('Properties',<><dl className="finder-properties"><dt>Type</dt><dd>{isSticky(entry)?'Sticky Note':displayKindName(entry.type)}</dd><dt>Location</dt><dd>{displayPath(entry.parentId)}</dd><dt>Modified</dt><dd>{new Date(entry.updated).toLocaleString()}</dd>{(isFolder||isCollection(entry.type))&&<><dt>Contains</dt><dd>{kids(entry.id).length} items</dd>{isFolder&&<><dt>Descendants</dt><dd>{tree([entry.id]).length-1}</dd></>}</>}</dl><label>Name<input name="name" required maxLength={160} defaultValue={title(entry)}/></label>{isFolder&&<label>Label (optional)<input name="label" defaultValue={entry.label??''} maxLength={80} placeholder="e.g. Subject"/></label>}<label className="row"><input type="checkbox" name="favorite" defaultChecked={entry.star}/>Favourite</label></>,'Apply',async f=>{
    await flush();const x=get(entry.id);if(!x||trashed(x.id))throw Error('This item no longer exists.')
-   const name=field(f,'name');if(!name)throw Error('Enter a name.')
-   if(kids(x.parentId).some(s=>s.id!==x.id&&norm(s.name)===norm(name)))throw Error('This name is already used here.')
+   const raw=field(f,'name'),name=raw===x.name?raw:collectionInputName(raw,x.type);if(!name)throw Error('Enter a name.')
+   if(nameTaken(name,x.parentId,x.id,x.type))throw Error('This name is already used here.')
    await put({...x,name,star:f.has('favorite'),label:isFolder?field(f,'label'):x.label,updated:now()})
   })
  }
@@ -207,11 +208,11 @@ export default function Finder({id,onOpen,onBack,onForward,canBack,canForward,on
  function backgroundActions():Action[]{
   return [
    {label:'New Folder',icon:<FolderPlus/>,run:()=>newItem('folder')},
-   {label:'New Note',icon:<FileText/>,run:()=>newItem('note')},
-   {label:'New Flashcard File',icon:<Layers3/>,run:()=>newItem('deck')},
-   {label:'New Concept',icon:<Lightbulb/>,run:()=>newItem('concept')},
-   {label:'New Flowchart',icon:<GitBranch/>,run:()=>newItem('flowchart')},
-   {label:'New Sticky Note',icon:<StickyNote/>,run:addSticky},
+   {label:'New Terms File (.terms)',icon:<Layers3/>,run:()=>newItem('deck')},
+   {label:'New Notes File (.notes)',icon:<FileText/>,run:()=>newItem('notes')},
+   {label:'New Concept File (.concept)',icon:<Lightbulb/>,run:()=>newItem('concepts')},
+   {label:'New Flowchart File (.flowchart)',icon:<GitBranch/>,run:()=>newItem('flowcharts')},
+   {label:'New Sticky File (.sticky)',icon:<StickyNote/>,run:()=>newItem('stickies')},
    {label:'Paste',icon:<Clipboard/>,run:()=>paste(),disabled:!clipboard?.ids.length},
    {label:'Arrange by…',icon:<Grid2X2/>,run:()=>modal('Arrange by',<label>Arrange<select name="arrange"><option>Name</option><option>Kind</option><option>Date modified</option></select></label>,'Arrange',f=>arrange(field(f,'arrange') as Sort))},
    {label:'Sort by…',icon:<ArrowUpDown/>,run:()=>modal('Sort by',<label>Sort<select name="sort" defaultValue={sort}>{orderNames.map(s=><option key={s}>{s}</option>)}</select></label>,'Apply',f=>changeSetting('sort',field(f,'sort')))},
@@ -327,7 +328,7 @@ export default function Finder({id,onOpen,onBack,onForward,canBack,canForward,on
    if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();const controls=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')),i=controls.indexOf(document.activeElement as HTMLButtonElement);controls[(i+(e.key==='ArrowDown'?1:controls.length-1))%controls.length]?.focus()}
  }}>{menu.actions.map((a,i)=><button key={i} type="button" role="menuitem" className={a.danger?'delete':''} disabled={a.disabled} onClick={()=>{closeMenu(false);menuReturn.current?.focus({preventScroll:true});asyncAction(a.run)}}>{a.icon}<span>{a.label}</span></button>)}</div>,document.body)
  return <div ref={container} data-sort={sort} className={'finder '+(desktop?'finder-desktop'+(stickies.length?' has-stickies':''):'finder-window panel')} tabIndex={0} aria-label={desktop?'Desktop':folder?title(folder):'Desktop'} onKeyDown={keydown}>
-  {desktop?<div className="desktop-actions"><B label="Create or manage desktop" on={e=>viaButton(e,backgroundActions())}><Plus/></B><B label="New sticky note" on={()=>asyncAction(addSticky)}><StickyNote/></B>{onSpotlight&&<B label="Spotlight search" on={onSpotlight}><Search/></B>}</div>:<>
+  {desktop?<div className="desktop-actions"><B label="Create or manage desktop" on={e=>viaButton(e,backgroundActions())}><Plus/></B><B label="New sticky file" on={()=>newItem('stickies')}><StickyNote/></B>{onSpotlight&&<B label="Spotlight search" on={onSpotlight}><Search/></B>}</div>:<>
    <div className="path finder-breadcrumb">
     {onBack&&<B label="Back" on={onBack} disabled={!canBack}><ArrowLeft/></B>}{onForward&&<B label="Forward" on={onForward} disabled={!canForward}><ArrowRight/></B>}
     <button type="button" onClick={()=>onNavigate('')}>Desktop</button>{chain(id).map(x=><React.Fragment key={x.id}><ChevronRight/><button type="button" aria-current={x.id===id?'page':undefined} onClick={()=>onNavigate(x.id)}>{title(x)}</button></React.Fragment>)}
@@ -342,21 +343,23 @@ export default function Finder({id,onOpen,onBack,onForward,canBack,canForward,on
   </>}
   {(selecting||visibleSelection.size>1)&&<div className="finder-selection row"><span>{ids.length} selected</span><B label="Select all" disabled={searching} on={()=>setSelection(new Set(filtered.map(x=>x.id)))}><Check/>All</B><B label="Selected item actions" disabled={!ids.length} on={e=>viaButton(e,itemActions(selected[0],ids))}><MoreHorizontal/></B><B label="Clear selection" on={()=>{setSelection(new Set());setSelecting(false)}}><X/></B></div>}
   {favorites&&<div className="finder-selection row"><span>Favourites</span><B label="Show all items" on={()=>setFavorites(false)}><X/></B></div>}
-  {desktop&&<StickyBoard entries={stickies} onOpen={onOpen} focusId={focusSticky}/>}
+  {desktop&&<StickyBoard entries={stickies} onOpen={onOpen} focusId=""/>}
   <div ref={scrollRef} id={desktop?'files':undefined} aria-busy={searching} className={(desktop?'':'scroll ')+(view==='list'?'finder-list list':'finder-grid grid')+(dropTarget==='$background'?' finder-drop-target':'')} onClick={e=>{if(e.target===e.currentTarget){setSelection(new Set());if(desktop)suppressClick.current=0}}} onContextMenu={e=>{e.preventDefault();e.stopPropagation();showMenu(e.clientX,e.clientY,backgroundActions())}} onPointerDown={e=>{if(!(e.target as HTMLElement).closest('.finder-item'))startHold(e)}} onPointerMove={moveHold} onPointerUp={clearHold} onPointerCancel={clearHold} onDragOver={e=>dragOver(e,'$background')} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDropTarget(null)}} onDrop={e=>asyncAction(()=>drop(e))}>
    {visible.map(entry=><div key={entry.id} data-file-id={entry.id} className={'item finder-item'+(visibleSelection.has(entry.id)?' selected':'')+(cutIds.has(entry.id)?' finder-cut':'')+(dropTarget===entry.id?' finder-drop-target':'')} onContextMenu={e=>itemMenu(e,entry)} onDragOver={e=>dragOver(e,entry.id)} onDrop={e=>asyncAction(()=>drop(e,entry))}>
-    <button type="button" className="tile file-tile" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} aria-label={title(entry)+' — '+(isSticky(entry)?'Sticky Note':names[entry.type])} aria-pressed={visibleSelection.has(entry.id)} draggable onDragStart={e=>dragStart(e,entry)} onDragEnd={()=>{dragged=[];setDropTarget(null)}} onPointerDown={e=>startHold(e,entry)} onPointerMove={moveHold} onPointerUp={clearHold} onPointerCancel={clearHold} onClick={e=>{
+    <button type="button" className="tile file-tile" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} aria-label={displayFileName(entry)+' — '+(isSticky(entry)?'Sticky Note':displayKindName(entry.type))} aria-pressed={visibleSelection.has(entry.id)} draggable onDragStart={e=>dragStart(e,entry)} onDragEnd={()=>{dragged=[];setDropTarget(null)}} onPointerDown={e=>startHold(e,entry)} onPointerMove={moveHold} onPointerUp={clearHold} onPointerCancel={clearHold} onClick={e=>{
      e.stopPropagation();if(performance.now()<suppressClick.current)return
      if(selecting||e.metaKey||e.ctrlKey||e.shiftKey){select(entry,e.shiftKey,e.metaKey||e.ctrlKey);return}
      if(mobile()||e.detail===0){open(entry)}else select(entry)
-    }} onDoubleClick={e=>{e.preventDefault();if(!selecting&&!mobile())open(entry)}}><Icon x={entry}/><span className="file-name">{title(entry)}</span>{view==='list'&&<small>{isSticky(entry)?'Sticky Note':entry.type==='concept'?names.concept+(entry.label?' · '+entry.label:''):entry.label||names[entry.type]}</small>}{selecting&&visibleSelection.has(entry.id)&&<span className="finder-check"><Check/></span>}</button>
-    <button type="button" className="more file-actions" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} title={'Actions for '+title(entry)} aria-label={'Actions for '+title(entry)} onClick={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();itemMenu(undefined,entry,r.left,r.bottom)}}><MoreHorizontal/></button>
+    }} onDoubleClick={e=>{e.preventDefault();if(!selecting&&!mobile())open(entry)}}><Icon x={entry}/><span className="file-name">{displayFileName(entry)}</span>{view==='list'&&<small>{isSticky(entry)?'Sticky Note':entry.type==='concept'?names.concept+(entry.label?' · '+entry.label:''):entry.label||displayKindName(entry.type)}</small>}{selecting&&visibleSelection.has(entry.id)&&<span className="finder-check"><Check/></span>}</button>
+    <button type="button" className="more file-actions" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} title={'Actions for '+displayFileName(entry)} aria-label={'Actions for '+displayFileName(entry)} onClick={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();itemMenu(undefined,entry,r.left,r.bottom)}}><MoreHorizontal/></button>
    </div>)}
    {searching&&<div className="finder-empty empty finder-searching" role="status"><Search/><b>Searching this folder…</b><p>Results appear when the search is complete.</p></div>}
-   {!searching&&!filtered.length&&!desktop&&<div className="finder-empty empty"><Folder/><b>{q?'No matching items':favorites?'No favourites':'This folder is empty'}</b><p>{q?'Try a different search.':favorites?'Star an item from its menu.':'Create a folder, note, flashcard file, concept, flowchart or sticky note.'}</p>{!q&&!favorites&&<B label="Create an item" cls="primary" on={e=>viaButton(e,backgroundActions().filter(a=>a.label.startsWith('New ')))}><Plus/>New</B>}</div>}
+   {!searching&&!filtered.length&&!desktop&&<div className="finder-empty empty"><Folder/><b>{q?'No matching items':favorites?'No favourites':'This folder is empty'}</b><p>{q?'Try a different search.':favorites?'Star an item from its menu.':'Create a folder or a .terms, .notes, .concept, .flowchart or .sticky file.'}</p>{!q&&!favorites&&<B label="Create an item" cls="primary" on={e=>viaButton(e,backgroundActions().filter(a=>a.label.startsWith('New ')))}><Plus/>New</B>}</div>}
   </div>
   {lastPage>0&&<div className="finder-pagination row"><B label="Previous page" disabled={pageIndex===0} on={()=>setPage(p=>Math.max(0,p-1))}><ArrowLeft/></B><span role="status">Page {pageIndex+1} of {lastPage+1} <small>({pageIndex*pageSize+1}–{Math.min(filtered.length,(pageIndex+1)*pageSize)} of {filtered.length})</small></span><B label="Next page" disabled={pageIndex===lastPage} on={()=>setPage(p=>Math.min(lastPage,p+1))}><ArrowRight/></B></div>}
   {!desktop&&<footer>{searching?'Searching…':filtered.length+' '+(filtered.length===1?'item':'items')}{ids.length>0?' · '+ids.length+' selected':''}</footer>}
   {menuUI}
  </div>
 }
+
+export default React.memo(Finder)

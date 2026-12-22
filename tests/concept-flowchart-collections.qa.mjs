@@ -1,0 +1,181 @@
+/** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
+import assert from 'node:assert/strict'
+import {createRequire} from 'node:module'
+import {mkdtemp,rm,writeFile,symlink} from 'node:fs/promises'
+import {Worker as NodeWorker} from 'node:worker_threads'
+import {tmpdir} from 'node:os'
+import {resolve,join,dirname} from 'node:path'
+import {fileURLToPath,pathToFileURL} from 'node:url'
+import {build} from 'esbuild'
+const qaDeps=process.argv[2];if(!qaDeps)throw Error('Pass absolute test-only node_modules')
+const req=createRequire(join(resolve(qaDeps),'..','package.json'))
+const {JSDOM,VirtualConsole}=req('jsdom')
+const fake=req('fake-indexeddb')
+const dom=new JSDOM('<!doctype html><html><body><div id="root"></div><div id="warning" hidden></div><div id="toast" hidden></div></body></html>',{url:'https://qa-study-desktop.invalid/',pretendToBeVisual:true,virtualConsole:new VirtualConsole()})
+const set=(k,v)=>Object.defineProperty(globalThis,k,{value:v,writable:true,configurable:true})
+set('window',dom.window);set('document',dom.window.document);set('navigator',dom.window.navigator);set('localStorage',dom.window.localStorage);set('location',dom.window.location)
+for(const k of ['HTMLElement','HTMLInputElement','HTMLSelectElement','Element','Text','Node','DOMParser','XMLSerializer','MutationObserver','CustomEvent','Event','MouseEvent','KeyboardEvent','Range','Selection','FormData','DOMRect','HTMLDialogElement'])set(k,dom.window[k])
+for(const k of ['getSelection','getComputedStyle','requestAnimationFrame','cancelAnimationFrame'])set(k,dom.window[k].bind(dom.window))
+for(const k of ['indexedDB','IDBKeyRange','IDBCursor','IDBDatabase','IDBIndex','IDBObjectStore','IDBRequest','IDBTransaction','IDBOpenDBRequest'])set(k,fake[k])
+Object.defineProperty(navigator,'locks',{value:{request:(_name,_opts,fn)=>Promise.resolve(fn({name:_name}))}})
+dom.window.HTMLElement.prototype.scrollIntoView=function(){}
+if(!dom.window.Range.prototype.getClientRects)dom.window.Range.prototype.getClientRects=function(){return []}
+if(!dom.window.Range.prototype.getBoundingClientRect)dom.window.Range.prototype.getBoundingClientRect=function(){return new DOMRect()}
+if(!dom.window.document.elementFromPoint)dom.window.document.elementFromPoint=()=>document.body
+if(!dom.window.HTMLDialogElement.prototype.showModal)dom.window.HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','')}
+if(!dom.window.HTMLDialogElement.prototype.close)dom.window.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');this.dispatchEvent(new Event('close'))}
+set('FileReader',class{ async readAsDataURL(blob){try{this.result='data:'+blob.type+';base64,'+Buffer.from(await blob.arrayBuffer()).toString('base64');this.onload?.()}catch(e){this.error=e;this.onerror?.()}}})
+set('innerWidth',1280);set('innerHeight',800)
+const media=()=>({matches:false,addEventListener(){},removeEventListener(){},addListener(){},removeListener(){}})
+set('matchMedia',media);dom.window.matchMedia=media
+set('CSS',{escape:s=>String(s).replace(/[^a-zA-Z0-9_-]/g,'\\$&')})
+dom.window.HTMLElement.prototype.scrollTo=function(){}
+const blobs=new Map();let downloaded
+const createUrl=URL.createObjectURL.bind(URL);URL.createObjectURL=blob=>{const url=createUrl(blob);blobs.set(url,blob);return url}
+dom.window.HTMLAnchorElement.prototype.click=function(){if(this.download)downloaded={blob:blobs.get(this.href),filename:this.download}}
+const originalClick=dom.window.HTMLInputElement.prototype.click
+dom.window.HTMLInputElement.prototype.click=function(){if(this.type!=='file')originalClick.call(this)}
+const bundleDir=await mkdtemp(join(tmpdir(),'study-app-qa-'))
+const checkout=resolve(dirname(fileURLToPath(import.meta.url)),'..')
+const target=join(bundleDir,'app.mjs')
+const workerBundle=join(bundleDir,'flow-worker.mjs'),workerBridge=join(bundleDir,'worker-bridge.mjs')
+let started=0,terminated=0,deferNext=false,lastDeferred=null
+const workers=new Set()
+class TestWorker{
+ constructor(){
+  this.onmessage=null;this.onerror=null;this.onmessageerror=null
+  started++
+  this.worker=new NodeWorker(workerBridge)
+  workers.add(this)
+  this.worker.on('message',data=>{if(this.deferred){this.held=data;return};this.onmessage?.({data})})
+  this.worker.on('error',error=>this.onerror?.(error))
+  this.worker.on('messageerror',error=>this.onmessageerror?.(error))
+ }
+ postMessage(data){this.request=data;if(deferNext){deferNext=false;this.deferred=true;lastDeferred=this};this.worker.postMessage(data)}
+ terminate(){terminated++;workers.delete(this);void this.worker.terminate()}
+}
+set('Worker',TestWorker)
+let allowDiscard=true,clipboard='';dom.window.confirm=()=>allowDiscard;set('confirm',()=>allowDiscard);Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{clipboard=text}}})
+
+const sleep=ms=>new Promise(r=>setTimeout(r,ms))
+const until=async(fn,label='',ms=60000)=>{const start=Date.now();while(Date.now()-start<ms){const result=fn();if(result)return result;await sleep(25)}throw Error('Timed out waiting for '+label+'; visible: '+document.body.textContent.slice(-650)+'; window state: '+windowState())}
+let module
+const results=[]
+async function test(name,fn){console.log('RUN',name);try{await fn();results.push({name,status:'PASS'});console.log('PASS',name)}catch(e){results.push({name,status:'FAIL',error:e.stack||String(e)});console.log('FAIL',name,e.message)}}
+const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+label+'"]')
+const active=()=>document.querySelector('#windows>section.window.active:not([hidden])')
+const entryWindow=id=>[...document.querySelectorAll('#windows>section[data-entry-id]')].find(w=>w.dataset.entryId===id&&w.classList.contains('active')&&!w.hidden)
+const windowState=()=>JSON.stringify([...document.querySelectorAll('#windows>section')].map(w=>({id:w.dataset.entryId,label:w.getAttribute('aria-label'),active:w.classList.contains('active'),hidden:w.hidden})))
+const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
+async function click(label,scope=document){const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
+async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
+const dialog=()=>document.querySelector('dialog[open]')
+function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))}
+async function submit(text){const d=await until(dialog,'dialog');const b=await until(()=>[...d.querySelectorAll('button')].find(x=>x.textContent===text&&!x.disabled),text);b.click();await sleep(60)}
+async function create(kind,name,root=false){
+ await sleep(250)
+ const parent=root?document:await until(active,'active folder')
+ await click(root?'Create or manage desktop':'Create item',parent)
+ await menu('New '+kind)
+ const input=await until(()=>dialog()?.querySelector('input[name=name]'),'name input')
+ setValue(input,name);await submit('Create');await until(()=>!dialog(),'dialog saved')
+}
+async function selectFile(file){
+ const pick=await until(()=>document.querySelector('input[type=file]'),'file picker')
+ Object.defineProperty(pick,'files',{value:[file],configurable:true})
+ pick.dispatchEvent(new Event('change',{bubbles:true}));await sleep(60)
+}
+async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
+async function backupPanel(){await click('Create or manage desktop');await menu('Backup & Restore');await until(dialog,'backup panel')}
+
+try{
+ await symlink(join(checkout,'node_modules'),join(bundleDir,'node_modules'),'dir')
+ await build({entryPoints:[join(checkout,'src/flow-worker.ts')],platform:'node',format:'esm',bundle:true,external:['mermaid'],outfile:workerBundle,logLevel:'error'})
+ await writeFile(workerBridge,"import{parentPort}from'node:worker_threads';globalThis.postMessage=x=>parentPort.postMessage(x);let ready=false;const queued=[];parentPort.on('message',data=>ready?globalThis.onmessage({data}):queued.push(data));await import('./flow-worker.mjs');ready=true;for(const data of queued)globalThis.onmessage({data});")
+ const harness=`import React,{useState} from 'react';import{createRoot}from'react-dom/client';import{ConceptsCollection}from'./src/concepts-collection';import{FlowchartsCollection}from'./src/flowcharts-collection';import{canLeaveCollection,handleCollectionBack}from'./src/collection-routing';import{init,fresh,put}from'./src/store';export * from './src/store';export * from './src/collection-routing';export * from './src/parquet';
+ export async function start(){
+  await init();const c=fresh('concepts','','QA Concepts'),f=fresh('flowcharts','','QA Flowcharts'),lc={...fresh('concept','','Legacy concept'),label:'legacy topic',html:'<p><strong>Legacy exact</strong></p>',trick:'legacy trick'},lf={...fresh('flowchart','','Legacy flowchart'),answer:'flowchart LR\\n A-->B'};await put(c,f,lc,lf)
+  function Harness(){const [owner,setOwner]=useState(c.id),[childId,setChild]=useState<string|undefined>(),[active,setActive]=useState(true)
+   const route=(next?:string)=>{void canLeaveCollection(owner).then(ok=>{if(ok)setChild(next)})}
+   const switchTo=(next:string)=>{void canLeaveCollection(owner).then(ok=>{if(ok){setChild(undefined);setOwner(next)}})}
+   return <><button aria-label="Open concepts" onClick={()=>switchTo(c.id)}>Concepts</button><button aria-label="Open flowcharts" onClick={()=>switchTo(f.id)}>Flowcharts</button><button aria-label="Toggle active" onClick={()=>setActive(v=>!v)}>{active?'Minimize':'Restore'}</button><button aria-label="Shell Back" onClick={()=>void handleCollectionBack(owner).then(handled=>{if(!handled)route(undefined)})}>Back</button><div id="windows"><section className="window active" data-entry-id={owner} aria-label={owner===c.id?'Concepts':'Flowcharts'}>{owner===c.id?<ConceptsCollection key={owner} id={owner} childId={childId} onOpenChild={route} active={active}/>:<FlowchartsCollection key={owner} id={owner} childId={childId} onOpenChild={route} active={active}/>}</section></div></>
+  }createRoot(document.getElementById('root')!).render(<Harness/>);return {c,f,lc,lf}
+ }`
+ await build({stdin:{contents:harness,resolveDir:checkout,loader:'tsx',sourcefile:'qa-study-collections.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
+ module=await import(pathToFileURL(target).href)
+ const {c,f,lc,lf}=await module.start()
+ await until(active,'mounted collection root')
+ const control=label=>active()?.querySelector('[aria-label='+JSON.stringify(label)+']')
+ const field=async(label,value)=>setValue(await until(()=>control(label),label),value)
+ const saveButton=()=>active()?.querySelector('button[type=submit]')
+ const save=async()=>{const b=await until(()=>{const x=saveButton();return x&&!x.disabled&&x},'manual Save enabled');b.click()}
+ const savedCounts=()=>({concepts:module.kids(c.id).length,flows:module.kids(f.id).length})
+ let concept,flow,asset,html
+ await test('Concept Add creates no entry or attachment until explicit atomic Save; rich Extra preserved',async()=>{
+  await click('Add concept',active());await until(()=>control('Concept text'),'new concept editor')
+  await field('Concept text','தமிழ் concept');await field('Concept topic','இணையம்');await field('Concept memory trick','Memory phrase')
+  const ed=await until(editor,'rich concept extra');ed.commands.setContent('<p><strong>தமிழ்</strong> Extra</p>',{emitUpdate:true})
+  await click('More formatting',active());await click('Attach file',active());await selectFile(new File(['exact attachment bytes'],'example.txt',{type:'text/plain'}))
+  await until(()=>/figure data-asset/.test(editor().getHTML()),'staged attachment visible')
+  assert.deepEqual(savedCounts(),{concepts:0,flows:0});assert.equal(await module.db.assets.count(),0);await assert.rejects(module.makeBackup(),/Save or cancel|unsaved/i)
+  await save();await until(()=>module.kids(c.id).length===1,'concept committed');await until(()=>button('Add concept',active()),'concept list')
+  concept=module.kids(c.id)[0];assert.equal(concept.name,'தமிழ் concept');assert.equal(concept.label,'இணையம்');assert.equal(concept.trick,'Memory phrase');assert.match(concept.html,/<strong>தமிழ்<\/strong>/)
+  asset=(await module.db.assets.toArray())[0];assert.ok(asset);assert.equal(await asset.blob.text(),'exact attachment bytes');assert.ok(concept.html.includes(asset.id));html=concept.html
+ })
+ await test('Flashcard front hides answer, back shows full details; edit retains exact rich HTML; optional topic',async()=>{
+  await click('Flashcard',active());await until(()=>!active().textContent.includes('Memory phrase'),'front hides details')
+  await click('Flip to details: தமிழ் concept',active());await until(()=>active().textContent.includes('Memory phrase'),'back memory')
+  assert.ok(active().textContent.includes('தமிழ் Extra'))
+  await click('Edit தமிழ் concept',active());await field('Concept topic','')
+  await until(editor,'existing rich extra');await save();await until(()=>module.get(concept.id).label==='','optional topic saved')
+  assert.equal(module.get(concept.id).html,html);assert.equal(await module.db.assets.count(),1);await until(()=>active().textContent.includes('No topic'),'ungrouped concept')
+ })
+ await test('Stale concept draft cannot overwrite a newly committed entry',async()=>{
+  await click('Edit தமிழ் concept',active());await field('Concept memory trick','Unsaved stale memory')
+  await module.patch(concept.id,{name:'Externally committed concept'})
+  await sleep(120);await save();await until(()=>active().textContent.includes('This item changed'),'stale guard error')
+  assert.equal(module.get(concept.id).name,'Externally committed concept');assert.equal(module.get(concept.id).trick,'Memory phrase')
+  assert.equal(control('Concept memory trick').value,'Unsaved stale memory')
+  allowDiscard=true;await click('Cancel concept edit',active());await until(()=>button('Add concept',active()),'stale draft discarded')
+ })
+ await test('New draft cancel and shell Back guard preserve dirty state until explicit discard',async()=>{
+  await click('Add concept',active());await field('Concept text','Do not persist')
+  allowDiscard=false;await click('Shell Back');await sleep(80);assert.equal(control('Concept text').value,'Do not persist')
+  await click('Toggle active');await sleep(70);assert.equal(control('Concept text').value,'Do not persist');await click('Toggle active')
+  await click('Open flowcharts');await sleep(80);assert.equal(control('Concept text').value,'Do not persist')
+  assert.deepEqual(savedCounts(),{concepts:1,flows:0});allowDiscard=true;await click('Cancel concept edit',active());await until(()=>button('Add concept',active()),'discard returned list')
+  assert.deepEqual(savedCounts(),{concepts:1,flows:0});assert.equal(await module.db.assets.count(),1)
+  await click('Open flowcharts');await until(()=>button('Create flowchart',active()),'flowchart list')
+ })
+ await test('Flowchart valid local Mermaid preview required, manual Save creates only one diagram and Copy source works',async()=>{
+  await click('Create flowchart',active());await field('Flowchart title','QA chart')
+  await field('Flowchart code','%%{init:{}}%%\nflowchart LR\n A-->B')
+  await until(()=>active().textContent.includes('disabled'),'unsafe source rejected');assert.equal(saveButton().disabled,true);assert.equal(module.kids(f.id).length,0)
+  const code='flowchart LR\n A[தமிழ் concept] --> B[Review]'
+  await field('Flowchart code',code);await until(()=>active().querySelector('.flowchart-diagram')&&!saveButton()?.disabled,'actual Mermaid preview')
+  const svg=await blobs.get(active().querySelector('.flowchart-diagram').src).text();const xml=new DOMParser().parseFromString(svg,'image/svg+xml');const labels=[...xml.getElementsByTagNameNS('http://www.w3.org/2000/svg','text')].map(t=>{const spans=[...t.getElementsByTagNameNS('http://www.w3.org/2000/svg','tspan')];return (spans.length?spans.map(x=>x.textContent).join(' '):t.textContent).replace(/\s+/g,' ').trim()});assert.ok(labels.includes('தமிழ் concept'));assert.equal(module.kids(f.id).length,0)
+  await save();await until(()=>module.kids(f.id).length===1,'flowchart committed');flow=module.kids(f.id)[0];assert.equal(flow.answer,code)
+  await click('Copy Mermaid code',active());assert.equal(clipboard,code);await click('All flowcharts',active());await until(()=>button('Create flowchart',active()),'flowchart list')
+  await until(()=>active().querySelector('.flowchart-diagram'),'automatic first list card preview');await click('Preview QA chart',active());await until(()=>!active().querySelector('.flowchart-diagram'),'hide list preview');await click('Preview QA chart',active());await until(()=>active().querySelector('.flowchart-diagram'),'list preview on demand')
+ })
+ await test('Collection children and standalone legacy entries roundtrip exact JSON and Parquet',async()=>{
+  const snapshot=await module.makeBackup(),decoded=await module.decodeParquet(new Blob([module.encodeParquet(snapshot)]))
+  assert.deepEqual(decoded,JSON.parse(JSON.stringify(snapshot)))
+  const read=await module.readBackup(new File([JSON.stringify(snapshot)],'collections.json'));assert.equal(read.count,snapshot.entries.length)
+  const child=decoded.entries.find(x=>x.id===concept.id),chart=decoded.entries.find(x=>x.id===flow.id)
+  assert.equal(child.parentId,c.id);assert.equal(child.html,html);assert.equal(chart.parentId,f.id);assert.equal(chart.answer,flow.answer)
+  assert.equal(decoded.entries.find(x=>x.id===lc.id).html,lc.html);assert.equal(decoded.entries.find(x=>x.id===lf.id).answer,lf.answer)
+ })
+ await test('Flowchart edit cancel/guard preserves original source and minimizes worker safely',async()=>{
+  await click('Open QA chart',active());await click('Edit flowchart',active());await field('Flowchart code','flowchart LR\n A[Discard draft] --> B[Ignore]')
+  allowDiscard=false;await click('Shell Back');await sleep(70);assert.match(control('Flowchart code').value,/Discard draft/);assert.equal(module.get(flow.id).answer,flow.answer)
+  await click('Toggle active');await sleep(80);assert.match(control('Flowchart code').value,/Discard draft/);await click('Toggle active')
+  await until(()=>active().querySelector('.flowchart-diagram'),'preview resumes')
+  allowDiscard=true;await click('Cancel flowchart edit',active());await until(()=>button('Edit flowchart',active()),'detail after cancel');assert.equal(module.get(flow.id).answer,flow.answer)
+  assert.deepEqual(module.get(lc.id),lc);assert.deepEqual(module.get(lf.id),lf)
+  await click('Delete flowchart',active());await until(()=>module.get(flow.id).trash,'explicit Trash');assert.equal(module.kids(f.id).length,0)
+ })
+}finally{
+ console.log(JSON.stringify({results,passed:results.filter(x=>x.status==='PASS').length,failed:results.filter(x=>x.status==='FAIL').length,workerStarts:started,workerTerminations:terminated},null,2))
+ for(const w of workers)w.terminate();dom.window.close();await rm(bundleDir,{recursive:true,force:true});process.exitCode=results.length!==7||results.some(x=>x.status==='FAIL')?1:0;process.exit(process.exitCode)
+}

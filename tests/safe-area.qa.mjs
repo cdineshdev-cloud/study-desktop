@@ -52,6 +52,12 @@ function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window
 async function submit(text){const d=await until(dialog,'dialog');const b=await until(()=>[...d.querySelectorAll('button')].find(x=>x.textContent===text&&!x.disabled),text);b.click();await sleep(60)}
 async function create(kind,name,root=false){
  await sleep(250)
+ if(kind==='Note'){
+  const parentId=root?'':active()?.getAttribute('data-entry-id')||'';
+  const row=module.fresh('note',parentId,name);await module.put(row);
+  const tile=await until(()=>document.querySelector('[data-file-id="'+row.id+'"] .file-tile'),'legacy note fixture tile');tile.click();
+  await until(()=>active()?.getAttribute('data-entry-id')===row.id,'legacy note open');return;
+ }
  const parent=root?document:await until(active,'active folder')
  await click(root?'Create or manage desktop':'Create item',parent)
  await menu('New '+kind)
@@ -94,10 +100,10 @@ try{
    for(const [side,n] of Object.entries(insets))document.documentElement.style.setProperty('--safe-'+side,n+'px')
    window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await until(()=>!document.querySelector('.finder-menu'),'dismissed')
    await create('Note','Landscape QA',true);alpha=await until(()=>[...module.items.values()].find(x=>x.name==='Landscape QA'),'note');const ed=await until(editor,'editor');ed.commands.setContent('<p>தமிழ் landscape draft</p>',{emitUpdate:true});ed.commands.blur();await module.flushAll()
-   await click('Show open windows',active().querySelector('header'));const dock=document.querySelector('#dock'),before=document.querySelectorAll('[data-win]').length;rightclick(button('Show Landscape QA',dock),568,318)
+   await click('Show open windows',document.querySelector('#dock-shell'));const dock=document.querySelector('#dock'),before=document.querySelectorAll('[data-win]').length;rightclick(button('Show Landscape QA',dock),568,318)
    const context=await until(()=>document.querySelector('.dock-context-menu'),'Dock menu');live(context);assert.deepEqual(expected(context,240,250),{x:212,y:24});assert.equal(context.getAttribute('aria-label'),'Window actions for Landscape QA');assert.equal(context.style.visibility,'visible');assert.equal(context.dataset.overlayPositioned,'true');assert.equal(measurements.find(m=>m.type==='dock')?.visibility,'hidden','Dock menu must not be visible when first measured');assert.ok(measurements.every(m=>m.visibility==='hidden'&&m.positioned===null),'An overlay was measured while still visually exposed: '+JSON.stringify(measurements))
    document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await until(()=>!document.querySelector('.dock-context-menu'),'dismissed');assert.ok(document.activeElement===button('Show Landscape QA',dock));await click('Hide open windows',dock)
-   await click('Quick windows (left corner)');const fan=await until(()=>document.querySelector('#corner-switcher'),'corner switcher');await click('Show Landscape QA',fan);assert.equal(document.querySelectorAll('[data-win]').length,before);assert.match((await until(editor,'restored editor')).getHTML(),/தமிழ் landscape draft/)
+   if(document.querySelector('#dock').hidden)await click('Show open windows');await click('Show Landscape QA',document.querySelector('#dock'));assert.equal(document.querySelectorAll('[data-win]').length,before);assert.match((await until(editor,'restored editor')).getHTML(),/தமிழ் landscape draft/)
   }finally{Object.defineProperty(HTMLElement.prototype,'offsetWidth',oldW);Object.defineProperty(HTMLElement.prototype,'offsetHeight',oldH);HTMLElement.prototype.getBoundingClientRect=oldRect}
  })
 }finally{

@@ -1,0 +1,93 @@
+import React,{useEffect,useMemo,useRef,useState} from 'react'
+import {Bold,Italic,Underline,Highlighter,Plus,Search,StickyNote,Copy,Trash2,ChevronLeft,ChevronRight} from 'lucide-react'
+import {Editor} from '@tiptap/core'
+import StarterKit from '@tiptap/starter-kit'
+import Highlight from '@tiptap/extension-highlight'
+import {type Entry,clean,get,kids,norm,title,trashed,toast,fresh,saveCollectionItemManual,transfer,patch,markDraftPending,markDraftSaved} from './store'
+import {STICKY_LABEL,isSticky} from './sticky'
+import {B,modal} from './common'
+import {registerCollectionGuard} from './collection-routing'
+const colours=['yellow','pink','mint','blue','lavender'] as const
+const colour=(v?:string)=>colours.find(c=>c===v)||'yellow'
+const pageSize=48
+type Props={id:string;childId?:string;onOpenChild:(id?:string)=>void;active?:boolean}
+type Form={original?:Entry;entry:Entry}
+function textOf(html:string){const t=document.createElement('template');t.innerHTML=html;return Array.from(t.content.childNodes,n=>n.textContent||'').join('\n')}
+function simpleHTML(html:string){
+ const t=document.createElement('template');t.innerHTML=html
+ return Array.from(t.content.querySelectorAll('*')).every(el=>['P','BR','B','STRONG','I','EM','U','MARK'].includes(el.tagName)&&
+  Array.from(el.attributes).every(a=>el.tagName==='MARK'&&['style','data-color'].includes(a.name)))
+}
+function StickyFormat({initial,onChange,disabled}:{initial:string;onChange:(html:string)=>void;disabled:boolean}){
+ const host=useRef<HTMLDivElement>(null),editor=useRef<Editor|null>(null),change=useRef(onChange);change.current=onChange
+ const [ready,setReady]=useState(false),[marks,setMarks]=useState<string[]>([])
+ useEffect(()=>{
+  const sync=(ed:Editor)=>setMarks(['bold','italic','underline','highlight'].filter(m=>ed.isActive(m)))
+  const ed=new Editor({element:host.current!,extensions:[StarterKit.configure({heading:false,blockquote:false,bulletList:false,orderedList:false,listItem:false,listKeymap:false,codeBlock:false,code:false,horizontalRule:false,strike:false,link:false}),Highlight],content:clean(initial||'<p></p>'),parseOptions:{preserveWhitespace:'full'},
+   editorProps:{attributes:{class:'sticky-collection-editor',role:'textbox','aria-label':'Sticky text','aria-multiline':'true'},handlePaste(view,event){event.preventDefault();const text=event.clipboardData?.getData('text/plain')||'';if(text)view.dispatch(view.state.tr.insertText(text.replace(/\r\n?/g,'\n')));return true},handleDrop(){return true}},
+   onUpdate:({editor:ed})=>{change.current(ed.getHTML());sync(ed)},onSelectionUpdate:({editor:ed})=>sync(ed)})
+  editor.current=ed;sync(ed);setReady(true);return()=>{editor.current=null;ed.destroy()}
+ },[])
+ useEffect(()=>editor.current?.setEditable(!disabled),[disabled])
+ const controls=[{mark:'bold',label:'Bold',Icon:Bold},{mark:'italic',label:'Italic',Icon:Italic},{mark:'underline',label:'Underline',Icon:Underline},{mark:'highlight',label:'Highlight',Icon:Highlighter}]
+ return <div className="sticky-collection-format"><span className="sticky-collection-label">Sticky text</span><div role="toolbar" aria-label="Sticky formatting" className="sticky-collection-toolbar">
+ {controls.map(({mark,label,Icon})=><button key={mark} type="button" disabled={!ready||disabled} aria-label={label} title={label} aria-pressed={marks.includes(mark)} onMouseDown={e=>e.preventDefault()} onClick={()=>editor.current?.chain().focus().toggleMark(mark).run()}><Icon/></button>)}</div><div ref={host}/></div>
+}
+function liveChild(id:string,owner:string){const x=get(id);return x&&x.parentId===owner&&isSticky(x)&&!trashed(id)?x:undefined}
+export default function StickyCollection({id,childId,onOpenChild}:Props){
+ const [revision,setRevision]=useState(0),[query,setQuery]=useState(''),[page,setPage]=useState(0),[form,setForm]=useState<Form|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('')
+ const running=useRef(false),route=useRef<string|undefined>(undefined),formRef=useRef<Form|null>(null),dirtyRef=useRef(false)
+ formRef.current=form
+ useEffect(()=>{const listener=(e:Event)=>{const detail=(e as CustomEvent).detail;if(!detail||(detail.kind==='entries'&&(detail.parents.includes(id)||detail.ids.includes(id))))setRevision(n=>n+1)};window.addEventListener('study-change',listener);return()=>window.removeEventListener('study-change',listener)},[id])
+ useEffect(()=>{
+  if(route.current===childId)return
+  route.current=childId;setError('')
+  const original=childId?liveChild(childId,id):undefined
+  const next=original?{original,entry:{...original}}:null;formRef.current=next;dirtyRef.current=false;setForm(next)
+  if(childId&&!original)setError('This sticky is unavailable. Return to the sticky list.')
+ },[childId,id])
+ const open=(x:Entry)=>onOpenChild(x.id)
+ const add=()=>{setError('');const next={entry:{...fresh('note',id,''),label:STICKY_LABEL,html:'<p></p>',color:'yellow'}};formRef.current=next;dirtyRef.current=false;setForm(next)}
+ const update=(changes:Partial<Entry>)=>{const f=formRef.current;if(f){markDraftPending(id);dirtyRef.current=true;const next={...f,entry:{...f.entry,...changes}};formRef.current=next;setForm(next)}}
+ const discard=()=>{const f=formRef.current;if(f&&dirtyRef.current)markDraftSaved(id);formRef.current=null;dirtyRef.current=false;setForm(null);setError('')}
+ const finish=()=>{discard();route.current=undefined;onOpenChild(undefined)}
+ const canDiscard=()=>!formRef.current||(!running.current&&(!dirtyRef.current||window.confirm('Discard this sticky draft?')))
+ const cancel=()=>{if(canDiscard())finish()}
+ useEffect(()=>registerCollectionGuard(id,{canLeave:()=>{if(!canDiscard())return false;discard();return true},handleBack:()=>{if(!formRef.current&&!childId)return false;cancel();return true}}),[id,childId,onOpenChild])
+ useEffect(()=>()=>{if(formRef.current&&dirtyRef.current)markDraftSaved(id)},[])
+ const dirty=dirtyRef.current
+ async function submit(e:React.FormEvent){
+  e.preventDefault();const current=formRef.current;if(running.current||!current)return
+  const html=clean(current.entry.html||'');if(!textOf(html).trim()&&simpleHTML(html)){setError('Enter sticky text.');return}
+  running.current=true;setBusy(true);setError('')
+  try{
+   const entry={...current.entry,html,name:current.entry.name.trim()||textOf(html).trim().split('\n')[0].slice(0,100)||'Sticky note',updated:Date.now()}
+   await saveCollectionItemManual(entry,[],current.original)
+   finish();toast('Sticky saved.')
+  }catch(e){setError(e instanceof Error?e.message:'Could not save the sticky. Your draft is still open.')}
+  finally{running.current=false;setBusy(false)}
+ }
+ const entries=useMemo(()=>kids(id).filter(isSticky).sort((a,b)=>b.updated-a.updated||a.id.localeCompare(b.id)),[id,revision])
+ const filtered=useMemo(()=>{const q=norm(query);return q?entries.filter(x=>norm(x.name+' '+textOf(x.html||'')).includes(q)):entries},[entries,query])
+ const last=Math.max(0,Math.ceil(filtered.length/pageSize)-1),p=Math.min(page,last)
+ const trash=(entry:Entry)=>modal('Move sticky to Trash?',<p>“{title(entry)}” will stay in Trash until you restore or permanently delete it.</p>,'Move to Trash',async()=>{const x=liveChild(entry.id,id);if(x!==entry)throw Error('This sticky changed. Reopen it and try again.');await patch(x.id,{trash:Date.now(),updated:Date.now()});toast('Sticky moved to Trash.')},true)
+ const duplicate=(entry:Entry)=>modal('Duplicate sticky',<p>Make an independent copy in this sticky file?</p>,'Duplicate',async()=>{const x=liveChild(entry.id,id);if(x!==entry)throw Error('This sticky changed. Reopen it and try again.');await transfer([x.id],id,true);toast('Sticky duplicated.')})
+ if(form){
+  const entry=form.entry,simple=simpleHTML(form.original?.html||'')
+  return <section className="sticky-collection panel" aria-label="Sticky editor"><div className="row sticky-collection-head"><strong>{form.original?'Edit sticky':'Add sticky'}</strong><small className="muted">{dirty?'Unsaved draft':'Saved only when you choose Save'}</small></div>
+  <form className="sticky-collection-form scroll" onSubmit={submit}>
+   <label>Title (optional)<input aria-label="Sticky title" value={entry.name} onChange={e=>update({name:e.target.value})} maxLength={160} disabled={busy}/></label>
+   <div role="group" aria-label="Sticky colour" className="sticky-collection-colours"><span>Colour</span>{colours.map(c=><button key={c} type="button" data-colour={c} aria-label={c+' sticky colour'} aria-pressed={colour(entry.color)===c} disabled={busy} onClick={()=>update({color:c})}>{colour(entry.color)===c?'✓':''}</button>)}</div>
+   {simple?<StickyFormat key={entry.id} initial={entry.html||''} onChange={html=>update({html})} disabled={busy}/>:<><p className="muted">This existing sticky contains content beyond the small sticky editor. Its original text and attachments will be preserved unchanged.</p><div className="sticky-collection-preview" dangerouslySetInnerHTML={{__html:clean(entry.html||'')}}/></>}
+   {error&&<p role="alert" className="delete">{error}</p>}
+   <div className="row sticky-collection-actions"><B label="Cancel sticky" disabled={busy} on={cancel}>Cancel</B><button type="submit" className="primary" disabled={busy}>{busy?'Saving…':'Save sticky'}</button></div>
+  </form></section>
+ }
+ return <section className="sticky-collection panel" aria-label="Sticky Notes"><div className="row sticky-collection-head"><strong>Sticky Notes</strong><B cls="primary" label="Add sticky" on={add}><Plus/>Add sticky</B></div>
+ <div className="row sticky-collection-search"><Search/><input type="search" aria-label="Search sticky notes" placeholder="Search sticky notes…" value={query} onChange={e=>{setQuery(e.target.value);setPage(0)}}/></div>
+ <div className="scroll sticky-collection-scroll">{error&&<p role="alert">{error}<B label="Return to sticky list" on={finish}>Back</B></p>}
+ {!filtered.length?<div className="empty"><StickyNote/><p>{query?'No matching sticky notes.':'No sticky notes yet.'}</p></div>:<div className="sticky-collection-grid">{filtered.slice(p*pageSize,(p+1)*pageSize).map(x=><article key={x.id} data-sticky-id={x.id} className="sticky-collection-paper" data-colour={colour(x.color)}>
+  <button type="button" className="sticky-collection-hit" aria-label={'Edit sticky: '+title(x)} onClick={()=>open(x)}><strong>{title(x)}</strong><div dangerouslySetInnerHTML={{__html:clean(x.html||'')}}/></button>
+  <div className="row sticky-collection-card-actions"><B label={'Duplicate '+title(x)} on={()=>duplicate(x)}><Copy/></B><B label={'Move '+title(x)+' to Trash'} on={()=>trash(x)}><Trash2/></B></div></article>)}</div>}
+ </div>{last>0&&<div className="row sticky-collection-pages"><B label="Previous sticky page" disabled={p===0} on={()=>setPage(p-1)}><ChevronLeft/></B><span>Page {p+1} of {last+1}</span><B label="Next sticky page" disabled={p===last} on={()=>setPage(p+1)}><ChevronRight/></B></div>}</section>
+}

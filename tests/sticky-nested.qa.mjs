@@ -75,7 +75,7 @@ try{
  const stickyBody='<p>தமிழ் நினைவுக் குறிப்பு &amp; &lt;safe&gt;</p><p>இரண்டாவது வரி</p>'
  const stickyText='தமிழ் நினைவுக் குறிப்பு & <safe>\nஇரண்டாவது வரி'
  const expectedName='Nested Tamil sticky'
- await test('Create nested sticky from folder New menu; actual note editor opens and saves title plus multiline Tamil',async()=>{
+ await test('Existing nested legacy sticky opens in actual note editor and saves title plus multiline Tamil',async()=>{
   await until(()=>button('Create or manage desktop'),'desktop ready')
   await create('Folder','Synthetic notes',true)
   const folderTile=await until(()=>button('Synthetic notes — Folder'),'synthetic folder')
@@ -83,9 +83,12 @@ try{
   folderTile.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}))
   await until(()=>active()?.getAttribute('aria-label')==='Synthetic notes','folder window')
   const finder=active()
-  await click('Create item',finder);await menu('New Sticky Note')
-  const win=await until(()=>{const w=active();return w?.getAttribute('aria-label')==='Sticky note'&&w},'nested sticky editor')
-  sid=win.getAttribute('data-entry-id')
+  // Legacy standalone sticky is a retained note, not a new .sticky collection.
+  const legacy={...module.fresh('note',fid,'Sticky note'),label:module.STICKY_LABEL,html:'<p><br></p>',color:'yellow',symbol:'sticky:0:0'}
+  sid=legacy.id;await module.put(legacy)
+  const legacyTile=await until(()=>button('Sticky note — Sticky Note',finder),'legacy nested sticky tile')
+  legacyTile.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}))
+  const win=await until(()=>{const w=active();return w?.getAttribute('data-entry-id')===sid&&w},'nested legacy sticky editor')
   assert.ok(sid);assert.equal(module.get(sid).parentId,fid)
   const newTitle=await until(()=>win.querySelector('[aria-label="Note title"]'),'note title')
   setValue(newTitle,expectedName)

@@ -1,3 +1,4 @@
+import {seedLegacyNote} from './legacy-note-fixture.mjs'
 /** Chromium browser E2E against /study-desktop/ using disposable on-disk profiles. */
 import assert from 'node:assert/strict'
 import {runSdeskGate} from './sdesk-browser.mjs'
@@ -42,6 +43,13 @@ async function openTile(scope,name,phone){
 }
 async function activeNamed(page,name){const win=active(page);await win.waitFor({state:'visible'});await page.waitForFunction(n=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')===n,name);const key=await win.getAttribute('data-win');return page.locator('[data-win='+JSON.stringify(key)+']')}
 async function create(page,kind,name,root=false){
+ if(kind==='Note'){
+  const owner=root?'':await active(page).getAttribute('data-entry-id'),parentName=root?'':await active(page).getAttribute('aria-label')
+  await seedLegacyNote(page,name,owner||'')
+  if(!root){await btn(page,parentName+' — Folder').press('Enter');await activeNamed(page,parentName)}
+  await btn(root?page:active(page),name+' — Note').press('Enter');await activeNamed(page,name);return
+ }
+ if(kind==='Flashcard File')kind='Terms File (.terms)'
  await click(root?page:active(page),root?'Create or manage desktop':'Create item')
  await page.getByRole('menuitem',{name:'New '+kind,exact:true}).click()
  const dlg=page.locator('dialog[open]')
@@ -86,7 +94,7 @@ const ms=start=>Math.round((performance.now()-start)*100)/100
 console.log('BROWSER_ENV '+JSON.stringify({platform:process.platform,arch:process.arch,node:process.version,cpu:cpus()[0]?.model,logicalCPUs:cpus().length,ramBytes:totalmem(),runner:process.env.RUNNER_OS||'local',disclaimer:'Chromium desktop-hosted device emulation, not physical phone'}))
 try{
  for(const phone of [false,true]){
-  const label=phone?'mobile':'desktop',profile=join(root,label),folder='QA தமிழ் Folder '+label,note='QA தமிழ் Note '+label,deck='QA Deck '+label,noteText='தமிழ் குறிப்புகள் · offline '+label,question='தமிழ் கேள்வி '+label,answer='தமிழ் பதில் '+label
+  const label=phone?'mobile':'desktop',profile=join(root,label),folder='QA தமிழ் Folder '+label,note='QA தமிழ் Note '+label,deck='QA Deck '+label+'.terms',noteText='தமிழ் குறிப்புகள் · offline '+label,question='தமிழ் கேள்வி '+label,answer='தமிழ் பதில் '+label
   const launchStart=performance.now(),{context,page}=await launch(profile,phone),browserLaunchMs=ms(launchStart),navigationStart=performance.now()
   const response=await page.goto(url,{waitUntil:'domcontentloaded'});assert.equal(response.status(),200)
   const navigationMs=ms(navigationStart)
@@ -102,25 +110,18 @@ try{
   await visible(nw,'button[aria-label="Minimize window"]').click()
   if(phone){await page.waitForFunction(()=>!document.querySelector('.window.active:not([hidden])'));await click(page.locator('#dock'),'Show '+folder)}
   await activeNamed(page,folder);await create(page,'Flashcard File',deck)
-  let dw=await activeNamed(page,deck);await click(dw,'Add flashcard')
-  const editor=active(page)
-  await editor.getByRole('textbox',{name:'Card title',exact:true}).fill(question)
-  await editor.getByRole('textbox',{name:'Meaning / Answer',exact:true}).fill(answer)
-  await editor.getByRole('textbox',{name:'Memory Trick',exact:true}).fill('Memory தமிழ்')
-  await editor.getByRole('textbox',{name:'Memory Trick',exact:true}).blur()
-  await save(page,editor)
-  await closeWindow(editor);dw=await activeNamed(page,deck)
-  await dw.getByRole('tab',{name:'Flashcards',exact:true}).click()
-  await dw.locator('.deck-review[aria-busy=false]').waitFor({state:'visible'})
-  const face=dw.locator('.deck-face .deck-paper')
-  await face.getByRole('heading',{name:question,exact:true}).waitFor()
-  assert.equal(await face.getAttribute('data-side'),'question');assert.ok(!(await face.innerText()).includes(answer))
-  await tapOrClick(btn(dw,'Tap here to flip'),phone)
-  await dw.locator('.deck-paper[data-side=answer]').waitFor({state:'visible'});assert.ok((await face.innerText()).includes(answer))
-  await tapOrClick(btn(dw,'Flip to question'),phone);await dw.locator('.deck-paper[data-side=question]').waitFor({state:'visible'})
-  if(!phone){const panel=dw.locator('.deck-review');await panel.focus();await page.keyboard.press('Space');await dw.locator('.deck-paper[data-side=answer]').waitFor({state:'visible'});await page.keyboard.press('Enter');await dw.locator('.deck-paper[data-side=question]').waitFor({state:'visible'})}
+  let dw=await activeNamed(page,deck);await click(dw,'Add term')
+  const term=page.getByRole('dialog',{name:'Add term'});await term.getByRole('textbox',{name:'Text',exact:true}).fill(question);await term.getByRole('textbox',{name:'Meaning',exact:true}).fill(answer);await term.getByRole('textbox',{name:'Memory Trick',exact:true}).fill('Memory தமிழ்')
+  await click(term,'Save');await term.waitFor({state:'hidden'});dw=await activeNamed(page,deck)
+  await dw.getByRole('switch',{name:'Flashcard mode'}).check()
+  const face=dw.locator('.term-paper')
+  await face.getByRole('heading',{name:question,exact:true}).waitFor();assert.equal(await face.getAttribute('data-side'),'question');assert.ok(!(await face.innerText()).includes(answer))
+  await tapOrClick(btn(dw,'Tap here to flip '+question),phone);await dw.locator('.term-paper[data-side=answer]').waitFor({state:'visible'});assert.ok((await face.innerText()).includes('Memory தமிழ்'));assert.ok(!(await face.innerText()).includes(answer))
+  await click(dw,'Show all details for '+question);const details=page.locator('dialog[open]');assert.ok((await details.innerText()).includes(answer));await click(details,'Close dialog')
+  await tapOrClick(btn(dw,'Flip to text for '+question),phone);await dw.locator('.term-paper[data-side=question]').waitFor({state:'visible'})
+  if(!phone){const flip=btn(dw,'Tap here to flip '+question);await flip.focus();await flip.press('Space');await dw.locator('.term-paper[data-side=answer]').waitFor({state:'visible'});await btn(dw,'Flip to text for '+question).press('Enter');await dw.locator('.term-paper[data-side=question]').waitFor({state:'visible'})}
   assert.ok(await page.locator('[data-win]').count()>=3,'Folder, minimized note, and deck should coexist')
-  if(phone)await click(dw.locator('header'),'Show open windows')
+  if(phone)await click(page.locator('#dock-shell'),'Show open windows')
   await click(page.locator('#dock'),'Show '+note)
   let restored=await activeNamed(page,note);assert.equal((await restored.locator('.editor.tiptap').innerText()).trim(),noteText)
   await noOverflow(page)
@@ -186,13 +187,13 @@ try{
   await writeNote(page,note,f.noteText+' · offline edit')
   await closeWindow(note)
   await activeNamed(page,f.folder)
-  await openTile(active(page),f.deck+' — Flashcard File',f.phone)
+  await openTile(active(page),f.deck+' — Terms File',f.phone)
   const deck=await activeNamed(page,f.deck)
-  await deck.getByRole('tab',{name:'Flashcards',exact:true}).click()
-  await deck.locator('.deck-review[aria-busy=false]').waitFor({state:'visible'})
-  await deck.locator('.deck-paper[data-side=question]').getByRole('heading',{name:f.question,exact:true}).waitFor()
-  await tapOrClick(btn(deck,'Tap here to flip'),f.phone)
-  await wait(deck.locator('.deck-paper[data-side=answer]'));assert.ok((await deck.locator('.deck-paper[data-side=answer]').innerText()).includes(f.answer))
+  await deck.getByRole('switch',{name:'Flashcard mode'}).check()
+  await deck.locator('.term-paper[data-side=question]').getByRole('heading',{name:f.question,exact:true}).waitFor()
+  await tapOrClick(btn(deck,'Tap here to flip '+f.question),f.phone)
+  await wait(deck.locator('.term-paper[data-side=answer]'));assert.ok((await deck.locator('.term-paper[data-side=answer]').innerText()).includes('Memory தமிழ்'));assert.ok(!(await deck.locator('.term-paper[data-side=answer]').innerText()).includes(f.answer))
+  await click(deck,'Show all details for '+f.question);const details=page.locator('dialog[open]');assert.ok((await details.innerText()).includes(f.answer));await click(details,'Close dialog')
   await noOverflow(page);console.log('PASS cold offline restart with server stopped, persisted data and offline save '+f.label)
   await shutdown(context)
   // A second process-restart proves the newly saved offline edit persisted.

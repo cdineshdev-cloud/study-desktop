@@ -21,13 +21,52 @@ const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const active=page=>page.locator('.window.active:not([hidden])')
 async function wait(l){await l.waitFor({state:'visible',timeout:45000});return l}
 async function click(scope,name){await (await wait(btn(scope,name))).click()}
-async function createNote(page,name){
+// Old standalone notes are no longer exposed by New File. Seed one explicit
+// historical fixture in this disposable synthetic profile, then reload through
+// normal startup. All subsequent editor/media interactions use real UI.
+async function createLegacyNote(page,name){
+ await page.evaluate(async name=>{
+  const pointer=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null')
+  const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(pointer?.active.name||'study-desktop');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Unexpected DB creation'))}})
+  try{const now=Date.now(),row={id:crypto.randomUUID(),type:'note',parentId:'',name,updated:now,order:now,html:''}
+   await new Promise((resolve,reject)=>{const tx=db.transaction('entries','readwrite');tx.objectStore('entries').add(row);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})
+  }finally{db.close()}
+ },name)
+ await page.reload({waitUntil:'domcontentloaded'});await wait(btn(page,'Create or manage desktop'))
+ return openNote(page,name)
+}
+async function readCollectionNote(page,collection,name){
+ return page.evaluate(async({collection,name})=>{
+  const pointer=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null')
+  const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(pointer?.active.name||'study-desktop');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Unexpected DB creation'))}})
+  try{
+   const rows=await new Promise((resolve,reject)=>{const r=db.transaction('entries','readonly').objectStore('entries').getAll();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})
+   const owners=rows.filter(x=>x.type==='notes'&&x.name===collection)
+   if(owners.length!==1)throw Error('Expected one collection fixture')
+   return rows.filter(x=>x.type==='note'&&x.parentId===owners[0].id&&x.name===name)
+  }finally{db.close()}
+ },{collection,name})
+}
+async function createManualNote(page,collection,name,text){
  await click(page,'Create or manage desktop')
- await page.getByRole('menuitem',{name:'New Note',exact:true}).click()
+ await page.getByRole('menuitem',{name:'New Notes File (.notes)',exact:true}).click()
  const dialog=page.locator('dialog[open]')
- await dialog.locator('input[name=name]').fill(name);await click(dialog,'Create');await dialog.waitFor({state:'hidden'})
- await page.waitForFunction(n=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')===n,name)
- return active(page)
+ await dialog.locator('input[name=name]').fill(collection);await click(dialog,'Create');await dialog.waitFor({state:'hidden'})
+ const win=active(page)
+ await wait(win.getByRole('region',{name:'Notes collection'}))
+ await click(win,'New note');await win.getByRole('textbox',{name:'Note title',exact:true}).fill(name)
+ const editor=await wait(win.locator('.editor.tiptap[contenteditable=true]'))
+ await editor.fill(text);await editor.press('Control+a');await click(win,'Bold');await editor.locator('strong').waitFor()
+ assert.equal((await editor.locator('strong').innerText()).trim(),text)
+ assert.equal((await readCollectionNote(page,collection,name)).length,0,'Manual draft persisted before Save')
+ await click(win,'Save note');await wait(win.getByRole('button',{name:'Edit note',exact:true}))
+ const rows=await readCollectionNote(page,collection,name);assert.equal(rows.length,1);assert.ok(rows[0].html.includes('<strong>'+text+'</strong>'))
+ return win
+}
+async function openManualNote(page,collection,name){
+ await (await wait(btn(page,collection+'.notes — Notes File'))).dblclick()
+ const win=active(page);await wait(win.getByRole('region',{name:'Notes collection'}))
+ await click(win,'Open note '+name);await wait(win.getByRole('button',{name:'Edit note',exact:true}));return win
 }
 async function closeNote(win){await win.locator('button[aria-label="Close window"]:visible').click();await win.waitFor({state:'hidden'})}
 async function openNote(page,name){await (await wait(btn(page,name+' — Note'))).dblclick();await page.waitForFunction(n=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')===n,name);return active(page)}
@@ -85,11 +124,14 @@ async function run(name){
   stages.push({name:'actual online shell and verified cache',cached})
   phase='rich text and local save'
   const note='Matrix QA '+name,text='தமிழ் Café offline note '+name
-  let win=await createNote(page,note);const editor=await wait(win.locator('.editor.tiptap[contenteditable=true]'))
+  const collection='Matrix collection '+name,manualTitle='Manual note '+name,manualText='தமிழ் manual collection '+name
+  let manual=await createManualNote(page,collection,manualTitle,manualText)
+  await closeNote(manual)
+  let win=await createLegacyNote(page,note);const editor=await wait(win.locator('.editor.tiptap[contenteditable=true]'))
   await editor.fill(text);await editor.press('Control+a');await click(win,'Bold');await editor.locator('strong').waitFor();assert.equal((await editor.locator('strong').innerText()).trim(),text)
   await editor.blur();await win.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:45000})
   await closeNote(win);await close(context)
-  stages.push({name:'actual rich-text formatting and local save'})
+  stages.push({name:'actual manual collection save (no durable draft) and legacy rich-text formatting/local save'})
   phase='safe failure without Web Locks (capability simulation)'
   const blocked=await launch('no-locks')
   await blocked.context.addInitScript(()=>Object.defineProperty(navigator,'locks',{value:undefined,configurable:true}))
@@ -103,9 +145,7 @@ async function run(name){
   await nosw.context.addInitScript(()=>Object.defineProperty(navigator,'serviceWorker',{value:undefined,configurable:true}))
   await nosw.page.goto(url,{waitUntil:'domcontentloaded'})
   await nosw.page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='unsupported')
-  await wait(btn(nosw.page,'Create or manage desktop'));const n=await createNote(nosw.page,'Local-only fallback '+name)
-  const ne=await wait(n.locator('.editor.tiptap'));await ne.fill('தமிழ் local write');await ne.blur()
-  await n.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:45000});await closeNote(n)
+  await wait(btn(nosw.page,'Create or manage desktop'));const n=await createManualNote(nosw.page,'Local-only collection '+name,'Local-only fallback '+name,'தமிழ் local write');await closeNote(n)
   await close(nosw.context);stages.push({name:'simulated missing service worker: truthful unsupported status, local write'})
   phase='actual offline cold browser restart with HTTP origin stopped'
   await stop()
@@ -114,6 +154,14 @@ async function run(name){
   // or network-offline emulation is required to prove there is no server path.
   await page.goto(url,{waitUntil:'domcontentloaded',timeout:60000})
   await wait(btn(page,'Create or manage desktop'));await offlineReady(page,url)
+  manual=await openManualNote(page,collection,manualTitle)
+  assert.equal((await manual.locator('.notes-reading strong').last().innerText()).trim(),manualText)
+  await click(manual,'Edit note');const me=await wait(manual.locator('.editor.tiptap'))
+  await me.press('End');await me.press('ArrowRight');await page.keyboard.insertText(' Offline collection edit')
+  assert.equal((await readCollectionNote(page,collection,manualTitle))[0].html.includes('Offline collection edit'),false)
+  await click(manual,'Save note');await wait(manual.getByRole('button',{name:'Edit note',exact:true}))
+  assert.ok((await readCollectionNote(page,collection,manualTitle))[0].html.includes('Offline collection edit'))
+  await closeNote(manual)
   win=await openNote(page,note)
   const bold=await wait(win.locator('.editor.tiptap strong'));assert.equal((await bold.innerText()).trim(),text)
   const offlineText=' Offline edit';const ed=win.locator('.editor.tiptap');await ed.press('End');await ed.press('ArrowRight');await page.keyboard.insertText(offlineText)
@@ -163,7 +211,7 @@ async function run(name){
   // must retain the unsimulated local database and its offline edit.
   phase='actual offline persistence after second cold restart'
   await close(context);({context,page}=await launch('actual'));if(naturalImages)await installImageWorkerFailure(context);await page.goto(url,{waitUntil:'domcontentloaded',timeout:60000})
-  await wait(btn(page,'Create or manage desktop'));win=await openNote(page,note);assert.ok((await win.locator('.editor.tiptap').innerText()).includes(offlineText.trim()))
+  await wait(btn(page,'Create or manage desktop'));manual=await openManualNote(page,collection,manualTitle);assert.ok((await manual.locator('.notes-reading').innerText()).includes('Offline collection edit'));await closeNote(manual);win=await openNote(page,note);assert.ok((await win.locator('.editor.tiptap').innerText()).includes(offlineText.trim()))
   if(naturalImages){phase='actual image persistence and simulated unavailable optimizer worker';const fallback=await verifySmartImagesAndFallback({page,win,note,engine:name,offlineText,natural:naturalImages});stages.push({name:'actual exact image persistence; simulated unavailable image worker kept original',decision:fallback.forced.decision,attempts:fallback.instrumentation.attempts})}
   await close(context);assert.equal(badRequests.length,0,JSON.stringify(badRequests));assert.equal(pageErrors.length,0,JSON.stringify(pageErrors))
   stages.push({name:'actual second offline cold restart and persisted offline edit'})

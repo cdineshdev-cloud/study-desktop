@@ -163,21 +163,32 @@ async function closeNote(win){
  const key=await win.getAttribute('data-win'),p=win.page();await win.locator('button[aria-label="Close window"]:visible').click()
  await p.locator('[data-win='+JSON.stringify(key)+']').waitFor({state:'detached'})
 }
-async function openNote(p,name){await (await wait(btn(p,name+' — Note'))).dblclick();return named(p,name)}
+async function openNote(p,owner,name){
+ await (await wait(btn(p,owner+'.notes — Notes File'))).dblclick()
+ const win=await named(p,owner+'.notes');await click(win,'Open note '+name);return win
+}
+async function assertSavedNote(win,name,text){
+ await wait(btn(win,'Edit note'));await win.getByRole('heading',{name,exact:true}).waitFor({state:'visible'})
+ const rich=await wait(win.locator('.notes-reading .rich'))
+ await win.page().waitForFunction(({name,text})=>{const el=document.querySelector('.window.active .notes-reading');return el?.querySelector('h1')?.textContent===name&&el.querySelector('.rich')?.innerText.trim()===text},{name,text})
+ assert.equal((await rich.innerText()).trim(),text)
+}
 try{
  phase='first live browser launch';let context;({context,page}=await launch(false));await navigation(page,false);await offlineReady(page,{verifyAll:true})
  assert.equal(await page.locator('#files .finder-item').count(),0,'Disposable browser profile unexpectedly has existing user records')
- const name='Synthetic deployment QA '+head.slice(0,12),text='தமிழ் deployment test · '+head.slice(0,8),edit=' · offline edit'
- phase='synthetic local note create and save'
- await click(page,'Create or manage desktop');await page.getByRole('menuitem',{name:'New Note',exact:true}).click()
- const dialog=page.locator('dialog[open]');await dialog.locator('input[name=name]').fill(name);await click(dialog,'Create');await dialog.waitFor({state:'hidden'})
- let win=await named(page,name),editor=await wait(win.locator('.editor.tiptap[contenteditable=true]'))
- await editor.fill(text);await editor.blur();await win.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:45000});await closeNote(win);await close(context)
- phase='first offline cold browser restart and edit';({context,page}=await launch(true));await navigation(page,true);await offlineReady(page)
- win=await openNote(page,name);editor=await wait(win.locator('.editor.tiptap[contenteditable=true]'));assert.equal((await editor.innerText()).trim(),text)
- await editor.fill(text+edit);await editor.blur();await win.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:45000});await closeNote(win);await close(context)
+ const owner='Synthetic QA '+head.slice(0,12),name='Synthetic deployment note',text='தமிழ் deployment test · '+head.slice(0,8),edit=' · offline edit'
+ phase='synthetic local Notes File and manual Note Save'
+ await click(page,'Create or manage desktop');await page.getByRole('menuitem',{name:'New Notes File (.notes)',exact:true}).click()
+ const dialog=page.locator('dialog[open]');await dialog.locator('input[name=name]').fill(owner);await click(dialog,'Create');await dialog.waitFor({state:'hidden'})
+ let win=await named(page,owner+'.notes');await click(win,'New note')
+ await win.getByRole('textbox',{name:'Note title',exact:true}).fill(name)
+ let editor=await wait(win.locator('.editor.tiptap[contenteditable=true]'))
+ await editor.fill(text);await editor.blur();await click(win,'Save note');await assertSavedNote(win,name,text);await closeNote(win);await close(context)
+ phase='first offline cold browser restart and explicit edit Save';({context,page}=await launch(true));await navigation(page,true);await offlineReady(page)
+ win=await openNote(page,owner,name);await assertSavedNote(win,name,text);await click(win,'Edit note');editor=await wait(win.locator('.editor.tiptap[contenteditable=true]'));assert.equal((await editor.innerText()).trim(),text)
+ await editor.fill(text+edit);await editor.blur();await click(win,'Save note');await assertSavedNote(win,name,text+edit);await closeNote(win);await close(context)
  phase='second offline cold browser restart persistence';({context,page}=await launch(true));await navigation(page,true);await offlineReady(page)
- win=await openNote(page,name);editor=await wait(win.locator('.editor.tiptap[contenteditable=true]'));assert.equal((await editor.innerText()).trim(),text+edit)
+ win=await openNote(page,owner,name);await assertSavedNote(win,name,text+edit)
  await closeNote(win);await close(context)
  assert.deepEqual(blockedRequests,[],'Unexpected browser requests or methods');assert.deepEqual(pageErrors,[],'Browser UI errors')
  console.log('LIVE_PAGES_VERIFIED '+JSON.stringify({commit:head,base:base.href,version,exactStaticUrls:fetched,offlineCachedAssets:assets.length,syntheticOfflineColdRestarts:2,observedHttpRequests:observedRequests.length,localOnly:true}))

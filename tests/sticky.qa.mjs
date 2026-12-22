@@ -71,11 +71,14 @@ try{
  module=await import(pathToFileURL(target).href)
 
  let sid
- await test('Create sticky from direct desktop action and autosave bilingual plain text offline to IndexedDB',async()=>{
+ await test('Existing legacy desktop sticky renders and autosaves bilingual plain text offline to IndexedDB',async()=>{
   await until(()=>button('Create or manage desktop'),'desktop ready')
-  await click('New sticky note')
-  const card=await until(()=>document.querySelector('.sticky-card'),'sticky note')
-  sid=card.dataset.sticky
+  // Legacy standalone entries predate the new .sticky file creation flow.
+  // Seed a synthetic compatible record, then exercise the real desktop board.
+  assert.ok(button('New sticky file'));assert.equal(button('New sticky note'),null)
+  const legacy={...module.fresh('note','','Sticky note'),label:module.STICKY_LABEL,html:'<p><br></p>',color:'yellow',symbol:'sticky:0:0',slot:0}
+  sid=legacy.id;await module.put(legacy)
+  const card=await until(()=>document.querySelector('[data-sticky="'+sid+'"]'),'legacy sticky note')
   const body=card.querySelector('textarea')
   const value='தமிழ் note & <safe>\nsecond line'
   setValue(body,value)
