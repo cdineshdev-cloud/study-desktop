@@ -1,5 +1,7 @@
 name: Manual representative smart-WebP browser benchmark
 on:
+  push:
+    branches: ['benchmark/intentional-crash-recovery-v2']
   workflow_dispatch:
     inputs:
       fixture:
@@ -14,6 +16,12 @@ on:
         default: continuous
         type: choice
         options: [continuous, restart-after-ingest]
+      crash_test:
+        description: "Optional deliberate Chromium renderer crash after file selection (12-image smoke ONLY)"
+        required: true
+        default: none
+        type: choice
+        options: [none, inject-pre-activation]
 permissions:
   contents: read
 concurrency:
@@ -44,6 +52,7 @@ jobs:
           STUDY_BENCH_ALLOW_LARGE: ${{ inputs.fixture == 'representative-1000' && 'YES' || 'NO' }}
           STUDY_BENCH_REPORT: ${{ runner.temp }}/representative-webp-report.json
           STUDY_BENCH_RESTART_AFTER_INGEST: ${{ inputs.session_mode == 'restart-after-ingest' && 'YES' || 'NO' }}
+          STUDY_BENCH_INJECT_IMPORT_CRASH: ${{ (github.event_name == 'push' || inputs.crash_test == 'inject-pre-activation') && 'YES' || 'NO' }}
         run: node tests/benchmark/representative-browser.mjs dist
       - name: Show synthetic report only
         if: always()

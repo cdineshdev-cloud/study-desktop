@@ -1,5 +1,6 @@
 /** Opt-in realistic synthetic smart-WebP ingestion + practical backup benchmark; never run on a real profile. */
 import assert from 'node:assert/strict'
+import {captureOwnedBrowser,closeOwnedCrashedBrowser} from './owned-browser-cleanup.mjs'
 import {createServer} from 'node:http'
 import {readFile,stat,statfs,mkdtemp,rm,writeFile,readdir} from 'node:fs/promises'
 import {tmpdir,cpus,totalmem,freemem} from 'node:os'
@@ -10,6 +11,8 @@ import {createReadStream} from 'node:fs'
 const require=createRequire(import.meta.url)
 const {chromium}=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
 const count=Number(process.env.STUDY_BENCH_IMAGES||8),perImage=Number(process.env.STUDY_BENCH_CARDS_PER_IMAGE||5)
+const intentionalCrashMode=process.env.STUDY_BENCH_INJECT_IMPORT_CRASH==='YES'
+if(intentionalCrashMode&&count!==12)throw Error('Intentional renderer crash testing is allowed only on the disposable 12-image smoke fixture')
 assert.ok(Number.isSafeInteger(count)&&count>=1&&count<=1000,'Invalid image count')
 assert.ok(Number.isSafeInteger(perImage)&&perImage>=1&&perImage<=20,'Invalid cards per image')
 if(count>32&&process.env.STUDY_BENCH_ALLOW_LARGE!=='YES')throw Error('Large benchmark explicitly disabled. Set STUDY_BENCH_ALLOW_LARGE=YES only on disposable runner.')
@@ -21,8 +24,9 @@ const disk=async()=>{const s=await statfs(scratch);return s.bavail*s.bsize}
 const required=estimatedMedia*7+3*1024**3 // source+stage+OPFS+download+temporary copies and 3GiB free reserve.
 const traceEnabled=process.env.STUDY_BENCH_PHASE_TRACE!=='0'
 const restartAfterIngest=process.env.STUDY_BENCH_RESTART_AFTER_INGEST==='YES'
-const report={schemaVersion:3,runMode:restartAfterIngest?'cold-process-restart-after-ingest':'continuous-ingest-and-backup',status:'started',phaseTraceEnabled:traceEnabled,environment:{platform:process.platform,arch:process.arch,node:process.version,cpu:cpus()[0]?.model,logicalCPUs:cpus().length,runner:process.env.RUNNER_OS||'local',memory:memory()},fixture:{requestedImages:count,cardsPerImage:perImage,dataset:'Distinct deterministic structured learning screenshots/diagrams, textured scanned PNG study notes and JPEG whiteboards; original files up to ~1MB, actual pinned browser optimizer worker selects verified smaller output or retains original; synthetic realism not user photography'},requiredFreeDiskBytes:required,availableFreeDiskBytes:await disk(),measurements:{},limitations:['Disposable desktop Chromium profile, not a physical Android/iOS device','Seed bypasses CRUD to isolate bulk backup timing; actual production build UI/worker used for timed backup and restore','Timing excludes separate original generation, actual ingestion optimization and independent verification; stage + activation includes app verification and reload, not human typing delay','Single sample, not p50/p95 or guaranteed 10s/30s performance; only original vs selected stored media bytes, optimized PNG/JPEG no longer have original file hash']}
+const report={schemaVersion:4,benchmarkPurpose:intentionalCrashMode?'intentional-pre-activation-renderer-crash-recovery-test':'ordinary-representative-performance-and-integrity',runMode:restartAfterIngest?'cold-process-restart-after-ingest':'continuous-ingest-and-backup',status:'started',phaseTraceEnabled:traceEnabled,environment:{platform:process.platform,arch:process.arch,node:process.version,cpu:cpus()[0]?.model,logicalCPUs:cpus().length,runner:process.env.RUNNER_OS||'local',memory:memory()},fixture:{requestedImages:count,cardsPerImage:perImage,dataset:'Distinct deterministic structured learning screenshots/diagrams, textured scanned PNG study notes and JPEG whiteboards; original files up to ~1MB, actual pinned browser optimizer worker selects verified smaller output or retains original; synthetic realism not user photography'},requiredFreeDiskBytes:required,availableFreeDiskBytes:await disk(),measurements:{},limitations:['Disposable desktop Chromium profile, not a physical Android/iOS device','Seed bypasses CRUD to isolate bulk backup timing; actual production build UI/worker used for timed backup and restore','Timing excludes separate original generation, actual ingestion optimization and independent verification; stage + activation includes app verification and reload, not human typing delay','Single sample, not p50/p95 or guaranteed 10s/30s performance; only original vs selected stored media bytes, optimized PNG/JPEG no longer have original file hash']}
 let server,context,page,cdp,timer,diagnosticPhase='initial',sampling=false,heapTimedOut=false
+let benchmarkUrl,launchProfileFn,expectedFixture,originalBeforeImport,activationStarted=false,ownedBrowser
 const profilePath=join(scratch,'profile'),diagnostics={samples:[],peakChromiumRssBytes:0,peakRendererRssBytes:0,peakV8BackingStorageBytes:0,crashes:[],visiblePhaseEvents:[],notes:'RSS sum can double-count shared pages; cgroup paths may be unavailable. Periodic sampling is diagnostic and included in wall-clock timings.'}
 report.memoryDiagnostics=diagnostics
 const textOrNull=async p=>{try{return (await readFile(p,'utf8')).trim()}catch{return null}}
@@ -68,6 +72,98 @@ async function sampleMemory(label,includeRenderer=true){
 }
 function startSampling(phase){diagnosticPhase=phase;clearInterval(timer);timer=setInterval(()=>void sampleMemory('periodic'),1000);timer.unref?.()}
 function stopSampling(){clearInterval(timer);timer=undefined}
+/** Audit, never retry, a renderer crash in the synthetic pre-activation import. */
+async function auditOriginalAfterImportCrash(){
+ const started=performance.now(),deadline=started+120_000
+ const recovery={attempted:true,status:'running',originalBenchmarkRemainsFailed:!intentionalCrashMode,interruptedImportRemainsUncompleted:true,intentionalCrashTest:intentionalCrashMode,noImportRetry:true,timeoutMs:120_000,expectedOriginalAssetCount:expectedFixture?.assets.length,expectedOriginalEntryCount:expectedFixture?.entries.length}
+ report.crashRecoveryAudit=recovery
+ const bounded=async(label,job,limit=120_000)=>{
+  const remaining=Math.min(limit,deadline-performance.now())
+  if(remaining<=0)throw Error('Recovery audit deadline exceeded before '+label)
+  let t
+  try{return await Promise.race([job(),new Promise((_,reject)=>{t=setTimeout(()=>reject(Error('Recovery audit timeout: '+label)),remaining)})])}finally{clearTimeout(t)}
+ }
+ diagnosticPhase='crash-recovery-audit'
+ try{
+  assert.ok(expectedFixture&&originalBeforeImport&&launchProfileFn&&benchmarkUrl,'Recovery audit prerequisites missing')
+  recovery.shutdown={}
+  await bounded('close exact isolated crashed Chromium process',()=>closeOwnedCrashedBrowser({owned:ownedBrowser,context,cdp,record:recovery.shutdown}),30000)
+  cdp=null;context=null;page=null
+  assert.equal(recovery.shutdown.confirmedShutdown,true,'Cannot reopen until isolated browser shutdown confirmed')
+  await bounded('launch persisted synthetic profile',()=>launchProfileFn(),30000)
+  await bounded('enable offline mode',()=>context.setOffline(true),5000)
+  const response=await bounded('offline cached application navigation',()=>page.goto(benchmarkUrl,{waitUntil:'domcontentloaded',timeout:25000}),25000)
+  recovery.navigation={status:response?.status(),fromServiceWorker:response?.fromServiceWorker(),elapsedMs:ms(started)}
+  recovery.offlineNavigationVerified=response?.status()===200&&response?.fromServiceWorker()===true
+  assert.equal(new URL(page.url()).origin,new URL(benchmarkUrl).origin,'Recovery audit must stay on the exact synthetic origin')
+  // If cached shell itself reports an error, original IDB data can still be
+  // checked on this same origin; never call that an offline desktop pass.
+  // A fail-closed recovery UI is meaningful evidence, not permission to select
+  // a different library. Still audit the original database read-only if UI
+  // does not show the normal desktop.
+  try{await bounded('normal desktop ready',()=>button(page,'Create or manage desktop').waitFor({state:'visible',timeout:10000}),11000);recovery.desktopReady=recovery.offlineNavigationVerified;recovery.desktopReadyMs=ms(started)}
+  catch(e){recovery.desktopReady=false;recovery.desktopReadyError=String(e.message||e).slice(0,500)}
+  const audit=await bounded('read-only exact original assets and staging residue',()=>page.evaluate(async({expectedIds,originalName,priorDbNames,seconds})=>{
+   const started=performance.now(),check=()=>{if(performance.now()-started>seconds*1000)throw Error('In-browser read-only audit exceeded deadline')}
+   const pointerRaw=localStorage.getItem('study.desktop.active-library.v1'),active=JSON.parse(pointerRaw||'null')?.active.name||'study-desktop'
+   const names=(await indexedDB.databases()).map(d=>d.name).filter(Boolean).sort()
+   if(!names.includes(originalName))throw Error('Original benchmark database missing after crash')
+   const openExisting=name=>new Promise((resolve,reject)=>{const r=indexedDB.open(name);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Audit refuses to create a database'))}})
+   const read=(db,table,method,...args)=>new Promise((resolve,reject)=>{const tx=db.transaction(table,'readonly'),r=tx.objectStore(table)[method](...args);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})
+   const hex=a=>Array.from(new Uint8Array(a),x=>x.toString(16).padStart(2,'0')).join('')
+   const original=await openExisting(originalName),assets=[],tableCounts={},staging=[]
+   let entries
+   try{
+    for(const table of ['entries','assets','progress','history','positions','preferences']){check();tableCounts[table]=await read(original,table,'count')}
+    entries=(await read(original,'entries','getAll')).sort((a,b)=>a.id.localeCompare(b.id))
+    // Bounded one original Blob at a time, no getAll asset payload or copying
+    // the complete archive. Compare exact stored bytes by independent SHA.
+    for(const id of expectedIds){
+     check()
+     const a=await read(original,'assets','get',id)
+     if(!a){assets.push({id,missing:true});continue}
+     assets.push({id:a.id,name:a.name,size:a.blob.size,mime:a.blob.type,hash:hex(await crypto.subtle.digest('SHA-256',await a.blob.arrayBuffer()))})
+    }
+   }finally{original.close()}
+   // Count and status only. Do not activate, seal, dispose, clear or delete
+   // a staging database; it may be evidence of an interrupted transaction.
+   for(const name of names.filter(n=>n.startsWith('study-desktop-library-')&&!priorDbNames.includes(n))){
+    check();let db
+    try{
+     db=await openExisting(name)
+     const stores=Array.from(db.objectStoreNames),meta=stores.includes('workspaceMeta')?await read(db,'workspaceMeta','get','activation'):null
+     const counts={}
+     for(const table of ['entries','assets','assetMeta','marks'])if(stores.includes(table))counts[table]=await read(db,table,'count')
+     staging.push({name,status:meta?.status||'unknown',counts,verified:meta?.report?.verified===true})
+    }catch(e){staging.push({name,error:String(e.message||e).slice(0,220)})}finally{db?.close()}
+   }
+   return {pointerRaw,active,names,entries,assets,tableCounts,staging}
+  },{expectedIds:expectedFixture.assets.map(a=>a.id),originalName:originalBeforeImport.active,priorDbNames:originalBeforeImport.names,seconds:Math.max(1,Math.floor((deadline-performance.now())/1000)-2)}))
+  recovery.pointerUnchanged=audit.pointerRaw===originalBeforeImport.pointerRaw
+  recovery.activeLibraryUnchanged=audit.active===originalBeforeImport.active
+  recovery.originalDatabaseExists=audit.names.includes(originalBeforeImport.active)
+  recovery.stagingResidue=audit.staging
+  recovery.newDatabaseNames=audit.names.filter(x=>!originalBeforeImport.names.includes(x))
+  recovery.originalTableCounts=audit.tableCounts
+  recovery.expectedOriginalTableCounts=originalBeforeImport.tableCounts
+  recovery.originalEntryCount=audit.entries.length
+  recovery.originalAssetCount=audit.assets.length
+  const entryById=new Map(expectedFixture.entries.map(e=>[e.id,e])),assetById=new Map(expectedFixture.assets.map(a=>[a.id,a]))
+  function equalRecord(actual,expected){return !!expected&&Object.keys(actual).length===Object.keys(expected).length&&Object.keys(expected).every(k=>actual[k]===expected[k])}
+  const actualEntryIds=new Set(audit.entries.map(e=>e.id)),actualAssetIds=new Set(audit.assets.map(a=>a.id))
+  const entryDiff=[...audit.entries.filter(e=>!equalRecord(e,entryById.get(e.id))).map(e=>e.id),...expectedFixture.entries.filter(e=>!actualEntryIds.has(e.id)).map(e=>e.id)]
+  const assetDiff=[...audit.assets.filter(a=>!equalRecord(a,assetById.get(a.id))).map(a=>a.id),...expectedFixture.assets.filter(a=>!actualAssetIds.has(a.id)).map(a=>a.id)]
+  recovery.exactOriginalEntries=entryDiff.length===0&&audit.entries.length===expectedFixture.entries.length
+  recovery.exactOriginalStoredImageHashes=assetDiff.length===0&&audit.assets.length===expectedFixture.assets.length
+  recovery.entryMismatchCount=entryDiff.length;recovery.assetMismatchCount=assetDiff.length
+  recovery.entryMismatchSample=entryDiff.slice(0,10);recovery.assetMismatchSample=assetDiff.slice(0,10)
+  recovery.exactOriginalTableCounts=Object.keys(originalBeforeImport.tableCounts).every(k=>audit.tableCounts[k]===originalBeforeImport.tableCounts[k])
+  recovery.originalStoredDataVerified=recovery.pointerUnchanged&&recovery.activeLibraryUnchanged&&recovery.originalDatabaseExists&&recovery.exactOriginalEntries&&recovery.exactOriginalStoredImageHashes&&recovery.exactOriginalTableCounts
+  recovery.status=recovery.originalStoredDataVerified?(recovery.desktopReady?'original-library-and-offline-desktop-verified':'original-data-verified-desktop-needs-attention'):'original-data-integrity-not-verified'
+ }catch(e){recovery.status='audit-incomplete';recovery.error=String(e.stack||e).slice(0,3000)}
+ finally{recovery.elapsedMs=ms(started);console.log('CRASH_RECOVERY_AUDIT '+JSON.stringify(recovery))}
+}
+
 const ms=t=>Math.round((performance.now()-t)*100)/100,hashFile=async path=>{const h=createHash('sha256');for await(const c of createReadStream(path))h.update(c);return h.digest('hex')}
 const button=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const click=async(scope,name)=>button(scope,name).click({timeout:30000})
@@ -92,11 +188,16 @@ try{
  assert.ok(/lossless\s*:\s*1/.test(encoderSource)&&/exact\s*:\s*1/.test(encoderSource)&&/quality\s*:\s*60/.test(encoderSource)&&/method\s*:\s*1/.test(encoderSource),'Benchmark requires selected pinned lossless method1 quality60 in build source')
  report.environment.imageEncoder={sourceSha256:createHash('sha256').update(encoderSource).digest('hex'),webpDependency:packageSource.dependencies?.['@jsquash/webp'],lossless:true,exact:true,method:1,qualityEffort:60};
  await new Promise((r,j)=>server.listen(0,'127.0.0.1',r).once('error',j))
- const url='http://127.0.0.1:'+server.address().port+prefix
+ const url='http://127.0.0.1:'+server.address().port+prefix;benchmarkUrl=url
  const errors=[],workers=[]
  async function launchProfile(){
   context=await chromium.launchPersistentContext(profilePath,{headless:true,viewport:{width:1280,height:800},acceptDownloads:true,serviceWorkers:'allow',args:['--enable-precise-memory-info']})
   page=context.pages()[0]||await context.newPage();page.setDefaultTimeout(45000)
+  // Capture the exact owner at launch, before any possible renderer crash.
+  // If capture is unavailable, ordinary benchmark may continue but controlled
+  // injection/recovery refuses unsafe process signalling.
+  try{ownedBrowser=await captureOwnedBrowser(scratch,profilePath);diagnostics.ownedBrowserLaunches??=[];diagnostics.ownedBrowserLaunches.push({pid:ownedBrowser.root.pid,startTicks:ownedBrowser.root.startTicks})}
+  catch(e){ownedBrowser=null;diagnostics.ownedBrowserCaptureError=String(e.message||e).slice(0,500)}
   page.on('pageerror',e=>errors.push(e.message));page.on('worker',w=>workers.push(w.url()))
   page.on('request',r=>{const u=new URL(r.url());if(/^https?:/.test(u.protocol)&&!r.url().startsWith(url))errors.push('Unexpected asset path '+r.url())})
   page.on('crash',()=>{diagnostics.crashes.push({phase:diagnosticPhase,epochMs:Date.now()});stopSampling();void sampleMemory('renderer-crash',false)})
@@ -104,6 +205,7 @@ try{
   await page.exposeBinding('__studyMemoryMilestone',async(_source,label)=>sampleMemory(String(label))).catch(()=>{})
   await page.exposeBinding('__studyPhaseEvent',(_source,phase)=>{if(diagnostics.visiblePhaseEvents.length<120)diagnostics.visiblePhaseEvents.push(phase)}).catch(()=>{})
  }
+ launchProfileFn=launchProfile
  await launchProfile()
  await page.goto(url,{waitUntil:'domcontentloaded'});await button(page,'Create or manage desktop').waitFor()
  await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000})
@@ -269,6 +371,7 @@ try{
   }finally{stop();db.close()}
  },{count,perImage})
  report.measurements.seedMs=ms(seedStart);report.fixture={...report.fixture,...expected.counts,mediaBytes:expected.mediaBytes,minImageBytes:Math.min(...expected.assets.map(a=>a.size)),maxImageBytes:Math.max(...expected.assets.map(a=>a.size)),uniqueHashes:expected.assets.length}
+ expectedFixture=expected
  assert.equal(expected.assets.length,count)
  assert.ok(workers.some(u=>u.endsWith('/image-optimizer-worker.js')),'Actual browser image optimizer worker not observed')
  const originalMediaBytes=expected.originalStats.reduce((n,a)=>n+a.size,0)
@@ -401,10 +504,37 @@ try{
  assert.equal((await stat(namedPath)).size,archive.size)
  if(await disk()<estimatedMedia*2+2*1024**3)throw Error('Disk guard after named download copy')
  // Actual file picker, worker decode, staged verification, explicit user confirmation and activation.
+ originalBeforeImport=await page.evaluate(async()=>{
+  const pointerRaw=localStorage.getItem('study.desktop.active-library.v1'),active=JSON.parse(pointerRaw||'null')?.active.name||'study-desktop',names=(await indexedDB.databases()).map(d=>d.name).filter(Boolean).sort()
+  if(!names.includes(active))throw Error('Original active library missing before import')
+  const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(active);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Snapshot refuses database creation'))}})
+  const tableCounts={}
+  try{for(const table of ['entries','assets','progress','history','positions','preferences'])tableCounts[table]=await new Promise((resolve,reject)=>{const t=db.transaction(table,'readonly'),r=t.objectStore(table).count();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
+  finally{db.close()}
+  return {pointerRaw,active,names,tableCounts}
+ })
+ report.preImportOriginal={activeLibrary:originalBeforeImport.active,tableCounts:originalBeforeImport.tableCounts}
  startSampling('timed-import-verification')
  const importStart=performance.now(),importWorkerStart=workers.length,picker=page.waitForEvent('filechooser').then(chooser=>{report.measurements.importFileChooserEventMs=ms(importStart);return chooser})
  await click(dlg,'Import Study Desktop backup');await(await picker).setFiles(namedPath)
  report.measurements.importFileSelectedMs=ms(importStart)
+ if(intentionalCrashMode){
+  // Never activate the staged library in this controlled failure test. Request
+  // an actual Chromium renderer crash, not a graceful tab close or fake error.
+  assert.ok(!activationStarted&&originalBeforeImport&&cdp&&ownedBrowser?.root,'Controlled crash prerequisites or verified disposable browser identity missing')
+  const before=await page.evaluate(()=>({verifiedVisible:[...document.querySelectorAll('dialog[open] strong')].some(e=>e.textContent==='Backup verified.'),visibleStatuses:[...document.querySelectorAll('dialog[open] [role=status]')].map(e=>e.textContent?.slice(0,300)).filter(Boolean),pointerRaw:localStorage.getItem('study.desktop.active-library.v1')}))
+  assert.equal(before.pointerRaw,originalBeforeImport.pointerRaw,'Activation pointer changed before controlled crash')
+  const injection={mode:'CDP Page.crash',requested:true,observedRendererCrash:false,afterFileSelectedMs:report.measurements.importFileSelectedMs,verifiedVisibleBeforeInjection:before.verifiedVisible,visibleStatusesBeforeInjection:before.visibleStatuses,activationStarted:false,importRetry:false}
+  report.intentionalCrash=injection
+  const crashEvent=page.waitForEvent('crash',{timeout:10000})
+  // Page.crash can reject its request because the target really did crash.
+  // Only the independent actual page crash event, not this rejection, counts.
+  void cdp.send('Page.crash').then(()=>{injection.cdpRequestResolved=true}).catch(e=>{injection.cdpRequestError=String(e.message||e).slice(0,250)})
+  await crashEvent
+  injection.observedRendererCrash=true
+  injection.rendererCrashObservedMs=ms(importStart)
+  throw Error('INTENTIONAL_RENDERER_CRASH_AFTER_IMPORT_SELECTION (not a completed import)')
+ }
  await dlg.getByText('Backup verified.',{exact:true}).waitFor({state:'visible',timeout:15*60_000})
  report.measurements.importVerifyMs=ms(importStart)
  stopSampling();diagnosticPhase='verified-staging';await sampleMemory('import-verified')
@@ -415,6 +545,7 @@ try{
  assert.deepEqual(await page.evaluate(()=>window.__benchFallback),[],'Backup worker switched to compatibility compression')
  const confirmation=dlg.getByRole('textbox',{name:'Confirm verified backup replacement',exact:true})
  assert.equal(await button(dlg,'Replace with verified backup').isEnabled(),false);await confirmation.fill('REPLACE')
+ activationStarted=true
  startSampling('timed-activation-and-first-usable')
  const activationStart=performance.now(),navigation=page.waitForEvent('framenavigated',{predicate:f=>f===page.mainFrame(),timeout:15*60_000}).then(frame=>{report.measurements.activationNavigationCommitMs=ms(activationStart);return frame})
  await click(dlg,'Replace with verified backup');await navigation;await button(page,'Create or manage desktop').waitFor()
@@ -450,14 +581,33 @@ try{
  report.budget={export10s:report.measurements.exportMs<=10000,import30s:report.measurements.importVerifyPlusFirstUsableMs<=30000,full1000ImageTarget:count===1000,claim:'Only observed runner and representative stored-image dataset (ingestion separately timed), not phone guarantee'}
  report.measurements.exportMBps=Math.round(expected.mediaBytes/(report.measurements.exportMs/1000)/1e6*100)/100
  report.measurements.importMBps=Math.round(expected.mediaBytes/(report.measurements.importVerifyPlusFirstUsableMs/1000)/1e6*100)/100
+ assert.ok(!intentionalCrashMode,'Controlled crash mode unexpectedly reached ordinary import completion')
  report.status='completed';console.log('PRACTICAL_BENCH_RESULT '+JSON.stringify(report))
  if(count===1000&&(!report.budget.export10s||!report.budget.import30s))console.log('USER TARGET NOT MET in this run; do not claim pass')
-}catch(e){stopSampling();diagnostics.failureCgroup=await cgroupSnapshot();diagnostics.failureChromiumProcesses=await procSnapshot();await sampleMemory('caught-failure',false);if(page&&!page.isClosed())try{const trace=await page.evaluate(()=>window.__studyBenchTrace);if(trace)report.partialPhaseTrace=trace}catch{};report.status='failed';report.error=e.stack||String(e);console.error(report.error);process.exitCode=1}
+}catch(e){
+ stopSampling();const failurePhase=diagnosticPhase,failedBeforeActivation=!activationStarted,rendererCrashed=diagnostics.crashes.some(c=>c.phase==='timed-import-verification'||c.phase==='verified-staging')||/Target crashed|Renderer process crashed/i.test(String(e.message||e))
+ diagnostics.failureCgroup=await cgroupSnapshot();diagnostics.failureChromiumProcesses=await procSnapshot();await sampleMemory('caught-failure',false)
+ if(page&&!page.isClosed())try{const trace=await page.evaluate(()=>window.__studyBenchTrace);if(trace)report.partialPhaseTrace=trace}catch{}
+ report.status='failed';report.error=e.stack||String(e);report.failurePhase=failurePhase;console.error(report.error);process.exitCode=1
+ if(rendererCrashed&&failedBeforeActivation&&['timed-import-verification','verified-staging'].includes(failurePhase)&&expectedFixture&&originalBeforeImport)await auditOriginalAfterImportCrash()
+ if(intentionalCrashMode){
+  const recovery=report.crashRecoveryAudit,injection=report.intentionalCrash
+  const pass=!!(injection?.requested&&injection?.observedRendererCrash&&!activationStarted&&recovery?.noImportRetry&&recovery.originalStoredDataVerified&&recovery.pointerUnchanged&&recovery.activeLibraryUnchanged&&recovery.exactOriginalEntries&&recovery.exactOriginalStoredImageHashes&&recovery.exactOriginalTableCounts&&recovery.desktopReady&&recovery.offlineNavigationVerified)
+  report.intentionalCrash={...injection,outcome:pass?'passed':'failed',originalImportCompleted:false,performanceTargetEvaluated:false}
+  if(pass){report.status='intentional-crash-recovery-passed';report.recoveryTestPassed=true;process.exitCode=0;console.log('CONTROLLED_CRASH_RECOVERY_PASS (original library protected; interrupted import did not complete)')}
+  else{report.recoveryTestPassed=false;console.error('CONTROLLED_CRASH_RECOVERY_FAILED (no pass without actual observed renderer crash and complete offline original-data audit)')}
+ }
+}
+
 finally{
  stopSampling();await sampleMemory('before-cleanup',false)
  report.diskBeforeCleanup=await disk().catch(()=>null);report.memoryEnd=memory()
- if(context)await context.close().catch(()=>{})
+ let safeToRemoveProfile=true
+ if(context){
+  const status=await Promise.race([context.close().then(()=>({ok:true})).catch(e=>({ok:false,error:String(e.message||e)})),new Promise(resolve=>setTimeout(()=>resolve({ok:false,error:'context close timeout'}),5000))])
+  if(!status.ok){safeToRemoveProfile=false;report.finalCleanupError=status.error;report.scratchRemovalSkipped='Process shutdown uncertain; disposable runner will clean isolated files'}
+ }
  if(server?.listening)await new Promise(r=>server.close(r))
- await rm(scratch,{recursive:true,force:true});await writeFile(reportPath,JSON.stringify(report,null,2)+'\n')
- console.log('Report '+reportPath+'; synthetic profile and downloads removed')
+ if(safeToRemoveProfile)await rm(scratch,{recursive:true,force:true});await writeFile(reportPath,JSON.stringify(report,null,2)+'\n')
+ console.log('Report '+reportPath+(safeToRemoveProfile?'; synthetic profile and downloads removed':'; profile removal skipped because process shutdown uncertain'))
 }
