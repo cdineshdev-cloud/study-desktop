@@ -58,6 +58,9 @@ jobs:
       - name: Asymmetric landscape safe-area regression
         timeout-minutes: 5
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/safe-area-landscape.mjs dist
+      - name: Actual PWA update safety regression
+        timeout-minutes: 8
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/pwa-update-safety.mjs dist
       - name: Verify GitHub Pages asset paths
         run: node scripts/verify-pages.mjs
       - name: Upload verified Pages artifact

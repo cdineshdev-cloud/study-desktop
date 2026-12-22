@@ -3,6 +3,7 @@ import {B} from './common'
 import {get,toast} from './store'
 import {draft,schedule,saveDraft} from './drafts'
 import SaveStatus from './save-status'
+import LazyOutletBoundary from './lazy-outlet-boundary'
 import {DEFAULT_FLOW} from './flowchart'
 import {useMermaidPreview} from './mermaid-preview'
 import {exportDiagramPng,exportDiagramSvg} from './mermaid-export'
@@ -17,7 +18,7 @@ export function ConceptDocument({id}:{id:string}){
  return <article className="scroll document study-file concept-document" key={id}>
   <div className="study-file-fields"><label>Concept title<input aria-label="Concept title" value={name} placeholder="Concept name" onChange={e=>{setName(e.target.value);schedule(id,{name:e.target.value})}} onBlur={()=>persist(id)}/></label><label>Topic<input aria-label="Concept topic" value={topic} placeholder="e.g. Networking" onChange={e=>{setTopic(e.target.value);schedule(id,{label:e.target.value})}} onBlur={()=>persist(id)}/></label></div>
   <p className="study-file-caption">Explanation, examples & extra details</p>
-  <Suspense fallback={<p className="muted">Opening editor…</p>}><Editor initial={d?.html??x.html??''} onChange={html=>schedule(id,{html})}/></Suspense>
+  <LazyOutletBoundary label="Concept editor"><Suspense fallback={<p className="muted">Opening editor…</p>}><Editor initial={d?.html??x.html??''} onChange={html=>schedule(id,{html})}/></Suspense></LazyOutletBoundary>
   <SaveStatus id={id} className="muted study-file-caption"/>
  </article>
 }

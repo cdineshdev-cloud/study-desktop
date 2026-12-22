@@ -855,3 +855,7 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .window[data-window-drag-floated=true].snapped,.window[data-window-drag-floated=true].maximized{border-radius:var(--radius);border:1px solid var(--edge)}
 .window-snap-preview{position:fixed;z-index:9998;pointer-events:none;box-sizing:border-box;background:color-mix(in srgb,var(--blue) 17%,transparent);border:2px solid color-mix(in srgb,var(--blue) 75%,transparent);border-radius:9px}
 @media(max-width:650px),(max-height:480px) and (pointer:coarse){.window-snap-preview{display:none}}
+
+/* Deferred feature errors stay within their own window/modal, not the desktop. */
+.lazy-outlet-error{margin:10px;padding:12px;border:1px solid var(--line);border-radius:10px;color:var(--ink);background:var(--soft);overflow-wrap:anywhere;flex:none}
+.lazy-outlet-error p{margin:6px 0;font-size:.875rem;line-height:1.5}

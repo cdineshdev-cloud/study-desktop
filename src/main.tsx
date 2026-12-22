@@ -8,6 +8,7 @@ import Deck from './deck'
 import {ConceptDocument,FlowchartDocument} from './study-files'
 import {draft,schedule,saveDraft,flushAll} from './drafts'
 import SaveStatus from './save-status'
+import LazyOutletBoundary from './lazy-outlet-boundary'
 import {prepareOffline} from './pwa'
 import OfflinePreparationStatus from './offline-status'
 import {fitPosition,transformPosition,displayPosition,snapTarget,snappedPosition,floatingPosition,resizeEdges,type ResizeEdge,type SnapTarget} from './window-geometry'
@@ -65,7 +66,7 @@ function BackupPanel({close}:{close:()=>void}){
    await flushAll();await clearWorkspace(verified)
   },true)
  })}
- return <><p>Your folders, notes, cards and attachments stay in this browser. Keep a backup before clearing browser data or switching devices.</p><Suspense fallback={<p role="status">Opening portable backup tools…</p>}><PortableBackupPanel disabled={busy} onBlockLegacy={setPortableBusy}/></Suspense><h3>Legacy backup formats</h3><div className="row flex-wrap"><B label="Export Parquet backup" disabled={blocked} cls="primary" on={()=>void exportNow('parquet')}><Download/> Export Parquet</B>
+ return <><p>Your folders, notes, cards and attachments stay in this browser. Keep a backup before clearing browser data or switching devices.</p><LazyOutletBoundary label="Portable backup tools"><Suspense fallback={<p role="status">Opening portable backup tools…</p>}><PortableBackupPanel disabled={busy} onBlockLegacy={setPortableBusy}/></Suspense></LazyOutletBoundary><h3>Legacy backup formats</h3><div className="row flex-wrap"><B label="Export Parquet backup" disabled={blocked} cls="primary" on={()=>void exportNow('parquet')}><Download/> Export Parquet</B>
  <B label="Import Parquet backup" disabled={blocked} on={()=>restore('.parquet',async file=>(await import('./parquet')).readParquet(file))}><Upload/> Import Parquet</B>
  <B label="Export JSON backup" disabled={blocked} on={()=>void exportNow('json')}><Download/> Export JSON</B>
  <B label="Import JSON backup" disabled={blocked} on={()=>restore('.json,application/json',readBackup)}><Upload/> Import JSON</B></div>
@@ -137,7 +138,7 @@ function Document({id}:{id:string}){
  return <article className="scroll document" key={id}>
  <label className="doc-title-label">{isCard?'Title (required for study)':'Note title'}<input className="document-title" aria-label={isCard?'Card title':'Note title'} placeholder={isCard?'Enter question or term':'Untitled note'} value={name} onChange={e=>{setName(e.target.value);schedule(id,{name:e.target.value})}} onBlur={()=>void saveDraft(id).catch(()=>{})}/></label>
  {isCard&&<div className="doc-fields"><label>Meaning / Answer<textarea rows={3} value={answer} onChange={e=>{setAnswer(e.target.value);schedule(id,{answer:e.target.value})}} onBlur={()=>void saveDraft(id).catch(()=>{})}/></label><label>Memory Trick<textarea rows={2} value={trick} onChange={e=>{setTrick(e.target.value);schedule(id,{trick:e.target.value})}} onBlur={()=>void saveDraft(id).catch(()=>{})}/></label><h3>Extra</h3></div>}
- <Suspense fallback={<p className="muted">Opening editor…</p>}><Editor initial={existing?.html??x.html??''} onChange={html=>schedule(id,{html})}/></Suspense>
+ <LazyOutletBoundary label="Editor"><Suspense fallback={<p className="muted">Opening editor…</p>}><Editor initial={existing?.html??x.html??''} onChange={html=>schedule(id,{html})}/></Suspense></LazyOutletBoundary>
  <SaveStatus id={id} detail={isCard&&!name.trim()?'Untitled draft (not included in study)':'This browser only'}/></article>
 }
 function App(){
@@ -274,7 +275,7 @@ function App(){
  ]:[]
  useEffect(()=>{if(dockMenu&&(!dockShown||!menuWin))setDockMenu(null)},[dockMenu,dockShown,menuWin])
  useEffect(()=>{if(!dockOpen)return;const pointer=(e:PointerEvent)=>{if(!(e.target instanceof Element)||!e.target.closest('#dock-shell,.window-switch-button,.dock-context-menu'))setDockOpen(false)};const escape=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!dockMenu&&!document.querySelector('dialog[open]')){setDockOpen(false);(document.querySelector<HTMLElement>('.window.active .window-switch-button')??document.querySelector<HTMLElement>('#dock-trigger'))?.focus({preventScroll:true});e.preventDefault()}};window.addEventListener('pointerdown',pointer);window.addEventListener('keydown',escape);return()=>{window.removeEventListener('pointerdown',pointer);window.removeEventListener('keydown',escape)}},[dockOpen,phone,dockMenu])
- if(error)return <div className="startup"><h2>Study Desktop</h2><p>{error}</p><B label="Retry" cls="primary" on={()=>location.reload()}>Retry</B><p>No local database was cleared during this startup failure.</p><Suspense fallback={<p role="status">Opening recovery options…</p>}><StartupLibraryRecovery startup/></Suspense></div>
+ if(error)return <div className="startup"><h2>Study Desktop</h2><p>{error}</p><B label="Retry" cls="primary" on={()=>location.reload()}>Retry</B><p>No local database was cleared during this startup failure.</p><LazyOutletBoundary label="Retained library recovery"><Suspense fallback={<p role="status">Opening recovery options…</p>}><StartupLibraryRecovery startup/></Suspense></LazyOutletBoundary></div>
  if(!ready)return <div className="startup" role="status">Opening Study Desktop…</div>
  const callbacks={onTrash:trash,onAppearance:preferences,onBackup:backups,onSpotlight:search}
  return <>
