@@ -189,7 +189,7 @@ try{
  await btn(term,'Cancel').click();await btn(term,'Discard').click();await term.waitFor({state:'hidden'});await close(win)
 
  win=await open('concepts','QA Concepts.concept','Concept File');await btn(win,'Edit QA concept').click()
- await checks('Concept editor',[['Concept title',win.getByRole('textbox',{name:'Concept text'}),{font:true}],['Concept topic',win.getByRole('textbox',{name:'Concept topic'}),{font:true}],['Back to concepts',btn(win,'Back to concepts')],['Save concept',btn(win,'Save')],['Cancel concept edit',btn(win,'Cancel concept edit')],...await richControls(win)],{win})
+ await checks('Concept editor',[['Concept title',win.getByRole('textbox',{name:'Concept text'}),{font:true}],['Concept topic',win.getByRole('combobox',{name:'Concept topic',exact:true}),{font:true}],['Back to concepts',btn(win,'Back to concepts')],['Save concept',btn(win,'Save')],['Cancel concept edit',btn(win,'Cancel concept edit')],...await richControls(win)],{win})
  await btn(win,'Cancel concept edit').click();await close(win)
 
  win=await open('flows','QA Flows.flowchart','Flowchart File');await btn(win,'Open QA diagram').click();await btn(win,'Edit flowchart').click()
