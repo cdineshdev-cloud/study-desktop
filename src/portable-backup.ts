@@ -1,6 +1,5 @@
 import {clean,link,freezePortableSnapshot,activatePortableStage} from './store'
 import {flushAll} from './drafts'
-import {rasterMime} from './common'
 import {exportSdesk,importSdesk,inspectSdesk,type Progress,type Report,type Writer} from './sdesk'
 import {sourceFromFrozenIdb} from './idb-source'
 import {IdbSdeskStage} from './idb-stage'
@@ -114,14 +113,15 @@ export async function preparePortableImport(file:Blob,signal:AbortSignal,notify:
  signal.throwIfAborted()
  const {manifest}=await inspectSdesk(file,{signal})
  const totalBytes=file.size,totalMediaBytes=manifest.mediaBytes,totalRecords=recordCount(manifest.counts)
- const stage=new IdbSdeskStage({htmlRefs:portableHtmlRefs,signal,onPhase:phase=>notify({phase:phase==='validating'?'Checking stored relationships':'Sealing verified local library',totalBytes,totalMediaBytes,totalRecords}),validateAsset:async(meta,blob)=>{
-  if(meta.mime.startsWith('image/')&&await rasterMime(blob)!==meta.mime)throw Error('An archived image has invalid or incompatible binary data. No existing data was changed.')
- }})
+ const stage=new IdbSdeskStage({htmlRefs:portableHtmlRefs,signal,onPhase:phase=>notify({phase:phase==='validating'?'Checking stored relationships':'Sealing verified local library',totalBytes,totalMediaBytes,totalRecords})})
  let session:Awaited<ReturnType<typeof createBackupCodec>>|undefined
  try{
   notify({phase:'Preparing offline decompression',totalBytes,totalMediaBytes,totalRecords})
   session=await createBackupCodec(signal,()=>notify({phase:'Compatibility decompression (may be slower)',totalBytes,totalMediaBytes,totalRecords}))
   const report=await importSdesk(file,stage,{codec:session.codec,signal,onProgress:stats=>notify({phase:session!.worker?'Verifying and staging backup':'Verifying and staging (compatibility mode)',stats,totalBytes,totalMediaBytes,totalRecords})})
+  // Legacy JSON accepted arbitrary attachment MIME. Keep the exact archived
+  // bytes, names, MIME and preferences for recoverability. Rendering independently
+  // checks whether an asset is a supported raster; unsupported data stays a download.
   signal.throwIfAborted();return {stage,report}
  }catch(e){try{await stage.dispose()}catch(cleanup){throw new AggregateError([e,cleanup],'Import failed and temporary storage could not be cleaned. Existing data was not changed.')}throw e}
  finally{session?.close()}

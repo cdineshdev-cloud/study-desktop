@@ -106,5 +106,5 @@ export default function RichEditor({initial,onChange}:{initial:string,onChange:(
  {['link','audio','video','youtube'].map(k=><B key={k} label={'Insert '+k} on={()=>addLink(k)}>{k}</B>)}
  <B label="Attach file" on={()=>addFile('*/*')}>Attach</B><B label="Find and replace" on={replace}>Find / replace</B>
  {button('Undo',e=>e.chain().focus().undo().run(),'↶')}{button('Redo',e=>e.chain().focus().redo().run(),'↷')}
- </div>}{pending>0&&<p role="status" className="muted attachment-status">Preparing {pending} attachment{pending===1?'':'s'}…</p>}<div ref={ref} className="editor-surface" aria-busy={!ready}/></div>
+ </div>}{pending>0&&<p role="status" className="muted attachment-status">Preparing / optimizing {pending} attachment{pending===1?'':'s'}…</p>}<div ref={ref} className="editor-surface" aria-busy={!ready}/></div>
 }

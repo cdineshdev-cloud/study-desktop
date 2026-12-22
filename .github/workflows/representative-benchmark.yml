@@ -1,0 +1,44 @@
+name: Manual representative smart-WebP browser benchmark
+on:
+  workflow_dispatch:
+    inputs:
+      fixture:
+        description: "12-image smoke or 1,000 realistic synthetic images (original files up to ~1MiB, not forced 1GB)"
+        required: true
+        default: representative-smoke
+        type: choice
+        options: [representative-smoke, representative-1000]
+permissions:
+  contents: read
+concurrency:
+  group: study-representative-benchmark
+  cancel-in-progress: false
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm run build
+      - name: Pinned browser tooling
+        run: |
+          npm ci --prefix qa/browser
+          qa/browser/node_modules/.bin/playwright install --with-deps chromium
+      - name: Isolated representative smart-ingestion benchmark
+        timeout-minutes: 35
+        env:
+          STUDY_PLAYWRIGHT_MODULE: ${{ github.workspace }}/qa/browser/node_modules/playwright
+          STUDY_BENCH_IMAGES: ${{ inputs.fixture == 'representative-1000' && '1000' || '12' }}
+          STUDY_BENCH_ALLOW_LARGE: ${{ inputs.fixture == 'representative-1000' && 'YES' || 'NO' }}
+          STUDY_BENCH_REPORT: ${{ runner.temp }}/representative-webp-report.json
+        run: node tests/benchmark/representative-browser.mjs dist
+      - name: Show synthetic report only
+        if: always()
+        run: |
+          test ! -f "$RUNNER_TEMP/representative-webp-report.json" || cat "$RUNNER_TEMP/representative-webp-report.json"

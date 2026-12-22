@@ -8,11 +8,25 @@ console.log('Type checking...');
 execFileSync('node_modules/.bin/tsc',[],{stdio:'inherit'})
 // The source of static assets is public/, never stale prior dist output.
 fs.rmSync('dist',{recursive:true,force:true});fs.cpSync('public','dist',{recursive:true})
+// Explicit same-origin WASM paths for image worker; no CDN/runtime npm fetch.
+for(const [from,to] of [
+ ['@jsquash/webp/codec/enc/webp_enc.wasm','image-webp_enc.wasm'],
+ ['@jsquash/webp/codec/enc/webp_enc_simd.wasm','image-webp_enc_simd.wasm'],
+ ['@jsquash/webp/codec/dec/webp_dec.wasm','image-webp_dec.wasm'],
+ ['@jsquash/png/codec/pkg/squoosh_png_bg.wasm','image-squoosh_png_bg.wasm']
+])fs.copyFileSync(path.join('node_modules',from),path.join('dist',to))
+const imageLicenses=[
+ ['jSquash WebP package','@jsquash/webp/LICENSE'],['WebP codec notice','@jsquash/webp/codec/LICENSE.codec.md'],
+ ['jSquash PNG package','@jsquash/png/LICENSE'],['PNG codec notice','@jsquash/png/codec/LICENSE.codec.md'],
+ ['WASM feature detection','wasm-feature-detect/LICENSE']
+].map(([name,file])=>name+'\n'+fs.readFileSync(path.join('node_modules',file),'utf8')).join('\n\n')
+fs.writeFileSync('dist/image-codec-licenses.txt',imageLicenses)
+
 console.log('Compiling styles...');
 execFileSync('node_modules/.bin/tailwindcss',['-i','src/style.css','-o','dist/style.css','--content','./src/*.tsx','--minify'],{stdio:'inherit'})
 for(const name of fs.readdirSync('dist'))if(/^part-.*\.js$/.test(name))fs.unlinkSync('dist/'+name)
 console.log('Bundling application...');
-const bundled=await build({metafile:true,entryPoints:{app:'src/main.tsx','flow-worker':'src/flow-worker.ts','backup-worker':'src/backup-worker.ts','opfs-writer-worker':'src/opfs-writer-worker.ts'},outdir:'dist',minify:true,jsx:'automatic',bundle:true,format:'esm',splitting:true,chunkNames:'part-[hash]',target:'es2022',legalComments:'none'})
+const bundled=await build({metafile:true,entryPoints:{app:'src/main.tsx','flow-worker':'src/flow-worker.ts','backup-worker':'src/backup-worker.ts','opfs-writer-worker':'src/opfs-writer-worker.ts','image-optimizer-worker':'src/image-optimizer-worker.ts'},outdir:'dist',minify:true,jsx:'automatic',bundle:true,format:'esm',splitting:true,chunkNames:'part-[hash]',target:'es2022',legalComments:'none'})
 // Measure app's eager JS graph separately from lazy editor, Mermaid and backup assets.
 const eager=new Set()
 const visit=(file)=>{if(eager.has(file))return;eager.add(file);for(const imp of bundled.metafile.outputs[file]?.imports??[])if(!imp.external&&imp.kind==='import-statement'&&bundled.metafile.outputs[imp.path])visit(imp.path)}
@@ -28,7 +42,7 @@ const walk=(dir)=>fs.readdirSync(dir,{withFileTypes:true}).flatMap(entry=>{
  if(entry.name.startsWith('.'))return []
  return entry.isDirectory()?walk(child):entry.isFile()?[child]:[]
 })
-const shell=walk('dist').map(file=>path.relative('dist',file).split(path.sep).join('/')).filter(file=>file!=='sw.js'&&/\.(?:html|css|svg|js|mjs|png|jpe?g|gif|webp|avif|ico|webmanifest|wasm|woff2?|json|bin)$/i.test(file)).sort().map(file=>{
+const shell=walk('dist').map(file=>path.relative('dist',file).split(path.sep).join('/')).filter(file=>file!=='sw.js'&&/\.(?:html|css|svg|js|mjs|png|jpe?g|gif|webp|avif|ico|webmanifest|wasm|woff2?|json|bin|txt)$/i.test(file)).sort().map(file=>{
  const bytes=fs.readFileSync(path.join('dist',file))
  return {path:'./'+file,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')}
 })

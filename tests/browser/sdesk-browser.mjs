@@ -8,7 +8,29 @@ const ms=start=>Math.round((performance.now()-start)*100)/100
 function pngFixture(){
  const chunk=(type,data)=>{const body=Buffer.concat([Buffer.from(type),data]);let crc=0xffffffff;for(const b of body){crc^=b;for(let i=0;i<8;i++)crc=(crc>>>1)^((crc&1)?0xedb88320:0)}const len=Buffer.alloc(4),tail=Buffer.alloc(4);len.writeUInt32BE(data.length);tail.writeUInt32BE((crc^0xffffffff)>>>0);return Buffer.concat([len,body,tail])}
  const hdr=Buffer.alloc(13);hdr.writeUInt32BE(1,0);hdr.writeUInt32BE(1,4);hdr[8]=8;hdr[9]=6
- return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',hdr),chunk('IDAT',deflateSync(Buffer.from([0,20,110,180,255]))),chunk('IEND',Buffer.alloc(0))])
+ return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',hdr),chunk('tEXt',Buffer.from('Description\0Preserve original metadata')),chunk('IDAT',deflateSync(Buffer.from([0,20,110,180,255]))),chunk('IEND',Buffer.alloc(0))])
+}
+// Metadata-free opaque pattern: independent PNG bytes with correct CRCs.
+function smartPngFixture(){
+ const chunk=(type,data)=>{const body=Buffer.concat([Buffer.from(type),data]);let crc=0xffffffff;for(const b of body){crc^=b;for(let i=0;i<8;i++)crc=(crc>>>1)^((crc&1)?0xedb88320:0)}const len=Buffer.alloc(4),tail=Buffer.alloc(4);len.writeUInt32BE(data.length);tail.writeUInt32BE((crc^0xffffffff)>>>0);return Buffer.concat([len,body,tail])}
+ const w=512,h=384,hdr=Buffer.alloc(13);hdr.writeUInt32BE(w);hdr.writeUInt32BE(h,4);hdr[8]=8;hdr[9]=6
+ const rows=Buffer.alloc(h*(w*4+1));for(let y=0;y<h;y++)for(let x=0;x<w;x++){const p=y*(w*4+1)+1+x*4;rows[p]=(x%3)*100;rows[p+1]=(y%5)*40;rows[p+2]=80;rows[p+3]=255}
+ return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',hdr),chunk('IDAT',deflateSync(rows)),chunk('IEND',Buffer.alloc(0))])
+}
+async function verifyPixelEquality(page,filename,png){
+ return page.evaluate(async({filename,base64})=>{
+  const pointer=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null'),name=pointer?.active.name||'study-desktop'
+  const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(name);r.onerror=()=>reject(r.error);r.onsuccess=()=>resolve(r.result);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Unexpected DB creation'))}})
+  try {
+   const assets=await new Promise((resolve,reject)=>{const r=db.transaction('assets','readonly').objectStore('assets').getAll();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})
+   const asset=assets.find(a=>a.name===filename);if(!asset)throw Error('Missing image')
+   const source=new Blob([Uint8Array.from(atob(base64),c=>c.charCodeAt(0))],{type:'image/png'})
+   const pixels=async blob=>{const bitmap=await createImageBitmap(blob,{premultiplyAlpha:'none',colorSpaceConversion:'none'});try{const canvas=new OffscreenCanvas(bitmap.width,bitmap.height),ctx=canvas.getContext('2d');ctx.drawImage(bitmap,0,0);return {width:bitmap.width,height:bitmap.height,data:ctx.getImageData(0,0,bitmap.width,bitmap.height).data}}finally{bitmap.close()}}
+   const a=await pixels(source),b=await pixels(asset.blob)
+   const data=new Uint8Array(await asset.blob.arrayBuffer())
+   return {mime:asset.blob.type,bytes:asset.blob.size,width:b.width,height:b.height,pixelExact:a.width===b.width&&a.height===b.height&&a.data.every((v,i)=>v===b.data[i]),vp8l:String.fromCharCode(...data.subarray(12,16))==='VP8L'}
+  }finally{db.close()}
+ },{filename,base64:png.toString('base64')})
 }
 const pointer=page=>page.evaluate(()=>JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null'))
 // Read-only browser IDB inspection for exact binary and record integrity. No test writes bypass the UI.
@@ -52,11 +74,26 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  const image=await wait(binary.locator('img[alt='+JSON.stringify(asset)+']'))
  await image.evaluate(img=>img.decode());assert.equal(await image.evaluate(img=>img.naturalWidth),1)
  await binary.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:30000})
+ // Real browser is already offline, with all lazy chunks + WASM in verified cache.
+ const cached=await page.evaluate(async()=>{const names=await caches.keys();const paths=(await Promise.all(names.map(async n=>(await (await caches.open(n)).keys()).map(r=>new URL(r.url).pathname)))).flat();return paths})
+ for(const file of ['image-optimizer-worker.js','image-webp_enc.wasm','image-webp_enc_simd.wasm','image-webp_dec.wasm','image-squoosh_png_bg.wasm'])assert.ok(cached.some(p=>p.endsWith('/'+file)),'Offline codec missing '+file)
+ const smart=smartPngFixture(),smartName='smart-'+label+'.png',workerUrls=[]
+ const onWorker=w=>workerUrls.push(w.url());page.on('worker',onWorker)
+ const smartStart=performance.now()
+ const upload=page.waitForEvent('filechooser');await click(binary,'Insert image');await (await upload).setFiles({name:smartName,mimeType:'image/png',buffer:smart})
+ const optimized=await wait(binary.locator('img[alt='+JSON.stringify(smartName)+']'))
+ await optimized.evaluate(img=>img.decode());await binary.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:30000})
+ const proof=await verifyPixelEquality(page,smartName,smart)
+ assert.equal(proof.mime,'image/webp',JSON.stringify(proof));assert.ok(proof.bytes<smart.length);assert.ok(proof.vp8l);assert.ok(proof.pixelExact);assert.deepEqual([proof.width,proof.height],[512,384])
+ assert.ok(workerUrls.some(u=>u.endsWith('/image-optimizer-worker.js'))||page.workers().some(w=>w.url().endsWith('/image-optimizer-worker.js')),'Actual optimizer worker absent')
+ assert.equal(await binary.locator('a[download='+JSON.stringify(smartName.replace('.png','.webp'))+']').count(),1)
+ page.off('worker',onWorker)
+ console.log('PASS offline real WebP ingestion and exact browser-decoded pixels '+label+' '+JSON.stringify({...proof,sourceBytes:smart.length,ms:ms(smartStart)}))
  await closeWindow(binary)
  const before=await snapshot(page),original=before.assets.find(a=>a.name===asset)
  assert.ok(original);assert.equal(original.mime,'image/png');assert.equal(original.hash,sha(png));assert.equal(original.base64,png.toString('base64'))
  assert.ok(before.entries.some(e=>e.name===note&&e.html.includes(noteText)));assert.ok(before.entries.some(e=>e.type==='card'&&e.name===question&&e.answer===answer))
- assert.ok(before.entries.some(e=>e.name===name&&e.html.includes(original.id)))
+ assert.ok(before.entries.some(e=>e.name===name&&e.html.includes(original.id)));const smartStored=before.assets.find(a=>a.name===smartName);assert.ok(smartStored&&smartStored.mime==='image/webp'&&smartStored.size===proof.bytes);assert.ok(before.entries.some(e=>e.name===name&&e.html.includes(smartStored.id)))
  const openBackup=async()=>{
   await click(page,'Create or manage desktop');await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click()
   const dlg=page.locator('dialog[open]').last()

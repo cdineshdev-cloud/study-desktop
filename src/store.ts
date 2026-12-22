@@ -41,7 +41,13 @@ export function clean(html:string){return DOMPurify.sanitize(html,{ALLOWED_TAGS:
 let toastTimer=0
 export function toast(s:string){const box=document.getElementById('toast');if(!box)return;box.textContent=s;box.hidden=false;clearTimeout(toastTimer);toastTimer=window.setTimeout(()=>box.hidden=true,2450)}
 export function warning(s:string){const b=document.getElementById('warning');if(b){b.hidden=false;b.textContent=s}}
-let pending=0,queued=0,prefsDirty=false
+let pending=0,queued=0,prefsDirty=false,attachmentIngestions=0
+/** Prevent a backup/restore operation from overtaking an image still being
+ * verified in the local optimizer worker. Editor drafts remain writable. */
+export function beginAttachmentIngestion(){
+ assertWrite();attachmentIngestions++;document.body?.setAttribute('data-attachment-busy','');let ended=false
+ return ()=>{if(ended)return;ended=true;attachmentIngestions--;if(!attachmentIngestions)document.body?.removeAttribute('data-attachment-busy')}
+}
 const dirtyPositions=new Set<string>(),pendingDraftIds=new Set<string>()
 export function markDraftPending(id:string){pendingDraftIds.add(id)}
 export function markDraftSaved(id:string){pendingDraftIds.delete(id);if(!unsaved()){const w=document.getElementById('warning');if(w)w.hidden=true}}
@@ -52,9 +58,9 @@ export const safe=(p:PromiseLike<unknown>)=>{pending++;return Promise.resolve(p)
 function enqueue<T>(op:()=>Promise<T>):Promise<T>{
  queued++;const result=queue.then(op).finally(()=>{queued--;if(!unsaved()){const w=document.getElementById('warning');if(w)w.hidden=true}});queue=result.then(()=>{},()=>{});return result
 }
-function assertNoFailedWrites(){if(recoverableEntries.size||recoverablePatches.size||prefsDirty||dirtyPositions.size||pendingDraftIds.size)throw Error('A local edit is unsaved. Retry saving it or export a backup before changing files.')}
+function assertNoFailedWrites(){if(attachmentIngestions)throw Error('Wait for attachments to finish saving.');if(recoverableEntries.size||recoverablePatches.size||prefsDirty||dirtyPositions.size||pendingDraftIds.size)throw Error('A local edit is unsaved. Retry saving it or export a backup before changing files.')}
 export async function flushWrites(){await queue;assertNoFailedWrites()}
-export function unsaved(){return pending>0||queued>0||prefsDirty||dirtyPositions.size>0||recoverableEntries.size>0||recoverablePatches.size>0||pendingDraftIds.size>0}
+export function unsaved(){return attachmentIngestions>0||pending>0||queued>0||prefsDirty||dirtyPositions.size>0||recoverableEntries.size>0||recoverablePatches.size>0||pendingDraftIds.size>0}
 let locked=false,restoring=false
 let releaseWorkspace:()=>void=()=>{},locking:Promise<void>|undefined
 /** One pending acquisition per context; a second init must not release the first lock. */
@@ -461,7 +467,7 @@ async function encodeSnapshot(snapshot:Awaited<ReturnType<typeof snapshotRecords
  for(const a of snapshot.assets)data.assets.push({id:a.id,name:a.name,mime:a.blob.type,data:await encode(a.blob)})
  return data
 }
-export async function makeBackup(){return encodeSnapshot(await enqueue(snapshotRecords))}
+export async function makeBackup(){if(attachmentIngestions)throw Error('Wait for attachments to finish saving.');return encodeSnapshot(await enqueue(()=>{if(attachmentIngestions)throw Error('Wait for attachments to finish saving.');return snapshotRecords()}))}
 function download(blob:Blob,filename:string){
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
 }
@@ -501,7 +507,7 @@ export async function clearWorkspace(verified:VerifiedBackupReceipt){
  restoring=true
  try{
   await enqueue(async()=>{
-   if(recoverableEntries.size||recoverablePatches.size||prefsDirty||dirtyPositions.size||pendingDraftIds.size)throw Error('Some edits have not been saved. Export a new backup before clearing.')
+   if(attachmentIngestions||recoverableEntries.size||recoverablePatches.size||prefsDirty||dirtyPositions.size||pendingDraftIds.size)throw Error('Some edits have not been saved. Export a new backup before clearing.')
    const current=await encodeSnapshot(await snapshotRecords())
    if(await revisionOf(current)!==receipt.revision)throw Error('The workspace changed after export. Nothing was cleared; export a new backup.')
    await db.transaction('rw',contentTables(),async()=>{

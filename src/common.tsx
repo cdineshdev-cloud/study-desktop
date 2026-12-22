@@ -1,5 +1,6 @@
 import React,{useEffect,useState} from 'react'
-import {type Entry,db,toast,uid,link,clean,assertWrite,saveAsset} from './store'
+import {type Entry,db,toast,uid,link,clean,assertWrite,saveAsset,beginAttachmentIngestion} from './store'
+import {optimizeUploadedRaster} from './image-optimizer-client'
 import {Star,X} from 'lucide-react'
 import {createRoot} from 'react-dom/client'
 /** Small, original vector artwork, shared by Finder, search results, Trash and Dock. */
@@ -107,14 +108,48 @@ export async function storeFile(f:File,image=false){
  assertWrite()
  if(f.size===0)throw Error('This file is empty.')
  if(f.size>50*1024*1024)throw Error('Choose an attachment smaller than 50 MB.')
- const mime=image?await rasterMime(f):''
- if(image&&!mime)throw Error('Choose a PNG, JPEG, WebP, GIF, AVIF or BMP image.')
- // Blob slicing changes only the safe MIME metadata, not bytes, and does not
- // resample/re-encode images. Each attachment retains its name and unique ID.
- const blob=f.slice(0,f.size,mime||'application/octet-stream')
- const id=uid();await saveAsset({id,name:f.name,blob});return id
+ const end=beginAttachmentIngestion()
+ try{
+  // Always sniff raster content, even through a generic attachment action.
+  const mime=await rasterMime(f)
+  if(image&&!mime)throw Error('Choose a PNG, JPEG, WebP, GIF, AVIF or BMP image.')
+  let blob=f.slice(0,f.size,mime||'application/octet-stream')
+  let message=''
+  if(mime){
+   toast('Preparing image locally…')
+   const result=await optimizeUploadedRaster(blob,mime)
+   if(result.kind==='optimized'){
+    const candidate=new Blob([result.bytes],{type:'image/webp'})
+    if(candidate.size<blob.size&&await rasterMime(candidate)==='image/webp'){
+     const saving=100*(blob.size-candidate.size)/blob.size
+     blob=candidate;message='Lossless WebP saved · '+saving.toFixed(1)+'% smaller'
+    }else message='Original image kept.'
+   }else if(result.reason==='metadata'||result.reason==='animated')message='Original image kept to preserve metadata or animation.'
+   else if(result.reason==='not-smaller')message='Original image kept (no smaller lossless copy).'
+   else message='Original image kept (safe optimization unavailable).'
+  }
+  // Existing v1 asset format: original filename, actual stored MIME and
+  // intrinsic dimensions. Newly converted source-file bytes are not retained.
+  const id=uid();await saveAsset({id,name:f.name,blob});if(message)toast(message);return id
+ }finally{end()}
 }
-export async function wallpaper(){const id=(await db.preferences.get('prefs'))?.custom;if(!id)return '';const a=await db.assets.get(id);return a?URL.createObjectURL(a.blob):''}
+export function imageDownloadName(name:string,mime:string){
+ const extensions:Record<string,string[]>={'image/webp':['webp'],'image/png':['png'],'image/jpeg':['jpg','jpeg'],'image/gif':['gif'],'image/avif':['avif'],'image/bmp':['bmp']}
+ const allowed=extensions[mime];if(!allowed)return name
+ const dot=name.lastIndexOf('.'),extension=dot>0?name.slice(dot+1).toLowerCase():''
+ if(allowed.includes(extension))return name
+ return (dot>0?name.slice(0,dot):name||'Image')+'.'+allowed[0]
+}
+export async function wallpaper(){
+ try{
+  const id=(await db.preferences.get('prefs'))?.custom;if(!id)return ''
+  const a=await db.assets.get(id);if(!a||!/^image\/(webp|png|jpeg|gif|avif|bmp)$/.test(a.blob.type)||await rasterMime(a.blob)!==a.blob.type)return ''
+  // Preserve the saved preference/bytes for recovery but render the default
+  // wallpaper when unsupported, missing or mismatched. Never inline SVG.
+  if((await db.preferences.get('prefs'))?.custom!==id)return ''
+  return URL.createObjectURL(a.blob)
+ }catch{return ''}
+}
 export type MediaAttrs={asset?:string,media?:string,src?:string,width?:string,align?:string,caption?:string}
 export const attrs=['asset','media','src','width','align','caption'] as const
 export function preview(src:string,caption:string){
@@ -134,18 +169,23 @@ export function mountMedia(el:HTMLElement,a:MediaAttrs,edit?:(data:MediaAttrs)=>
   const ph=document.createElement('div');ph.textContent='Attachment';el.append(ph)
   const load=()=>{
    observer?.disconnect()
-   db.assets.get(a.asset!).then(obj=>{
+   db.assets.get(a.asset!).then(async obj=>{
     if(!live)return
     if(!obj){ph.textContent='Attachment unavailable';return}
+    // Older or imported assets may preserve a declared MIME that disagrees
+    // with the original bytes. Never expose those as an inline image or preview.
+    const inline=a.media==='image'&&/^image\/(webp|png|jpeg|gif|avif|bmp)$/.test(obj.blob.type)
+      &&await rasterMime(obj.blob).catch(()=>'')===obj.blob.type
+    if(!live)return // Node can be disposed while the asynchronous prefix read runs.
     ph.textContent=''
-    if(a.media==='image'&&/^image\/(webp|png|jpeg|gif|avif|bmp)$/.test(obj.blob.type)){
+    if(inline){
      url=URL.createObjectURL(obj.blob)
      const img=document.createElement('img');img.src=url;img.alt=cap||obj.name;img.loading='lazy';img.decoding='async';img.style.width='100%'
      const open=button('',()=>previewBlob(obj.blob,cap||obj.name),ph);open.setAttribute('aria-label','Preview '+(cap||obj.name));open.style.width=Math.min(100,Math.max(15,Number(a.width)||90))+'%';open.style.padding='0';open.append(img)
      ph.style.textAlign=a.align==='left'?'left':a.align==='right'?'right':'center'
      if(cap){const t=document.createElement('figcaption');t.textContent=cap;ph.append(t)}
-     const dl=document.createElement('a');dl.href=url;dl.download=obj.name;dl.rel='noopener noreferrer';dl.textContent='Download original '+obj.name;ph.append(dl)
-     img.onerror=()=>{open.remove();const status=document.createElement('span');status.textContent='Preview unavailable. Original image saved.';ph.prepend(status)}
+     const dl=document.createElement('a');dl.href=url;dl.download=imageDownloadName(obj.name,obj.blob.type);dl.rel='noopener noreferrer';dl.textContent='Download image '+dl.download;ph.append(dl)
+     img.onerror=()=>{open.remove();const status=document.createElement('span');status.textContent='Preview unavailable. Stored image is available to download.';ph.prepend(status)}
     }else{
      // Force download rather than open arbitrary active content with this origin.
      url=URL.createObjectURL(new Blob([obj.blob],{type:'application/octet-stream'}))

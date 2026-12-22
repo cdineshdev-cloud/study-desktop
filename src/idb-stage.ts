@@ -159,8 +159,9 @@ export class IdbSdeskStage implements Stage,StagedLookup {
   assert(this.state==='receiving'&&!this.active,'Stage not ready to validate')
   await this.flushAssets()
   this.options.onPhase?.('validating');await validateStagedWorkspace(manifest,this,this.options.signal)
-  const prefs=await this.get('preferences','prefs')
-  if(prefs?.custom){const asset=await this.getAsset(String(prefs.custom));assert(asset&&/^image\/(png|jpeg|webp|gif|avif|bmp)$/.test(asset.blob.type),'Wallpapers must reference a supported raster image')}
+  // Wallpaper references were validated against staged asset IDs above.
+  // Preserve legacy bytes and the original preference even if preview is
+  // unavailable; appearance() obtains a safe fallback from wallpaper().
  }
  async seal(report:Report){
   assert(this.state==='receiving'&&report.verified,'Only verified staging can be sealed')

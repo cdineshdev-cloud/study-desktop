@@ -67,7 +67,7 @@ async function closeActive(){const a=await until(active,'active window');await c
 async function backupPanel(){await click('Create or manage desktop');await menu('Backup & Restore');await until(dialog,'backup panel')}
 try{
  console.log('Bundling actual React application and store')
- await build({stdin:{contents:"import './src/main';export * from './src/store';export * from './src/drafts';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
+ await build({stdin:{contents:"import './src/main';export * from './src/store';export * from './src/drafts';export {wallpaper} from './src/common';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href)
  let folder,note,deck,card
  await test('Empty desktop has create action and no dock',async()=>{
@@ -111,6 +111,18 @@ try{
   const second=await module.db.assets.filter(a=>a.name==='spoof.png').first()
   assert.ok(second);assert.equal(second.blob.type,'application/octet-stream');assert.deepEqual(Buffer.from(await second.blob.arrayBuffer()),generic)
   assert.equal(active().querySelector('img[alt="spoof.png"]'),null);assert.equal(active().querySelector('svg[onload]'),null)
+  // Model a legacy import: preserve the supplied MIME and exact original bytes,
+  // but the real editor must refuse inline rendering for either mismatch.
+  for(const legacy of [{id:'qa-legacy-spoof',name:'legacy-spoof.png',blob:new Blob([generic],{type:'image/png'}),expected:generic},{id:'qa-legacy-wrong-raster',name:'legacy-wrong.jpg',blob:new Blob([png],{type:'image/jpeg'}),expected:png}]){
+   await module.saveAsset({id:legacy.id,name:legacy.name,blob:legacy.blob})
+   editor().commands.insertContent({type:'media',attrs:{asset:legacy.id,media:'image',caption:legacy.name,width:'90',align:'center'}})
+   const link=await until(()=>[...active().querySelectorAll('a')].find(a=>a.download===legacy.name),'safe legacy download '+legacy.name)
+   assert.equal(active().querySelector('img[alt='+JSON.stringify(legacy.name)+']'),null)
+   assert.equal(active().querySelector('button[aria-label='+JSON.stringify('Preview '+legacy.name)+']'),null)
+   assert.equal(blobs.get(link.href).type,'application/octet-stream')
+   assert.deepEqual(Buffer.from(await blobs.get(link.href).arrayBuffer()),legacy.expected)
+   const stored=await module.db.assets.get(legacy.id);assert.equal(stored.blob.type,legacy.blob.type);assert.deepEqual(Buffer.from(await stored.blob.arrayBuffer()),legacy.expected)
+  }
   await module.flushAll();const saved=(await module.db.entries.get(note.id)).html
   assert.match(saved,new RegExp(first.id));assert.match(saved,new RegExp(second.id))
   const backup=await module.makeBackup();assert.equal(backup.assets.find(x=>x.id===first.id).data,png.toString('base64'));assert.equal(backup.assets.find(x=>x.id===second.id).data,generic.toString('base64'))
@@ -187,6 +199,13 @@ try{
   await module.saveAsset({id:'qa-wallpaper',name:'synthetic.webp',blob:new Blob([new Uint8Array([1,2,3,4])],{type:'image/webp'})})
   Object.assign(module.prefs,{wall:'Custom',custom:'qa-wallpaper',theme:'Retro',size:88})
   await module.setPrefs();await module.flushWrites()
+  assert.equal(await module.wallpaper(),'','mismatched saved wallpaper must use safe default')
+  assert.equal((await module.db.preferences.get('prefs')).custom,'qa-wallpaper')
+  assert.deepEqual(Buffer.from(await (await module.db.assets.get('qa-wallpaper')).blob.arrayBuffer()),Buffer.from([1,2,3,4]))
+  const valid=await module.db.assets.filter(a=>a.name==='original.png').first()
+  assert.ok(valid);module.prefs.custom=valid.id;await module.setPrefs()
+  const validUrl=await module.wallpaper();assert.ok(validUrl);assert.equal(blobs.get(validUrl).type,'image/png');URL.revokeObjectURL(validUrl)
+  module.prefs.custom='qa-wallpaper';await module.setPrefs()
   await backupPanel()
   assert.equal(button('Verify backup and clear local data',dialog()),null)
   await click('Export JSON backup',dialog())
