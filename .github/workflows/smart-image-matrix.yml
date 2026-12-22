@@ -1,5 +1,7 @@
 name: Study Desktop offline smart image matrix
 on:
+  push:
+    branches: ['benchmark/final-ui-matrix-v1']
   workflow_dispatch:
 permissions:
   contents: read
