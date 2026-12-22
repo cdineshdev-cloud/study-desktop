@@ -86,7 +86,7 @@ try{
   await backupPanel();await until(()=>button('Export Study Desktop backup',dialog()),'portable controls')
   assert.match(dialog().textContent,/temporary device storage/)
   await click('Export Study Desktop backup',dialog())
-  await until(()=>dialog()?.textContent.includes('Temporary backup prepared.')&&downloaded?.filename?.endsWith('.sdesk'),'OPFS export completion',120000)
+  await until(()=>dialog()?.textContent.includes('Temporary backup prepared.')&&downloaded?.filename?.endsWith('.dc'),'OPFS export completion',120000)
   archive=downloaded.blob
   const manifest=(await module.inspectSdesk(archive)).manifest;assert.equal(manifest.counts.entries,1);assert.equal(manifest.counts.assets,1)
   const files=await module.listTemporaryBackups();assert.equal(files.length,1);assert.equal(files[0].ready,true);assert.equal(files[0].bytes,archive.size)

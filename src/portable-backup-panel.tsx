@@ -1,3 +1,4 @@
+import {PORTABLE_IMPORT_ACCEPT} from './portable-name'
 import React,{useEffect,useRef,useState} from 'react'
 import {Download,Upload} from 'lucide-react'
 import {B,pick,modal} from './common'
@@ -117,7 +118,7 @@ export function PortableBackupPanel({disabled,onBlockLegacy}:{disabled:boolean;o
    if(result.offerError)setError(result.offerError+' The completed temporary file is still available below.')
   }
  })}
- const startImport=()=>{if(candidateRef.current||disabled||working)return;pick('.sdesk,application/octet-stream',file=>run(async signal=>{
+ const startImport=()=>{if(candidateRef.current||disabled||working)return;pick(PORTABLE_IMPORT_ACCEPT,file=>run(async signal=>{
   const prepared=await preparePortableImport(file,signal,notify)
   if(signal.aborted||!mounted.current){await prepared.stage.dispose();return}
   candidateRef.current=prepared;setCandidate(prepared);setConfirm('')
@@ -135,11 +136,11 @@ export function PortableBackupPanel({disabled,onBlockLegacy}:{disabled:boolean;o
  const stats=status?.stats,records=stats?Object.values(stats.counts).reduce((a,b)=>a+b,0):0
  const blocked=disabled||working||candidate!==null
  return <section className="backup-receipt">
-  <h3>Portable Study Desktop backup (.sdesk)</h3>
+  <h3>Portable Study Desktop backup (.dc)</h3>
   <p>One file with compressed records, exact stored attachment bytes and integrity checks. Imports verify a separate local library before you choose to open it.</p>
   <p className="muted">{supportsDirectSave()?'Direct file save is available. Large backups stream to a single file.':!opfsPotentiallyAvailable()?'This browser uses a memory download compatibility mode limited to 64 MiB. Use a browser with direct or temporary file writing for larger backups.':'This browser may use temporary device storage for large backups. If a writable temporary file is unavailable, memory downloads are limited to 64 MiB.'}</p>
-  <div className="row flex-wrap"><B label="Export Study Desktop backup" cls="primary" disabled={blocked} on={startExport}><Download/> Export .sdesk</B>
-   <B label="Import Study Desktop backup" disabled={blocked} on={startImport}><Upload/> Import .sdesk</B></div>
+  <div className="row flex-wrap"><B label="Export Study Desktop backup" cls="primary" disabled={blocked} on={startExport}><Download/> Export .dc</B>
+   <B label="Import Study Desktop backup" disabled={blocked} on={startImport}><Upload/> Import .dc / .sdesk</B></div>
   {working&&<div role="status" aria-live="polite"><p>{status?.phase??'Working…'}</p>
    {stats&&<><p>{formatBytes(stats.archiveBytes)} {status?.totalBytes?'of '+formatBytes(status.totalBytes)+' read':'processed'} · {records}{status?.totalRecords!==undefined?' / '+status.totalRecords:''} records and assets · {formatBytes(stats.mediaBytes)} media</p>
     {status?.totalBytes!==undefined?<progress aria-label="Backup file read progress" value={Math.min(stats.archiveBytes,status.totalBytes)} max={Math.max(1,status.totalBytes)}/>:status?.totalMediaBytes?<progress aria-label="Backup media progress" value={Math.min(stats.mediaBytes,status.totalMediaBytes)} max={status.totalMediaBytes}/>:status?.totalRecords!==undefined?<progress aria-label="Backup item progress" value={Math.min(records,status.totalRecords)} max={Math.max(1,status.totalRecords)}/>:null}</>}

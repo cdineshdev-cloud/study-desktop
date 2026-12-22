@@ -122,7 +122,7 @@ async function run(name){
   if(process.env.STUDY_SMART_IMAGE_MATRIX==='1'){phase='actual smart image uploads during offline cold restart';naturalImages=await runSmartImageUploads({page,win,note,engine:name,offlineText});stages.push({name:'actual offline consecutive image uploads; smaller lossless WebP or exact original',decision:naturalImages.second.decision})}
   await closeNote(win)
   stages.push({name:'actual offline cold restart, rich mark persisted, offline edit'})
-  phase='small memory-backed .sdesk export and verified import (forced fallback)'
+  phase='small memory-backed .dc export and verified import (forced fallback)'
   // Exercise fallback independent of each engine's actual picker/OPFS support.
   // Shadow Navigator.storage itself with a stable capability proxy rather than
   // an expando on a native StorageManager wrapper (which may be recreated).
@@ -140,14 +140,14 @@ async function run(name){
   assert.equal(forced.picker,'undefined','native picker was not disabled for fallback test')
   assert.equal(forced.opfs,'undefined','OPFS was not disabled for fallback test')
   await click(page,'Create or manage desktop');await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click()
-  const dlg=page.locator('dialog[open]').last();await wait(dlg.getByRole('heading',{name:'Portable Study Desktop backup (.sdesk)',exact:true}))
+  const dlg=page.locator('dialog[open]').last();await wait(dlg.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}))
   const afterOpen=await page.evaluate(()=>({picker:typeof window.showSaveFilePicker,opfs:typeof navigator.storage?.getDirectory,storage:typeof navigator.storage}))
   console.log('FORCED_BACKUP_MODAL '+JSON.stringify({name,...afterOpen,text:(await dlg.innerText()).slice(0,3200)}))
   assert.equal(afterOpen.picker,'undefined','picker override lost before modal rendered')
   assert.equal(afterOpen.opfs,'undefined','OPFS override lost before modal rendered')
   await dlg.getByText(/memory download compatibility mode limited to 64 MiB/).waitFor()
   const [file]=await Promise.all([page.waitForEvent('download',{timeout:120000}),click(dlg,'Export Study Desktop backup')])
-  assert.match(file.suggestedFilename(),/\.sdesk$/);assert.equal(await file.failure(),null)
+  assert.match(file.suggestedFilename(),/\.dc$/);assert.equal(await file.failure(),null)
   const bytes=await readFile(await file.path());assert.equal(bytes.subarray(0,8).toString(),'SDESK01\n')
   await dlg.getByText('Last portable backup prepared',{exact:true}).waitFor({timeout:60000})
   const receipt=await page.evaluate(()=>JSON.parse(localStorage.getItem('study.desktop.last-portable-backup.v1')||'null'))

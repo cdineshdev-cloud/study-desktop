@@ -1,3 +1,4 @@
+import {isPortableBackupName} from './portable-name'
 /** Large-file compatibility export for browsers without the user-visible file
  * save picker. Only this app-owned OPFS directory and strict UUID filenames
  * are touched. Completed temporary files stay until explicit user cleanup.
@@ -17,7 +18,7 @@ type Marker={version:1;id:string;displayName:string;bytes:number;createdAt:numbe
 export type StorageOverview={usage?:number;quota?:number;persistent?:boolean;opfsAvailable:boolean}
 const assert=(ok:unknown,msg:string)=>{if(!ok)throw Error(msg)}
 const validId=(s:unknown):s is string=>typeof s==='string'&&idPattern.test(s)&&uuid.test(s.slice(7))
-const validName=(s:unknown):s is string=>typeof s==='string'&&s.length>0&&s.length<=200&&!/[\\/\x00-\x1f\x7f]/.test(s)&&s.endsWith('.sdesk')
+const validName=isPortableBackupName
 const validBytes=(n:unknown):n is number=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=0&&n<=MAX_BYTES
 const validDate=(n:unknown):n is number=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=0
 const archiveName=(id:string)=>id+'.sdesk'

@@ -27,7 +27,7 @@ const button=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const click=async(scope,name)=>button(scope,name).click({timeout:30000})
 const active=p=>p.locator('.window.active:not([hidden])')
 async function snapshotStorage(){return page.evaluate(async()=>({estimate:await navigator.storage.estimate(),heap:performance.memory?{used:performance.memory.usedJSHeapSize,total:performance.memory.totalJSHeapSize,limit:performance.memory.jsHeapSizeLimit}:null}))}
-async function openBackup(){await click(page,'Create or manage desktop');await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click();const dlg=page.locator('dialog[open]').last();await dlg.getByRole('heading',{name:'Portable Study Desktop backup (.sdesk)',exact:true}).waitFor();return dlg}
+async function openBackup(){await click(page,'Create or manage desktop');await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click();const dlg=page.locator('dialog[open]').last();await dlg.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}).waitFor();return dlg}
 async function usableNote(){
  await button(page,'QA Study Workspace — Folder').dblclick()
  await button(active(page),'QA Topic group 000 — Folder').dblclick()
@@ -207,7 +207,7 @@ try{
  await page.evaluate(()=>window.__studyBenchStopMarker())
  report.storageAfterExport=await snapshotStorage()
  if(await disk()<estimatedMedia*3+2*1024**3)throw Error('Disk guard before import: insufficient capacity for named download copy and staged library')
- const namedPath=join(scratch,'benchmark.sdesk'),copyStart=performance.now()
+ const namedPath=join(scratch,'benchmark.dc'),copyStart=performance.now()
  await download.saveAs(namedPath);report.measurements.namedDownloadCopyMs=ms(copyStart) // test harness only; not part of export/import timing.
  assert.equal((await stat(namedPath)).size,archive.size)
  if(await disk()<estimatedMedia*2+2*1024**3)throw Error('Disk guard after named download copy')

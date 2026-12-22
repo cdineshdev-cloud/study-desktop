@@ -32,6 +32,33 @@ async function verifyPixelEquality(page,filename,png){
   }finally{db.close()}
  },{filename,base64:png.toString('base64')})
 }
+function photoFixture(){
+ const chunk=(type,data)=>{const body=Buffer.concat([Buffer.from(type),data]);let crc=0xffffffff;for(const b of body){crc^=b;for(let i=0;i<8;i++)crc=(crc>>>1)^((crc&1)?0xedb88320:0)}const len=Buffer.alloc(4),tail=Buffer.alloc(4);len.writeUInt32BE(data.length);tail.writeUInt32BE((crc^0xffffffff)>>>0);return Buffer.concat([len,body,tail])}
+ const w=2048,h=512,hdr=Buffer.alloc(13);hdr.writeUInt32BE(w);hdr.writeUInt32BE(h,4);hdr[8]=8;hdr[9]=6
+ const rows=Buffer.alloc(h*(w*4+1));let seed=123456
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){seed=(Math.imul(seed,1664525)+1013904223)>>>0;const p=y*(w*4+1)+1+x*4,j=(seed>>>24)%17-8;rows[p]=Math.max(0,Math.min(255,30+x/w*180+j));rows[p+1]=Math.max(0,Math.min(255,30+y/h*180+j));rows[p+2]=Math.max(0,Math.min(255,120+Math.sin((x+y)/60)*80+j));rows[p+3]=255}
+ return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',hdr),chunk('IDAT',deflateSync(rows)),chunk('IEND',Buffer.alloc(0))])
+}
+async function photoQualityProof(page,filename,source){
+ return page.evaluate(async({filename,base64})=>{
+  const pointer=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null'),dbName=pointer?.active.name||'study-desktop'
+  const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(dbName);r.onerror=()=>reject(r.error);r.onsuccess=()=>resolve(r.result);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Unexpected DB creation'))}})
+  try {
+   const all=await new Promise((resolve,reject)=>{const r=db.transaction('assets','readonly').objectStore('assets').getAll();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})
+   const matches=all.filter(a=>a.name===filename);if(matches.length!==1)throw Error('Expected one compact photo asset')
+   const asset=matches[0],src=new Blob([Uint8Array.from(atob(base64),c=>c.charCodeAt(0))],{type:'image/png'})
+   const input=await createImageBitmap(src,{premultiplyAlpha:'none',colorSpaceConversion:'none'}),stored=await createImageBitmap(asset.blob,{premultiplyAlpha:'none',colorSpaceConversion:'none'})
+   try{
+    const canvas=new OffscreenCanvas(stored.width,stored.height),ctx=canvas.getContext('2d',{willReadFrequently:true,colorSpace:'srgb'})
+    ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(input,0,0,stored.width,stored.height);const a=ctx.getImageData(0,0,stored.width,stored.height).data
+    ctx.clearRect(0,0,stored.width,stored.height);ctx.drawImage(stored,0,0);const b=ctx.getImageData(0,0,stored.width,stored.height).data
+    let sum=0,square=0,count=0,opaque=true;for(let i=0;i<a.length;i+=4){if(b[i+3]!==255)opaque=false;for(let k=0;k<3;k++){const e=Math.abs(a[i+k]-b[i+k]);sum+=e;square+=e*e;count++}}
+    const bytes=new Uint8Array(await asset.blob.arrayBuffer())
+    return {id:asset.id,mime:asset.blob.type,bytes:bytes.length,width:stored.width,height:stored.height,sourceWidth:input.width,sourceHeight:input.height,opaque,mae:sum/count,psnr:square===0?99:10*Math.log10(255*255/(square/count)),vp8:String.fromCharCode(...bytes.subarray(12,16))==='VP8 '}
+   }finally{input.close();stored.close()}
+  }finally{db.close()}
+ },{filename,base64:source.toString('base64')})
+}
 const pointer=page=>page.evaluate(()=>JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null'))
 // Read-only browser IDB inspection for exact binary and record integrity. No test writes bypass the UI.
 async function snapshot(page){
@@ -42,7 +69,7 @@ async function snapshot(page){
   const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(dbName);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Unexpected schema creation'))}})
   try{
    const [entries,assets]=await Promise.all(['entries','assets'].map(name=>new Promise((resolve,reject)=>{const t=db.transaction(name,'readonly'),r=t.objectStore(name).getAll();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})))
-   const exactAssets=await Promise.all(assets.map(async a=>{const bytes=new Uint8Array(await a.blob.arrayBuffer()),digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));return {id:a.id,name:a.name,mime:a.blob.type,size:bytes.length,hash:Array.from(digest,x=>x.toString(16).padStart(2,'0')).join(''),base64:btoa(String.fromCharCode(...bytes))}}))
+   const exactAssets=await Promise.all(assets.map(async a=>{const bytes=new Uint8Array(await a.blob.arrayBuffer()),digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));return {id:a.id,name:a.name,mime:a.blob.type,size:bytes.length,hash:Array.from(digest,x=>x.toString(16).padStart(2,'0')).join(''),base64:btoa(Array.from({length:Math.ceil(bytes.length/32768)},(_,i)=>String.fromCharCode(...bytes.subarray(i*32768,(i+1)*32768))).join(''))}}))
    return {dbName,entries:entries.sort((a,b)=>a.id.localeCompare(b.id)),assets:exactAssets.sort((a,b)=>a.id.localeCompare(b.id))}
   } finally {db.close()}
  })
@@ -120,8 +147,21 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  assert.equal(await binary.locator('a[download='+JSON.stringify(asset)+']').count(),2)
  assert.equal(await optimized.count(),1);assert.match(await binary.locator('.editor.tiptap').innerText(),/தமிழ் image attachment/)
  console.log('PASS offline same-name exact duplicate shares one committed asset and preserves two inline references, original text and distinct WebP '+label)
+ const photo=photoFixture(),photoName='photo-'+label+'.png'
+ const photoPicker=page.waitForEvent('filechooser');await click(binary,'Insert image');await(await photoPicker).setFiles({name:photoName,mimeType:'image/png',buffer:photo})
+ const photoPreview=binary.locator('img[alt='+JSON.stringify(photoName)+']')
+ await photoPreview.waitFor({state:'attached',timeout:30000})
+ await photoPreview.scrollIntoViewIfNeeded();await photoPreview.evaluate(img=>img.decode())
+ const photoStored=await photoQualityProof(page,photoName,photo)
+ assert.equal(photoStored.mime,'image/webp',JSON.stringify(photoStored));assert.ok(photoStored.bytes<photo.length*.9);assert.ok(photoStored.vp8&&photoStored.opaque)
+ assert.deepEqual([photoStored.sourceWidth,photoStored.sourceHeight],[2048,512]);assert.deepEqual([photoStored.width,photoStored.height],[1920,480])
+ assert.ok(photoStored.psnr>=32&&photoStored.mae<=6,JSON.stringify(photoStored))
+ assert.equal(await binary.locator('a[download='+JSON.stringify(photoName.replace('.png','.webp'))+']').count(),1)
+ assert.match(await binary.locator('.editor.tiptap').innerText(),/தமிழ் image attachment/)
+ console.log('PASS offline actual worker compact photo and independent pixel quality check '+label+' '+JSON.stringify({...photoStored,sourceBytes:photo.length}))
  await closeWindow(binary)
  const before=await snapshot(page),original=before.assets.find(a=>a.name===asset)
+ const finalPhoto=before.assets.find(a=>a.name===photoName);assert.ok(finalPhoto&&finalPhoto.id===photoStored.id&&finalPhoto.size===photoStored.bytes&&finalPhoto.mime==='image/webp');assert.ok(before.entries.some(e=>e.name===name&&e.html.includes(finalPhoto.id)))
  assert.ok(original);assert.equal(original.mime,'image/png');assert.equal(original.hash,sha(png));assert.equal(original.base64,png.toString('base64'))
  assert.equal(before.assets.filter(a=>a.name===asset).length,1)
  const savedBinary=before.entries.find(e=>e.name===name);assert.ok(savedBinary)
@@ -133,7 +173,7 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  const openBackup=async()=>{
   await click(page,'Create or manage desktop');await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click()
   const dlg=page.locator('dialog[open]').last()
-  await wait(dlg.getByRole('heading',{name:'Portable Study Desktop backup (.sdesk)',exact:true}));return dlg
+  await wait(dlg.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}));return dlg
  }
  const closeBackup=async dlg=>{await click(dlg,'Close dialog');await dlg.waitFor({state:'hidden'})}
  // Disable ONLY native save picker in this isolated page. Never disable workers or integrity checks.
@@ -149,12 +189,12 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
   new MutationObserver(inspect).observe(document.body,{subtree:true,childList:true,characterData:true})
  })
  let dlg=await openBackup()
- await dlg.getByRole('heading',{name:'Portable Study Desktop backup (.sdesk)',exact:true}).waitFor()
+ await dlg.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}).waitFor()
  assert.equal(await page.evaluate(()=>typeof window.showSaveFilePicker),'undefined')
  assert.equal(await page.evaluate(()=>typeof navigator.storage.getDirectory),'function')
  const download=page.waitForEvent('download',{timeout:45000}),exportStart=workerURLs.length,exportTimer=performance.now()
  await click(dlg,'Export Study Desktop backup')
- const file=await download;assert.match(file.suggestedFilename(),/\.sdesk$/);assert.equal(await file.failure(),null)
+ const file=await download;assert.match(file.suggestedFilename(),/\.dc$/);assert.equal(await file.failure(),null)
  const data=await readFile(await file.path());assert.equal(data.subarray(0,8).toString(),'SDESK01\n')
  await dlg.getByText(/Temporary backup prepared\. Download offered/).waitFor({state:'visible',timeout:45000})
  const exportMs=ms(exportTimer)
@@ -179,7 +219,7 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  const live=await snapshot(page),oldPointer=await pointer(page);assert.ok(live.entries.some(e=>e.name===sentinel))
  dlg=await openBackup()
  async function importBytes(bytes){
-  const picker=page.waitForEvent('filechooser');await click(dlg,'Import Study Desktop backup');await (await picker).setFiles({name:'qa-backup.sdesk',mimeType:'application/octet-stream',buffer:bytes})
+  const picker=page.waitForEvent('filechooser');await click(dlg,'Import Study Desktop backup');await (await picker).setFiles({name:'qa-backup.dc',mimeType:'application/octet-stream',buffer:bytes})
  }
  const bad=Buffer.from(data);bad[bad.length-1]^=0x01
  await importBytes(bad)

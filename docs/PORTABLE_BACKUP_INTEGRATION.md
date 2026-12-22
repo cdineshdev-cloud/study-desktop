@@ -2,7 +2,7 @@
 
 ## User workflow
 
-Backups & storage now includes Export .sdesk and Import .sdesk, alongside the
+Backups & storage now includes Export .dc and Import .dc / .sdesk, alongside the
 existing JSON / Parquet backup formats.
 
 The primary file is a versioned, single-file stream with original stored binary
