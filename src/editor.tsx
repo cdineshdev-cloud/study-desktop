@@ -49,7 +49,12 @@ export default function RichEditor({initial,onChange}:{initial:string,onChange:(
     const im=!!(await rasterMime(f)),asset=await storeFile(f,im)
     knownAssets.add(asset)
     if(!alive||ed.isDestroyed){toast('Attachment saved locally but the editor closed before it could be inserted.');return}
-    const inserted=ed.chain().focus().insertContent({type:'media',attrs:{asset,media:im?'image':'file',caption:f.name,width:'90',align:'center'}}).run()
+    // Media upload is an insertion, not a replacement. The live selection may
+    // cover an existing atom (or selected text), particularly after a previous
+    // upload, or may have moved while asynchronous image processing completed.
+    // Insert at its end to preserve all selected material. Do not steal focus
+    // from another window while this editor remains mounted in the background.
+    const inserted=ed.commands.insertContentAt(ed.state.selection.to,{type:'media',attrs:{asset,media:im?'image':'file',caption:f.name,width:'90',align:'center'}})
     if(!inserted)toast('Could not insert attachment. Try another location.')
    }catch(e){toast((e as Error).message)}
   };

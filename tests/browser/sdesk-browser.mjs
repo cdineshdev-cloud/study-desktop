@@ -80,6 +80,12 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  const smart=smartPngFixture(),smartName='smart-'+label+'.png',workerUrls=[]
  const onWorker=w=>workerUrls.push(w.url());page.on('worker',onWorker)
  const smartStart=performance.now()
+ // Select the first atom exactly as a real user can by clicking/tapping its
+ // caption (not its preview button). This used to make the next upload replace it.
+ const originalFigure=image.locator('xpath=ancestor::figure')
+ const caption=originalFigure.locator('figcaption')
+ if(phone)await caption.tap();else await caption.click()
+ console.log('MEDIA_SELECTION before second upload '+label+' '+await originalFigure.evaluate(el=>el.classList.contains('ProseMirror-selectednode')))
  const upload=page.waitForEvent('filechooser');await click(binary,'Insert image');await (await upload).setFiles({name:smartName,mimeType:'image/png',buffer:smart})
  const optimized=await wait(binary.locator('img[alt='+JSON.stringify(smartName)+']'))
  await optimized.evaluate(img=>img.decode());await binary.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:30000})
@@ -87,6 +93,8 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  assert.equal(proof.mime,'image/webp',JSON.stringify(proof));assert.ok(proof.bytes<smart.length);assert.ok(proof.vp8l);assert.ok(proof.pixelExact);assert.deepEqual([proof.width,proof.height],[512,384])
  assert.ok(workerUrls.some(u=>u.endsWith('/image-optimizer-worker.js'))||page.workers().some(w=>w.url().endsWith('/image-optimizer-worker.js')),'Actual optimizer worker absent')
  assert.equal(await binary.locator('a[download='+JSON.stringify(smartName.replace('.png','.webp'))+']').count(),1)
+ assert.equal(await image.count(),1,'Uploading a second image must not replace the selected original image')
+ assert.match(await binary.locator('.editor.tiptap').innerText(),/தமிழ் image attachment/)
  page.off('worker',onWorker)
  console.log('PASS offline real WebP ingestion and exact browser-decoded pixels '+label+' '+JSON.stringify({...proof,sourceBytes:smart.length,ms:ms(smartStart)}))
  await closeWindow(binary)

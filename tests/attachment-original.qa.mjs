@@ -101,21 +101,31 @@ try{
   await until(editor,'attachment editor')
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6D6YAAAAASUVORK5CYII=','base64')
   const generic=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>','utf8')
+  // A deliberate text selection is preserved, too; uploading must not delete text.
+  const initialEditor=editor();let tamilRange
+  initialEditor.state.doc.descendants((n,p)=>{if(n.isText&&n.text.includes('தமிழ் QA note'))tamilRange={from:p,to:p+n.nodeSize}})
+  assert.ok(tamilRange);initialEditor.commands.setTextSelection(tamilRange)
   await click('Insert image',active());await selectFile(new File([png],'original.png',{type:'image/png'}))
   await until(()=>active()?.querySelector('img[alt="original.png"]'),'original image preview')
   const first=await module.db.assets.filter(a=>a.name==='original.png').first()
   assert.ok(first);assert.equal(first.blob.type,'image/png');assert.deepEqual(Buffer.from(await first.blob.arrayBuffer()),png)
+  assert.match(editor().getHTML(),/தமிழ் QA note/,'Uploading over text selection removed original text')
   assert.ok([...active().querySelectorAll('a')].some(a=>a.download==='original.png'))
+  // Real browser can retain NodeSelection after a block media insert or Options.
+  const edit=editor();let firstPos
+  edit.state.doc.descendants((n,p)=>{if(n.type.name==='media'&&n.attrs.asset===first.id)firstPos=p})
+  assert.ok(Number.isInteger(firstPos));edit.commands.setNodeSelection(firstPos)
+  assert.equal(edit.state.selection.node?.attrs.asset,first.id)
   await click('More formatting',active());await click('Attach file',active());await selectFile(new File([generic],'spoof.png',{type:'image/png'}))
   await until(()=>[...active().querySelectorAll('a')].find(a=>a.download==='spoof.png'),'spoofed attachment download')
   const second=await module.db.assets.filter(a=>a.name==='spoof.png').first()
   assert.ok(second);assert.equal(second.blob.type,'application/octet-stream');assert.deepEqual(Buffer.from(await second.blob.arrayBuffer()),generic)
-  assert.equal(active().querySelector('img[alt="spoof.png"]'),null);assert.equal(active().querySelector('svg[onload]'),null)
+  assert.equal(active().querySelector('img[alt="spoof.png"]'),null);assert.equal(active().querySelector('svg[onload]'),null);assert.ok(editor().getHTML().includes(first.id),'Selected original attachment was silently replaced by second upload')
   // Model a legacy import: preserve the supplied MIME and exact original bytes,
   // but the real editor must refuse inline rendering for either mismatch.
   for(const legacy of [{id:'qa-legacy-spoof',name:'legacy-spoof.png',blob:new Blob([generic],{type:'image/png'}),expected:generic},{id:'qa-legacy-wrong-raster',name:'legacy-wrong.jpg',blob:new Blob([png],{type:'image/jpeg'}),expected:png}]){
    await module.saveAsset({id:legacy.id,name:legacy.name,blob:legacy.blob})
-   editor().commands.insertContent({type:'media',attrs:{asset:legacy.id,media:'image',caption:legacy.name,width:'90',align:'center'}})
+   editor().commands.insertContentAt(editor().state.selection.to,{type:'media',attrs:{asset:legacy.id,media:'image',caption:legacy.name,width:'90',align:'center'}})
    const link=await until(()=>[...active().querySelectorAll('a')].find(a=>a.download===legacy.name),'safe legacy download '+legacy.name)
    assert.equal(active().querySelector('img[alt='+JSON.stringify(legacy.name)+']'),null)
    assert.equal(active().querySelector('button[aria-label='+JSON.stringify('Preview '+legacy.name)+']'),null)
@@ -124,7 +134,7 @@ try{
    const stored=await module.db.assets.get(legacy.id);assert.equal(stored.blob.type,legacy.blob.type);assert.deepEqual(Buffer.from(await stored.blob.arrayBuffer()),legacy.expected)
   }
   await module.flushAll();const saved=(await module.db.entries.get(note.id)).html
-  assert.match(saved,new RegExp(first.id));assert.match(saved,new RegExp(second.id))
+  assert.match(saved,new RegExp(first.id));assert.match(saved,new RegExp(second.id));assert.match(saved,/தமிழ் QA note/)
   const backup=await module.makeBackup();assert.equal(backup.assets.find(x=>x.id===first.id).data,png.toString('base64'));assert.equal(backup.assets.find(x=>x.id===second.id).data,generic.toString('base64'))
   await closeActive()
  })
@@ -132,6 +142,7 @@ try{
   const tile=await until(()=>button('QA Note — Note',active()),'saved note tile')
   tile.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}))
   const ed=await until(editor,'reopened editor')
+  assert.match(ed.getHTML(),/original.png/);assert.match(ed.getHTML(),/spoof.png/);assert.match(ed.getHTML(),/தமிழ் QA note/)
   let release;const gate=new Promise(r=>release=r),original=module.db.transaction;let delayed=false
   module.db.transaction=function(...args){if(!delayed){delayed=true;return gate.then(()=>original.apply(this,args))}return original.apply(this,args)}
   try{
@@ -151,7 +162,8 @@ try{
  await test('Failed editor commit keeps window and draft, then retry persists the newest content',async()=>{
   const tile=await until(()=>button('QA Note — Note',active()),'saved note tile')
   tile.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}))
-  const ed=await until(editor,'reopened editor');const win=active(),original=module.db.entries.put
+  const ed=await until(editor,'reopened editor')
+const win=active(),original=module.db.entries.put
   module.db.entries.put=function(){throw new DOMException('Synthetic quota failure','QuotaExceededError')}
   try{
    ed.commands.setContent('<p>failed draft</p>',{emitUpdate:true})

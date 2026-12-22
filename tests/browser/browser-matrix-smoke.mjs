@@ -47,7 +47,8 @@ async function offlineReady(page,url){
  return status.status.cached
 }
 async function run(name){
- const contextSet=new Set(),pageErrors=[],badRequests=[],serverRequests=[]
+ const contextSet=new Set(),pageErrors=[],badRequests=[],serverRequests=[],downloads=[]
+ let diagnosticPage
  const server=createServer(async(req,res)=>{
   try{
    const u=new URL(req.url,'http://localhost');serverRequests.push(u.pathname)
@@ -65,7 +66,8 @@ async function run(name){
   const context=await engine.launchPersistentContext(join(root,name+'-'+profile),{headless:true,viewport:{width:1280,height:800},acceptDownloads:true,serviceWorkers:'allow'})
   contextSet.add(context)
   context.on('page',p=>p.on('pageerror',e=>pageErrors.push(e.message)))
-  const page=context.pages()[0]||await context.newPage();page.setDefaultTimeout(45000)
+  const page=context.pages()[0]||await context.newPage();page.setDefaultTimeout(45000);diagnosticPage=page
+  page.on('download',file=>downloads.push(file.suggestedFilename()))
   page.on('pageerror',e=>pageErrors.push(e.message))
   page.on('request',req=>{const u=new URL(req.url());if(/^https?:$/.test(u.protocol)&&(u.origin!==origin||!u.pathname.startsWith(prefix)))badRequests.push(req.url())})
   return {context,page}
@@ -119,17 +121,41 @@ async function run(name){
   stages.push({name:'actual offline cold restart, rich mark persisted, offline edit'})
   phase='small memory-backed .sdesk export and verified import (forced fallback)'
   // Exercise fallback independent of each engine's actual picker/OPFS support.
-  await page.evaluate(()=>{Object.defineProperty(window,'showSaveFilePicker',{value:undefined,configurable:true});if(navigator.storage)Object.defineProperty(navigator.storage,'getDirectory',{value:undefined,configurable:true})})
+  // Shadow Navigator.storage itself with a stable capability proxy rather than
+  // an expando on a native StorageManager wrapper (which may be recreated).
+  // Preserve/bind all other native methods, including estimate and persist.
+  const forced=await page.evaluate(()=>{
+   const native=navigator.storage
+   Object.defineProperty(window,'showSaveFilePicker',{value:undefined,configurable:true})
+   if(native!==undefined&&native!==null){
+    const stable=new Proxy(native,{get(target,key){if(key==='getDirectory')return undefined;const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value}})
+    Object.defineProperty(navigator,'storage',{value:stable,configurable:true})
+   }
+   return {picker:typeof window.showSaveFilePicker,opfs:typeof navigator.storage?.getDirectory,storage:typeof navigator.storage,stable:navigator.storage===navigator.storage,estimate:typeof navigator.storage?.estimate}
+  })
+  console.log('FORCED_BACKUP_CAPABILITIES '+JSON.stringify({name,...forced}))
+  assert.equal(forced.picker,'undefined','native picker was not disabled for fallback test')
+  assert.equal(forced.opfs,'undefined','OPFS was not disabled for fallback test')
   await click(page,'Create or manage desktop');await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click()
-  const dlg=page.locator('dialog[open]').last();await wait(dlg.getByRole('heading',{name:'Portable Study Desktop backup (.sdesk)',exact:true}));await dlg.getByText(/memory download compatibility mode limited to 64 MiB/).waitFor()
-  const download=page.waitForEvent('download',{timeout:120000});await click(dlg,'Export Study Desktop backup')
-  const file=await download;assert.match(file.suggestedFilename(),/\.sdesk$/);assert.equal(await file.failure(),null)
+  const dlg=page.locator('dialog[open]').last();await wait(dlg.getByRole('heading',{name:'Portable Study Desktop backup (.sdesk)',exact:true}))
+  const afterOpen=await page.evaluate(()=>({picker:typeof window.showSaveFilePicker,opfs:typeof navigator.storage?.getDirectory,storage:typeof navigator.storage}))
+  console.log('FORCED_BACKUP_MODAL '+JSON.stringify({name,...afterOpen,text:(await dlg.innerText()).slice(0,3200)}))
+  assert.equal(afterOpen.picker,'undefined','picker override lost before modal rendered')
+  assert.equal(afterOpen.opfs,'undefined','OPFS override lost before modal rendered')
+  await dlg.getByText(/memory download compatibility mode limited to 64 MiB/).waitFor()
+  const [file]=await Promise.all([page.waitForEvent('download',{timeout:120000}),click(dlg,'Export Study Desktop backup')])
+  assert.match(file.suggestedFilename(),/\.sdesk$/);assert.equal(await file.failure(),null)
   const bytes=await readFile(await file.path());assert.equal(bytes.subarray(0,8).toString(),'SDESK01\n')
   await dlg.getByText('Last portable backup prepared',{exact:true}).waitFor({timeout:60000})
+  const receipt=await page.evaluate(()=>JSON.parse(localStorage.getItem('study.desktop.last-portable-backup.v1')||'null'))
+  console.log('FORCED_BACKUP_RECEIPT '+JSON.stringify({name,receipt,bytes:bytes.length}))
+  assert.equal(receipt?.mode,'memory','backup did not use the forced memory compatibility writer')
+  assert.equal(receipt?.bytes,bytes.length,'download and preparation byte counts differ')
+  assert.equal(receipt?.downloadOffered,true,'download was not offered')
   const fileChooser=page.waitForEvent('filechooser');await click(dlg,'Import Study Desktop backup');await (await fileChooser).setFiles({name:'matrix.sdesk',mimeType:'application/octet-stream',buffer:bytes})
   await dlg.getByRole('button',{name:'Discard verified backup',exact:true}).waitFor({state:'visible',timeout:120000})
   await click(dlg,'Discard verified backup');await dlg.getByText(/Your current library was not changed/).waitFor({timeout:60000});await click(dlg,'Close dialog')
-  stages.push({name:'simulated no picker/OPFS backup fallback: actual download and validated import staging',bytes:bytes.length})
+  stages.push({name:'simulated no picker/OPFS backup fallback: actual memory-mode receipt, download and validated import staging',bytes:bytes.length,mode:receipt.mode})
   // Stronger than a navigation-only check: a second offline process restart
   // must retain the unsimulated local database and its offline edit.
   phase='actual offline persistence after second cold restart'
@@ -139,7 +165,11 @@ async function run(name){
   stages.push({name:'actual second offline cold restart and persisted offline edit'})
   return {engine:name,status:'PASS',actualCapabilities,stages,pageErrors,badRequests,serverRequests:serverRequests.length}
  }catch(e){const msg=String(e?.stack||e),missing=phase==='browser launch'&&/Executable doesn't exist|browserType.launchPersistentContext:.*(Failed to launch|Host system is missing dependencies)/is.test(msg)
-  return {engine:name,status:missing&&process.env.STUDY_MATRIX_ALLOW_MISSING==='1'?'UNAVAILABLE':'FAIL',phase,error:msg,actualCapabilities,stages,pageErrors,badRequests}
+  const diagnostics=diagnosticPage&&!diagnosticPage.isClosed()?await diagnosticPage.evaluate(()=>{
+   const dlg=document.querySelector('dialog[open]'),receipt=localStorage.getItem('study.desktop.last-portable-backup.v1')
+   return {url:location.href,offlineStatus:document.documentElement.dataset.studyOffline,controller:!!navigator.serviceWorker?.controller,picker:typeof window.showSaveFilePicker,opfs:typeof navigator.storage?.getDirectory,storage:typeof navigator.storage,modal:dlg?.getAttribute('aria-label'),dialogText:dlg?.innerText.slice(0,4000),buttons:dlg?[...dlg.querySelectorAll('button')].map(b=>({name:b.getAttribute('aria-label')||b.textContent,disabled:b.disabled})):[],warning:document.getElementById('warning')?.innerText,toast:document.getElementById('toast')?.innerText,receipt}
+  }).catch(e=>({diagnosticError:String(e)})):null
+  return {engine:name,status:missing&&process.env.STUDY_MATRIX_ALLOW_MISSING==='1'?'UNAVAILABLE':'FAIL',phase,error:msg,actualCapabilities,stages,pageErrors,badRequests,downloads,diagnostics}
  }finally{await Promise.allSettled([...contextSet].map(c=>c.close()));await stop()}
 }
 try{
