@@ -110,6 +110,20 @@ try{
   assert.equal(document.body.style.backgroundImage,before);assert.equal((await module.db.preferences.get('prefs'))?.wall,persisted)
   await click('Cancel',d);await until(()=>!d.isConnected,'cancelled');assert.equal(document.body.style.backgroundImage,before);assert.equal((await module.db.preferences.get('prefs'))?.wall,persisted)
  })
+ await test('Failed Appearance Apply restores exact prior memory, durable preferences and visible wallpaper',async()=>{
+  await module.setPrefs();const before={...module.prefs},saved=await module.db.preferences.get('prefs'),background=document.body.style.backgroundImage,theme=document.documentElement.dataset.theme
+  const d=await openAppearance()
+  await until(()=>document.activeElement===d.querySelector('input[name=wall]:checked'),'initial checked radio focused')
+  d.querySelector('input[name=wall][value=Ocean]').click();select(d.querySelector('select[name=theme]'),'Dark')
+  const original=module.db.preferences.put;let calls=0
+  module.db.preferences.put=function(...args){if(++calls===1)return Promise.reject(Error('Synthetic appearance write failure'));return original.apply(this,args)}
+  try{
+   await submit('Apply');await until(()=>d.textContent.includes('Synthetic appearance write failure'),'save failure shown')
+   assert.equal(calls,2,'failed apply plus old-snapshot rollback');assert.deepEqual({...module.prefs},before);assert.deepEqual(await module.db.preferences.get('prefs'),saved);assert.equal(document.body.style.backgroundImage,background);assert.equal(document.documentElement.dataset.theme,theme);assert.equal(module.unsaved(),false)
+   await click('Cancel',d);await until(()=>!d.isConnected,'failed appearance cancelled')
+   assert.deepEqual({...module.prefs},before);assert.deepEqual(await module.db.preferences.get('prefs'),saved)
+  }finally{module.db.preferences.put=original}
+ })
  await test('Actual wallpaper upload keeps one binary asset, holds ingestion until prefs commit, reuses active URL',async()=>{
   await until(()=>button('Create or manage desktop'),'desktop ready');const d=await openAppearance();let release,blocked=false;const gate=new Promise(r=>release=r),original=module.db.preferences.put
   module.db.preferences.put=function(...args){if(!blocked){blocked=true;return gate.then(()=>original.apply(this,args))}return original.apply(this,args)}
@@ -119,12 +133,12 @@ try{
    release();await until(()=>!d.isConnected,'wallpaper saved');await until(currentUrl,'custom background URL')
   }finally{release();module.db.preferences.put=original}
   const prefs=await module.db.preferences.get('prefs');assert.equal(prefs.wall,'Custom');wallpaperId=prefs.custom;const asset=await module.db.assets.get(wallpaperId);wallpaperBlob=asset.blob;assert.equal(asset.name,'custom-wallpaper.png');assert.deepEqual(Buffer.from(await asset.blob.arrayBuffer()),imageBytes);assert.equal(await module.db.assets.count(),1);assert.equal(document.body.hasAttribute('data-attachment-busy'),false)
-  const url=currentUrl();const second=await openAppearance();await click('Upload wallpaper',second);await selectFile(new File([imageBytes],'custom-wallpaper.png',{type:'image/png'}));await until(()=>!second.isConnected,'same wallpaper saved');assert.equal((await module.db.preferences.get('prefs')).custom,wallpaperId);assert.equal(await module.db.assets.count(),1);assert.equal(currentUrl(),url)
+  const url=currentUrl();const second=await openAppearance();await until(()=>document.activeElement===second.querySelector('input[name=wall][value=Custom]'),'Custom preset initial radio focus');assert.equal(document.activeElement.checked,true);await click('Upload wallpaper',second);await selectFile(new File([imageBytes],'custom-wallpaper.png',{type:'image/png'}));await until(()=>!second.isConnected,'same wallpaper saved');assert.equal((await module.db.preferences.get('prefs')).custom,wallpaperId);assert.equal(await module.db.assets.count(),1);assert.equal(currentUrl(),url)
   await applyAppearance({theme:'Dark'});assert.equal(currentUrl(),url);assert.equal(revoked.includes(url),false)
  })
  await test('Overlapping custom wallpaper reads cannot replace latest background or leak generated URLs',async()=>{
   const old=currentUrl();await applyAppearance({wall:'Midnight'});assert.ok(revoked.includes(old));assert.equal(currentUrl(),undefined)
-  const previewDialog=await openAppearance();const thumb=await until(()=>previewDialog.querySelector('[data-preview=ready]'),'custom preview ready');const previewUrl=[...blobs.keys()].find(u=>thumb.style.backgroundImage.includes(u));assert.ok(previewUrl);assert.equal(await module.db.assets.count(),1);await click('Cancel',previewDialog);await until(()=>revoked.includes(previewUrl),'preview URL revoked');assert.equal(currentUrl(),undefined)
+  const previewDialog=await openAppearance();await until(()=>document.activeElement===previewDialog.querySelector('input[name=wall][value=Midnight]'),'Midnight preset initial radio focus');assert.equal(document.activeElement.checked,true);const thumb=await until(()=>previewDialog.querySelector('[data-preview=ready]'),'custom preview ready');const previewUrl=[...blobs.keys()].find(u=>thumb.style.backgroundImage.includes(u));assert.ok(previewUrl);assert.equal(await module.db.assets.count(),1);await click('Cancel',previewDialog);await until(()=>revoked.includes(previewUrl),'preview URL revoked');assert.equal(currentUrl(),undefined)
   const first=await openAppearance();await until(()=>first.querySelector('[data-preview=ready]'),'preview ready before delay')
   let release,blocked=false;const gate=new Promise(r=>release=r),original=module.db.assets.get
   module.db.assets.get=function(...args){if(args[0]===wallpaperId&&!blocked){blocked=true;return gate.then(()=>original.apply(this,args))}return original.apply(this,args)}

@@ -45,6 +45,11 @@ async function test(name,fn){console.log('RUN',name);try{await fn();results.push
 const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+label+'"]')
 const active=()=>document.querySelector('.window.active:not([hidden])')
 const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
+ let allowDiscard=false;dom.window.confirm=()=>allowDiscard;set('confirm',()=>allowDiscard)
+ const manualControl=(label,scope=active())=>[...(scope?.querySelectorAll('.legacy-manual-actions button')||[])].find(b=>b.textContent===label)
+ const manualStatus=(scope=active())=>scope?.querySelector('.legacy-manual-actions [role=status]')?.textContent||''
+ async function manualClick(label,scope=active()){const b=await until(()=>{const x=manualControl(label,scope);return x&&!x.disabled&&x},'manual '+label);b.click();await sleep(45)}
+ async function saveLegacy(scope=active()){await manualClick('Save',scope);await until(()=>manualStatus(scope).includes('Saved ·'),'explicit legacy save committed')}
 async function click(label,scope=document){const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
 async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
 const dialog=()=>document.querySelector('dialog[open]')
@@ -84,7 +89,7 @@ try{
   await until(()=>active()?.getAttribute('aria-label')==='QA Folder','folder window')
   assert.ok(document.querySelector('#dock'))
  })
- await test('Open legacy note within folder and actual editor autosaves Tamil rich content',async()=>{
+ await test('Open legacy note within folder; explicit Save and Cancel preserve Tamil rich content',async()=>{
   // Legacy standalone note fixture: menu now creates collection files only.
   await module.put(module.fresh('note',folder.id,'QA Note'))
   const noteTile=await until(()=>button('QA Note — Note',active()),'legacy note tile')
@@ -92,9 +97,16 @@ try{
   note=await until(()=>[...module.items.values()].find(x=>x.name==='QA Note'),'note entry')
   assert.equal(note.parentId,folder.id)
   const ed=await until(editor,'rich editor')
+  const before=(await module.db.entries.get(note.id)).html
   ed.commands.setContent('<p>தமிழ் QA note</p><p><strong>bold</strong></p>',{emitUpdate:true})
-  await until(()=>module.get(note.id).html?.includes('தமிழ் QA note'),'autosave')
+  await sleep(550);assert.equal((await module.db.entries.get(note.id)).html,before,'no autosave before explicit Save')
+  await assert.rejects(module.makeBackup(),/Save or cancel|unsaved/i)
+  await saveLegacy();await until(()=>module.get(note.id).html?.includes('தமிழ் QA note'),'manual save')
   assert.match((await module.db.entries.get(note.id)).html,/<strong>bold<\/strong>/)
+  const persisted=(await module.db.entries.get(note.id)).html
+  editor().commands.setContent('<p>discard this draft</p>',{emitUpdate:true});await manualClick('Cancel');assert.match(editor().getHTML(),/discard this draft/)
+  allowDiscard=true;await manualClick('Cancel');await until(()=>editor()?.getHTML().includes('தமிழ் QA note'),'explicit discard restored saved rich text');allowDiscard=false
+  assert.equal((await module.db.entries.get(note.id)).html,persisted)
   await closeActive()
   assert.equal(active().getAttribute('aria-label'),'QA Folder')
  })

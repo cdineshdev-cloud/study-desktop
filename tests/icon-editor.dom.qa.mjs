@@ -63,11 +63,12 @@ async function selectFile(file){
  Object.defineProperty(pick,'files',{value:[file],configurable:true})
  pick.dispatchEvent(new Event('change',{bubbles:true}));await sleep(60)
 }
+async function manual(win,name){const button=await until(()=>[...win.querySelectorAll('.legacy-manual-actions button')].find(x=>x.textContent===name&&!x.disabled),'manual '+name);button.click();await sleep(45)}
 async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
 async function backupPanel(){await click('Create or manage desktop');await menu('Backup & Restore');await until(dialog,'backup panel')}
 try{
  console.log('Bundling actual React application and store')
- if(!process.env.QA_BUNDLE)await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
+ if(!process.env.QA_BUNDLE)await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';export * from './src/desktop/collection-routing';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href)
  let folder,note,deck,card
  await test('Empty desktop has create action and no dock',async()=>{
@@ -87,7 +88,7 @@ try{
   await until(()=>active()?.getAttribute('aria-label')==='QA Folder','folder window')
   assert.ok(document.querySelector('#dock'))
  })
- await test('Open legacy note within folder and actual editor autosaves Tamil rich content',async()=>{
+ await test('Open legacy note, explicitly Save Tamil rich text and title, Cancel preserves exact committed content',async()=>{
   // Legacy standalone note fixture: menu now creates collection files only.
   await module.put(module.fresh('note',folder.id,'QA Note'))
   const noteTile=await until(()=>button('QA Note — Note',active()),'legacy note tile')
@@ -98,10 +99,16 @@ try{
   const noteTitle=active().querySelector('input[aria-label=\"Note title\"]');assert.ok(noteTitle)
   setValue(noteTitle,'QA தமிழ் title')
   ed.commands.setContent('<p>தமிழ் QA note</p><p><strong>bold</strong></p>',{emitUpdate:true})
-  await until(()=>module.get(note.id).html?.includes('தமிழ் QA note'),'autosave')
-  assert.match((await module.db.entries.get(note.id)).html,/<strong>bold<\/strong>/)
-  await until(()=>module.get(note.id).name==='QA தமிழ் title','renamed note')
-  assert.equal((await module.db.entries.get(note.id)).name,'QA தமிழ் title')
+  const win=active();await until(()=>win.querySelector('.legacy-manual-actions [role=status]')?.textContent.includes('Unsaved changes'),'pending manual draft')
+  await sleep(550);assert.equal(module.get(note.id).name,'QA Note');assert.equal((await module.db.entries.get(note.id)).html,note.html);assert.equal(module.draft.has(note.id),false)
+  await manual(win,'Save')
+  await until(()=>win.querySelector('.legacy-manual-actions [role=status]')?.textContent.includes('Saved · This browser only'),'explicit note commit')
+  const committed=await module.db.entries.get(note.id);assert.match(committed.html,/<strong>bold<\/strong>/);assert.match(committed.html,/தமிழ் QA note/);assert.equal(committed.name,'QA தமிழ் title')
+  await until(()=>document.querySelector('#dock button[aria-label=\"Show QA தமிழ் title\"] .fileicon-art'),'renamed Dock icon')
+  setValue(noteTitle,'Cancel-only title');ed.commands.setContent('<p>Cancel-only HTML</p>',{emitUpdate:true})
+  dom.window.confirm=()=>false;await manual(win,'Cancel');assert.equal(noteTitle.value,'Cancel-only title');assert.match(ed.getHTML(),/Cancel-only HTML/)
+  dom.window.confirm=()=>true;await manual(win,'Cancel');await until(()=>win.querySelector('input[aria-label="Note title"]')?.value===committed.name&&win.querySelector('.editor.tiptap')?.editor?.getHTML().includes('தமிழ் QA note'),'cancel restores committed editor')
+  assert.deepEqual(await module.db.entries.get(note.id),committed)
   assert.ok(document.querySelector('#dock button[aria-label=\"Show QA தமிழ் title\"] .fileicon-art'))
   await closeActive()
   assert.equal(active().getAttribute('aria-label'),'QA Folder')

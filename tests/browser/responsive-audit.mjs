@@ -1,4 +1,4 @@
-import {seedLegacyNote} from './legacy-note-fixture.mjs'
+import {seedLegacyNote,legacySnapshot,saveLegacyManual} from './legacy-note-fixture.mjs'
 /** Actual Chromium responsive/keyboard smoke with synthetic data and isolated
  * browser contexts. Viewport/touch/safe-area emulation is not physical-device QA.
  * Intentional inner scrollers (Finder grid, editor toolbar, Dock) are allowed;
@@ -132,9 +132,9 @@ try{
    phase='keyboard focus and modal';await keyboardMenu(page,fw)
    stages.push('desktop, Finder, keyboard menu and modal focus return')
    phase='editor/formatting';await create(page,'Note',note);let nw=await named(page,note)
-   const editor=await wait(nw.locator('.editor.tiptap[contenteditable=true]'));const text='தமிழ் Café '+('LongUnbrokenStudyToken'.repeat(7))
+   const editor=await wait(nw.locator('.editor.tiptap[contenteditable=true]'));const text='தமிழ் Café '+('LongUnbrokenStudyToken'.repeat(7)),beforeEdit=await legacySnapshot(nw)
    await editor.fill(text);await editor.press('Control+a');await click(nw,'Bold');await editor.locator('strong').waitFor();assert.equal((await editor.locator('strong').innerText()).trim(),text)
-   await editor.blur();await nw.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:30000})
+   await editor.blur();const saved=await saveLegacyManual(nw,beforeEdit,text);assert.ok(saved.row.html.includes('<strong>'+text+'</strong>'))
    await layout(page,'rich-editor');await reach(btn(nw,'More formatting'),'More formatting')
    await click(nw,'More formatting');await reach(btn(nw,'Find and replace'),'Find and replace reachable in toolbar')
    await click(nw,'More formatting')

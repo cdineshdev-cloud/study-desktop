@@ -84,6 +84,7 @@ async function selectFile(file){
  Object.defineProperty(pick,'files',{value:[file],configurable:true})
  pick.dispatchEvent(new Event('change',{bubbles:true}));await sleep(60)
 }
+async function manualSave(win){const b=await until(()=>[...win.querySelectorAll('.legacy-manual-actions button')].find(x=>x.textContent.trim()==='Save'&&!x.disabled),'manual Save');b.click();await until(()=>win.querySelector('.legacy-manual-actions [role=status]')?.textContent.startsWith('Saved'),'manual Save committed')}
 async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
 async function backupPanel(){await click('Create or manage desktop');await menu('Backup & Restore');await until(dialog,'backup panel')}
 try{
@@ -93,7 +94,7 @@ try{
  await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';export * from './src/backup/parquet';export * from './src/features/flowcharts/flowchart';export * from './src/features/flowcharts/mermaid-policy';export * from './src/features/flowcharts/mermaid-svg';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-studyfiles-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href)
  let outer,inner,concept,flow,snapshot,parquet
- await test('Nested folder creation and concept UI autosave',async()=>{
+ await test('Nested folder creation and concept explicit manual Save',async()=>{
   await until(()=>button('Create or manage desktop'),'desktop ready')
   await create('Folder','QA outer',true)
   outer=await until(()=>[...module.items.values()].find(x=>x.name==='QA outer'))
@@ -115,6 +116,7 @@ try{
   const ed=await until(editor,'concept editor')
   await module.saveAsset({id:'concept-asset',name:'reference.txt',blob:new Blob(['Tamil study reference'],{type:'text/plain'})})
   ed.commands.setContent('<p><strong>தமிழ்</strong> concept detail</p><figure data-asset="concept-asset" data-media="file"></figure>',{emitUpdate:true})
+  assert.equal(module.get(concept.id)?.name,'QA concept');await manualSave(win)
   await until(()=>module.get(concept.id)?.html?.includes('concept detail')&&module.get(concept.id)?.label==='இணையம் Networks'&&module.get(concept.id)?.name==='தமிழ் concept','concept saved')
   assert.equal((await module.db.entries.get(concept.id)).label,'இணையம் Networks')
   assert.equal(module.find('Networks')[0].id,concept.id)
@@ -134,7 +136,7 @@ try{
   assert.match(await svg(),/data-mermaid-version="13\.0\.0"/)
   const src='flowchart LR\n subgraph Learn\n A[தமிழ்] --> B{Check}\n end\n B -->|Yes| C(Finish)\n classDef hi fill:#def,stroke:#456;\n class A hi;'
   setValue(code,src)
-  await until(()=>module.get(flow.id)?.answer===src,'source autosave')
+  await manualSave(win);await until(()=>module.get(flow.id)?.answer===src,'source manually saved')
   assert.equal((await module.db.entries.get(flow.id)).answer,src)
   await until(image,'complex full Mermaid image')
   const rendered=await svg()
@@ -172,7 +174,8 @@ try{
   assert.match(win.textContent,/Preview paused while this window is inactive/)
   assert.equal(image(),null,'interrupted source cannot export stale preview')
   assert.equal(button('Export diagram SVG',win),null)
-  await until(()=>module.get(flow.id)?.answer===interrupted,'minimized draft saved')
+  assert.equal(module.get(flow.id)?.answer,src,'Minimize must not commit the manual source')
+  assert.equal(code.value,interrupted,'Minimized draft remains in editor')
   await click('Show QA flowchart',document.querySelector('#dock'))
   await until(()=>entryWindow(flow.id),'minimized chart resumed')
   await until(image,'fresh real worker result after resume')
@@ -182,6 +185,7 @@ try{
   await sleep(80)
   assert.equal(win.textContent.includes('STALE CALLBACK'),false)
   assert.match(await svg(),/Latest only/)
+  await manualSave(win);assert.equal(module.get(flow.id)?.answer,interrupted)
   assert.match(win.querySelector('.flowchart-toolbar').textContent,/115%/)
 
   const blocked='flowchart TD\n click A javascript:alert(1)'
@@ -189,18 +193,18 @@ try{
   await until(()=>win.querySelector('.flowchart-error')?.textContent.includes('disabled')&&win.querySelector('.flowchart-error'),'unsafe source status')
   assert.match(win.querySelector('.flowchart-error').textContent,/disabled/)
   assert.equal(image(),null)
-  await until(()=>module.get(flow.id)?.answer===blocked,'unsafe source preserved')
+  await manualSave(win);await until(()=>module.get(flow.id)?.answer===blocked,'unsafe source preserved')
   const invalid='flowchart TD\n A -->'
   setValue(code,invalid)
   await until(()=>{const e=win.querySelector('.flowchart-error');return e&&button('Retry diagram preview',win)&&!e.textContent.includes('Rendering')&&e},'engine parser error')
   assert.equal(image(),null)
-  await until(()=>module.get(flow.id)?.answer===invalid,'invalid source preserved')
+  await manualSave(win);await until(()=>module.get(flow.id)?.answer===invalid,'invalid source preserved')
   setValue(code,src)
   const cancelButton=await until(()=>button('Cancel diagram preview',win),'cancel render')
   cancelButton.click()
   await until(()=>win.textContent.includes('Preview cancelled'),'preview cancelled')
   assert.equal(image(),null)
-  await until(()=>module.get(flow.id)?.answer===src)
+  await manualSave(win);await until(()=>module.get(flow.id)?.answer===src)
   const cancelledStarts=started
   await click('Minimize window',win)
   await until(()=>win.hidden,'cancelled chart minimized')

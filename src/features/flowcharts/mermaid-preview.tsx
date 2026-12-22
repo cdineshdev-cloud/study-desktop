@@ -43,7 +43,7 @@ export function useMermaidPreview(source:string,active=true){
     }
     renderer.onerror=()=>fail('The local Mermaid renderer could not start. Retry the preview.')
     renderer.onmessageerror=()=>fail('The diagram preview response could not be read.')
-    timer.current=setTimeout(()=>fail('Preview exceeded the time limit. Source saved; simplify the diagram or retry.'),RENDER_TIMEOUT_MS)
+    timer.current=setTimeout(()=>fail('Preview exceeded the time limit. Source unchanged; simplify the diagram or retry.'),RENDER_TIMEOUT_MS)
     renderer.postMessage({kind:'render',id:current,source} satisfies RenderRequest)
    }catch(error){fail((error as Error).message||'Unable to start local diagram preview.')}
   },350)

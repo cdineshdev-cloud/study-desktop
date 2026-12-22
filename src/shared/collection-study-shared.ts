@@ -30,7 +30,13 @@ export function useManualStudyDraft(owner:string,initial:Entry,expected:Entry|un
  const mark=()=>{if(!dirtyRef.current){dirtyRef.current=true;markDraftPending(owner);markDraftPending(initial.id);setDirty(true)}}
  const clear=()=>{dirtyRef.current=false;markDraftSaved(owner);markDraftSaved(initial.id);staged.current.clear();setDirty(false);notifyCollectionDraftActions(owner)}
  const change=(fields:Partial<Entry>)=>{if(busyRef.current)return;const next={...current.current,...fields};if(Object.entries(fields).every(([k,v])=>Object.is(current.current[k as keyof Entry],v)))return;const publish=!dirtyRef.current||next.name!==current.current.name;current.current=next;mark();setValue(next);setError('');if(publish)notifyCollectionDraftActions(owner)}
- const setAttBusy=(v:boolean)=>{attachmentRef.current=v;setAttachmentBusy(v)}
+ const setAttBusy=(v:boolean)=>{
+  attachmentRef.current=v;setAttachmentBusy(v)
+  // The queue starts before an image is staged/inserted. Protect an otherwise
+  // clean editor and its parent against Finder operations during that interval.
+  if(v){markDraftPending(owner);markDraftPending(initial.id)}
+  else if(!dirtyRef.current&&!busyRef.current){markDraftSaved(owner);markDraftSaved(initial.id)}
+ }
  const canLeave=()=>{if(busyRef.current||attachmentRef.current){toast('Wait for the current save or attachment to finish.');return false}if(dirtyRef.current&&!window.confirm('Discard unsaved changes to this item?'))return false;clear();return true}
  const cancel=()=>{if(canLeave())back.current()}
  useEffect(()=>{const unregister=registerCollectionGuard(owner,{canLeave,handleBack:()=>{cancel();return true}});const unregisterActions=registerCollectionDraftActions(owner,{getDraft:()=>{const file=get(owner);return dirtyRef.current&&file?{name:displayFileName(file),childId:originalExpected?.id??COLLECTION_NEW_ITEM,childName:current.current.name.trim()||('Untitled '+initial.type)}:undefined},save:()=>saveAction.current()});return()=>{unregisterActions();unregister();markDraftSaved(owner);markDraftSaved(initial.id);staged.current.clear()}},[owner,initial.id])

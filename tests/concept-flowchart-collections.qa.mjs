@@ -18,7 +18,7 @@ for(const k of ['HTMLElement','HTMLInputElement','HTMLSelectElement','Element','
 for(const k of ['getSelection','getComputedStyle','requestAnimationFrame','cancelAnimationFrame'])set(k,dom.window[k].bind(dom.window))
 for(const k of ['indexedDB','IDBKeyRange','IDBCursor','IDBDatabase','IDBIndex','IDBObjectStore','IDBRequest','IDBTransaction','IDBOpenDBRequest'])set(k,fake[k])
 Object.defineProperty(navigator,'locks',{value:{request:(_name,_opts,fn)=>Promise.resolve(fn({name:_name}))}})
-dom.window.HTMLElement.prototype.scrollIntoView=function(){}
+let lastScrolled;dom.window.HTMLElement.prototype.scrollIntoView=function(){lastScrolled=this}
 if(!dom.window.Range.prototype.getClientRects)dom.window.Range.prototype.getClientRects=function(){return []}
 if(!dom.window.Range.prototype.getBoundingClientRect)dom.window.Range.prototype.getBoundingClientRect=function(){return new DOMRect()}
 if(!dom.window.document.elementFromPoint)dom.window.document.elementFromPoint=()=>document.body
@@ -42,7 +42,10 @@ const workerBundle=join(bundleDir,'flow-worker.mjs'),workerBridge=join(bundleDir
 let started=0,terminated=0,deferNext=false,lastDeferred=null
 const workers=new Set()
 class TestWorker{
- constructor(){
+ constructor(_url,options){
+  // The real Node worker bridge below is Mermaid only. Explicitly exercise
+  // the normal image codec-unavailable fallback, retaining original bytes.
+  if(options?.name==='study-image-optimizer')throw Error('Synthetic image codec unavailable')
   this.onmessage=null;this.onerror=null;this.onmessageerror=null
   started++
   this.worker=new NodeWorker(workerBridge)
@@ -117,12 +120,13 @@ try{
   await click('Add concept',active());await until(()=>control('Concept text'),'new concept editor')
   assert.equal(draftRow(c.id),undefined);await field('Concept text','Temporary name');await until(()=>draftRow(c.id)?.childName==='Temporary name','island draft name');await field('Concept text','தமிழ் concept');assert.equal(draftRow(c.id)?.name,'QA Concepts.concept');assert.equal(draftRow(c.id)?.childName,'தமிழ் concept');await field('Concept topic','இணையம்');await field('Concept memory trick','Memory phrase')
   const ed=await until(editor,'rich concept extra');ed.commands.setContent('<p><strong>தமிழ்</strong> Extra</p>',{emitUpdate:true})
-  await click('More formatting',active());await click('Attach file',active());await selectFile(new File(['exact attachment bytes'],'example.txt',{type:'text/plain'}))
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6D6YAAAAASUVORK5CYII=','base64')
+  await click('Insert image',active());await selectFile(new File([png],'example.png',{type:'image/png'}))
   await until(()=>/figure data-asset/.test(editor().getHTML()),'staged attachment visible')
   assert.deepEqual(savedCounts(),{concepts:0,flows:0});assert.equal(await module.db.assets.count(),0);await assert.rejects(module.makeBackup(),/Save or cancel|unsaved/i)
   await click('Toggle active');await sleep(100);assert.equal(draftRow(c.id)?.childName,'தமிழ் concept');assert.equal(module.kids(c.id).length,0);const firstSave=saveFromIsland(c.id),secondSave=saveFromIsland(c.id);assert.equal(firstSave,secondSave);assert.equal(await firstSave,true);assert.equal(draftRow(c.id),undefined);await click('Toggle active');await until(()=>module.kids(c.id).length===1,'concept committed');await until(()=>button('Add concept',active()),'concept list')
   concept=module.kids(c.id)[0];assert.equal(concept.name,'தமிழ் concept');assert.equal(concept.label,'இணையம்');assert.equal(concept.trick,'Memory phrase');assert.match(concept.html,/<strong>தமிழ்<\/strong>/)
-  asset=(await module.db.assets.toArray())[0];assert.ok(asset);assert.equal(await asset.blob.text(),'exact attachment bytes');assert.ok(concept.html.includes(asset.id));html=concept.html
+  asset=(await module.db.assets.toArray())[0];assert.ok(asset);assert.equal(asset.blob.type,'image/png');assert.deepEqual(Buffer.from(await asset.blob.arrayBuffer()),png);assert.ok(concept.html.includes(asset.id));html=concept.html
  })
  await test('Flashcard front hides answer, back shows full details; edit retains exact rich HTML; optional topic',async()=>{
   await click('Flashcard',active());await until(()=>!active().textContent.includes('Memory phrase'),'front hides details')
@@ -169,7 +173,12 @@ try{
   assert.equal(decoded.entries.find(x=>x.id===lc.id).html,lc.html);assert.equal(decoded.entries.find(x=>x.id===lf.id).answer,lf.answer)
  })
  await test('Flowchart edit cancel/guard preserves original source and minimizes worker safely',async()=>{
-  await click('Open QA chart',active());await click('Edit flowchart',active());await field('Flowchart code','flowchart LR\n A[Discard draft] --> B[Ignore]')
+  await click('Open QA chart',active());await click('Edit flowchart',active());const unsavedCode='flowchart LR\n A[Discard draft] --> B[Ignore]';await field('Flowchart code',unsavedCode)
+  const toggle=active().querySelector('.collection-mobile-preview'), previewPane=active().querySelector('.collection-flow-preview'), codePane=active().querySelector('.collection-flow-code')
+  toggle.click();await until(()=>document.activeElement===previewPane&&lastScrolled===previewPane,'preview toggle focuses and scrolls preview');assert.equal(toggle.textContent,'Back to code')
+  toggle.click();await until(()=>document.activeElement===codePane&&lastScrolled===codePane,'back to code focuses and scrolls code');assert.equal(toggle.textContent,'Preview')
+  active().querySelector('.collection-flow-docs').open=true;allowDiscard=false;await click('Use Mermaid example',active());assert.equal(control('Flowchart code').value,unsavedCode);assert.equal(module.get(flow.id).answer,flow.answer)
+  allowDiscard=true;await click('Use Mermaid example',active());assert.match(control('Flowchart code').value,/subgraph Learn/);assert.equal(module.get(flow.id).answer,flow.answer);await field('Flowchart code',unsavedCode)
   allowDiscard=false;await click('Shell Back');await sleep(70);assert.match(control('Flowchart code').value,/Discard draft/);assert.equal(module.get(flow.id).answer,flow.answer)
   await click('Toggle active');await sleep(80);assert.match(control('Flowchart code').value,/Discard draft/);await click('Toggle active')
   await until(()=>active().querySelector('.flowchart-diagram'),'preview resumes')

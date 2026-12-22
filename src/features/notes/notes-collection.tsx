@@ -9,11 +9,28 @@ type Props={id:string;childId?:string;onOpenChild:(id?:string)=>void;active?:boo
 type Edit={base?:Entry;row:Entry;html:string;assets:Map<string,Asset>}
 const draftChanged=(edit:Edit)=>edit.assets.size>0||edit.row.name!==(edit.base?.name??'')||(edit.row.label??'')!==(edit.base?.label??'')||edit.html!==(edit.base?.html??'')
 const normalizedTopic=(row:Entry)=>(row.label??'').split(',')[0].trim()
+const excerptBlocks=new Set(['P','DIV','BR','H1','H2','H3','H4','H5','H6','LI','UL','OL','PRE','BLOCKQUOTE','HR','TABLE','TR','TD','TH','FIGURE'])
+/** Keep words split by block/line breaks separate, without introducing spaces
+ * inside inline formatting (net<strong>work</strong> stays network).
+ * Stop walking once the card's bounded preview is full. */
+function noteExcerpt(fragment:DocumentFragment){
+ let text=''
+ const append=(value:string)=>{let part=value.replace(/\s+/g,' ');if(!text||text.endsWith(' '))part=part.replace(/^ /,'');text=(text+part).slice(0,180)}
+ const visit=(node:Node)=>{
+  if(text.length>=180)return
+  if(node.nodeType===Node.TEXT_NODE){append(node.textContent??'');return}
+  const block=node.nodeType===Node.ELEMENT_NODE&&excerptBlocks.has((node as Element).tagName)
+  if(block)append(' ')
+  for(const child of node.childNodes){visit(child);if(text.length>=180)break}
+  if(block)append(' ')
+ }
+ visit(fragment);return text.trim()
+}
 function describe(html:string){
  const node=document.createElement('template');node.innerHTML=html
  const cover=node.content.querySelector<HTMLElement>('figure[data-asset][data-media=image]')
  const count=node.content.querySelectorAll('figure[data-asset],figure[data-src]').length
- const excerpt=(node.content.textContent??'').trim().replace(/\s+/g,' ').slice(0,180)
+ const excerpt=noteExcerpt(node.content)
  return {cover:cover?.dataset.asset,count,excerpt}
 }
 function Cover({asset}:{asset:string}){
@@ -69,6 +86,7 @@ export default function NotesCollection({id,childId,onOpenChild,active=true}:Pro
  const rows=useMemo(()=>kids(id).filter(x=>x.type==='note'&&x.label!=='Study Desktop Sticky Note v1').sort((a,b)=>b.updated-a.updated||a.id.localeCompare(b.id)),[id,revision])
  const selected=rows.find(x=>x.id===childId)
  const filtered=useMemo(()=>rows.filter(x=>!query.trim()||match(x,norm(query))),[rows,query])
+ const topicCounts=useMemo(()=>{const counts=new Map<string,number>();for(const row of filtered){const key=norm(normalizedTopic(row));counts.set(key,(counts.get(key)??0)+1)}return counts},[filtered])
  const grouped=useMemo(()=>{const groups=new Map<string,{label:string,entries:Entry[]}>();for(const row of filtered.slice(0,limit)){const label=normalizedTopic(row),key=norm(label);const group=groups.get(key)??{label,entries:[]};group.entries.push(row);groups.set(key,group)}return [...groups]},[filtered,limit])
  const topics=useMemo(()=>[...new Set(rows.map(normalizedTopic).filter(Boolean))],[rows])
  const syncGuard=()=>{if(attachmentRef.current||busyRef.current||editRef.current&&draftChanged(editRef.current))markDraftPending(id);else markDraftSaved(id);notifyCollectionDraftActions(id)}
@@ -133,7 +151,7 @@ export default function NotesCollection({id,childId,onOpenChild,active=true}:Pro
    <header className="notes-list-toolbar"><label className="notes-search"><Search size={17} aria-hidden="true"/><input type="search" aria-label="Search notes" value={query} placeholder="Search notes" onChange={e=>setQuery(e.target.value)}/></label><B label="New note" cls="primary" on={()=>start()}><Plus size={15}/> New note</B></header>
    <p className="notes-meta">{filtered.length} {filtered.length===1?'note':'notes'}</p>
    {grouped.length?grouped.map(([key,group])=><section className="notes-topic" key={key}>
-    <div className="notes-topic-heading"><button type="button" aria-expanded={!collapsed.has(key)} onClick={()=>setCollapsed(old=>{const next=new Set(old);next.has(key)?next.delete(key):next.add(key);return next})}>{collapsed.has(key)?'▸':'▾'} {group.label||'Notes'} <span>({group.entries.length})</span></button>{group.label&&<B label={'New note in '+group.label} on={()=>start(undefined,group.label)}><Plus size={14}/></B>}</div>
+    <div className="notes-topic-heading"><button type="button" aria-expanded={!collapsed.has(key)} onClick={()=>setCollapsed(old=>{const next=new Set(old);next.has(key)?next.delete(key):next.add(key);return next})}>{collapsed.has(key)?'▸':'▾'} {group.label||'Notes'} <span>({topicCounts.get(key)??group.entries.length})</span></button>{group.label&&<B label={'New note in '+group.label} on={()=>start(undefined,group.label)}><Plus size={14}/></B>}</div>
     {!collapsed.has(key)&&<div className="notes-grid">{group.entries.map(row=><NoteCard key={row.id} entry={row} onOpen={()=>{setError('');onOpenChild(row.id)}}/>)}</div>}
    </section>):<div className="notes-empty"><FileText size={34} aria-hidden="true"/><strong>{query?'No matching notes':'Start your first note'}</strong><span>{query?'Try searching for another title or phrase.':'Add formatted text, links, tables, images and attachments.'}</span></div>}
    {filtered.length>limit&&<B label="Show more notes" on={()=>setLimit(n=>n+48)}>Show more</B>}

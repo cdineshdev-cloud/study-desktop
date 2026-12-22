@@ -1,0 +1,50 @@
+# Optional independent public verification of the native Vercel Git deployment.
+# No deployment action, Vercel credentials or account API. Never gates Pages deployment.
+name: Study Desktop Vercel live verification
+on:
+  workflow_run:
+    workflows: ['Study Desktop CI/CD']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: study-desktop-vercel-live
+  cancel-in-progress: true
+jobs:
+  live-vercel:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout trusted exact main commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - name: Setup pinned Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Rebuild exact checked-out static artifact
+        run: |
+          npm ci
+          npm run build
+          node scripts/verify-pages.mjs
+      - name: Install pinned browser QA
+        run: |
+          npm ci --prefix qa/browser
+          qa/browser/node_modules/.bin/playwright install --with-deps chromium
+      - name: Verify public canonical Vercel bytes and offline cold restarts
+        env:
+          STUDY_LIVE_BASE_URL: https://project-8bwkj.vercel.app/
+          STUDY_EXPECTED_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          STUDY_PLAYWRIGHT_MODULE: ${{ github.workspace }}/qa/browser/node_modules/playwright
+        run: node tests/browser/live-vercel-smoke.mjs dist

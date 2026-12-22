@@ -7,7 +7,7 @@ export type RawDiagram={svg:string,width:number,height:number,diagramType:string
 export type RenderResponse={kind:'result',id:number,diagram:RawDiagram}|{kind:'error',id:number,message:string}
 export function validateDiagramSource(source:string):string|null{
  if(typeof source!=='string'||!source.trim())return 'Enter Mermaid diagram code.'
- if(source.length>MERMAID_LIMITS.maxSourceLength)return 'Preview limit: 32,000 characters. Your source is still saved.'
+ if(source.length>MERMAID_LIMITS.maxSourceLength)return 'Preview limit: 32,000 characters. Your source is unchanged.'
  if(source.split(/\r?\n/).length>1500)return 'Preview limit: 1,500 lines. Simplify the diagram or split it into files.'
  // Prevent diagram-controlled configuration; safety and resource budgets belong to this app.
  if(/%%\s*\{/.test(source)||/^\s*---\s*$/m.test(source))return 'Configuration directives and front matter are disabled in the offline preview.'

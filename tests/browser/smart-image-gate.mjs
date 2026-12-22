@@ -131,7 +131,20 @@ async function requireInlinePreview(win,filename,expected){
   throw e
  }
 }
+async function attachmentState(page,note,filename){
+ return page.evaluate(async({note,filename})=>{
+  const pointer=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null')
+  const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(pointer?.active.name||'study-desktop');r.onerror=()=>reject(r.error);r.onsuccess=()=>resolve(r.result);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Unexpected DB creation'))}})
+  const all=table=>new Promise((resolve,reject)=>{const r=db.transaction(table,'readonly').objectStore(table).getAll();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})
+  try{
+   const [entries,assets]=await Promise.all([all('entries'),all('assets')]),rows=entries.filter(e=>e.type==='note'&&e.parentId===''&&e.name===note)
+   if(rows.length!==1)throw Error('Expected one legacy note fixture')
+   return {entry:rows[0],assetIds:assets.filter(a=>a.name===filename).map(a=>a.id)}
+  }finally{db.close()}
+ },{note,filename})
+}
 async function upload(page,win,note,filename,declaredMime,source,pattern,allowWebp){
+ const before=await attachmentState(page,note,filename);assert.equal(before.assetIds.length,0,'new attachment fixture must be absent before upload')
  // Capture short-lived user-visible messages rather than rely on sampling
  // an expired toast after a slow database read.
  await page.evaluate(()=>{
@@ -142,14 +155,18 @@ async function upload(page,win,note,filename,declaredMime,source,pattern,allowWe
  })
  const [picker]=await Promise.all([page.waitForEvent('filechooser'),win.getByRole('button',{name:'Insert image',exact:true}).click()])
  await picker.setFiles({name:filename,mimeType:declaredMime,buffer:source})
- // Await completion feedback first, then verify committed reference/bytes
+ // Await staging feedback, verify no durable writes before explicit Save, then verify committed reference/bytes
  // before the DOM preview. A preview failure cannot hide data proof.
  await page.waitForFunction(()=>window.__studyMatrixImageToasts?.some(t=>/Original image kept|Lossless WebP saved/.test(t)),undefined,{timeout:60000})
  await win.locator('[data-attachment-busy]').waitFor({state:'detached',timeout:60000})
- await win.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:60000})
+ const actions=win.locator('.legacy-manual-actions')
+ await actions.getByText('Unsaved changes',{exact:true}).waitFor({state:'visible',timeout:60000})
+ assert.deepEqual(await attachmentState(page,note,filename),before,'staged image upload changed durable entry or asset before explicit Save')
+ await actions.getByRole('button',{name:'Save',exact:true}).click()
+ await actions.getByText('Saved · This browser only',{exact:true}).waitFor({state:'visible',timeout:60000})
  const toasts=await page.evaluate(()=>{window.__studyMatrixImageObserver?.disconnect();return window.__studyMatrixImageToasts})
  // Explicitly wait for the committed entry reference, not merely a prior
- // Saved-locally status frame. This is a read-only polling check; no app writes.
+ // Saved status frame. This is a read-only polling check; no app writes.
  await page.waitForFunction(async({note,filename})=>{
   const pointer=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null'),name=pointer?.active.name||'study-desktop'
   const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(name);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Unexpected DB creation'))}})

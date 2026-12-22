@@ -75,7 +75,7 @@ try{
  const stickyBody='<p>தமிழ் நினைவுக் குறிப்பு &amp; &lt;safe&gt;</p><p>இரண்டாவது வரி</p>'
  const stickyText='தமிழ் நினைவுக் குறிப்பு & <safe>\nஇரண்டாவது வரி'
  const expectedName='Nested Tamil sticky'
- await test('Existing nested legacy sticky opens in actual note editor and saves title plus multiline Tamil',async()=>{
+ await test('Existing nested legacy sticky opens in actual note editor with explicit Save/Cancel and multiline Tamil',async()=>{
   await until(()=>button('Create or manage desktop'),'desktop ready')
   await create('Folder','Synthetic notes',true)
   const folderTile=await until(()=>button('Synthetic notes — Folder'),'synthetic folder')
@@ -94,8 +94,21 @@ try{
   setValue(newTitle,expectedName)
   const ed=await until(editor,'nested sticky rich editor')
   ed.commands.setContent(stickyBody,{emitUpdate:true})
-  await sleep(550);await module.flushAll()
+  newTitle.blur();await sleep(550)
+  assert.deepEqual(await module.db.entries.get(sid),legacy)
+  const manualButton=(text)=>[...win.querySelectorAll('.legacy-manual-actions button')].find(b=>b.textContent===text&&!b.disabled)
+  const savedConfirm=window.confirm;window.confirm=()=>true
+  try{(await until(()=>manualButton('Cancel'),'manual Cancel')).click()}finally{window.confirm=savedConfirm}
+  await until(()=>win.querySelector('[aria-label="Note title"]')?.value===legacy.name&&!manualButton('Save'),'cancel clears nested draft')
+  assert.deepEqual(await module.db.entries.get(sid),legacy)
+  const restarted=await until(()=>{const next=editor();return next&&next!==ed&&next},'remounted rich editor after Cancel')
+  setValue(win.querySelector('[aria-label="Note title"]'),expectedName)
+  restarted.commands.setContent(stickyBody,{emitUpdate:true})
+  ;(await until(()=>manualButton('Save'),'manual Save')).click()
+  await until(()=>module.get(sid)?.html===stickyBody&&!module.unsaved(),'manual nested sticky committed')
+  await module.flushAll()
   const saved=await module.db.entries.get(sid)
+  assert.equal(saved.id,sid)
   assert.equal(saved.type,'note');assert.equal(saved.name,expectedName);assert.equal(saved.parentId,fid)
   assert.equal(saved.label,'Study Desktop Sticky Note v1')
   assert.equal(saved.html,stickyBody)

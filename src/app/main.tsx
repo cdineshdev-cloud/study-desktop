@@ -1,23 +1,23 @@
 import {beginOperationProgress} from '../shared/operation-progress'
-import React,{useEffect,useState,useRef,useMemo,useCallback,lazy,Suspense} from 'react'
+import React,{useEffect,useLayoutEffect,useState,useRef,useMemo,useCallback,lazy,Suspense} from 'react'
 import {createRoot} from 'react-dom/client'
 import {ArrowLeft,ChevronLeft,ChevronRight,Search,Settings,Trash2,FileText,Layers3,Folder,Plus,X,Maximize2,Minus,Copy,Download,Upload,Monitor,ChevronUp} from 'lucide-react'
 import {type Entry,type Position,type StudyChange,isCollection,items,groups,positions,prefs,db,init,get,kids,title,path,chain,searchCommittedPage,norm,type SearchCursor,put,fresh,pos,unsaved,toast,warning,changed,trashed,backup,readBackup,exportBackupReceipt,verifyBackupReceipt,clearWorkspace,type BackupReceipt,patch,setPrefs,beginAttachmentIngestion,purge,topIds,tree,link,restoreLocation,restoreNameTaken,restoreTrash,restoreSuggestedName} from '../storage/store'
 import {B,Icon,modal,field,pick,storeFile,wallpaper} from '../shared/common'
 import Finder from '../desktop/finder'
+import {isInlineStickyDraftOwner} from '../features/sticky/sticky'
 import {useEntrySnapshot} from '../storage/entry-subscription'
 import {displayFileName,displayPath,resolveWindowTarget,availableCollectionRoute,canLeaveCollection,handleCollectionBack,type CollectionViewProps} from '../desktop/collection-routing'
 import Deck from '../features/terms/deck'
 import DynamicIsland from '../desktop/dynamic-island'
 import {ConceptDocument,FlowchartDocument} from '../features/legacy/study-files'
-import {draft,schedule,saveDraft,flushAll} from '../shared/editor/drafts'
-import SaveStatus from '../shared/editor/save-status'
+import {draft,saveDraft,flushAll} from '../shared/editor/drafts'
+import {LegacyDocument} from '../features/legacy/manual-document'
 import LazyOutletBoundary from '../shared/lazy-outlet-boundary'
 import {prepareOffline} from '../pwa/pwa'
 import OfflinePreparationStatus from '../pwa/offline-status'
 import {fitPosition,transformPosition,displayPosition,snapTarget,snappedPosition,floatingPosition,resizeEdges,type ResizeEdge,type SnapTarget} from '../desktop/window-geometry'
 import {DockWindowButton,DockDesktopButton,DockContextMenu,type DockMenuRequest,type DockAction} from '../desktop/dock-menu'
-const Editor=React.memo(lazy(()=>import('../shared/editor/editor')))
 const NotesCollection=lazy(()=>import('../features/notes/notes-collection'))
 const ConceptsCollection=lazy(()=>import('../features/concepts/concepts-collection'))
 const FlowchartsCollection=lazy(()=>import('../features/flowcharts/flowcharts-collection'))
@@ -112,7 +112,24 @@ function preferences(){
  <label>Icon size<input type="range" name="size" min="45" max="100" defaultValue={prefs.size}/></label>
  <label>Grid spacing<input type="range" name="gap" min="4" max="28" defaultValue={prefs.gap}/></label>
  <label>Window opacity<input type="range" name="opacity" min="85" max="100" defaultValue={prefs.opacity}/></label>
- <label className="row"><input type="checkbox" name="reduce" defaultChecked={prefs.reduce}/> Reduce motion</label><OfflinePreparationStatus/></>,'Apply',async f=>{if(wallpaperUploadInProgress)throw Error('Wait for the wallpaper to finish saving.');Object.assign(prefs,{theme:field(f,'theme'),wall:field(f,'wall'),size:Number(f.get('size')),gap:Number(f.get('gap')),opacity:Number(f.get('opacity')),reduce:f.has('reduce')});await setPrefs();appearance();changed()},false,'wallpaper-dialog')
+ <label className="row"><input type="checkbox" name="reduce" defaultChecked={prefs.reduce}/> Reduce motion</label><OfflinePreparationStatus/></>,'Apply',async f=>{
+  if(wallpaperUploadInProgress)throw Error('Wait for the wallpaper to finish saving.')
+  // Apply and upload share the same guard. A failed preference write cannot
+  // leave provisional choices in memory to be saved by a later unrelated action.
+  wallpaperUploadInProgress=true
+  const previous={theme:prefs.theme,wall:prefs.wall,size:prefs.size,gap:prefs.gap,opacity:prefs.opacity,reduce:prefs.reduce}
+  try{
+   Object.assign(prefs,{theme:field(f,'theme'),wall:field(f,'wall'),size:Number(f.get('size')),gap:Number(f.get('gap')),opacity:Number(f.get('opacity')),reduce:f.has('reduce')})
+   try{await setPrefs()}catch(error){
+    Object.assign(prefs,previous)
+    // Restore the previous committed preference snapshot if storage recovers;
+    // if it remains unavailable the existing dirty/error guard stays in force.
+    await Promise.resolve().then(setPrefs).catch(()=>{})
+    appearance();changed();throw error
+   }
+   appearance();changed()
+  }finally{wallpaperUploadInProgress=false}
+ },false,'wallpaper-dialog')
 }
 let lastBackup:BackupReceipt|undefined
 function BackupPanel({close}:{close:()=>void}){
@@ -201,16 +218,6 @@ function spotlight(open:(id:string)=>void){
 
  modal('Spotlight',close=><Results close={close}/>,undefined,undefined,false,'spotlight')
 }
-function Document({id}:{id:string}){
- const x=get(id)!,isCard=x.type==='card',existing=draft.get(id),[name,setName]=useState(existing?.name??x.name),[answer,setAnswer]=useState(existing?.answer??x.answer??''),[trick,setTrick]=useState(existing?.trick??x.trick??'')
- const updateHtml=useCallback((html:string)=>schedule(id,{html}),[id])
- useEffect(()=>{if(!draft.has(id)&&!(document.activeElement?.closest('[aria-label="Note title"],[aria-label="Card title"]')))setName(x.name)},[x.name,id])
- return <article className="scroll document" key={id}>
- <label className="doc-title-label">{isCard?'Title (required for study)':'Note title'}<input className="document-title" aria-label={isCard?'Card title':'Note title'} placeholder={isCard?'Enter question or term':'Untitled note'} value={name} onChange={e=>{setName(e.target.value);schedule(id,{name:e.target.value})}} onBlur={()=>void saveDraft(id).catch(()=>{})}/></label>
- {isCard&&<div className="doc-fields"><label>Meaning / Answer<textarea rows={3} value={answer} onChange={e=>{setAnswer(e.target.value);schedule(id,{answer:e.target.value})}} onBlur={()=>void saveDraft(id).catch(()=>{})}/></label><label>Memory Trick<textarea rows={2} value={trick} onChange={e=>{setTrick(e.target.value);schedule(id,{trick:e.target.value})}} onBlur={()=>void saveDraft(id).catch(()=>{})}/></label><h3>Extra</h3></div>}
- <LazyOutletBoundary label="Editor"><Suspense fallback={<p className="muted">Opening editor…</p>}><Editor initial={existing?.html??x.html??''} onChange={updateHtml}/></Suspense></LazyOutletBoundary>
- <SaveStatus id={id} detail={isCard&&!name.trim()?'Untitled draft (not included in study)':'This browser only'}/></article>
-}
 type NavKind='direct'|'back'|'forward'
 type WindowContentProps={id:string,childId?:string,windowKey:string,flowActive:boolean,collectionActive:boolean,back:string|undefined,forward:string|undefined,onOpen:(id:string)=>void,onNav:(key:string,to:string,kind?:NavKind)=>void,onChild:(key:string,childId?:string)=>void,onMinimize:(key:string)=>void,onTrash:()=>void,onAppearance:()=>void,onBackup:()=>void,onSpotlight:()=>void}
 const WindowContent=React.memo(function WindowContent({id,childId,windowKey,flowActive,collectionActive,back,forward,onOpen,onNav,onChild,onMinimize,onTrash,onAppearance,onBackup,onSpotlight}:WindowContentProps){
@@ -230,7 +237,7 @@ const WindowContent=React.memo(function WindowContent({id,childId,windowKey,flow
  }
  if(x.type==='concept')return <ConceptDocument key={id} id={id}/>
  if(x.type==='flowchart')return <FlowchartDocument key={id} id={id} active={flowActive}/>
- return <Document key={id} id={id}/>
+ return <LegacyDocument key={id} id={id}/>
 })
 // Only fields consumed by shell labels/icons/navigation/availability are part
 // of shell identity. Body, answer, session and progress are not.
@@ -259,20 +266,30 @@ function App(){
   return()=>{cleanupOffline();window.removeEventListener('study-change',refresh);window.removeEventListener('resize',resize);dark.removeEventListener('change',appearance)}
  },[])
  const raise=useCallback((key:string)=>{setDockOpen(false);setWins(a=>a.map(w=>w.key===key?{...w,min:false,z:++serial}:w))},[])
- const showDesktop=useCallback(()=>{void flushAll().catch(()=>{});setDockOpen(phone);setWins(a=>a.map(w=>w.min?w:{...w,min:true}))},[phone])
+ // Restore keyboard focus only if its originating window/menu disappears.
+ // The ref avoids shell rerenders and never steals a user's newer focus.
+ const focusRevision=useRef(0),pendingWindowFocus=useRef<{element:HTMLElement;revision:number}|null>(null)
+ useEffect(()=>{const advance=()=>{focusRevision.current++};document.addEventListener('focusin',advance,true);document.addEventListener('pointerdown',advance,true);return()=>{document.removeEventListener('focusin',advance,true);document.removeEventListener('pointerdown',advance,true)}},[])
+ const focusOrigin=useCallback((key?:string)=>{const el=document.activeElement;if(!(el instanceof HTMLElement))return null;const owner=el.closest<HTMLElement>('[data-win]');return (owner&&(!key||owner.dataset.win===key))||el.closest('.dock-context-menu')?{element:el,revision:focusRevision.current}:null},[])
+ const queueWindowFocus=useCallback((origin:{element:HTMLElement;revision:number}|null)=>{if(!origin)return;const el=document.activeElement;if(focusRevision.current!==origin.revision&&el!==origin.element)return;if(el===origin.element||el===document.body||!el?.isConnected||el.closest('[hidden]'))pendingWindowFocus.current=origin},[])
+ const showDesktop=useCallback(()=>{queueWindowFocus(focusOrigin());void flushAll().catch(()=>{});setDockOpen(phone);setWins(a=>a.map(w=>w.min?w:{...w,min:true}))},[phone,focusOrigin,queueWindowFocus])
  const focusActiveWindow=useCallback(()=>requestAnimationFrame(()=>document.querySelector<HTMLElement>('.window.active:not([hidden])>header')?.focus({preventScroll:true})),[])
+ const inlineStickyFocus=useRef<string|null>(null)
+ const revealInlineSticky=useCallback((ownerId:string)=>{inlineStickyFocus.current=ownerId;setDockOpen(false);setWins(a=>a.map(w=>w.min?w:{...w,min:true}))},[])
+ useLayoutEffect(()=>{const ownerId=inlineStickyFocus.current;if(!ownerId||wins.some(w=>!w.min))return;inlineStickyFocus.current=null;if(isInlineStickyDraftOwner(ownerId))window.dispatchEvent(new CustomEvent('study-focus-inline-sticky',{detail:{ownerId}}))},[wins])
  // Activity pill raises the existing owner without navigating away from its
- // selected child or invoking a draft-discard guard.
- useEffect(()=>{const focus=(event:Event)=>{const id=(event as CustomEvent<{ownerId?:string}>).detail?.ownerId;if(typeof id!=='string')return;const win=latest.current.find(w=>w.id===id);if(win){raise(win.key);focusActiveWindow()}}
+ // selected child or invoking a draft-discard guard; inline sticky reveals Board.
+ useEffect(()=>{const focus=(event:Event)=>{const id=(event as CustomEvent<{ownerId?:string}>).detail?.ownerId;if(typeof id!=='string')return;const win=latest.current.find(w=>w.id===id);if(win){raise(win.key);focusActiveWindow()}else if(isInlineStickyDraftOwner(id))revealInlineSticky(id)}
   window.addEventListener('study-focus-collection-draft',focus);return()=>window.removeEventListener('study-focus-collection-draft',focus)
- },[raise,focusActiveWindow])
+ },[raise,focusActiveWindow,revealInlineSticky])
  
  // A manual form belongs to one owning file. Routes never create a
  // child window, and changing a child cannot discard an unsaved manual form.
  const routeLocks=useRef(new Set<string>())
  const sameWindow=(w:Win)=>latest.current.find(x=>x.key===w.key&&x.id===w.id&&x.childId===w.childId)
  const flushWindow=async(w:Win)=>{
-  if(isCollection(get(w.id)?.type)){if(!await canLeaveCollection(w.id))return false}
+  // A registered manual editor guard may own a collection or a legacy standalone file.
+  if(!await canLeaveCollection(w.id))return false
   // Do not block closing a clean window because another collection holds a
   // manual unsaved form. Legacy autosave fields in this window still drain.
   for(const id of [w.id,w.childId])if(id&&get(id)){
@@ -304,13 +321,17 @@ function App(){
    if(childId!==undefined&&existing.childId!==childId)onChild(existing.key,childId)
    return
   }
-  void flushAll().catch(()=>{})
-  setWins(a=>{
+  const openFresh=()=>{void flushAll().catch(()=>{});setWins(a=>{
    const found=a.find(w=>w.id===owner)
    if(found)return a.map(w=>w.key===found.key?{...w,min:false,z:++serial}:w)
    return [...a,{key:crypto.randomUUID(),id:owner,childId,back:[],forward:[],min:false,z:++serial,p:initialPos(owner||'desktop',a.length)}]
-  })
- },[raise,onChild])
+  })}
+  // Prevent another editor from opening over a dirty inline sticky.
+  if(isInlineStickyDraftOwner(owner)){void canLeaveCollection(owner).then(allowed=>{if(!allowed){revealInlineSticky(owner);return}
+   const current=resolveWindowTarget(id);if(!current||current.ownerId!==owner||current.childId!==childId){toast('This item is no longer available.');return}openFresh()
+  }).catch(e=>toast(e instanceof Error?e.message:'Save or cancel the open sticky draft.'));return}
+  openFresh()
+ },[raise,onChild,revealInlineSticky])
  const nav=useCallback((key:string,to:string,kind:NavKind='direct')=>{
   if(document.querySelector('[data-win="'+key+'"] [data-attachment-busy]')){toast('Wait for the attachment to finish.');return}
   const current=latest.current.find(w=>w.key===key)
@@ -334,18 +355,15 @@ function App(){
  const close=(key:string)=>{
   if(document.querySelector('[data-win="'+key+'"] [data-attachment-busy]')){toast('Wait for the attachment to finish.');return}
   const w=latest.current.find(x=>x.key===key);if(!w||routeLocks.current.has(key))return
-  routeLocks.current.add(key)
-  void flushWindow(w).then(allowed=>{if(allowed&&sameWindow(w))setWins(a=>a.filter(x=>x.key!==key))}).catch(()=>toast('Save failed. Keep the window open and retry.')).finally(()=>routeLocks.current.delete(key))
+  const origin=focusOrigin(key);routeLocks.current.add(key)
+  void flushWindow(w).then(allowed=>{if(allowed&&sameWindow(w)){queueWindowFocus(origin);setWins(a=>a.filter(x=>x.key!==key))}}).catch(()=>toast('Save failed. Keep the window open and retry.')).finally(()=>routeLocks.current.delete(key))
  }
  const backFromWindow=(w:Win,back:string|undefined)=>{
-  if(isCollection(get(w.id)?.type)){
-   void handleCollectionBack(w.id).then(handled=>{if(handled||!sameWindow(w))return;if(w.childId!==undefined)onChild(w.key,undefined);else if(back!==undefined)nav(w.key,back,'back');else showDesktop()}).catch(e=>toast(e instanceof Error?e.message:'Keep the draft open and retry.'))
-   return
-  }
-  if(back!==undefined)nav(w.key,back,'back');else showDesktop()
+  // Legacy standalone manual editors use the same transient guard.
+  void handleCollectionBack(w.id).then(handled=>{if(handled||!sameWindow(w))return;if(isCollection(get(w.id)?.type)&&w.childId!==undefined)onChild(w.key,undefined);else if(back!==undefined)nav(w.key,back,'back');else showDesktop()}).catch(e=>toast(e instanceof Error?e.message:'Keep the draft open and retry.'))
  }
  const toggleMax=(key:string)=>{setDockOpen(false);setWins(a=>a.map(w=>{if(w.key!==key)return w;const p=w.p.max||w.p.snap?floatingPosition(w.p):snappedPosition(w.p,'max');pos({...p,id:w.id||'desktop'});return {...w,p}}))}
- const minimize=useCallback((key:string)=>{void flushAll().catch(()=>{});if(phone)setDockOpen(true);setWins(a=>a.map(w=>w.key===key?{...w,min:true}:w))},[phone])
+ const minimize=useCallback((key:string)=>{queueWindowFocus(focusOrigin(key));void flushAll().catch(()=>{});if(phone)setDockOpen(true);setWins(a=>a.map(w=>w.key===key?{...w,min:true}:w))},[phone,focusOrigin,queueWindowFocus])
  const pointerGesture=useRef<(()=>void)|null>(null)
  useEffect(()=>()=>pointerGesture.current?.(),[])
  const applyGeometry=(win:Win,p:Position)=>{
@@ -426,6 +444,18 @@ function App(){
   if(Math.abs(dx)>=28&&Math.abs(dx)>Math.abs(dy)*1.2&&wins.length){const current=top||[...wins].sort((a,b)=>b.z-a.z)[0],index=wins.findIndex(w=>w.key===current?.key),next=wins[(index+(dx>0?1:-1)+wins.length)%wins.length];if(next)raise(next.key)}
  }
  const dockCollapsible=phone||!!top?.p.max,dockShown=!dockCollapsible||dockOpen
+ useLayoutEffect(()=>{
+  const origin=pendingWindowFocus.current;if(!origin)return
+  pendingWindowFocus.current=null
+  const el=document.activeElement
+  if(focusRevision.current!==origin.revision&&el!==origin.element)return
+  if(el!==origin.element&&el!==document.body&&el?.isConnected&&!el.closest('[hidden]'))return
+  // The commit has now removed/hidden the originating control. Prefer
+  // the foreground window, then visible Dock controls, then desktop.
+  const visible=(selector:string)=>[...document.querySelectorAll<HTMLElement>(selector)].find(x=>!x.closest('[hidden],[inert]')&&!x.matches(':disabled'))
+  const target=visible('.window.active:not([hidden])>header')??visible('#dock:not([hidden]) .dock-window.min')??visible('#dock:not([hidden]) .dock-desktop')??visible('#dock-trigger')??visible('#desktop .desktop-actions button')??visible('#desktop .file-tile')
+  target?.focus({preventScroll:true})
+ },[wins,dockShown])
  const closeDockMenu=(restoreFocus:boolean)=>{const anchor=dockMenu?.anchor;setDockMenu(null);if(restoreFocus&&anchor?.isConnected&&!anchor.closest('[hidden]'))anchor.focus({preventScroll:true})}
  const showDockMenu=useCallback((request:DockMenuRequest)=>{setDockOpen(true);setDockMenu(request)},[])
  const menuWin=dockMenu?wins.find(w=>w.key===dockMenu.key):undefined

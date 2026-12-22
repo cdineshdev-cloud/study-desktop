@@ -54,6 +54,11 @@ async function test(name,fn){console.log('RUN',name);try{await fn();results.push
 const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+label+'"]')
 const active=()=>document.querySelector('.window.active:not([hidden])')
 const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
+ let allowDiscard=false;dom.window.confirm=()=>allowDiscard;set('confirm',()=>allowDiscard)
+ const manualControl=(label,scope=active())=>[...(scope?.querySelectorAll('.legacy-manual-actions button')||[])].find(b=>b.textContent===label)
+ const manualStatus=(scope=active())=>scope?.querySelector('.legacy-manual-actions [role=status]')?.textContent||''
+ async function manualClick(label,scope=active()){const b=await until(()=>{const x=manualControl(label,scope);return x&&!x.disabled&&x},'manual '+label);b.click();await sleep(45)}
+ async function saveLegacy(scope=active()){await manualClick('Save',scope);await until(()=>manualStatus(scope).includes('Saved ·'),'explicit legacy save committed')}
 async function click(label,scope=document){const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
 async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
 const dialog=()=>document.querySelector('dialog[open]')
@@ -93,7 +98,7 @@ try{
   await until(()=>active()?.getAttribute('aria-label')==='QA Folder','folder window')
   assert.ok(document.querySelector('#dock'))
  })
- await test('Open legacy note within folder and actual editor autosaves Tamil rich content',async()=>{
+ await test('Open legacy note within folder; explicit Save and Cancel preserve Tamil rich content',async()=>{
   // Legacy standalone note fixture: menu now creates collection files only.
   await module.put(module.fresh('note',folder.id,'QA Note'))
   const noteTile=await until(()=>button('QA Note — Note',active()),'legacy note tile')
@@ -101,13 +106,20 @@ try{
   note=await until(()=>[...module.items.values()].find(x=>x.name==='QA Note'),'note entry')
   assert.equal(note.parentId,folder.id)
   const ed=await until(editor,'rich editor')
+  const before=(await module.db.entries.get(note.id)).html
   ed.commands.setContent('<p>தமிழ் QA note</p><p><strong>bold</strong></p>',{emitUpdate:true})
-  await until(()=>module.get(note.id).html?.includes('தமிழ் QA note'),'autosave')
+  await sleep(550);assert.equal((await module.db.entries.get(note.id)).html,before,'no autosave before explicit Save')
+  await assert.rejects(module.makeBackup(),/Save or cancel|unsaved/i)
+  await saveLegacy();await until(()=>module.get(note.id).html?.includes('தமிழ் QA note'),'manual save')
   assert.match((await module.db.entries.get(note.id)).html,/<strong>bold<\/strong>/)
+  const persisted=(await module.db.entries.get(note.id)).html
+  editor().commands.setContent('<p>discard this draft</p>',{emitUpdate:true});await manualClick('Cancel');assert.match(editor().getHTML(),/discard this draft/)
+  allowDiscard=true;await manualClick('Cancel');await until(()=>editor()?.getHTML().includes('தமிழ் QA note'),'explicit discard restored saved rich text');allowDiscard=false
+  assert.equal((await module.db.entries.get(note.id)).html,persisted)
   await closeActive()
   assert.equal(active().getAttribute('aria-label'),'QA Folder')
  })
- await test('New attachment originals retain exact bytes; spoofed raster MIME becomes safe download',async()=>{
+ await test('New raster upload retains exact bytes; spoofed upload rejects; imported legacy bytes remain safe downloads',async()=>{
   const tile=await until(()=>button('QA Note — Note',active()),'saved note tile')
   tile.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}))
   await until(editor,'attachment editor')
@@ -119,6 +131,12 @@ try{
   assert.ok(tamilRange);initialEditor.commands.setTextSelection(tamilRange)
   await click('Insert image',active());await selectFile(new File([png],'original.png',{type:'image/png'}))
   await until(()=>active()?.querySelector('img[alt="original.png"]'),'original image preview')
+  const stagedFirst=active().querySelector('a[download="original.png"]');assert.ok(stagedFirst)
+  assert.equal(await module.db.assets.filter(a=>a.name==='original.png').count(),0,'original is staged, not yet durable')
+  assert.equal(blobs.get(stagedFirst.href).type,'image/png');assert.deepEqual(Buffer.from(await blobs.get(stagedFirst.href).arrayBuffer()),png)
+  assert.doesNotMatch((await module.db.entries.get(note.id)).html,/original.png/)
+  await assert.rejects(module.makeBackup(),/Save or cancel|unsaved/i)
+  await saveLegacy()
   const first=await module.db.assets.filter(a=>a.name==='original.png').first()
   assert.ok(first);assert.equal(first.blob.type,'image/png');assert.deepEqual(Buffer.from(await first.blob.arrayBuffer()),png)
   assert.match(editor().getHTML(),/தமிழ் QA note/,'Uploading over text selection removed original text')
@@ -146,11 +164,22 @@ try{
   edit.state.doc.descendants((n,p)=>{if(n.type.name==='media'&&n.attrs.asset===first.id)firstPos=p})
   assert.ok(Number.isInteger(firstPos));edit.commands.setNodeSelection(firstPos)
   assert.equal(edit.state.selection.node?.attrs.asset,first.id)
-  await click('More formatting',active());await click('Attach file',active());await selectFile(new File([generic],'spoof.png',{type:'image/png'}))
-  await until(()=>[...active().querySelectorAll('a')].find(a=>a.download==='spoof.png'),'spoofed attachment download')
-  const second=await module.db.assets.filter(a=>a.name==='spoof.png').first()
-  assert.ok(second);assert.equal(second.blob.type,'application/octet-stream');assert.deepEqual(Buffer.from(await second.blob.arrayBuffer()),generic)
-  assert.equal(active().querySelector('img[alt="spoof.png"]'),null);assert.equal(active().querySelector('svg[onload]'),null);assert.ok(editor().getHTML().includes(first.id),'Selected original attachment was silently replaced by second upload')
+  const beforeRejected=editor().getHTML(),beforeAssets=await module.db.assets.count()
+  await click('Insert image',active());await selectFile(new File([generic],'spoof.png',{type:'image/png'}))
+  await until(()=>!active().querySelector('[data-attachment-busy]')&&document.getElementById('toast').textContent.includes('Only PNG, JPEG'),'spoofed upload visibly rejected')
+  assert.equal(await module.db.assets.filter(a=>a.name==='spoof.png').count(),0,'rejected upload must not persist')
+  assert.equal(await module.db.assets.count(),beforeAssets);assert.equal(editor().getHTML(),beforeRejected,'rejected upload must not change draft or selected original')
+  assert.equal(active().querySelector('a[download="spoof.png"]'),null);assert.equal(active().querySelector('img[alt="spoof.png"]'),null);assert.equal(active().querySelector('svg[onload]'),null)
+  await module.flushAll()
+  // A legacy/imported nonimage asset is deliberately seeded through the
+  // synthetic storage fixture, not uploaded via the image-only editor.
+  const importedGeneric={id:'qa-legacy-generic',name:'spoof.png',blob:new Blob([generic],{type:'application/octet-stream'})}
+  await module.saveAsset(importedGeneric)
+  editor().commands.insertContentAt(editor().state.selection.to,{type:'media',attrs:{asset:importedGeneric.id,media:'file',caption:importedGeneric.name,width:'90',align:'center'}})
+  const legacyGenericLink=await until(()=>active().querySelector('a[download="spoof.png"]'),'imported generic safe download')
+  assert.equal(blobs.get(legacyGenericLink.href).type,'application/octet-stream');assert.deepEqual(Buffer.from(await blobs.get(legacyGenericLink.href).arrayBuffer()),generic)
+  assert.doesNotMatch((await module.db.entries.get(note.id)).html,/spoof.png/,'legacy reference staged until Save')
+  assert.equal(active().querySelector('img[alt="spoof.png"]'),null);assert.equal(active().querySelector('svg[onload]'),null);assert.ok(editor().getHTML().includes(first.id),'Selected original attachment was silently replaced')
   // Model a legacy import: preserve the supplied MIME and exact original bytes,
   // but the real editor must refuse inline rendering for either mismatch.
   for(const legacy of [{id:'qa-legacy-spoof',name:'legacy-spoof.png',blob:new Blob([generic],{type:'image/png'}),expected:generic},{id:'qa-legacy-wrong-raster',name:'legacy-wrong.jpg',blob:new Blob([png],{type:'image/jpeg'}),expected:png}]){
@@ -163,12 +192,15 @@ try{
    assert.deepEqual(Buffer.from(await blobs.get(link.href).arrayBuffer()),legacy.expected)
    const stored=await module.db.assets.get(legacy.id);assert.equal(stored.blob.type,legacy.blob.type);assert.deepEqual(Buffer.from(await stored.blob.arrayBuffer()),legacy.expected)
   }
+  await assert.rejects(module.makeBackup(),/Save or cancel|unsaved/i)
+  await saveLegacy();const second=await module.db.assets.filter(a=>a.name==='spoof.png').first()
+  assert.ok(second);assert.equal(second.blob.type,'application/octet-stream');assert.deepEqual(Buffer.from(await second.blob.arrayBuffer()),generic)
   await module.flushAll();const saved=(await module.db.entries.get(note.id)).html
   assert.match(saved,new RegExp(first.id));assert.match(saved,new RegExp(second.id));assert.match(saved,/தமிழ் QA note/)
   const backup=await module.makeBackup();assert.equal(backup.assets.find(x=>x.id===first.id).data,png.toString('base64'));assert.equal(backup.assets.find(x=>x.id===second.id).data,generic.toString('base64'))
   await closeActive()
  })
- await test('Delayed commit keeps latest editor draft; flush drains edits queued while saving',async()=>{
+ await test('Delayed explicit commit keeps latest editor draft; only explicit second Save persists newer text',async()=>{
   const tile=await until(()=>button('QA Note — Note',active()),'saved note tile')
   tile.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}))
   const ed=await until(editor,'reopened editor')
@@ -177,15 +209,20 @@ try{
   module.db.transaction=function(...args){if(!delayed){delayed=true;return gate.then(()=>original.apply(this,args))}return original.apply(this,args)}
   try{
    ed.commands.setContent('<p>first delayed draft</p>',{emitUpdate:true})
-   const flushing=module.flushAll()
+   await manualClick('Save')
    await until(()=>delayed,'blocked first write')
-   assert.match(module.draft.get(note.id).html,/first delayed draft/)
-   assert.match(active().querySelector('.save-note').textContent,/Saving locally/)
+   assert.match(ed.getHTML(),/first delayed draft/)
+   assert.match(manualStatus(),/Saving/)
+   assert.doesNotMatch((await module.db.entries.get(note.id)).html,/first delayed draft/)
+   // Simulate a queued editor event already in flight when Save started.
    ed.commands.setContent('<p>latest தமிழ் draft</p>',{emitUpdate:true})
-   release();await flushing
-   assert.match((await module.db.entries.get(note.id)).html,/latest தமிழ் draft/)
-   assert.equal(module.draft.has(note.id),false)
-   await until(()=>active().querySelector('.save-note')?.textContent.includes('Saved locally'),'saved status')
+   release();await until(()=>active().querySelector('.legacy-manual-actions [role=alert]')?.textContent.includes('Newer changes'),'newer draft retained')
+   assert.match((await module.db.entries.get(note.id)).html,/first delayed draft/)
+   assert.match(ed.getHTML(),/latest தமிழ் draft/)
+   assert.match(manualStatus(),/Unsaved changes/)
+   await assert.rejects(module.flushAll(),/unsaved/i)
+   await saveLegacy();assert.match((await module.db.entries.get(note.id)).html,/latest தமிழ் draft/)
+   await module.flushAll();assert.equal(module.unsaved(),false)
   }finally{release();module.db.transaction=original}
   await closeActive()
  })
@@ -197,14 +234,18 @@ const win=active(),original=module.db.entries.put
   module.db.entries.put=function(){throw new DOMException('Synthetic quota failure','QuotaExceededError')}
   try{
    ed.commands.setContent('<p>failed draft</p>',{emitUpdate:true})
-   await click('Close window',win)
-   await until(()=>win.querySelector('.save-note')?.textContent.includes('Save failed'),'failure status')
-   assert.ok(win.isConnected);assert.match(module.draft.get(note.id).html,/failed draft/)
+   const originalHTML=(await module.db.entries.get(note.id)).html
+   await manualClick('Save',win)
+   await until(()=>win.querySelector('.legacy-manual-actions [role=alert]')?.textContent,'failure status')
+   assert.ok(win.isConnected);assert.match(ed.getHTML(),/failed draft/)
+   assert.equal((await module.db.entries.get(note.id)).html,originalHTML)
+   assert.equal(module.unsaved(),true);await assert.rejects(module.makeBackup(),/Save or cancel|unsaved/i)
+   // Refuse the explicit dirty-close confirmation.
+   await click('Close window',win);await sleep(120);assert.ok(win.isConnected);assert.match(ed.getHTML(),/failed draft/)
    ed.commands.setContent('<p>latest recovered draft</p>',{emitUpdate:true})
-   assert.match(module.draft.get(note.id).html,/latest recovered draft/)
+   assert.match(ed.getHTML(),/latest recovered draft/)
   }finally{module.db.entries.put=original}
-  await click('Retry local save',win)
-  await until(()=>win.querySelector('.save-note')?.textContent.includes('Saved locally'),'retry committed')
+  await saveLegacy(win)
   assert.match((await module.db.entries.get(note.id)).html,/latest recovered draft/)
   await closeActive()
  })

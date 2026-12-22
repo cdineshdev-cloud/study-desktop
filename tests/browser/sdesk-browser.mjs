@@ -1,3 +1,4 @@
+import {legacySnapshot,saveLegacyManual} from './legacy-note-fixture.mjs'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {createHash} from 'node:crypto'
@@ -95,12 +96,13 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  await create(page,'Note',name,true)
  const binary=await activeNamed(page,name)
  await writeNote(page,binary,'தமிழ் image attachment '+label)
+ const originalBefore=await legacySnapshot(binary,true)
  const choose=page.waitForEvent('filechooser')
  await click(binary,'Insert image')
  await (await choose).setFiles({name:asset,mimeType:'image/png',buffer:png})
  const image=await wait(binary.locator('img[alt='+JSON.stringify(asset)+']'))
  await image.evaluate(img=>img.decode());assert.equal(await image.evaluate(img=>img.naturalWidth),1)
- await binary.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:30000})
+ await saveLegacyManual(binary,originalBefore,'தமிழ் image attachment',true)
  // Real browser is already offline, with all lazy chunks + WASM in verified cache.
  const cached=await page.evaluate(async()=>{const names=await caches.keys();const paths=(await Promise.all(names.map(async n=>(await (await caches.open(n)).keys()).map(r=>new URL(r.url).pathname)))).flat();return paths})
  for(const file of ['image-optimizer-worker.js','image-webp_enc.wasm','image-webp_enc_simd.wasm','image-webp_dec.wasm','image-squoosh_png_bg.wasm'])assert.ok(cached.some(p=>p.endsWith('/'+file)),'Offline codec missing '+file)
@@ -113,9 +115,10 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  const caption=originalFigure.locator('figcaption')
  if(phone)await caption.tap();else await caption.click()
  console.log('MEDIA_SELECTION before second upload '+label+' '+await originalFigure.evaluate(el=>el.classList.contains('ProseMirror-selectednode')))
+ const smartBefore=await legacySnapshot(binary,true)
  const upload=page.waitForEvent('filechooser');await click(binary,'Insert image');await (await upload).setFiles({name:smartName,mimeType:'image/png',buffer:smart})
  const optimized=await wait(binary.locator('img[alt='+JSON.stringify(smartName)+']'))
- await optimized.evaluate(img=>img.decode());await binary.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:30000})
+ await optimized.evaluate(img=>img.decode());await saveLegacyManual(binary,smartBefore,'தமிழ் image attachment',true)
  const proof=await verifyPixelEquality(page,smartName,smart)
  assert.equal(proof.mime,'image/webp',JSON.stringify(proof));assert.ok(proof.bytes<smart.length);assert.ok(proof.vp8l);assert.ok(proof.pixelExact);assert.deepEqual([proof.width,proof.height],[512,384])
  assert.ok(workerUrls.some(u=>u.endsWith('/image-optimizer-worker.js'))||page.workers().some(w=>w.url().endsWith('/image-optimizer-worker.js')),'Actual optimizer worker absent')
@@ -126,7 +129,10 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  console.log('PASS offline real WebP ingestion and exact browser-decoded pixels '+label+' '+JSON.stringify({...proof,sourceBytes:smart.length,ms:ms(smartStart)}))
  // Real same-name, same-MIME, same-byte upload after the distinct WebP.
  // Wait on the committed note, not only the potentially stale Saved label.
+ const duplicateBefore=await legacySnapshot(binary,true)
  const duplicate=page.waitForEvent('filechooser');await click(binary,'Insert image');await (await duplicate).setFiles({name:asset,mimeType:'image/png',buffer:png})
+ await binary.locator('img[alt='+JSON.stringify(asset)+']').nth(1).waitFor({state:'attached',timeout:30000})
+ await saveLegacyManual(binary,duplicateBefore,'தமிழ் image attachment',true)
  await page.waitForFunction(async({name,asset,smartName})=>{
   const pointer=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null'),dbName=pointer?.active.name||'study-desktop'
   const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(dbName);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Unexpected schema creation'))}})
@@ -148,10 +154,12 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  assert.equal(await optimized.count(),1);assert.match(await binary.locator('.editor.tiptap').innerText(),/தமிழ் image attachment/)
  console.log('PASS offline same-name exact duplicate shares one committed asset and preserves two inline references, original text and distinct WebP '+label)
  const photo=photoFixture(),photoName='photo-'+label+'.png'
+ const photoBefore=await legacySnapshot(binary,true)
  const photoPicker=page.waitForEvent('filechooser');await click(binary,'Insert image');await(await photoPicker).setFiles({name:photoName,mimeType:'image/png',buffer:photo})
  const photoPreview=binary.locator('img[alt='+JSON.stringify(photoName)+']')
  await photoPreview.waitFor({state:'attached',timeout:30000})
  await photoPreview.scrollIntoViewIfNeeded();await photoPreview.evaluate(img=>img.decode())
+ await saveLegacyManual(binary,photoBefore,'தமிழ் image attachment',true)
  const photoStored=await photoQualityProof(page,photoName,photo)
  assert.equal(photoStored.mime,'image/webp',JSON.stringify(photoStored));assert.ok(photoStored.bytes<photo.length*.9);assert.ok(photoStored.vp8&&photoStored.opaque)
  assert.deepEqual([photoStored.sourceWidth,photoStored.sourceHeight],[2048,512]);assert.deepEqual([photoStored.width,photoStored.height],[1920,480])
