@@ -97,9 +97,37 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  assert.match(await binary.locator('.editor.tiptap').innerText(),/தமிழ் image attachment/)
  page.off('worker',onWorker)
  console.log('PASS offline real WebP ingestion and exact browser-decoded pixels '+label+' '+JSON.stringify({...proof,sourceBytes:smart.length,ms:ms(smartStart)}))
+ // Real same-name, same-MIME, same-byte upload after the distinct WebP.
+ // Wait on the committed note, not only the potentially stale Saved label.
+ const duplicate=page.waitForEvent('filechooser');await click(binary,'Insert image');await (await duplicate).setFiles({name:asset,mimeType:'image/png',buffer:png})
+ await page.waitForFunction(async({name,asset,smartName})=>{
+  const pointer=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null'),dbName=pointer?.active.name||'study-desktop'
+  const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(dbName);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Unexpected schema creation'))}})
+  try{
+   const tx=db.transaction(['entries','assets'],'readonly')
+   const read=store=>new Promise((resolve,reject)=>{const r=tx.objectStore(store).getAll();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})
+   const [entries,assets]=await Promise.all([read('entries'),read('assets')])
+   const originals=assets.filter(a=>a.name===asset),smart=assets.filter(a=>a.name===smartName),row=entries.find(e=>e.name===name)
+   if(originals.length!==1||smart.length!==1||!row?.html)return false
+   const html=new DOMParser().parseFromString(row.html,'text/html'),refs=[...html.querySelectorAll('figure[data-asset]')].map(f=>f.dataset.asset)
+   return refs.filter(id=>id===originals[0].id).length===2&&refs.filter(id=>id===smart[0].id).length===1&&html.body.textContent.includes('தமிழ் image attachment')
+  }finally{db.close()}
+ },{name,asset,smartName},{polling:100,timeout:30000})
+ const originalsInline=binary.locator('img[alt='+JSON.stringify(asset)+']')
+ await originalsInline.nth(1).waitFor({state:'attached',timeout:30000})
+ assert.equal(await originalsInline.count(),2)
+ for(let i=0;i<2;i++){const preview=originalsInline.nth(i);await preview.scrollIntoViewIfNeeded();await preview.evaluate(img=>img.decode());assert.equal(await preview.evaluate(img=>img.naturalWidth),1)}
+ assert.equal(await binary.locator('a[download='+JSON.stringify(asset)+']').count(),2)
+ assert.equal(await optimized.count(),1);assert.match(await binary.locator('.editor.tiptap').innerText(),/தமிழ் image attachment/)
+ console.log('PASS offline same-name exact duplicate shares one committed asset and preserves two inline references, original text and distinct WebP '+label)
  await closeWindow(binary)
  const before=await snapshot(page),original=before.assets.find(a=>a.name===asset)
  assert.ok(original);assert.equal(original.mime,'image/png');assert.equal(original.hash,sha(png));assert.equal(original.base64,png.toString('base64'))
+ assert.equal(before.assets.filter(a=>a.name===asset).length,1)
+ const savedBinary=before.entries.find(e=>e.name===name);assert.ok(savedBinary)
+ const savedRefs=await page.evaluate(html=>[...new DOMParser().parseFromString(html,'text/html').querySelectorAll('figure[data-asset]')].map(f=>f.dataset.asset),savedBinary.html)
+ assert.equal(savedRefs.filter(id=>id===original.id).length,2,'Both independent references must survive close before backup')
+
  assert.ok(before.entries.some(e=>e.name===note&&e.html.includes(noteText)));assert.ok(before.entries.some(e=>e.type==='card'&&e.name===question&&e.answer===answer))
  assert.ok(before.entries.some(e=>e.name===name&&e.html.includes(original.id)));const smartStored=before.assets.find(a=>a.name===smartName);assert.ok(smartStored&&smartStored.mime==='image/webp'&&smartStored.size===proof.bytes);assert.ok(before.entries.some(e=>e.name===name&&e.html.includes(smartStored.id)))
  const openBackup=async()=>{

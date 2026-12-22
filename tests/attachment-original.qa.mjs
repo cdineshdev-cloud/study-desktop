@@ -29,6 +29,15 @@ const media=()=>({matches:false,addEventListener(){},removeEventListener(){},add
 set('matchMedia',media);dom.window.matchMedia=media
 set('CSS',{escape:s=>String(s).replace(/[^a-zA-Z0-9_-]/g,'\\$&')})
 dom.window.HTMLElement.prototype.scrollTo=function(){}
+const observers=[]
+class MockIntersectionObserver{
+ constructor(callback){this.callback=callback;this.targets=new Set();observers.push(this)}
+ observe(target){this.targets.add(target)}
+ unobserve(target){this.targets.delete(target)}
+ disconnect(){this.targets.clear()}
+ fire(target,isIntersecting){if(this.targets.has(target))this.callback([{target,isIntersecting}])}
+}
+set('IntersectionObserver',MockIntersectionObserver);dom.window.IntersectionObserver=MockIntersectionObserver
 const blobs=new Map();let downloaded
 const createUrl=URL.createObjectURL.bind(URL);URL.createObjectURL=blob=>{const url=createUrl(blob);blobs.set(url,blob);return url}
 dom.window.HTMLAnchorElement.prototype.click=function(){if(this.download)downloaded={blob:blobs.get(this.href),filename:this.download}}
@@ -67,7 +76,7 @@ async function closeActive(){const a=await until(active,'active window');await c
 async function backupPanel(){await click('Create or manage desktop');await menu('Backup & Restore');await until(dialog,'backup panel')}
 try{
  console.log('Bundling actual React application and store')
- await build({stdin:{contents:"import './src/main';export * from './src/store';export * from './src/drafts';export {wallpaper} from './src/common';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
+ await build({stdin:{contents:"import './src/main';export * from './src/store';export * from './src/drafts';export {wallpaper,mountMedia} from './src/common';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href)
  let folder,note,deck,card
  await test('Empty desktop has create action and no dock',async()=>{
@@ -111,6 +120,24 @@ try{
   assert.ok(first);assert.equal(first.blob.type,'image/png');assert.deepEqual(Buffer.from(await first.blob.arrayBuffer()),png)
   assert.match(editor().getHTML(),/தமிழ் QA note/,'Uploading over text selection removed original text')
   assert.ok([...active().querySelectorAll('a')].some(a=>a.download==='original.png'))
+  // Exercise two real mountMedia previews backed by the saved asset. The
+  // synthetic observer lets us prove the visibility policy without a browser
+  // layout engine: offscreen remains lazy; only intersecting image promotes.
+  const fa=document.createElement('figure'),fb=document.createElement('figure');document.body.append(fa,fb)
+  const disposeA=module.mountMedia(fa,{asset:first.id,media:'image',caption:'Visible original'},()=>{})
+  const disposeB=module.mountMedia(fb,{asset:first.id,media:'image',caption:'Offscreen original'},()=>{})
+  try{
+   const ia=await until(()=>fa.querySelector('img'),'visible fixture preview'),ib=await until(()=>fb.querySelector('img'),'offscreen fixture preview')
+   const shared=observers.find(o=>o.targets.has(ia)&&o.targets.has(ib))
+   assert.ok(shared,'preview images must share a single intersection observer')
+   assert.equal(ia.loading,'lazy');assert.equal(ib.loading,'lazy')
+   assert.equal(ia.style.minHeight,'24px');assert.equal(ib.style.minHeight,'24px')
+   shared.fire(ia,false);assert.equal(ia.loading,'lazy')
+   shared.fire(ia,true);assert.equal(ia.loading,'eager');assert.equal(ib.loading,'lazy')
+   assert.equal(shared.targets.has(ia),false)
+   ia.dispatchEvent(new Event('load'));assert.equal(ia.style.minHeight,'')
+   disposeB();assert.equal(shared.targets.has(ib),false,'unmount must unregister offscreen preview')
+  }finally{disposeA();disposeB();fa.remove();fb.remove()}
   // Real browser can retain NodeSelection after a block media insert or Options.
   const edit=editor();let firstPos
   edit.state.doc.descendants((n,p)=>{if(n.type.name==='media'&&n.attrs.asset===first.id)firstPos=p})

@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from 'react'
-import {type Entry,db,toast,uid,link,clean,assertWrite,saveAsset,beginAttachmentIngestion} from './store'
+import {type Entry,db,toast,link,clean,assertWrite,saveUploadedAsset,beginAttachmentIngestion} from './store'
 import {optimizeUploadedRaster} from './image-optimizer-client'
 import {Star,X} from 'lucide-react'
 import {createRoot} from 'react-dom/client'
@@ -130,7 +130,7 @@ export async function storeFile(f:File,image=false){
   }
   // Existing v1 asset format: original filename, actual stored MIME and
   // intrinsic dimensions. Newly converted source-file bytes are not retained.
-  const id=uid();await saveAsset({id,name:f.name,blob});if(message)toast(message);return id
+  const id=await saveUploadedAsset(f.name,blob,!!mime);if(message)toast(message);return id
  }finally{end()}
 }
 export function imageDownloadName(name:string,mime:string){
@@ -159,8 +159,25 @@ function previewBlob(blob:Blob,caption:string){
  function Viewer(){const [src,setSrc]=useState('');useEffect(()=>{const u=URL.createObjectURL(blob);setSrc(u);return ()=>URL.revokeObjectURL(u)},[]);return src?<img src={src} alt={caption||'Image preview'}/>:null}
  modal('Image preview',close=><><Viewer/>{caption&&<p>{caption}</p>}<B label="Close preview" on={close}>Close</B></>,undefined,undefined,false,'bigimage')
 }
+// Browser lazy images without intrinsic dimensions can initially have a
+// zero-height layout box. Keep native lazy loading for offscreen previews,
+// and promote only actually intersecting, unread images to eager. One shared
+// observer avoids a per-image observer cost and is cleaned on load/dispose.
+let visiblePreviewImages:IntersectionObserver|undefined
+function observeVisiblePreview(img:HTMLImageElement){
+ if(typeof IntersectionObserver==='undefined')return ()=>{}
+ visiblePreviewImages??=new IntersectionObserver(entries=>{
+  for(const entry of entries)if(entry.isIntersecting){
+   const target=entry.target as HTMLImageElement
+   visiblePreviewImages?.unobserve(target)
+   if(target.isConnected&&!target.naturalWidth&&target.loading==='lazy')target.loading='eager'
+  }
+ })
+ visiblePreviewImages.observe(img)
+ return ()=>visiblePreviewImages?.unobserve(img)
+}
 export function mountMedia(el:HTMLElement,a:MediaAttrs,edit?:(data:MediaAttrs)=>void,remove?:()=>void){
- let live=true,url='',observer:IntersectionObserver|undefined
+ let live=true,url='',observer:IntersectionObserver|undefined,stopPreview=()=>{}
  el.textContent='';el.className='embed';el.contentEditable='false'
  const button=(s:string,cb:()=>void,p:HTMLElement=el)=>{const b=document.createElement('button');b.type='button';b.textContent=s;b.onclick=e=>{e.stopPropagation();cb()};p.append(b);return b}
  const cap=a.caption||'',src=link(a.src||'')
@@ -180,12 +197,18 @@ export function mountMedia(el:HTMLElement,a:MediaAttrs,edit?:(data:MediaAttrs)=>
     ph.textContent=''
     if(inline){
      url=URL.createObjectURL(obj.blob)
-     const img=document.createElement('img');img.src=url;img.alt=cap||obj.name;img.loading='lazy';img.decoding='async';img.style.width='100%'
+     const img=document.createElement('img');img.alt=cap||obj.name;img.loading='lazy';img.decoding='async';img.style.width='100%'
+     // Small nonzero placeholder until intrinsic dimensions are available.
+     // Removing it on load preserves the natural aspect ratio of every image.
+     img.style.minHeight='24px'
      const open=button('',()=>previewBlob(obj.blob,cap||obj.name),ph);open.setAttribute('aria-label','Preview '+(cap||obj.name));open.style.width=Math.min(100,Math.max(15,Number(a.width)||90))+'%';open.style.padding='0';open.append(img)
      ph.style.textAlign=a.align==='left'?'left':a.align==='right'?'right':'center'
      if(cap){const t=document.createElement('figcaption');t.textContent=cap;ph.append(t)}
      const dl=document.createElement('a');dl.href=url;dl.download=imageDownloadName(obj.name,obj.blob.type);dl.rel='noopener noreferrer';dl.textContent='Download image '+dl.download;ph.append(dl)
-     img.onerror=()=>{open.remove();const status=document.createElement('span');status.textContent='Preview unavailable. Stored image is available to download.';ph.prepend(status)}
+     img.onload=()=>{stopPreview();img.style.removeProperty('min-height')}
+     img.onerror=()=>{stopPreview();open.remove();const status=document.createElement('span');status.textContent='Preview unavailable. Stored image is available to download.';ph.prepend(status)}
+     // Install loading policy and listeners before assigning the blob URL.
+     stopPreview=observeVisiblePreview(img);img.src=url
     }else{
      // Force download rather than open arbitrary active content with this origin.
      url=URL.createObjectURL(new Blob([obj.blob],{type:'application/octet-stream'}))
@@ -210,7 +233,7 @@ export function mountMedia(el:HTMLElement,a:MediaAttrs,edit?:(data:MediaAttrs)=>
   const aTag=document.createElement('a');aTag.textContent='Open original';aTag.href=src;aTag.target='_blank';aTag.rel='noopener noreferrer';bar.append(aTag)
  }else if(!a.asset){el.textContent='Unsupported attachment or media link.'}
  if(remove)button('Remove',remove,bar);el.append(bar)
- return ()=>{live=false;observer?.disconnect();el.querySelectorAll('audio,video').forEach(p=>(p as HTMLMediaElement).pause());if(url)URL.revokeObjectURL(url)}
+ return ()=>{live=false;observer?.disconnect();stopPreview();el.querySelectorAll('audio,video').forEach(p=>(p as HTMLMediaElement).pause());if(url)URL.revokeObjectURL(url)}
 }
 export function videoId(src:string){try{const u=new URL(src);if(!/^(www\.|m\.)?(youtu\.be|youtube\.com|youtube-nocookie\.com)$/.test(u.hostname))return '';const id=u.searchParams.get('v')||u.pathname.split('/').pop()||'';return /^[a-zA-Z0-9_-]{11}$/.test(id)?id:''}catch{return ''}}
 export function Rich({html}:{html:string}){

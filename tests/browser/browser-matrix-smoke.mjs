@@ -2,6 +2,7 @@
  * data, disposable on-disk profiles. No real user data or remote app access.
  * Deliberately unsupported capability tests are labeled simulation. */
 import assert from 'node:assert/strict'
+import {runSmartImageUploads,installImageWorkerFailure,verifySmartImagesAndFallback} from './smart-image-gate.mjs'
 import {createServer} from 'node:http'
 import {readFile,stat,mkdtemp,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
@@ -59,7 +60,7 @@ async function run(name){
  })
  let listening=false
  const stop=async()=>{if(!listening)return;listening=false;await new Promise(resolve=>{server.close(resolve);server.closeAllConnections?.()})}
- let phase='browser launch',actualCapabilities
+ let phase='browser launch',actualCapabilities,naturalImages
  const stages=[]
  const engine=playwright[name]
  const launch=async profile=>{
@@ -117,7 +118,9 @@ async function run(name){
   const bold=await wait(win.locator('.editor.tiptap strong'));assert.equal((await bold.innerText()).trim(),text)
   const offlineText=' Offline edit';const ed=win.locator('.editor.tiptap');await ed.press('End');await ed.press('ArrowRight');await page.keyboard.insertText(offlineText)
   await ed.blur();await win.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:45000})
-  assert.ok((await ed.innerText()).includes(offlineText.trim()));await closeNote(win)
+  assert.ok((await ed.innerText()).includes(offlineText.trim()))
+  if(process.env.STUDY_SMART_IMAGE_MATRIX==='1'){phase='actual smart image uploads during offline cold restart';naturalImages=await runSmartImageUploads({page,win,note,engine:name,offlineText});stages.push({name:'actual offline consecutive image uploads; smaller lossless WebP or exact original',decision:naturalImages.second.decision})}
+  await closeNote(win)
   stages.push({name:'actual offline cold restart, rich mark persisted, offline edit'})
   phase='small memory-backed .sdesk export and verified import (forced fallback)'
   // Exercise fallback independent of each engine's actual picker/OPFS support.
@@ -159,8 +162,9 @@ async function run(name){
   // Stronger than a navigation-only check: a second offline process restart
   // must retain the unsimulated local database and its offline edit.
   phase='actual offline persistence after second cold restart'
-  await close(context);({context,page}=await launch('actual'));await page.goto(url,{waitUntil:'domcontentloaded',timeout:60000})
+  await close(context);({context,page}=await launch('actual'));if(naturalImages)await installImageWorkerFailure(context);await page.goto(url,{waitUntil:'domcontentloaded',timeout:60000})
   await wait(btn(page,'Create or manage desktop'));win=await openNote(page,note);assert.ok((await win.locator('.editor.tiptap').innerText()).includes(offlineText.trim()))
+  if(naturalImages){phase='actual image persistence and simulated unavailable optimizer worker';const fallback=await verifySmartImagesAndFallback({page,win,note,engine:name,offlineText,natural:naturalImages});stages.push({name:'actual exact image persistence; simulated unavailable image worker kept original',decision:fallback.forced.decision,attempts:fallback.instrumentation.attempts})}
   await close(context);assert.equal(badRequests.length,0,JSON.stringify(badRequests));assert.equal(pageErrors.length,0,JSON.stringify(pageErrors))
   stages.push({name:'actual second offline cold restart and persisted offline edit'})
   return {engine:name,status:'PASS',actualCapabilities,stages,pageErrors,badRequests,serverRequests:serverRequests.length}

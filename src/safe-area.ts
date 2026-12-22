@@ -22,17 +22,25 @@ export function clampOverlay(x:number,y:number,width:number,height:number,bounds
 }
 export const overlayBounds=()=>safeViewport(currentSafeInsets(),window.innerWidth,window.innerHeight)
 
-/** Keep fixed portals inside the safe area even before their first measure.
- * Visibility, unlike display:none, preserves measurable intrinsic geometry. */
-export const initialOverlayStyle={left:'calc(var(--safe-left, 0px) + 8px)',top:'calc(var(--safe-top, 0px) + 8px)',visibility:'hidden'} as const
+/** The requested point is in viewport coordinates. CSS clamps it relative
+ * to the safe origin using percentage translation (100% is the overlay's
+ * own measured border-box). This stays valid immediately when safe insets,
+ * viewport dimensions or intrinsic menu sizes change, BEFORE JS receives
+ * resize. No animated geometry or stale pixel max-size is involved. */
+const safeLeft='calc(var(--safe-left, 0px) + 8px)',safeTop='calc(var(--safe-top, 0px) + 8px)'
+const safeWidth='calc(100vw - 16px - var(--safe-left, 0px) - var(--safe-right, 0px))'
+const safeHeight='calc(100dvh - 16px - var(--safe-top, 0px) - var(--safe-bottom, 0px))'
+const livePosition='translate(clamp(0px, calc(var(--overlay-request-x, 0px) - var(--safe-left, 0px) - 8px), calc(100vw - 16px - var(--safe-left, 0px) - var(--safe-right, 0px) - 100%)), clamp(0px, calc(var(--overlay-request-y, 0px) - var(--safe-top, 0px) - 8px), calc(100dvh - 16px - var(--safe-top, 0px) - var(--safe-bottom, 0px) - 100%)))'
+export const initialOverlayStyle={left:safeLeft,top:safeTop,maxWidth:safeWidth,maxHeight:safeHeight,transform:livePosition,transformBox:'border-box',transition:'none',animation:'none',visibility:'hidden'} as const
 export function placeFixedOverlay(element:HTMLElement,desired:(rect:{width:number;height:number},bounds:ReturnType<typeof safeViewport>)=>{x:number;y:number}){
  element.style.visibility='hidden';delete element.dataset.overlayPositioned
  const bounds=overlayBounds()
- // Constrain dimensions before measurement, also when orientation/safe insets
- // change. The CSS fallback handles the initial commit before this method runs.
- element.style.maxWidth=Math.max(0,bounds.right-bounds.left)+'px'
- element.style.maxHeight=Math.max(0,bounds.bottom-bounds.top)+'px'
+ // Apply live constraints before measuring; translation leaves width/height
+ // unchanged. Keep authored request, not a frozen clamped pixel rectangle.
+ Object.assign(element.style,initialOverlayStyle)
  const r=element.getBoundingClientRect(),rect={width:r.width||element.offsetWidth,height:r.height||element.offsetHeight}
- const requested=desired(rect,bounds),{x,y}=clampOverlay(requested.x,requested.y,rect.width,rect.height,bounds)
- element.style.left=x+'px';element.style.top=y+'px';element.dataset.overlayPositioned='true';element.style.visibility='visible'
+ const requested=desired(rect,bounds)
+ element.style.setProperty('--overlay-request-x',(Number.isFinite(requested.x)?requested.x:bounds.left)+'px')
+ element.style.setProperty('--overlay-request-y',(Number.isFinite(requested.y)?requested.y:bounds.top)+'px')
+ element.dataset.overlayPositioned='true';element.style.visibility='visible'
 }

@@ -1,3 +1,4 @@
+import {rasterIdentity,exactStoredRaster} from './asset-dedup'
 import Dexie,{type Table} from 'dexie'
 import DOMPurify from 'dompurify'
 import {DEFAULT_LIBRARY,CONTENT_SCHEMA,PORTABLE_SCHEMA,parseSelection,selectionRaw,switchSelection,inspectExistingLibrary,hasVerifiedPortableLibrary,discoverRetainedLibraries} from './library-pointer'
@@ -142,6 +143,32 @@ function entryChange(entries:readonly Entry[]):StudyChange{
  return {kind:'entries',parents:[...parents],ids:entries.map(x=>x.id),structure}
 }
 export async function saveAsset(asset:Asset){assertWrite();if(!asset||!validId(asset.id)||typeof asset.name!=='string'||!(asset.blob instanceof Blob))throw Error('Invalid attachment.');const snapshot={...asset};await enqueue(async()=>{await safe(db.assets.add(snapshot))})}
+/** New uploads only. The exclusive workspace lock and mutation queue serialize
+ * candidate lookup + add; no transaction is held across async crypto reads.
+ * Existing/malicious imported IDs are never overwritten or merged by hash alone.
+ */
+export async function saveUploadedAsset(name:string,blob:Blob,deduplicateRaster=false):Promise<string>{
+ assertWrite()
+ if(typeof name!=='string'||!(blob instanceof Blob))throw Error('Invalid attachment.')
+ return enqueue(async()=>{
+  assertWrite()
+  const candidate=deduplicateRaster?await rasterIdentity(name,blob):null
+  assertWrite()
+  if(candidate){
+   const existing=await db.assets.get(candidate)
+   if(existing){
+    if(await exactStoredRaster(name,blob,existing)){assertWrite();return existing.id}
+    // Imported/malicious ID or a genuine collision: retain both originals.
+   }else{assertWrite();await safe(db.assets.add({id:candidate,name,blob}));return candidate}
+  }
+  // Existing user/library content is never overwritten. UUID fallback keeps
+  // separate filenames, oversized inputs, unsupported crypto and collisions.
+  let id=uid()
+  while(await db.assets.get(id))id=uid()
+  assertWrite();await safe(db.assets.add({id,name,blob}));return id
+ })
+}
+
 
 // Bounded on-demand text cache only. Never build a global trigram index at startup.
 const decoder=document.createElement('textarea')
