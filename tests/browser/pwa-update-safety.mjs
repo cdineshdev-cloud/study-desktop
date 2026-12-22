@@ -121,12 +121,17 @@ async function startUpdate(page){
   const reg=await navigator.serviceWorker.ready
   window.__studyUpdateWatcherCleanup?.()
   const previous=window.__studyUpdateAttempt,states=[],seen=new Set(),listeners=[]
-  const attempt={controller:navigator.serviceWorker.controller,previousWorker:previous?.worker,worker:null,states}
+  // An interrupted installation may automatically retry before our next
+  // explicit update. Exclude the worker that actually became redundant,
+  // never the mutable latest worker observed by the previous listener.
+  const failed=previous?.redundantWorker??null
+  if(previous&&(!failed||failed.state!=='redundant'))throw Error('Expected the interrupted worker to be redundant before observing the valid retry')
+  const attempt={controller:navigator.serviceWorker.controller,previousWorker:failed,worker:null,redundantWorker:null,states}
   window.__studyUpdateAttempt=attempt;window.__studyUpdateStates=states
   const watch=worker=>{
    if(!worker||seen.has(worker)||worker===attempt.previousWorker)return
    seen.add(worker);attempt.worker=worker
-   const log=()=>states.push(worker.state);log();worker.addEventListener('statechange',log);listeners.push([worker,log])
+   const log=()=>{states.push(worker.state);if(worker.state==='redundant')attempt.redundantWorker=worker};log();worker.addEventListener('statechange',log);listeners.push([worker,log])
   }
   const found=()=>watch(reg.installing||reg.waiting)
   reg.addEventListener('updatefound',found);watch(reg.installing||reg.waiting)
