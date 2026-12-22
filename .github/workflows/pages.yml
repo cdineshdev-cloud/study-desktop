@@ -61,7 +61,7 @@ jobs:
       - name: Actual PWA update safety regression
         timeout-minutes: 8
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/pwa-update-safety.mjs dist
-      - name: Compact mobile radial switcher geometry
+      - name: Compact mobile floating Dock handle geometry
         timeout-minutes: 5
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/radial-layout.mjs dist
       - name: Offline custom wallpaper and portable restore

@@ -67,50 +67,38 @@ async function closeActive(){const a=await until(active,'active window');await c
 async function backupPanel(){await click('Create or manage desktop');await menu('Backup & Restore');await until(dialog,'backup panel')}
 try{
  console.log('Bundling actual React application and store')
- await build({stdin:{contents:"import './src/main';export * from './src/store';export * from './src/drafts';export * from './src/corner-layout';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
+ await build({stdin:{contents:"import './src/main';export * from './src/store';export * from './src/drafts';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href)
 
  phoneMode=true;set('innerWidth',390);set('innerHeight',844);window.innerWidth=390;window.innerHeight=844;window.dispatchEvent(new Event('resize'))
- const fan=()=>document.querySelector('#corner-switcher'),arc=()=>fan()?.querySelector('.corner-recent-arc'),utility=()=>fan()?.querySelector('.corner-utility-ring')
- const items=()=>[...arc()?.querySelectorAll('.corner-fan-item')??[]]
- const buttons=()=>[...utility()?.querySelectorAll('.corner-utility-action')??[]]
- const windows=()=>[...document.querySelectorAll('section[data-win]')]
- const openFan=async side=>{await sleep(540);await click('Quick windows ('+side+' corner)');await until(()=>fan()?.classList.contains('corner-'+side),side+' fan')}
- await test('Arc geometry is balanced, quarter-contained and non-overlapping at minimum radial size and full size',async()=>{
-  for(const size of [229,236])for(let n=1;n<=4;n++){
-   const points=module.recentArc(n);assert.equal(points.length,n)
-   const rects=points.map(p=>({x:p.x*size/100,y:p.y*size/100,w:48,h:50}))
-   rects.push(...module.CORNER_UTILITIES.map(p=>({x:p.x*size/100,y:p.y*size/100,w:44,h:46})),{x:24,y:24,w:44,h:44})
-   for(const r of rects){assert.ok(r.x-r.w/2>=0&&r.y-r.h/2>=0);assert.ok(Math.hypot(r.x+r.w/2,r.y+r.h/2)<=size)}
-   for(let i=0;i<rects.length;i++)for(let j=i+1;j<rects.length;j++){const a=rects[i],b=rects[j];assert.ok(Math.abs(a.x-b.x)>=(a.w+b.w)/2||Math.abs(a.y-b.y)>=(a.h+b.h)/2,'overlapping controls '+JSON.stringify({size,n,i,j,a,b}))}
-   const radius=points.map(p=>Math.hypot(p.x,p.y));assert.ok(radius.every(r=>Math.abs(r-79)<.02))
-  }
-  assert.equal(module.recentArc(10).length,4);assert.equal(module.recentArc(0).length,0)
- })
- await test('One actual open window is one recent icon, utility shortcuts separate, count exact',async()=>{
+ const dock=()=>document.querySelector('#dock'),dash=()=>document.querySelector('#dock-trigger'),windows=()=>[...document.querySelectorAll('section[data-win]')]
+ const open=async()=>{if(dock()?.hidden){await sleep(520);await click('Show open windows');await until(()=>!dock().hidden,'dock open')}}
+ const synth=(el,type,x,y,id=7)=>{const ev=new MouseEvent(type,{bubbles:true,cancelable:true,clientX:x,clientY:y,button:0});Object.defineProperty(ev,'pointerId',{value:id});Object.defineProperty(ev,'pointerType',{value:'touch'});el.dispatchEvent(ev)}
+ const swipe=(dx,dy)=>{const d=dash();assert.ok(d);synth(d,'pointerdown',195,824);synth(d,'pointerup',195+dx,824+dy)}
+ await test('One actual open window exactly one Dock icon and separate Desktop control, dash is sole fallback',async()=>{
   await until(()=>button('Create or manage desktop'),'desktop ready')
-  await module.put(...Array.from({length:5},(_,i)=>({id:'folder-'+i,parentId:'',name:'Radial '+i,type:'folder',order:i,updated:i})))
-  await click('Radial 0 — Folder',document.querySelector('#desktop'));await until(()=>windows().length===1,'one actual window')
-  await openFan('left');assert.equal(items().length,1);assert.equal(buttons().length,2)
-  assert.equal(arc().getAttribute('data-recent-count'),'1');assert.match(arc().getAttribute('aria-label'),/1 of 1 open/)
-  assert.equal(items()[0].getAttribute('aria-label'),'Show Radial 0');assert.equal(items()[0].style.getPropertyValue('--fan-x'),items()[0].style.getPropertyValue('--fan-y'))
-  assert.equal(button('Show desktop',arc()),null);assert.equal(button('All open windows',arc()),null)
-  assert.equal(utility().querySelector('small').textContent,'1')
-  await click('Show desktop',utility());await until(()=>!active(),'desktop restored');assert.equal(windows().length,1);assert.equal(fan(),null)
+  await module.put(...Array.from({length:5},(_,i)=>({id:'folder-'+i,parentId:'',name:'Dock '+i,type:'folder',order:i,updated:i})))
+  await click('Dock 0 — Folder',document.querySelector('#desktop'));await until(()=>windows().length===1,'first window')
+  assert.equal(document.querySelectorAll('.corner-gesture,.corner-switcher,.window-switch-button').length,0)
+  assert.ok(dash()?.querySelector('.dock-handle-dash'));assert.equal(dash().querySelector('svg'),null)
+  const geom=active().getAttribute('style');await open();assert.equal(dock().querySelectorAll('.dock-window').length,1);assert.ok(button('Show desktop',dock()));assert.equal(dash(),null);assert.equal(active().getAttribute('style'),geom)
  })
- await test('Five actual windows show four recent icons, total five in inner utility, mirrored positions and accessible full switcher',async()=>{
-  for(let i=1;i<5;i++){await click('Radial '+i+' — Folder',document.querySelector('#desktop'));await until(()=>windows().length===i+1,'open fixture '+i);if(i<4){await openFan('left');await click('Show desktop',utility());await until(()=>!active(),'desktop for next')}}
-  await openFan('left');assert.equal(items().length,4);assert.equal(buttons().length,2);assert.equal(arc().getAttribute('data-recent-count'),'5');assert.match(arc().getAttribute('aria-label'),/4 of 5 open/);assert.equal(utility().querySelector('small').textContent,'5')
-  const before=items().map(x=>({label:x.getAttribute('aria-label'),x:x.style.getPropertyValue('--fan-x'),y:x.style.getPropertyValue('--fan-y')}))
-  assert.equal(before[0].label,'Show Radial 4');assert.equal(new Set(before.map(x=>x.label)).size,4)
-  await click('Close quick windows',fan());assert.equal(fan(),null)
-  await openFan('right');assert.deepEqual(items().map(x=>({label:x.getAttribute('aria-label'),x:x.style.getPropertyValue('--fan-x'),y:x.style.getPropertyValue('--fan-y')})),before)
-  await click('Show Radial 1',arc());await until(()=>active()?.dataset.entryId==='folder-1','mirror restores window');assert.equal(windows().length,5);assert.equal(fan(),null)
-  await openFan('right');await click('All open windows',utility());assert.equal(fan(),null);assert.equal(document.querySelector('#dock').hidden,false)
-  assert.equal(document.querySelectorAll('#dock .dock-items .dock-window').length,5)
+ await test('Five files produce five distinct window icons, select restores and closes floating overlay',async()=>{
+  for(let i=1;i<5;i++){await open();await click('Show desktop',dock());await click('Dock '+i+' — Folder',document.querySelector('#desktop'));await until(()=>windows().length===i+1,'window count')}
+  await open();assert.equal(dock().querySelectorAll('.dock-window').length,5);assert.equal(new Set([...dock().querySelectorAll('.dock-window')].map(x=>x.getAttribute('aria-label'))).size,5)
+  await click('Show Dock 1',dock());await until(()=>active()?.dataset.entryId==='folder-1','selected file');assert.equal(dock().hidden,true);assert.ok(dash());assert.equal(windows().length,5)
  })
- await test('Dismiss with Escape and outside pointer without closing any actual window',async()=>{
-  await click('Hide open windows',document.querySelector('#dock'));await openFan('left');window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await until(()=>!fan(),'escape dismissed');assert.equal(windows().length,5)
-  await openFan('right');document.body.dispatchEvent(new Event('pointerdown',{bubbles:true}));await until(()=>!fan(),'outside dismissed');assert.equal(windows().length,5)
+ await test('Right and left handle swipes cycle in stable displayed order and wrap, up opens without layout shift',async()=>{
+  swipe(55,0);await until(()=>active()?.dataset.entryId==='folder-2','right neighbor')
+  swipe(-55,0);await until(()=>active()?.dataset.entryId==='folder-1','left neighbor')
+  swipe(-55,0);await until(()=>active()?.dataset.entryId==='folder-0','left first')
+  swipe(-55,0);await until(()=>active()?.dataset.entryId==='folder-4','left wraps')
+  const geometry=active().getAttribute('style');swipe(0,-60);await until(()=>!dock().hidden,'up opens');assert.equal(dash(),null);assert.equal(active().getAttribute('style'),geometry);assert.equal(windows().length,5)
+ })
+ await test('Escape and outside pointer dismiss, short or outside gesture does not open Dock',async()=>{
+  window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await until(()=>dock().hidden,'Escape')
+  swipe(2,3);await sleep(40);assert.equal(dock().hidden,true)
+  synth(active().querySelector('.panel'),'pointerdown',10,800);synth(active().querySelector('.panel'),'pointerup',10,730);await sleep(40);assert.equal(dock().hidden,true)
+  await open();document.body.dispatchEvent(new Event('pointerdown',{bubbles:true}));await until(()=>dock().hidden,'outside');assert.ok(dash());assert.equal(windows().length,5)
  })
 }finally{console.log(JSON.stringify({results,passed:results.filter(r=>r.status==='PASS').length,failed:results.filter(r=>r.status==='FAIL').length},null,2));dom.window.close();await rm(bundleDir,{recursive:true,force:true});process.exitCode=results.some(r=>r.status==='FAIL')?1:0}

@@ -9,8 +9,8 @@ import {TableKit} from '@tiptap/extension-table'
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
 import {lowlight} from './syntax'
 import {mountMedia,attrs,modal,pick,storeFile,rasterMime,field,B,videoId,type MediaAttrs} from './common'
-import {link,clean,toast,db} from './store'
-const Media=Node.create({
+import {link,clean,toast,db,type Asset} from './store'
+const createMedia=(resolveAttachment?:(id:string)=>Promise<Asset|undefined>)=>Node.create({
  name:'media',group:'block',atom:true,draggable:true,
  addAttributes(){return Object.fromEntries(attrs.map(k=>[k,{default:null,parseHTML:(el:HTMLElement)=>el.dataset[k]||null,renderHTML:(a:MediaAttrs)=>a[k]?{['data-'+k]:a[k]}:{}}]))},
  parseHTML(){return [{tag:'figure[data-asset],figure[data-src]'}]},
@@ -19,12 +19,13 @@ const Media=Node.create({
   const dom=document.createElement('figure');let dispose=()=>{};
   const render=()=>{dispose();dispose=mountMedia(dom,node.attrs as MediaAttrs,data=>{
    const p=getPos();if(typeof p==='number')editor.chain().focus().setNodeSelection(p).updateAttributes('media',data).run()
-  },()=>{const p=getPos();if(typeof p==='number')editor.chain().focus().deleteRange({from:p,to:p+node.nodeSize}).run()})};
+  },()=>{const p=getPos();if(typeof p==='number')editor.chain().focus().deleteRange({from:p,to:p+node.nodeSize}).run()},resolveAttachment)};
   render();return {dom,update(n){if(n.type!==node.type)return false;node=n;render();return true},destroy(){dispose()},stopEvent(e){return e.target instanceof HTMLElement&&!!e.target.closest('button,a,img,input,video,audio')}}
  }}
 })
 const Indent=Extension.create({name:'indent',addGlobalAttributes(){return [{types:['paragraph','heading'],attributes:{indent:{default:0,parseHTML:el=>Math.max(0,Math.min(8,parseInt(el.style.marginLeft)||0)/24),renderHTML:a=>a.indent?{style:'margin-left:'+a.indent*24+'px'}:{}}}}]}})
-export default function RichEditor({initial,onChange}:{initial:string,onChange:(html:string)=>void}){
+export type RichEditorProps={initial:string,onChange:(html:string)=>void,storeAttachment?:(file:File,image:boolean)=>Promise<string>,resolveAttachment?:(id:string)=>Promise<Asset|undefined>,onAttachmentBusy?:(busy:boolean)=>void,onReady?:(ready:boolean)=>void}
+export default function RichEditor({initial,onChange,storeAttachment,resolveAttachment,onAttachmentBusy,onReady}:RichEditorProps){
  const ref=useRef<HTMLDivElement>(null), editor=useRef<Editor|null>(null),change=useRef(onChange);change.current=onChange
  const [ready,setReady]=useState(false),[more,setMore]=useState(false),[active,setActive]=useState(''),[textStyle,setTextStyle]=useState('p')
  const [pending,setPending]=useState(0)
@@ -43,12 +44,12 @@ export default function RichEditor({initial,onChange}:{initial:string,onChange:(
    }
    return t.innerHTML
   }
-  const updatePending=()=>{surface.closest('.rich-editor')?.toggleAttribute('data-attachment-busy',queued>0);if(alive)setPending(queued)}
+  const updatePending=()=>{surface.closest('.rich-editor')?.toggleAttribute('data-attachment-busy',queued>0);if(alive){setPending(queued);onAttachmentBusy?.(queued>0)}}
   const insertFile=async(f:File,ed:Editor)=>{
    try{
-    const im=!!(await rasterMime(f)),asset=await storeFile(f,im)
+    const im=!!(await rasterMime(f)),asset=await (storeAttachment?storeAttachment(f,im):storeFile(f,im))
     knownAssets.add(asset)
-    if(!alive||ed.isDestroyed){toast('Attachment saved locally but the editor closed before it could be inserted.');return}
+    if(!alive||ed.isDestroyed){if(!storeAttachment)toast('Attachment saved locally but the editor closed before it could be inserted.');return}
     // Media upload is an insertion, not a replacement. The live selection may
     // cover an existing atom (or selected text), particularly after a previous
     // upload, or may have moved while asynchronous image processing completed.
@@ -59,11 +60,12 @@ export default function RichEditor({initial,onChange}:{initial:string,onChange:(
    }catch(e){toast((e as Error).message)}
   };
   const enqueueFiles=(files:File[],ed:Editor)=>{queued+=files.length;updatePending();for(const f of files){queue=queue.then(()=>insertFile(f,ed)).finally(()=>{queued--;updatePending()})}}
-  const ed=new Editor({element:ref.current!,extensions:[StarterKit.configure({codeBlock:false,link:{openOnClick:false}}),TextStyleKit,Highlight.configure({multicolor:true}),TextAlign.configure({types:['heading','paragraph']}),TaskList,TaskItem.configure({nested:true}),TableKit.configure({table:{resizable:false}}),CodeBlockLowlight.configure({lowlight}),Media,Indent],content:clean(initial||''),parseOptions:{preserveWhitespace:'full'},editorProps:{attributes:{class:'editor tiptap',role:'textbox','aria-label':'Rich text content','aria-multiline':'true'},handlePaste(_v,e){const files=Array.from(e.clipboardData?.files??[]);if(!files.length)return false;enqueueFiles(files,ed);return true},handleDrop(_v,e){const files=Array.from(e.dataTransfer?.files??[]);if(!files.length)return false;enqueueFiles(files,ed);return true},transformPastedHTML:sanitizePaste},onUpdate:({editor})=>{change.current(editor.getHTML());syncActive(editor)},onSelectionUpdate:({editor})=>syncActive(editor)})
-  editor.current=ed;syncActive(ed);setReady(true)
+  const ed=new Editor({element:ref.current!,extensions:[StarterKit.configure({codeBlock:false,link:{openOnClick:false}}),TextStyleKit,Highlight.configure({multicolor:true}),TextAlign.configure({types:['heading','paragraph']}),TaskList,TaskItem.configure({nested:true}),TableKit.configure({table:{resizable:false}}),CodeBlockLowlight.configure({lowlight}),createMedia(resolveAttachment),Indent],content:clean(initial||''),parseOptions:{preserveWhitespace:'full'},editorProps:{attributes:{class:'editor tiptap',role:'textbox','aria-label':'Rich text content','aria-multiline':'true'},handlePaste(_v,e){const files=Array.from(e.clipboardData?.files??[]);if(!files.length)return false;enqueueFiles(files,ed);return true},handleDrop(_v,e){const files=Array.from(e.dataTransfer?.files??[]);if(!files.length)return false;enqueueFiles(files,ed);return true},transformPastedHTML:sanitizePaste},onUpdate:({editor})=>{change.current(editor.getHTML());syncActive(editor)},onSelectionUpdate:({editor})=>syncActive(editor)})
+  editor.current=ed;syncActive(ed);setReady(true);onReady?.(true)
   const evt=(e:Event)=>{const f=(e as CustomEvent<File>).detail;if(f)enqueueFiles([f],ed)}
-  surface.addEventListener('insert-study-file',evt)
-  return ()=>{alive=false;surface.removeEventListener('insert-study-file',evt);ed.destroy();editor.current=null}
+  const snippet=(e:Event)=>{const heading=(e as CustomEvent<string>).detail;if(typeof heading!=='string'||!heading.trim())return;ed.commands.insertContentAt(ed.state.doc.content.size,[{type:'paragraph',content:[{type:'text',text:heading,marks:[{type:'bold'}]}]},{type:'paragraph'}]);ed.commands.focus('end')}
+  surface.addEventListener('insert-study-file',evt);surface.addEventListener('insert-study-snippet',snippet)
+  return ()=>{alive=false;surface.removeEventListener('insert-study-file',evt);surface.removeEventListener('insert-study-snippet',snippet);ed.destroy();editor.current=null}
  },[])
  const run=(f:(e:Editor)=>unknown)=>{if(editor.current)f(editor.current)}
  const button=(label:string,f:(e:Editor)=>unknown,caption=label)=>{

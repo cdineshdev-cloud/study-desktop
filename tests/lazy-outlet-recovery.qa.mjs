@@ -75,8 +75,8 @@ try{
  let folder,note,deck,card
  await test('Rejected Concept lazy module leaves another dirty note, desktop shell and committed library intact',async()=>{
   await until(()=>button('Create or manage desktop'),'desktop ready')
-  await create('Concept','Missing concept chunk',true);const concept=await until(()=>[...module.items.values()].find(x=>x.name==='Missing concept chunk'),'concept entry');const cwin=await until(()=>document.querySelector('[data-entry-id="'+concept.id+'"]'),'concept window');await until(()=>typeof globalThis.__rejectConceptEditor==='function','deferred concept import')
-  await create('Note','Healthy dirty note',true);const note=await until(()=>[...module.items.values()].find(x=>x.name==='Healthy dirty note'),'note entry');const nwin=await until(()=>document.querySelector('[data-entry-id="'+note.id+'"]'),'note window'),ed=await until(()=>nwin.querySelector('.editor.tiptap')?.editor,'actual note editor')
+  const concept=module.fresh('concept','','Missing concept chunk');await module.put(concept);(await until(()=>button('Missing concept chunk — Concept'),'legacy concept tile')).dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}));const cwin=await until(()=>document.querySelector('[data-entry-id="'+concept.id+'"]'),'concept window');await until(()=>typeof globalThis.__rejectConceptEditor==='function','deferred concept import')
+  const note=module.fresh('note','','Healthy dirty note');await module.put(note);(await until(()=>button('Healthy dirty note — Note'),'legacy note tile')).dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}));const nwin=await until(()=>document.querySelector('[data-entry-id="'+note.id+'"]'),'note window'),ed=await until(()=>nwin.querySelector('.editor.tiptap')?.editor,'actual note editor')
   let release,blocked=false;const gate=new Promise(r=>release=r),original=module.db.transaction
   module.db.transaction=function(...args){if(!blocked){blocked=true;return gate.then(()=>original.apply(this,args))}return original.apply(this,args)}
   try{
@@ -108,5 +108,5 @@ try{
  console.log(JSON.stringify({environment:'Actual React UI + jsdom/fake-indexeddb; synthetic origin and files only',results,passed:results.length-failed,failed},null,2))
  if(failed)process.exitCode=1
  // Application export uses 30s Blob cleanup; synthetic process can end now.
- process.exit(failed?1:0)
+ process.exit(failed||results.length!==2?1:0)
 }

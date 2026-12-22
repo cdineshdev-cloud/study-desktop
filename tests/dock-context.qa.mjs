@@ -52,6 +52,12 @@ function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window
 async function submit(text){const d=await until(dialog,'dialog');const b=await until(()=>[...d.querySelectorAll('button')].find(x=>x.textContent===text&&!x.disabled),text);b.click();await sleep(60)}
 async function create(kind,name,root=false){
  await sleep(250)
+ if(kind==='Note'){
+  const parentId=root?'':active()?.getAttribute('data-entry-id')||'';
+  const row=module.fresh('note',parentId,name);await module.put(row);
+  const tile=await until(()=>document.querySelector('[data-file-id="'+row.id+'"] .file-tile'),'legacy note fixture tile');tile.click();
+  await until(()=>active()?.getAttribute('data-entry-id')===row.id,'legacy note open');return;
+ }
  const parent=root?document:await until(active,'active folder')
  await click(root?'Create or manage desktop':'Create item',parent)
  await menu('New '+kind)
@@ -88,7 +94,7 @@ try{
   button('Beta — Note').dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}));await until(()=>active()?.getAttribute('aria-label')==='Beta','beta reopened');assert.match((await until(editor,'beta editor')).getHTML(),/தமிழ் draft/)
   await click('Show desktop',dock());assert.equal(active(),null);assert.equal(document.querySelectorAll('[data-win]').length,2);assert.equal(dock().hidden,false)
   await click('Show Beta',dock());assert.equal(active().getAttribute('aria-label'),'Beta');assert.equal(document.querySelectorAll('[data-win]').length,2)
-  phoneMode=true;set('innerWidth',390);set('innerHeight',844);window.dispatchEvent(new Event('resize'));await sleep(50);await click('Show open windows',active().querySelector('header'))
+  phoneMode=true;set('innerWidth',390);set('innerHeight',844);window.dispatchEvent(new Event('resize'));await sleep(50);await click('Show open windows',document.querySelector('#dock-shell'))
   const synth=(el,type,x,y)=>{const ev=new MouseEvent(type,{bubbles:true,cancelable:true,clientX:x,clientY:y,button:0});Object.defineProperties(ev,{pointerId:{value:7},pointerType:{value:'touch'},isPrimary:{value:true}});el.dispatchEvent(ev)}
   let a=icon('Alpha');synth(a,'pointerdown',30,800);synth(a,'pointermove',65,800);await sleep(600);assert.equal(context(),null);synth(a,'pointercancel',65,800)
   synth(a,'pointerdown',30,800);await until(context,'long press menu');assert.equal(context().getAttribute('aria-label'),'Window actions for Alpha');assert.equal(ctxItem('Maximize window'),undefined);synth(a,'pointerup',30,800);a.click();await sleep(45);assert.equal(active().getAttribute('aria-label'),'Beta')

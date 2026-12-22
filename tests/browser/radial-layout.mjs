@@ -1,7 +1,7 @@
 /** Opt-in actual Chromium mobile geometry gate. Only synthetic loopback fixture. */
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
-import {readFile,stat,mkdtemp,rm} from 'node:fs/promises'
+import {readFile,stat,mkdtemp,rm,mkdir} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {resolve,join,extname} from 'node:path'
 import {createRequire} from 'node:module'
@@ -33,23 +33,22 @@ try{
   await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error)});db.close()
  })
  await page.goto(origin+prefix)
- const btn=(scope,name)=>scope.getByRole('button',{name,exact:true}),fan=page.locator('#corner-switcher')
+ const btn=(scope,name)=>scope.getByRole('button',{name,exact:true}),dock=page.locator('#dock'),handle=page.locator('#dock-trigger')
  const tap=async(scope,name)=>{const b=btn(scope,name);await b.waitFor({state:'visible',timeout:30000});await b.tap()}
- const openFan=async side=>{await tap(page,'Quick windows ('+side+' corner)');await fan.waitFor({state:'visible'})}
- for(let i=0;i<5;i++){await tap(page.locator('#desktop'),'Radial '+i+' — Folder');await page.waitForFunction(n=>document.querySelectorAll('section[data-win]').length===n,i+1);if(i<4){await openFan('left');await tap(fan,'Show desktop')}}
- for(const [width,height,side,expectFallback] of [[320,568,'left',false],[390,844,'right',false],[844,390,'left',false],[390,220,'right',true]]){
-  await page.setViewportSize({width,height});await openFan(side)
-  const report=await fan.evaluate(el=>{
-   const box=el.getBoundingClientRect(),arc=el.querySelector('.corner-recent-arc'),fallback=getComputedStyle(arc).display==='grid'
-   const controls=[...el.querySelectorAll('button')].map(b=>{const r=b.getBoundingClientRect();return {label:b.getAttribute('aria-label'),kind:b.className,x:r.x,y:r.y,w:r.width,h:r.height}})
-   return {box:{x:box.x,y:box.y,w:box.width,h:box.height},fallback,controls,count:arc.dataset.recentCount,recent:arc.querySelectorAll('.corner-fan-item').length,utilities:el.querySelectorAll('.corner-utility-action').length,scrollHeight:arc.scrollHeight,clientHeight:arc.clientHeight}
-  })
-  assert.equal(report.count,'5');assert.equal(report.recent,4);assert.equal(report.utilities,2);assert.equal(report.fallback,expectFallback);assert.ok(report.box.w<=236.1&&report.box.h<=236.1);assert.ok(report.box.x>=-1&&report.box.y>=-1&&report.box.x+report.box.w<=width+1&&report.box.y+report.box.h<=height+1)
-  if(!expectFallback){
-   for(const c of report.controls){assert.ok(c.w>=43.5&&c.h>=43.5,'small touch target '+c.label);assert.ok(c.x>=report.box.x-1&&c.y>=report.box.y-1&&c.x+c.w<=report.box.x+report.box.w+1&&c.y+c.h<=report.box.y+report.box.h+1,'control outside fan '+c.label)}
-   for(let i=0;i<report.controls.length;i++)for(let j=i+1;j<report.controls.length;j++){const a=report.controls[i],b=report.controls[j];assert.ok(Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x)<=1||Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y)<=1,'overlap '+a.label+' / '+b.label)}
-  }else{assert.ok(report.clientHeight>0);await btn(fan,'Show Radial 1').scrollIntoViewIfNeeded();await btn(fan,'Show Radial 1').tap();await fan.waitFor({state:'hidden'});await page.waitForFunction(()=>document.querySelector('.window.active')?.getAttribute('aria-label')==='Radial 1');console.log(JSON.stringify({width,height,side,report}));continue}
-  await tap(fan,'Close quick windows');await fan.waitFor({state:'hidden'});console.log(JSON.stringify({width,height,side,report}))
+ const show=async()=>{if(!await dock.isVisible()){await handle.tap();await dock.waitFor({state:'visible'})}}
+ const swipe=async(dx,dy)=>{const hit=await handle.boundingBox();assert.ok(hit);const start={pointerId:7,pointerType:'touch',isPrimary:true,button:0,clientX:hit.x+hit.width/2,clientY:hit.y+hit.height/2,bubbles:true,cancelable:true};await handle.dispatchEvent('pointerdown',start);await handle.dispatchEvent('pointerup',{...start,clientX:start.clientX+dx,clientY:start.clientY+dy})}
+ for(let i=0;i<5;i++){await tap(page.locator('#desktop'),'Radial '+i+' — Folder');await page.waitForFunction(n=>document.querySelectorAll('section[data-win]').length===n,i+1);if(i<4){await show();await tap(dock,'Show desktop')}}
+ for(const [width,height] of [[320,568],[390,844],[844,390],[390,220]]){
+  await page.setViewportSize({width,height});await handle.waitFor({state:'visible'});const hit=await handle.boundingBox();assert.ok(hit.height>=44&&hit.width>=44&&hit.x>=0&&hit.y+hit.height<=height+1);assert.equal(await page.locator('.corner-gesture,.corner-switcher,.window-switch-button').count(),0)
+  const dash=await handle.locator('.dock-handle-dash').boundingBox();assert.ok(dash.width<=36&&dash.height<=5)
+  const previous=await page.locator('.window.active').getAttribute('style');await swipe(0,-56);await dock.waitFor({state:'visible'});assert.equal(await handle.count(),0)
+  const report=await dock.evaluate(el=>{const b=el.getBoundingClientRect(),items=el.querySelector('.dock-items');return {x:b.x,y:b.y,w:b.width,h:b.height,count:items.querySelectorAll('.dock-window').length,utility:items.querySelectorAll('.dock-desktop').length,scrollWidth:items.scrollWidth,clientWidth:items.clientWidth}})
+  assert.equal(report.count,5);assert.equal(report.utility,1);assert.ok(report.x>=-1&&report.y>=-1&&report.x+report.w<=width+1&&report.y+report.h<=height+1);assert.equal(await page.locator('.window.active').getAttribute('style'),previous)
+  if(process.env.STUDY_MOBILE_DOCK_SCREENSHOTS){const dir=resolve(process.env.STUDY_MOBILE_DOCK_SCREENSHOTS);await mkdir(dir,{recursive:true});await page.screenshot({path:join(dir,'dock-'+width+'x'+height+'.png')})}
+  const target=btn(dock,'Show Radial 1');await target.scrollIntoViewIfNeeded();await target.tap();await dock.waitFor({state:'hidden'});await page.waitForFunction(()=>document.querySelector('.window.active')?.getAttribute('aria-label')==='Radial 1')
+  await swipe(55,0);await page.waitForFunction(()=>document.querySelector('.window.active')?.getAttribute('aria-label')==='Radial 2')
+  await swipe(-55,0);await page.waitForFunction(()=>document.querySelector('.window.active')?.getAttribute('aria-label')==='Radial 1')
+  await page.waitForTimeout(540);await show();await page.locator('.window.active header strong').tap();await dock.waitFor({state:'hidden'});console.log(JSON.stringify({width,height,report}))
  }
- console.log('PASS actual mobile radial layout: bounded count, distinct utility ring, mirrored safe geometry, short fallback reachable')
+ console.log('PASS actual mobile center Dock layout: dash, exact open file count, safe overlay geometry, scroll/reachability, gestures, neighboring switch, outside dismissal')
 }finally{await context?.close().catch(()=>{});await new Promise(resolve=>server.close(resolve));await rm(root,{recursive:true,force:true})}

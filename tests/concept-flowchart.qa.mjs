@@ -104,8 +104,9 @@ try{
   assert.equal(inner.parentId,outer.id)
   ;(await until(()=>button('QA inner — Folder',active()),'inner tile')).dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}))
   await until(()=>active()?.getAttribute('aria-label')==='QA inner','inner open')
-  await create('Concept','QA concept')
-  concept=await until(()=>[...module.items.values()].find(x=>x.name==='QA concept'))
+  // Standalone individual records are legacy-compatible, not created by the new file menu.
+  concept=module.fresh('concept',inner.id,'QA concept');await module.put(concept)
+  ;(await until(()=>button('QA concept — Concept',active()),'legacy concept tile')).dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}))
   assert.equal(concept.parentId,inner.id)
   const win=await until(()=>entryWindow(concept.id),'concept window: '+concept.id)
   assert.equal(win.getAttribute('aria-label'),'QA concept')
@@ -120,8 +121,8 @@ try{
   await closeActive()
  })
  await test('Flowchart UI live preview and source save',async()=>{
-  await create('Flowchart','QA flowchart')
-  flow=await until(()=>[...module.items.values()].find(x=>x.name==='QA flowchart'))
+  flow=module.fresh('flowchart',inner.id,'QA flowchart');await module.put(flow)
+  ;(await until(()=>button('QA flowchart — Flowchart',active()),'legacy flowchart tile')).dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}))
   assert.equal(flow.parentId,inner.id)
   const win=await until(()=>entryWindow(flow.id),'flowchart window: '+flow.id)
   assert.equal(win.getAttribute('aria-label'),'QA flowchart')

@@ -1,0 +1,132 @@
+/** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
+import assert from 'node:assert/strict'
+import {createRequire} from 'node:module'
+import {mkdtemp,rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {resolve,join,dirname} from 'node:path'
+import {fileURLToPath,pathToFileURL} from 'node:url'
+import {build} from 'esbuild'
+const qaDeps=process.argv[2];if(!qaDeps)throw Error('Pass absolute test-only node_modules')
+const req=createRequire(join(resolve(qaDeps),'..','package.json'))
+const {JSDOM,VirtualConsole}=req('jsdom')
+const fake=req('fake-indexeddb')
+const dom=new JSDOM('<!doctype html><html><body><div id="root"></div><div id="warning" hidden></div><div id="toast" hidden></div></body></html>',{url:'https://qa-study-desktop.invalid/',pretendToBeVisual:true,virtualConsole:new VirtualConsole()})
+const set=(k,v)=>Object.defineProperty(globalThis,k,{value:v,writable:true,configurable:true})
+set('window',dom.window);set('document',dom.window.document);set('navigator',dom.window.navigator);set('localStorage',dom.window.localStorage);set('location',dom.window.location)
+for(const k of ['HTMLElement','HTMLInputElement','HTMLSelectElement','Element','Text','Node','DOMParser','MutationObserver','CustomEvent','Event','MouseEvent','KeyboardEvent','Range','Selection','FormData','DOMRect','HTMLDialogElement'])set(k,dom.window[k])
+for(const k of ['getSelection','getComputedStyle','requestAnimationFrame','cancelAnimationFrame'])set(k,dom.window[k].bind(dom.window))
+for(const k of ['indexedDB','IDBKeyRange','IDBCursor','IDBDatabase','IDBIndex','IDBObjectStore','IDBRequest','IDBTransaction','IDBOpenDBRequest'])set(k,fake[k])
+Object.defineProperty(navigator,'locks',{value:{request:(_name,_opts,fn)=>Promise.resolve(fn({name:_name}))}})
+dom.window.HTMLElement.prototype.scrollIntoView=function(){}
+if(!dom.window.Range.prototype.getClientRects)dom.window.Range.prototype.getClientRects=function(){return []}
+if(!dom.window.Range.prototype.getBoundingClientRect)dom.window.Range.prototype.getBoundingClientRect=function(){return new DOMRect()}
+if(!dom.window.document.elementFromPoint)dom.window.document.elementFromPoint=()=>document.body
+if(!dom.window.HTMLDialogElement.prototype.showModal)dom.window.HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','')}
+if(!dom.window.HTMLDialogElement.prototype.close)dom.window.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');this.dispatchEvent(new Event('close'))}
+set('FileReader',class{ async readAsDataURL(blob){try{this.result='data:'+blob.type+';base64,'+Buffer.from(await blob.arrayBuffer()).toString('base64');this.onload?.()}catch(e){this.error=e;this.onerror?.()}}})
+const width=Number(process.argv[3]||1280);set('innerWidth',width);set('innerHeight',width<=650?720:800)
+const media=q=>({matches:width<=650&&q.includes('max-width:650px'),addEventListener(){},removeEventListener(){},addListener(){},removeListener(){}})
+set('matchMedia',media);dom.window.matchMedia=media
+set('CSS',{escape:s=>String(s).replace(/[^a-zA-Z0-9_-]/g,'\\$&')})
+dom.window.HTMLElement.prototype.scrollTo=function(){}
+const blobs=new Map();let downloaded
+const createUrl=URL.createObjectURL.bind(URL);URL.createObjectURL=blob=>{const url=createUrl(blob);blobs.set(url,blob);return url}
+dom.window.HTMLAnchorElement.prototype.click=function(){if(this.download)downloaded={blob:blobs.get(this.href),filename:this.download}}
+const originalClick=dom.window.HTMLInputElement.prototype.click
+dom.window.HTMLInputElement.prototype.click=function(){if(this.type!=='file')originalClick.call(this)}
+const bundleDir=await mkdtemp(join(tmpdir(),'study-app-qa-'))
+const checkout=resolve(dirname(fileURLToPath(import.meta.url)),'..')
+const target=join(bundleDir,'app.mjs')
+const sleep=ms=>new Promise(r=>setTimeout(r,ms))
+const until=async(fn,label='',ms=60000)=>{const start=Date.now();while(Date.now()-start<ms){const result=fn();if(result)return result;await sleep(25)}throw Error('Timed out waiting for '+label+'; visible: '+document.body.textContent.slice(-650))}
+
+let module
+const results=[]
+async function test(name,fn){console.log('RUN',name);try{await fn();results.push({name,status:'PASS'});console.log('PASS',name)}catch(e){results.push({name,status:'FAIL',error:e.stack||String(e)});console.log('FAIL',name,e.message)}}
+const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+label+'"]')
+const dialog=()=>document.querySelector('dialog.term-editor-dialog[open]')
+async function click(label,scope=document){const b=await until(()=>{const e=button(label,scope);return e&&!e.disabled&&e},label);b.click();await sleep(45)}
+function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))}
+const fill=(label,value)=>setValue(dialog().querySelector('[aria-label="'+label+'"]'),value)
+async function formAction(text){const d=await until(dialog,'term modal');const b=await until(()=>[...d.querySelectorAll('button')].find(x=>x.textContent.trim()===text&&!x.disabled),text);b.click();await sleep(60)}
+async function showAdd(){await click('Add term');await until(dialog,'Add term');await until(()=>dialog()?.querySelector('.editor.tiptap')?.editor,'editor ready')}
+async function attach(){await click('Insert image',dialog());const pick=await until(()=>document.querySelector('input[type=file]'),'file picker');const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6D6YAAAAASUVORK5CYII=','base64');Object.defineProperty(pick,'files',{value:[new File([png],'qa-original.png',{type:'image/png'})],configurable:true});pick.dispatchEvent(new Event('change',{bubbles:true}));await until(()=>dialog()?.querySelector('.editor.tiptap figure[data-asset],.editor.tiptap figure.embed'),'staged figure');await until(()=>![...dialog().querySelectorAll('button')].some(b=>b.textContent.includes('Preparing attachment')),'attachment idle');return png}
+try{
+ const source="import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import Deck from './src/deck';export * from './src/store';export * from './src/collection-routing';const root=createRoot(document.getElementById('root'));let activeSetter;export function setActive(value){activeSetter(value)}function Harness({id,initial}){const [child,setChild]=useState(initial),[active,setActive]=useState(true);activeSetter=setActive;return <Deck id={id} childId={child} onOpenChild={setChild} active={active}/>;}export function mount(id,initial){root.render(<Harness key={id+':'+(initial||'')} id={id} initial={initial}/>)}"
+ await build({stdin:{contents:source,resolveDir:checkout,loader:'tsx',sourcefile:'terms-qa-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
+ module=await import(pathToFileURL(target).href);await module.init()
+ const a=module.fresh('deck','','A terms'),b=module.fresh('deck','','B terms')
+ const old1=module.fresh('card',a.id,''),old2=module.fresh('card',a.id,'')
+ await module.put(a,b,old1,old2);module.mount(a.id)
+ await test('New staged media and dirty form cancel produce no durable record or attachment',async()=>{
+  await until(()=>document.querySelector('.term-scroll[aria-busy=false]'),'list ready')
+  assert.equal((await module.db.entries.count()),4)
+  await showAdd();fill('Text','Cancelled தமிழ்');fill('Meaning','Meaning');fill('Memory Trick','Hook')
+  const png=await attach();assert.ok(png.length>0);assert.equal(await module.db.assets.count(),0);assert.equal(await module.db.entries.count(),4)
+  await assert.rejects(module.freezePortableSnapshot(),/unsaved/i)
+  module.setActive(false);await until(()=>!dialog(),'background hides modal');assert.equal(await module.db.assets.count(),0)
+  module.setActive(true);await until(dialog,'restore same draft');assert.equal(dialog().querySelector('[aria-label=Text]').value,'Cancelled தமிழ்');assert.ok(dialog().querySelector('.editor.tiptap figure'),'staged preview survives background')
+
+  await formAction('Cancel');await formAction('Keep editing');assert.ok(dialog())
+  assert.equal(dialog().querySelector('[aria-label=Text]').value,'Cancelled தமிழ்')
+  await formAction('Cancel');await formAction('Discard');await until(()=>!dialog(),'modal closed')
+  const frozen=await module.freezePortableSnapshot();frozen.release()
+  assert.equal(await module.db.assets.count(),0);assert.equal(await module.db.entries.count(),4);assert.equal(module.kids(a.id).length,2)
+ })
+ await test('Explicit dictionary lookup sends only entered text, no durable changes or automatic fill',async()=>{
+  await showAdd();fill('Text','test term');fill('Meaning','Original meaning');fill('Memory Trick','Hook')
+  const original=globalThis.fetch,calls=[]
+  globalThis.fetch=async(url,opts)=>{calls.push({url:String(url),opts});return {ok:true,json:async()=>[{meanings:[{definitions:[{definition:'Synthetic dictionary definition',example:'A test example',synonyms:['sample'],antonyms:['real']}]}]}]}}
+  try{
+   assert.equal(calls.length,0);await formAction('Look up (online)');await until(()=>dialog()?.textContent.includes('Synthetic dictionary definition'),'lookup suggestion')
+   assert.equal(calls.length,1);assert.equal(calls[0].url,'https://api.dictionaryapi.dev/api/v2/entries/en/test%20term');assert.equal(calls[0].opts.credentials,'omit')
+   assert.equal(dialog().querySelector('[aria-label=Meaning]').value,'Original meaning');await formAction('Use definition in Meaning');assert.equal(dialog().querySelector('[aria-label=Meaning]').value,'Synthetic dictionary definition')
+   assert.equal(await module.db.entries.count(),4);assert.equal(await module.db.assets.count(),0)
+   await formAction('AI Prompt');assert.equal(calls.length,1)
+   await formAction('Cancel');await formAction('Discard');await until(()=>!dialog(),'discarded')
+  }finally{globalThis.fetch=original}
+ })
+ let saved,second
+ await test('Explicit save stages exact attachment atomically, failed save retains dirty form, retry succeeds',async()=>{
+  await showAdd();fill('Text','Network தமிழ்');fill('Meaning','பிணையம்');fill('Memory Trick','Hook only தமிழ்')
+  const ed=dialog().querySelector('.editor.tiptap').editor;ed.commands.setContent('<p><strong>Extra example தமிழ்</strong></p>',{emitUpdate:true})
+  const png=await attach()
+  assert.equal(await module.db.entries.count(),4);assert.equal(await module.db.assets.count(),0)
+  const orig=module.db.entries.add;let fail=true;module.db.entries.add=function(...args){if(fail){fail=false;return Promise.reject(new Error('QA disk full'))}return orig.apply(this,args)}
+  try{await formAction('Save');await until(()=>dialog()?.querySelector('[role=alert]')?.textContent.includes('QA disk full'),'save error');assert.equal(await module.db.entries.count(),4);assert.equal(await module.db.assets.count(),0);assert.equal(dialog().querySelector('[aria-label=Text]').value,'Network தமிழ்')
+  }finally{module.db.entries.add=orig}
+  await formAction('Save');await until(()=>!dialog(),'saved modal closed')
+  saved=module.kids(a.id).find(x=>x.name==='Network தமிழ்');assert.ok(saved);assert.equal(saved.answer,'பிணையம்');assert.equal(saved.trick,'Hook only தமிழ்');assert.match(saved.html,/Extra example தமிழ்/)
+  const frozen=await module.freezePortableSnapshot();frozen.release();assert.equal(await module.db.assets.count(),1);const asset=(await module.db.assets.toArray())[0];assert.deepEqual(Buffer.from(await asset.blob.arrayBuffer()),png);assert.match(saved.html,new RegExp(asset.id))
+ })
+ await test('Other Terms collection is isolated and per-card flip shows only Memory Trick plus optional detail',async()=>{
+  module.mount(b.id);await until(()=>document.querySelector('.term-scroll[aria-busy=false]')&&!document.body.textContent.includes('Network தமிழ்'),'second collection')
+  await showAdd();fill('Text','Second term');fill('Memory Trick','Second hook');await formAction('Save');await until(()=>!dialog(),'saved')
+  second=module.kids(b.id).find(x=>x.name==='Second term');assert.ok(second);assert.equal(module.kids(a.id).length,3);assert.equal(module.kids(b.id).length,1)
+  module.mount(a.id);await until(()=>document.body.textContent.includes('Network தமிழ்')&&document.querySelector('.term-scroll[aria-busy=false]'),'first deck')
+  const mode=document.querySelector('[role=switch]');mode.click()
+  const card=await until(()=>document.querySelector('[data-card-id="'+saved.id+'"] .term-paper'),'front')
+  assert.match(card.textContent,/Network தமிழ்/);assert.doesNotMatch(card.textContent,/Hook only|பிணையம்|Extra example/)
+  card.click();assert.equal(card.dataset.side,'question')
+  await click('Tap here to flip Network தமிழ்')
+  const back=await until(()=>document.querySelector('[data-card-id="'+saved.id+'"] [data-side=answer]'),'back')
+  assert.match(back.textContent,/Hook only தமிழ்/);assert.doesNotMatch(back.textContent,/Network தமிழ்|பிணையம்|Extra example/)
+  await click('Show all details for Network தமிழ்')
+  const info=await until(()=>document.querySelector('dialog.term-info-dialog[open]'),'info')
+  assert.match(info.textContent,/பிணையம்/);assert.match(info.textContent,/Extra example தமிழ்/)
+  await click('Close dialog',info)
+  await click('Flip to text for Network தமிழ்');await until(()=>document.querySelector('[data-card-id="'+saved.id+'"] [data-side=question]'),'question restored')
+ })
+ await test('Old Untitled drafts preserved; existing manual edit cancel and explicit Save preserve IDs',async()=>{
+  assert.ok(module.get(old1.id)&&module.get(old2.id))
+  await click('Edit Network தமிழ்');await until(dialog,'edit')
+  fill('Meaning','Cancelled edit');await formAction('Cancel');await formAction('Discard');await until(()=>!dialog(),'cancel')
+  assert.equal(module.get(saved.id).answer,'பிணையம்')
+  await click('Edit Network தமிழ்');await until(dialog,'edit');fill('Meaning','புதிய meaning');await formAction('Save');await until(()=>!dialog(),'save')
+  assert.equal(module.get(saved.id).answer,'புதிய meaning');assert.ok(module.get(old1.id)&&module.get(old2.id));assert.equal(module.kids(a.id).length,3)
+  const backup=await module.makeBackup();assert.ok(backup.entries.some(x=>x.id===saved.id&&x.type==='card'&&x.parentId===a.id));assert.equal(backup.assets.length,1)
+ })
+}finally{
+ module?.db.close();dom.window.close();await rm(bundleDir,{recursive:true,force:true})
+ const failed=results.filter(x=>x.status==='FAIL').length;console.log(JSON.stringify({environment:'Actual React controlled Deck + JSDOM/fake IndexedDB; no real browser geometry',results,passed:results.length-failed,failed},null,2));process.exit(failed?1:0)
+}

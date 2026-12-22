@@ -1,3 +1,4 @@
+import {seedLegacyNote} from './legacy-note-fixture.mjs'
 /** Actual Chromium responsive/keyboard smoke with synthetic data and isolated
  * browser contexts. Viewport/touch/safe-area emulation is not physical-device QA.
  * Intentional inner scrollers (Finder grid, editor toolbar, Dock) are allowed;
@@ -58,6 +59,13 @@ async function layout(page,phase){
 }
 async function named(page,name){await page.waitForFunction(n=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')===n,name);return active(page)}
 async function create(page,kind,name,root=false){
+ if(kind==='Note'){
+  const owner=root?'':await active(page).getAttribute('data-entry-id'),parentName=root?'':await active(page).getAttribute('aria-label')
+  await seedLegacyNote(page,name,owner||'')
+  if(!root){await btn(page,parentName+' — Folder').press('Enter');await named(page,parentName)}
+  await btn(root?page:active(page),name+' — Note').press('Enter');await named(page,name);return
+ }
+ if(kind==='Flashcard File')kind='Terms File (.terms)'
  const launch=btn(root?page:active(page),root?'Create or manage desktop':'Create item')
  await reach(launch,'create control');await launch.click()
  const item=page.getByRole('menuitem',{name:'New '+kind,exact:true})
@@ -70,7 +78,7 @@ async function create(page,kind,name,root=false){
 async function openTile(scope,name,touch){const l=btn(scope,name);await reach(l,name);if(touch)await l.tap();else await l.dblclick()}
 async function switchWindow(page,name,phone){
  const dock=page.locator('#dock')
- if(!await dock.isVisible())await click(phone?active(page).locator('header'):page.locator('#dock-shell'),'Show open windows')
+ if(!await dock.isVisible())await click(page.locator('#dock-shell'),'Show open windows')
  await layout(page,'dock-open')
  const control=btn(dock,'Show '+name);await reach(control,'Dock '+name);await control.click()
  return named(page,name)
@@ -86,7 +94,7 @@ async function keyboardMenu(page,scope){
  await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Create item')
  // Enter menu with keyboard, open native modal, verify keyboard entry/focus
  // stays within dialog and Escape restores focus to originating control.
- await launch.press('Enter');await menu.waitFor({state:'visible'});await page.getByRole('menuitem',{name:'New Note',exact:true}).press('Enter')
+ await launch.press('Enter');await menu.waitFor({state:'visible'});await page.getByRole('menuitem',{name:'New Notes File (.notes)',exact:true}).press('Enter')
  const dialog=await wait(page.locator('dialog[open]'));await layout(page,'keyboard-modal')
  await page.waitForFunction(()=>!!document.activeElement?.closest('dialog[open]'))
  await page.keyboard.press('Tab');assert.ok(await page.evaluate(()=>!!document.activeElement?.closest('dialog[open]')),'Tab escaped modal')
@@ -132,28 +140,26 @@ try{
    assert.ok(await page.locator('[data-win]').count()>=2,'multitasking windows unexpectedly closed')
    nw=await switchWindow(page,note,phone);assert.equal((await nw.locator('.editor.tiptap strong').innerText()).trim(),text)
    if(phone){
-    await click(nw.locator('header'),'Show open windows');const dock=page.locator('#dock');const r=await dock.boundingBox()
+    await click(page.locator('#dock-shell'),'Show open windows');const dock=page.locator('#dock');const r=await dock.boundingBox()
     assert.ok(r&&r.y+r.height<=height-inset.bottom+1,'synthetic bottom inset/Dock clipped')
     await page.keyboard.press('Escape');await dock.waitFor({state:'hidden'})
     assert.ok(await page.locator('.corner-gesture:visible').count()===2)
-    await click(page,'Quick windows (left corner)');await layout(page,'mobile-corner-switcher')
-    const fan=page.locator('#corner-switcher');await reach(btn(fan,'Show '+folder),'corner folder switch')
+    await click(page,'Show open windows');await layout(page,'mobile-dock-switcher')
+    const fan=page.locator('#dock');await reach(btn(fan,'Show '+folder),'corner folder switch')
     await click(fan,'Show '+folder);fw=await named(page,folder)
    }else fw=await switchWindow(page,folder,false)
    stages.push('Dock and mobile switcher preserve windows and content')
-   phase='flashcard create, flip and reduced motion';await create(page,'Flashcard File',deck);let dw=await named(page,deck)
-   await click(dw,'Add flashcard');const card=active(page);await card.getByRole('textbox',{name:'Card title',exact:true}).fill(question)
-   await card.getByRole('textbox',{name:'Meaning / Answer',exact:true}).fill(answer);await card.getByRole('textbox',{name:'Memory Trick',exact:true}).fill('தமிழ் memory')
-   await card.getByRole('textbox',{name:'Memory Trick',exact:true}).blur();await card.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:30000})
-   const cardKey=await card.getAttribute('data-win');await card.locator('button[aria-label="Close window"]:visible').click();await page.locator('[data-win='+JSON.stringify(cardKey)+']').waitFor({state:'detached'})
-   dw=await named(page,deck);await dw.getByRole('tab',{name:'Flashcards',exact:true}).click()
-   const paper=dw.locator('.deck-paper');await dw.locator('.deck-paper[data-side=question]').waitFor()
+   phase='flashcard create, flip and reduced motion';await create(page,'Flashcard File',deck);let dw=await named(page,deck+'.terms')
+   await click(dw,'Add term');const card=page.getByRole('dialog',{name:'Add term'});await card.getByRole('textbox',{name:'Text',exact:true}).fill(question);await card.getByRole('textbox',{name:'Meaning',exact:true}).fill(answer);await card.getByRole('textbox',{name:'Memory Trick',exact:true}).fill('தமிழ் memory');await click(card,'Save');await card.waitFor({state:'hidden'})
+   await dw.getByRole('switch',{name:'Flashcard mode'}).check()
+   const paper=dw.locator('.term-paper');await dw.locator('.term-paper[data-side=question]').waitFor()
    assert.ok(!(await paper.innerText()).includes(answer),'answer visible before flip')
-   await click(dw,'Tap here to flip');await dw.locator('.deck-paper[data-side=answer]').waitFor()
-   assert.ok((await paper.innerText()).includes(answer))
+   await click(dw,'Tap here to flip '+question);await dw.locator('.term-paper[data-side=answer]').waitFor()
+   assert.ok((await paper.innerText()).includes('தமிழ் memory'));assert.ok(!(await paper.innerText()).includes(answer))
+   await click(dw,'Show all details for '+question);const details=page.locator('dialog[open]');assert.ok((await details.innerText()).includes(answer));await click(details,'Close dialog')
    assert.equal(await paper.evaluate(el=>getComputedStyle(el).animationName),'none','reduced motion not respected')
-   await layout(page,'flashcard-answer');const flip=btn(dw,'Flip to question');await reach(flip,'flip back');await flip.focus();await flip.press('Space')
-   await dw.locator('.deck-paper[data-side=question]').waitFor();assert.ok(!(await paper.innerText()).includes(answer))
+   await layout(page,'flashcard-answer');const flip=btn(dw,'Flip to text for '+question);await reach(flip,'flip back');await flip.focus();await flip.press('Space')
+   await dw.locator('.term-paper[data-side=question]').waitFor();assert.ok(!(await paper.innerText()).includes(answer))
    await layout(page,'flashcard-question')
    stages.push('reduced-motion flip with pointer and keyboard, answer not exposed early')
    assert.equal(errors.length,0,JSON.stringify(errors));assert.equal(unexpectedRequests.length,0,JSON.stringify(unexpectedRequests))

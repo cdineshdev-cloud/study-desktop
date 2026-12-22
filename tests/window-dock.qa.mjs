@@ -52,6 +52,12 @@ function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window
 async function submit(text){const d=await until(dialog,'dialog');const b=await until(()=>[...d.querySelectorAll('button')].find(x=>x.textContent===text&&!x.disabled),text);b.click();await sleep(60)}
 async function create(kind,name,root=false){
  await sleep(250)
+ if(kind==='Note'){
+  const parentId=root?'':active()?.getAttribute('data-entry-id')||'';
+  const row=module.fresh('note',parentId,name);await module.put(row);
+  const tile=await until(()=>document.querySelector('[data-file-id="'+row.id+'"] .file-tile'),'legacy note fixture tile');tile.click();
+  await until(()=>active()?.getAttribute('data-entry-id')===row.id,'legacy note open');return;
+ }
  const parent=root?document:await until(active,'active folder')
  await click(root?'Create or manage desktop':'Create item',parent)
  await menu('New '+kind)
@@ -95,7 +101,7 @@ try{
   phoneMode=true;set('innerWidth',390);set('innerHeight',844);dom.window.innerWidth=390;dom.window.innerHeight=844;window.dispatchEvent(new Event('resize'));await sleep(40)
   await click('Show Alpha',document.querySelector('#dock'));const a=await until(active,'alpha restored');assert.equal(a.getAttribute('aria-label'),'Alpha')
   assert.equal(document.querySelector('#dock').hidden,true)
-  await click('Show open windows',a.querySelector('header'));assert.equal(document.querySelector('#dock').hidden,false)
+  await click('Show open windows',document.querySelector('#dock-shell'));assert.equal(document.querySelector('#dock').hidden,false)
   await click('Hide open windows',document.querySelector('#dock'));assert.equal(document.querySelector('#dock').hidden,true)
   await click('Back',a.querySelector('header'));assert.equal(active(),null);assert.equal(document.querySelectorAll('[data-win]').length,1)
   await click('Show Alpha',document.querySelector('#dock'));const restored=await until(active,'alpha restored');assert.match((await until(editor,'alpha editor')).getHTML(),/தமிழ் alpha draft/)
@@ -103,10 +109,10 @@ try{
   await create('Note','Beta',true);beta=await until(()=>[...module.items.values()].find(x=>x.name==='Beta'),'beta')
   const e=await until(editor,'beta editor');e.commands.setContent('<p>Beta content</p>',{emitUpdate:true})
   assert.equal(document.querySelectorAll('[data-win]').length,2)
-  await click('Show open windows',active().querySelector('header'));await click('Show Alpha',document.querySelector('#dock'))
+  await click('Show open windows',document.querySelector('#dock-shell'));await click('Show Alpha',document.querySelector('#dock'))
   assert.match((await until(editor,'alpha editor re-opened')).getHTML(),/தமிழ் alpha draft/)
   assert.equal(document.querySelectorAll('.window:not([hidden])').length,1);assert.equal(document.querySelectorAll('[data-win]').length,2)
-  await click('Show open windows',active().querySelector('header'));await click('Show Beta',document.querySelector('#dock'))
+  await click('Show open windows',document.querySelector('#dock-shell'));await click('Show Beta',document.querySelector('#dock'))
   assert.match((await until(editor,'beta editor re-opened')).getHTML(),/Beta content/)
   await until(()=>module.get(alpha.id).html?.includes('தமிழ் alpha draft'),'alpha autosave');await until(()=>module.get(beta.id).html?.includes('Beta content'),'beta autosave')
   await click('Back',active().querySelector('header'));assert.equal(active(),null)
@@ -120,9 +126,9 @@ try{
   await click('Normal — Folder',active());assert.equal((await until(active,'normal')).getAttribute('aria-label'),'Normal');assert.equal(document.querySelectorAll('[data-win]').length,count)
   await click('Back',active().querySelector('header'));assert.equal((await until(active,'parent')).getAttribute('aria-label'),'Parent')
   await click('Actions for Child',active());await menu('Open in New Window');assert.equal((await until(active,'child')).getAttribute('aria-label'),'Child');assert.equal(document.querySelectorAll('[data-win]').length,count+1)
-  await click('Show open windows',active().querySelector('header'));await click('Show Parent',document.querySelector('#dock'))
+  await click('Show open windows',document.querySelector('#dock-shell'));await click('Show Parent',document.querySelector('#dock'))
   assert.equal((await until(active,'parent')).getAttribute('aria-label'),'Parent');assert.equal(document.querySelectorAll('[data-win]').length,count+1)
-  await click('Show open windows',active().querySelector('header'));await click('Show Child',document.querySelector('#dock'))
+  await click('Show open windows',document.querySelector('#dock-shell'));await click('Show Child',document.querySelector('#dock'))
   const c=await until(active,'child');await click('Close window',c.querySelector('header'));await until(()=>!c.isConnected,'child explicitly closed');assert.equal(document.querySelectorAll('[data-win]').length,count)
  })
  await test('Mobile Back to a separately open history folder raises it without losing either window; normal Back/Forward still works',async()=>{
@@ -134,31 +140,31 @@ try{
   await click('Parent — Folder')
   await until(()=>active()?.getAttribute('aria-label')==='Parent','second parent window')
   assert.equal(document.querySelectorAll('[data-win]').length,count+1)
-  await click('Show open windows',active().querySelector('header'));await click('Show Normal',document.querySelector('#dock'))
+  await click('Show open windows',document.querySelector('#dock-shell'));await click('Show Normal',document.querySelector('#dock'))
   await until(()=>active()?.getAttribute('aria-label')==='Normal','restore normal window')
   await click('Back',active().querySelector('header'))
   await until(()=>active()?.getAttribute('aria-label')==='Parent','existing parent raised')
   assert.equal(document.querySelectorAll('[data-win]').length,count+1)
   const parentWindow=active();await click('Close window',parentWindow.querySelector('header'));await until(()=>!parentWindow.isConnected,'separate parent closed')
-  await click('Show open windows',active().querySelector('header'));await click('Show Normal',document.querySelector('#dock'))
+  await click('Show open windows',document.querySelector('#dock-shell'));await click('Show Normal',document.querySelector('#dock'))
   await click('Back',active().querySelector('header'));await until(()=>active()?.getAttribute('aria-label')==='Parent','regular history back')
   await click('Forward',active().querySelector('.finder-breadcrumb'));await until(()=>active()?.getAttribute('aria-label')==='Normal','regular history forward')
   await click('Back',active().querySelector('header'));await until(()=>active()?.getAttribute('aria-label')==='Parent','return to parent')
   assert.equal(document.querySelectorAll('[data-win]').length,count)
  })
- await test('Mobile corner gesture opens mirrored recent-window fan, switches without closing, and all-windows fallback works',async()=>{
+ await test('Mobile center dash gesture opens Dock, cycles nearby windows, preserves draft and dismisses',async()=>{
   const synth=(el,type,x,y,id=7)=>{const ev=new MouseEvent(type,{bubbles:true,cancelable:true,clientX:x,clientY:y,button:0});Object.defineProperty(ev,'pointerId',{value:id});Object.defineProperty(ev,'pointerType',{value:'touch'});el.dispatchEvent(ev)}
-  assert.ok(active());const initialCount=document.querySelectorAll('[data-win]').length;
-  const left=document.getElementById('corner-left'),right=document.getElementById('corner-right');assert.ok(left&&right)
-  const area=active().querySelector('.panel');synth(area,'pointerdown',10,800);synth(area,'pointerup',60,740);await sleep(40);assert.equal(document.querySelector('.corner-switcher'),null)
-  synth(left,'pointerdown',12,824);synth(left,'pointerup',14,831);await sleep(40);assert.equal(document.querySelector('.corner-switcher'),null)
-  synth(left,'pointerdown',12,824);synth(left,'pointerup',70,770);await until(()=>document.querySelector('.corner-switcher.corner-left'),'left fan');
-  assert.equal(left.getAttribute('aria-expanded'),'true');assert.ok(button('All open windows',document.querySelector('.corner-switcher')))
-  await click('Show Alpha',document.querySelector('.corner-switcher'));assert.equal((await until(active,'alpha restored')).getAttribute('aria-label'),'Alpha');assert.match((await until(editor,'alpha editor')).getHTML(),/தமிழ் alpha draft/);assert.equal(document.querySelectorAll('[data-win]').length,initialCount);assert.equal(document.querySelector('.corner-switcher'),null)
-  synth(right,'pointerdown',376,825);synth(right,'pointerup',318,770);await until(()=>document.querySelector('.corner-switcher.corner-right'),'right fan');
-  await click('All open windows',document.querySelector('.corner-switcher'));assert.equal(document.querySelector('.corner-switcher'),null);assert.equal(document.querySelector('#dock').hidden,false)
-  window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await sleep(50);assert.equal(document.querySelector('#dock').hidden,true)
-  await sleep(530);await click('Quick windows (left corner)');assert.ok(document.querySelector('.corner-switcher.corner-left'));await click('Close quick windows',document.querySelector('.corner-switcher'));assert.equal(document.querySelector('.corner-switcher'),null)
+  const dash=()=>document.querySelector('#dock-trigger'),dock=()=>document.querySelector('#dock'),gesture=(dx,dy)=>{const d=dash();assert.ok(d);synth(d,'pointerdown',195,824);synth(d,'pointerup',195+dx,824+dy)}
+  assert.ok(active());const count=document.querySelectorAll('[data-win]').length;assert.ok(!document.querySelector('.corner-gesture'));assert.equal(dash().querySelector('svg'),null)
+  const area=active().querySelector('.panel');synth(area,'pointerdown',10,800);synth(area,'pointerup',60,740);await sleep(40);assert.equal(dock().hidden,true)
+  gesture(2,7);await sleep(40);assert.equal(dock().hidden,true)
+  gesture(0,-50);await until(()=>!dock().hidden,'up reveals Dock');assert.equal(dash(),null)
+  assert.equal(dock().querySelectorAll('.dock-window').length,count)
+  await click('Show Alpha',dock());assert.equal((await until(active,'alpha restored')).getAttribute('aria-label'),'Alpha');assert.match((await until(editor,'alpha editor')).getHTML(),/தமிழ் alpha draft/);assert.equal(dock().hidden,true);assert.ok(dash())
+  const order=[...dock().querySelectorAll('.dock-window')].map(x=>x.getAttribute('aria-label').slice(5)),i=order.indexOf('Alpha');assert.ok(i>=0)
+  gesture(55,0);await until(()=>active()?.getAttribute('aria-label')===order[(i+1)%order.length],'right neighboring window');gesture(-55,0);await until(()=>active()?.getAttribute('aria-label')==='Alpha','left cycles back');assert.equal(document.querySelectorAll('[data-win]').length,count)
+  await sleep(530);await click('Show open windows');await until(()=>!dock().hidden,'tap reveals Dock');document.body.dispatchEvent(new Event('pointerdown',{bubbles:true}));await until(()=>dock().hidden,'outside dismiss')
+  await click('Show open windows');window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await until(()=>dock().hidden,'Escape dismiss');assert.ok(dash())
  })
 }finally{
  module?.db.close();dom.window.close();await rm(bundleDir,{recursive:true,force:true})

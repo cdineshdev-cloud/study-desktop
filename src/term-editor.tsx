@@ -1,0 +1,86 @@
+import React,{lazy,Suspense,useEffect,useRef,useState} from 'react'
+import {createPortal} from 'react-dom'
+import {BookOpen,Copy,Minus,X} from 'lucide-react'
+import {prepareStagedAttachment} from './common'
+import {get,fresh,markDraftPending,markDraftSaved,saveCollectionItemManual,toast,type Entry,type Asset} from './store'
+import {COLLECTION_NEW_ITEM,registerCollectionGuard} from './collection-routing'
+
+const RichEditor=lazy(()=>import('./editor'))
+type Lookup={definition:string,examples:string[],synonyms:string[],antonyms:string[]}
+export function TermEditor({ownerId,childId,onClose,active=true,onMinimize}:{ownerId:string,childId:string,onClose:()=>void,active?:boolean,onMinimize?:()=>void}){
+ const base=useRef<Entry|undefined>(childId===COLLECTION_NEW_ITEM?undefined:get(childId)).current
+ const draft=useRef(base??fresh('card',ownerId,'')).current
+ const [text,setText]=useState(draft.name),[meaning,setMeaning]=useState(draft.answer??''),[trick,setTrick]=useState(draft.trick??''),[html,setHtml]=useState(draft.html??'')
+ const [ready,setReady]=useState(false),[attachmentBusy,setAttachmentBusy]=useState(false),[saving,setSaving]=useState(false),[error,setError]=useState(''),[discard,setDiscard]=useState(false),[lookup,setLookup]=useState<Lookup|null>(null),[lookupStatus,setLookupStatus]=useState(''),[looking,setLooking]=useState(false),[copyStatus,setCopyStatus]=useState('')
+ const staged=useRef(new Map<string,Asset>()),dirty=useRef(false),busy=useRef(false),mounted=useRef(true),dialog=useRef<HTMLDialogElement>(null),input=useRef<HTMLInputElement>(null),extra=useRef<HTMLDivElement>(null)
+ const lookupAbort=useRef<AbortController|null>(null),previous=useRef<HTMLElement|null>(null)
+ const cleanDraft=()=>{dirty.current=false;staged.current.clear();markDraftSaved(ownerId)}
+ function touch(){if(!dirty.current){dirty.current=true;markDraftPending(ownerId)}}
+ function canDiscard(){if(busy.current){toast('Wait for the current operation to finish.');return false}if(!dirty.current){cleanDraft();return true}if(!window.confirm('Discard unsaved changes to this term?'))return false;cleanDraft();return true}
+ function closeNow(){cleanDraft();lookupAbort.current?.abort();onClose()}
+ function requestClose(){if(busy.current)return;if(dirty.current)setDiscard(true);else closeNow()}
+ useEffect(()=>{
+  mounted.current=true;previous.current=document.activeElement instanceof HTMLElement?document.activeElement:null
+  return ()=>{mounted.current=false;lookupAbort.current?.abort();if(!dirty.current)staged.current.clear();if(dialog.current?.open)dialog.current.close();if(previous.current?.isConnected)previous.current.focus({preventScroll:true})}
+ },[])
+ // A minimized/backgrounded owning window retains the form and staged media
+ // but must not leave a native top-layer modal blocking other windows.
+ useEffect(()=>{const el=dialog.current;if(!el)return;if(active){if(!el.open)el.showModal();input.current?.focus()}else if(el.open)el.close()},[active])
+ useEffect(()=>registerCollectionGuard(ownerId,{canLeave:canDiscard,handleBack:()=>{requestClose();return true}}),[ownerId,onClose])
+ async function save(e:React.FormEvent){
+  e.preventDefault();if(busy.current||!ready)return
+  if(!text.trim()||!trick.trim()){setError('Text and Memory Trick are required.');if(!text.trim())input.current?.focus();return}
+  if(childId!==COLLECTION_NEW_ITEM&&(!base||base.type!=='card'||base.parentId!==ownerId)){setError('This term is no longer in this collection.');return}
+  busy.current=true;setSaving(true);setError('')
+  try{
+   await saveCollectionItemManual({...draft,name:text.trim(),answer:meaning,trick,html,updated:Date.now()},Array.from(staged.current.values()),base)
+   cleanDraft();onClose()
+  }catch(e){if(mounted.current)setError(e instanceof Error?e.message:'Could not save. Your changes are still here.')}
+  finally{busy.current=false;if(mounted.current)setSaving(false)}
+ }
+ const storeAttachment=async(f:File,image:boolean)=>{const asset=await prepareStagedAttachment(f,image);if(!mounted.current)throw Error('Editor closed. Attachment was not saved.');staged.current.set(asset.id,asset);touch();return asset.id}
+ const resolveAttachment=async(id:string)=>staged.current.get(id)
+ function snippet(label:string){extra.current?.querySelector('.editor-surface')?.dispatchEvent(new CustomEvent('insert-study-snippet',{detail:label}))}
+ async function lookUp(){
+  const q=text.trim();if(!q||q.length>80||looking)return
+  setLooking(true);setLookup(null);setLookupStatus('Looking up online…')
+  const controller=new AbortController();lookupAbort.current?.abort();lookupAbort.current=controller
+  const timer=window.setTimeout(()=>controller.abort(),8000)
+  try{
+   const r=await fetch('https://api.dictionaryapi.dev/api/v2/entries/en/'+encodeURIComponent(q),{signal:controller.signal,credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store'})
+   if(!r.ok)throw Error(r.status===404?'No dictionary result for this text.':'Dictionary is unavailable.')
+   const data=await r.json();if(!Array.isArray(data))throw Error('No result.')
+   const definitions=data.flatMap((x:any)=>Array.isArray(x?.meanings)?x.meanings:[]).flatMap((m:any)=>Array.isArray(m?.definitions)?m.definitions:[])
+   const strings=(values:unknown[])=>[...new Set(values.filter((s):s is string=>typeof s==='string'&&s.trim().length>0).map(s=>s.slice(0,500)))].slice(0,5)
+   const value={definition:strings(definitions.map((d:any)=>d?.definition))[0]??'',examples:strings(definitions.map((d:any)=>d?.example)),synonyms:strings(definitions.flatMap((d:any)=>Array.isArray(d?.synonyms)?d.synonyms:[])),antonyms:strings(definitions.flatMap((d:any)=>Array.isArray(d?.antonyms)?d.antonyms:[]))}
+   if(!value.definition)throw Error('No definition found.')
+   if(mounted.current){setLookup(value);setLookupStatus('Dictionary suggestion (English). Copy what you need into your fields. Nothing is saved yet.')}
+  }catch(e){if(mounted.current)setLookupStatus(controller.signal.aborted?'Dictionary request cancelled or timed out.':'Dictionary unavailable offline or for this text. You can keep editing.')}
+  finally{clearTimeout(timer);if(mounted.current)setLooking(false)}
+ }
+ async function copyPrompt(){
+  const prompt='Explain "'+text.trim()+'" in this format:\n- Meaning (Tamil and simple English)\n- Memory Trick (short, memorable)\n- Two examples\n- Synonyms and antonyms where applicable\nKeep factual, concise and beginner-friendly.'
+  try{await navigator.clipboard.writeText(prompt);if(mounted.current)setCopyStatus('Prompt copied. No AI service was contacted.')}
+  catch{if(mounted.current)setCopyStatus(prompt)}
+ }
+ return createPortal(<dialog ref={dialog} className="term-editor-dialog" aria-label={base?'Edit term':'Add term'} onCancel={e=>{e.preventDefault();requestClose()}}>
+ <form onSubmit={save} className="term-editor-form">
+  <header className="term-editor-header"><h2>{base?'Edit term':'Add term'}</h2><div className="row">{onMinimize&&<button type="button" aria-label="Minimize Terms window" title="Minimize Terms window" onClick={onMinimize} disabled={saving||attachmentBusy}><Minus/></button>}<button type="button" aria-label="Close term editor" onClick={requestClose} disabled={saving||attachmentBusy}><X/></button></div></header>
+  <div className="term-editor-scroll scroll" inert={saving}>
+   <label className="term-input-label">Text <span aria-hidden="true">*</span><input ref={input} aria-label="Text" required placeholder="Word, concept or phrase" value={text} onChange={e=>{setText(e.target.value);touch()}}/></label>
+   <div className="term-lookup row"><button type="button" onClick={()=>void lookUp()} disabled={!text.trim()||text.trim().length>80||looking||saving}><BookOpen/> {looking?'Looking up…':'Look up (online)'}</button><button type="button" onClick={()=>void copyPrompt()} disabled={!text.trim()||saving}><Copy/> AI Prompt</button></div>
+   <small className="muted">Look up sends only the Text to the English dictionary service. AI Prompt copies locally.</small>
+   {lookupStatus&&<small role="status">{lookupStatus}</small>}
+   {lookup&&<div className="term-lookup-result"><strong>{lookup.definition}</strong>{lookup.examples.length>0&&<p>Examples: {lookup.examples.join(' • ')}</p>}{lookup.synonyms.length>0&&<p>Synonyms: {lookup.synonyms.join(', ')}</p>}{lookup.antonyms.length>0&&<p>Antonyms: {lookup.antonyms.join(', ')}</p>}<button type="button" onClick={()=>{setMeaning(lookup.definition);touch()}}>Use definition in Meaning</button></div>}
+   {copyStatus&&<small role="status" className="term-copy-status">{copyStatus}</small>}
+   <label className="term-input-label">Meaning<textarea aria-label="Meaning" placeholder="தமிழ் / meaning in your own words" rows={2} value={meaning} onChange={e=>{setMeaning(e.target.value);touch()}}/></label>
+   <div className="term-required"><label className="term-input-label">Memory Trick <span aria-hidden="true">*</span><textarea aria-label="Memory Trick" required rows={3} placeholder="A short memory hook" value={trick} onChange={e=>{setTrick(e.target.value);touch()}}/></label><small>This is the only answer on the flashcard.</small></div>
+   <section ref={extra} className="term-extra"><h3>Extra</h3><div className="term-extra-chips row" aria-label="Insert into Extra">{['Meaning','Examples','Synonyms','Antonyms'].map(label=><button key={label} type="button" disabled={!ready||saving} onClick={()=>snippet(label)}>{label}</button>)}</div>
+    <Suspense fallback={<p role="status">Opening editor…</p>}><RichEditor initial={draft.html??''} onChange={value=>{setHtml(value);touch()}} storeAttachment={storeAttachment} resolveAttachment={resolveAttachment} onReady={setReady} onAttachmentBusy={value=>{busy.current=value;setAttachmentBusy(value)}}/></Suspense>
+   </section>
+   {error&&<p role="alert" className="delete">{error}</p>}
+  </div>
+  {discard?<div className="term-editor-actions term-discard"><p>Discard unsaved changes?</p><button type="button" onClick={()=>setDiscard(false)}>Keep editing</button><button type="button" className="danger" onClick={closeNow}>Discard</button></div>:<footer className="term-editor-actions"><button type="button" onClick={requestClose} disabled={saving||attachmentBusy}>Cancel</button><button type="submit" className="primary" disabled={!ready||saving||attachmentBusy}>{saving?'Saving…':attachmentBusy?'Preparing attachment…':'Save'}</button></footer>}
+ </form>
+ </dialog>,document.body)
+}

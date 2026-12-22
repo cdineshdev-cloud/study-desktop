@@ -98,12 +98,23 @@ async function ready(page,version,count){
  return assertShell(page,version,count)
 }
 async function named(page,name){await page.waitForFunction(n=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')===n,name);return active(page)}
-async function createRoot(page,kind,name){
+async function createRoot(page,kind,name,displayName=name){
  await click(page,'Create or manage desktop');await page.getByRole('menuitem',{name:'New '+kind,exact:true}).click()
- const dlg=page.locator('dialog[open]');await dlg.locator('input[name=name]').fill(name);await click(dlg,'Create');await dlg.waitFor({state:'hidden'});return named(page,name)
+ const dlg=page.locator('dialog[open]');await dlg.locator('input[name=name]').fill(name);await click(dlg,'Create');await dlg.waitFor({state:'hidden'});return named(page,displayName)
 }
 async function openRoot(page,name,kind){await (await wait(btn(page,name+' — '+kind))).dblclick();return named(page,name)}
 async function closeWin(win){const key=await win.getAttribute('data-win'),p=win.page();await win.locator('button[aria-label="Close window"]:visible').click();await p.locator('[data-win='+JSON.stringify(key)+']').waitFor({state:'detached'})}
+async function seedLegacyNote(page,name){
+ await page.evaluate(async name=>{
+  const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('study-desktop');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Expected existing synthetic DB'))}})
+  try{await new Promise((resolve,reject)=>{const tx=db.transaction('entries','readwrite'),store=tx.objectStore('entries'),count=store.count();count.onsuccess=()=>{if(count.result!==0){tx.abort();return}store.add({id:'qa-legacy-update-note',type:'note',parentId:'',name,html:'',updated:1,order:1})};tx.oncomplete=resolve;tx.onabort=()=>reject(Error('Synthetic legacy seed refused'));tx.onerror=()=>reject(tx.error)})}finally{db.close()}
+ },name)
+}
+async function exactFlowSource(chart,source){
+ const field=chart.getByRole('textbox',{name:'Flowchart code',exact:true})
+ if(await field.count())assert.equal(await field.inputValue(),source,'Flowchart source changed')
+ else{const pre=chart.locator('.collection-code');if(!await pre.isVisible())await chart.getByText('Original Mermaid code',{exact:true}).click();await pre.waitFor({state:'visible'});assert.equal(await pre.textContent(),source,'Saved Flowchart source changed')}
+}
 async function save(win){await win.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:45000})}
 async function startUpdate(page){
  await page.evaluate(async()=>{
@@ -162,7 +173,7 @@ async function exactWaitingB(page){
 // preview and SVG download, then parse XML and join rendered text lines.
 // This avoids fetch(blob:) under offline browser emulation entirely.
 async function verifyFlowchartPreviewAndExport(page,chart,source,expectedLabels,phase){
- assert.equal(await chart.getByRole('textbox',{name:'Flowchart code',exact:true}).inputValue(),source,'Flowchart source changed')
+ await exactFlowSource(chart,source)
  const diagram=await wait(chart.locator('.flowchart-diagram'))
  await diagram.scrollIntoViewIfNeeded()
  const preview=await diagram.evaluate(async img=>{
@@ -190,7 +201,7 @@ async function verifyFlowchartPreviewAndExport(page,chart,source,expectedLabels,
  console.log('PWA_FLOWCHART_EXPORT_PROOF '+JSON.stringify({phase,preview,semantic,bytes:data.length,sha256:sha(data)}))
  assert.ok(semantic.width>0&&semantic.height>0&&Math.abs(semantic.width-preview.naturalWidth)<=1&&Math.abs(semantic.height-preview.naturalHeight)<=1,'Visible preview and exported SVG intrinsic dimensions differ')
  for(const label of expectedLabels)assert.ok(semantic.labels.includes(label.normalize('NFC')),'Semantic SVG label missing: '+label+'; labels='+JSON.stringify(semantic.labels))
- assert.equal(await chart.getByRole('textbox',{name:'Flowchart code',exact:true}).inputValue(),source,'Flowchart source changed after export')
+ await exactFlowSource(chart,source)
  return semantic
 }
 async function recordDirtyDuringWaiting(page,win,editor,text){
@@ -215,7 +226,12 @@ try{
  // Unrelated cache sentinel proves this app's update cleanup is namespace scoped.
  await page.evaluate(async()=>{const c=await caches.open('qa-unrelated-synthetic-cache');await c.put(new URL('qa-unrelated.txt',location.href),new Response('preserve unrelated synthetic cache'))})
  const note='QA update safety note',initial='தமிழ் A initial note',interrupted='தமிழ் A draft before interrupted B',valid='தமிழ் A draft before valid B',finalText='தமிழ் A dirty while B waiting · saved'
- let win=await createRoot(page,'Note',note),editor=await wait(win.locator('.editor.tiptap[contenteditable=true]'))
+ // New files use collection UI and explicit Save. Seed exactly one legacy
+ // leaf only in this fresh synthetic profile so the A/B test keeps the
+ // original autosaving dirty-editor safety scenario intact.
+ await seedLegacyNote(page,note);await closeContext(context)
+ ;({context,page}=await launch());await navigate(page);await ready(page,versionA,assetsA.length)
+ let win=await openRoot(page,note,'Note'),editor=await wait(win.locator('.editor.tiptap[contenteditable=true]'))
  await editor.fill(initial);await editor.blur();await save(win)
 
  phase='interrupted B install while A editor remains open'
@@ -260,12 +276,17 @@ try{
   // neither app assets nor the browser update machinery can fetch bytes.
   await stopServer();assert.equal(server.listening,false)
   await context.setOffline(true);const requestsBeforeOffline=served.length
- const chartName='QA A offline lazy Flowchart',source='flowchart LR\n A[QA A old shell] --> B[தமிழ் offline update]'
- let chart=await createRoot(page,'Flowchart',chartName)
+ const chartFile='QA A offline diagrams',chartName='QA A offline lazy Flowchart',source='flowchart LR\n A[QA A old shell] --> B[தமிழ் offline update]'
+ let chart=await createRoot(page,'Flowchart File (.flowchart)',chartFile,chartFile+'.flowchart')
+ await click(chart,'Create flowchart')
+ await chart.getByRole('textbox',{name:'Flowchart title',exact:true}).fill(chartName)
  await chart.getByRole('textbox',{name:'Flowchart code',exact:true}).fill(source);await chart.getByRole('textbox',{name:'Flowchart code',exact:true}).blur()
- await verifyFlowchartPreviewAndExport(page,chart,source,['QA A old shell','தமிழ் offline update'],'A offline while B waits')
+ await verifyFlowchartPreviewAndExport(page,chart,source,['QA A old shell','தமிழ் offline update'],'A offline while B waits, before manual Save')
  assert.ok(workers.some(u=>u.endsWith('/flow-worker.js'))||page.workers().some(w=>w.url().endsWith('/flow-worker.js')),'Actual lazy Flowchart worker absent')
- await save(chart);await assertShell(page,versionA,assetsA.length,{waiting:true})
+ await chart.getByRole('button',{name:'Save',exact:true}).click()
+ await wait(btn(chart,'All flowcharts'));await exactFlowSource(chart,source)
+ await verifyFlowchartPreviewAndExport(page,chart,source,['QA A old shell','தமிழ் offline update'],'A offline saved collection child')
+ await assertShell(page,versionA,assetsA.length,{waiting:true})
  await closeWin(chart);await click(page.locator('#dock'),'Show '+note);win=await named(page,note);editor=win.locator('.editor.tiptap')
  assert.equal((await editor.innerText()).trim(),finalText);await save(win);await closeWin(win)
  assert.equal(served.length,requestsBeforeOffline,'Unexpected HTTP network access during old A lazy offline workflow')
@@ -282,7 +303,7 @@ try{
  assert.equal(markerProof,marker.toString())
  const unrelated=await page.evaluate(async()=>{const r=await(await caches.open('qa-unrelated-synthetic-cache')).match(new URL('qa-unrelated.txt',location.href));return r?.text()});assert.equal(unrelated,'preserve unrelated synthetic cache')
  win=await openRoot(page,note,'Note');editor=await wait(win.locator('.editor.tiptap[contenteditable=true]'));assert.equal((await editor.innerText()).trim(),finalText);await closeWin(win)
- chart=await openRoot(page,chartName,'Flowchart');assert.equal(await chart.getByRole('textbox',{name:'Flowchart code',exact:true}).inputValue(),source)
+ chart=await openRoot(page,chartFile+'.flowchart','Flowchart File');await click(chart,'Open '+chartName);await exactFlowSource(chart,source)
  await verifyFlowchartPreviewAndExport(page,chart,source,['QA A old shell','தமிழ் offline update'],'B reopened saved Flowchart')
  await closeWin(chart);await closeContext(context)
  assert.deepEqual(errors,[],'Browser page errors');assert.deepEqual(blocked,[],'Unexpected requests')

@@ -105,7 +105,7 @@ try{
   await click('Folder B — Folder',desktop);await until(()=>activeId()==='folder-b','folder B')
   await click('Note B — Note',win('folder-b'));await until(()=>win('note-b')?.querySelector('.editor.tiptap')?.editor,'note B editor')
   await show('Folder B');await click('Concept A — Concept',win('folder-b'));await until(()=>win('concept-a')?.querySelector('.editor.tiptap')?.editor,'concept editor')
-  await click('Deck A — Flashcard File',desktop);await until(()=>win('deck-a'),'deck opened')
+  await click('Deck A.terms — Terms File',desktop);await until(()=>win('deck-a'),'deck opened')
   await show('Note A');await until(()=>activeId()==='note-a','active A');await sleep(250)
  })
  await test('Actual editor body autosave x3 preserves live content and isolates render work',async()=>{

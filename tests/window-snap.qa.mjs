@@ -52,6 +52,12 @@ function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window
 async function submit(text){const d=await until(dialog,'dialog');const b=await until(()=>[...d.querySelectorAll('button')].find(x=>x.textContent===text&&!x.disabled),text);b.click();await sleep(60)}
 async function create(kind,name,root=false){
  await sleep(250)
+ if(kind==='Note'){
+  const parentId=root?'':active()?.getAttribute('data-entry-id')||'';
+  const row=module.fresh('note',parentId,name);await module.put(row);
+  const tile=await until(()=>document.querySelector('[data-file-id="'+row.id+'"] .file-tile'),'legacy note fixture tile');tile.click();
+  await until(()=>active()?.getAttribute('data-entry-id')===row.id,'legacy note open');return;
+ }
  const parent=root?document:await until(active,'active folder')
  await click(root?'Create or manage desktop':'Create item',parent)
  await menu('New '+kind)
