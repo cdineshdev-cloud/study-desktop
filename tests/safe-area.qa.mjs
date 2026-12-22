@@ -35,7 +35,7 @@ dom.window.HTMLAnchorElement.prototype.click=function(){if(this.download)downloa
 const originalClick=dom.window.HTMLInputElement.prototype.click
 dom.window.HTMLInputElement.prototype.click=function(){if(this.type!=='file')originalClick.call(this)}
 const bundleDir=await mkdtemp(join(tmpdir(),'study-app-qa-'))
-const checkout=resolve(dirname(fileURLToPath(import.meta.url)),'..')
+const checkout=process.env.STUDY_TEST_CHECKOUT?resolve(process.env.STUDY_TEST_CHECKOUT):resolve(dirname(fileURLToPath(import.meta.url)),'..')
 const target=join(bundleDir,'app.mjs')
 const sleep=ms=>new Promise(r=>setTimeout(r,ms))
 const until=async(fn,label='',ms=60000)=>{const start=Date.now();while(Date.now()-start<ms){const result=fn();if(result)return result;await sleep(25)}throw Error('Timed out waiting for '+label+'; visible: '+document.body.textContent.slice(-650))}
@@ -72,21 +72,21 @@ try{
  let alpha, beta, folder, child, normal
  await test('Asymmetric landscape placement clamps Finder and Dock menus to physical safe rectangle',async()=>{
   const size=(w,h,insets)=>{set('innerWidth',w);set('innerHeight',h);window.innerWidth=w;window.innerHeight=h;for(const [side,n] of Object.entries(insets))document.documentElement.style.setProperty('--safe-'+side,n+'px');window.dispatchEvent(new Event('resize'))}
-  const oldW=Object.getOwnPropertyDescriptor(HTMLElement.prototype,'offsetWidth'),oldH=Object.getOwnPropertyDescriptor(HTMLElement.prototype,'offsetHeight'),oldRect=HTMLElement.prototype.getBoundingClientRect
-  Object.defineProperty(HTMLElement.prototype,'offsetWidth',{configurable:true,get(){return this.matches('.finder-menu')?270:oldW.get.call(this)}})
+  const measurements=[];const measure=el=>{measurements.push({type:el.matches('.dock-context-menu')?'dock':'finder',visibility:el.style.visibility,positioned:el.dataset.overlayPositioned??null,left:el.style.left,top:el.style.top})};const oldW=Object.getOwnPropertyDescriptor(HTMLElement.prototype,'offsetWidth'),oldH=Object.getOwnPropertyDescriptor(HTMLElement.prototype,'offsetHeight'),oldRect=HTMLElement.prototype.getBoundingClientRect
+  Object.defineProperty(HTMLElement.prototype,'offsetWidth',{configurable:true,get(){if(this.matches('.finder-menu')){measure(this);return 270}return oldW.get.call(this)}})
   Object.defineProperty(HTMLElement.prototype,'offsetHeight',{configurable:true,get(){return this.matches('.finder-menu')?260:oldH.get.call(this)}})
-  HTMLElement.prototype.getBoundingClientRect=function(){if(this.matches('.dock-context-menu'))return new DOMRect(0,0,240,250);return oldRect.call(this)}
+  HTMLElement.prototype.getBoundingClientRect=function(){if(this.matches('.dock-context-menu')){measure(this);return new DOMRect(0,0,240,250)}return oldRect.call(this)}
   try{
    phoneMode=true;let insets={left:110,right:8,top:12,bottom:22};size(568,320,insets);await until(()=>button('Create or manage desktop'),'desktop ready')
    assert.deepEqual(module.currentSafeInsets(),insets);assert.deepEqual(module.overlayBounds(),{left:118,right:552,top:20,bottom:290})
    // Baseline fixed center x=284 gives x=74 for 420px Dock, clipping the safe-left 110px. Correct center is 335.
    assert.ok((568-420)/2<insets.left);assert.equal((568+insets.left-insets.right)/2,335)
    const rightclick=(target,x,y)=>target.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:x,clientY:y}))
-   rightclick(document.querySelector('#files'),2,318);const finder=await until(()=>document.querySelector('.finder-menu:not(.dock-context-menu)'),'Finder menu');assert.equal(finder.style.left,'118px');assert.equal(finder.style.top,'30px')
+   rightclick(document.querySelector('#files'),2,318);const finder=await until(()=>document.querySelector('.finder-menu:not(.dock-context-menu)'),'Finder menu');assert.equal(finder.style.left,'118px');assert.equal(finder.style.top,'30px');assert.equal(measurements.find(m=>m.type==='finder')?.visibility,'hidden','Finder first measurement occurred visibly at '+JSON.stringify(measurements[0]));assert.equal(measurements.find(m=>m.type==='finder')?.positioned,null);assert.equal(finder.style.visibility,'visible');assert.equal(finder.dataset.overlayPositioned,'true')
    insets={left:8,right:110,top:16,bottom:18};size(570,320,insets);await sleep(40);assert.equal(finder.style.left,'16px');assert.equal(finder.style.top,'34px');window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await until(()=>!document.querySelector('.finder-menu'),'dismissed')
    await create('Note','Landscape QA',true);alpha=await until(()=>[...module.items.values()].find(x=>x.name==='Landscape QA'),'note');const ed=await until(editor,'editor');ed.commands.setContent('<p>தமிழ் landscape draft</p>',{emitUpdate:true});ed.commands.blur();await module.flushAll()
    await click('Show open windows',active().querySelector('header'));const dock=document.querySelector('#dock'),before=document.querySelectorAll('[data-win]').length;rightclick(button('Show Landscape QA',dock),568,318)
-   const context=await until(()=>document.querySelector('.dock-context-menu'),'Dock menu');assert.equal(context.style.left,'212px');assert.equal(context.style.top,'24px');assert.equal(context.getAttribute('aria-label'),'Window actions for Landscape QA')
+   const context=await until(()=>document.querySelector('.dock-context-menu'),'Dock menu');assert.equal(context.style.left,'212px');assert.equal(context.style.top,'24px');assert.equal(context.getAttribute('aria-label'),'Window actions for Landscape QA');assert.equal(context.style.visibility,'visible');assert.equal(context.dataset.overlayPositioned,'true');assert.equal(measurements.find(m=>m.type==='dock')?.visibility,'hidden','Dock menu must not be visible when first measured');assert.ok(measurements.every(m=>m.visibility==='hidden'&&m.positioned===null),'An overlay was measured while still visually exposed: '+JSON.stringify(measurements))
    document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await until(()=>!document.querySelector('.dock-context-menu'),'dismissed');assert.ok(document.activeElement===button('Show Landscape QA',dock));await click('Hide open windows',dock)
    await click('Quick windows (left corner)');const fan=await until(()=>document.querySelector('#corner-switcher'),'corner switcher');await click('Show Landscape QA',fan);assert.equal(document.querySelectorAll('[data-win]').length,before);assert.match((await until(editor,'restored editor')).getHTML(),/தமிழ் landscape draft/)
   }finally{Object.defineProperty(HTMLElement.prototype,'offsetWidth',oldW);Object.defineProperty(HTMLElement.prototype,'offsetHeight',oldH);HTMLElement.prototype.getBoundingClientRect=oldRect}

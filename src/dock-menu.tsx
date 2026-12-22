@@ -1,13 +1,13 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
-import {overlayBounds,clampOverlay} from './safe-area'
+import {initialOverlayStyle,placeFixedOverlay} from './safe-area'
 export type DockMenuRequest={key:string;anchor:HTMLButtonElement;x:number;y:number}
 export type DockAction={label:string;icon?:React.ReactNode;run:()=>unknown}
 function useDockTooltip(label:string,mobile:boolean,hidden=false){
  const anchor=useRef<HTMLButtonElement>(null),bubble=useRef<HTMLDivElement>(null),[hover,setHover]=useState(false),[focused,setFocused]=useState(false)
  const show=!mobile&&!hidden&&(hover||focused)
- useLayoutEffect(()=>{if(!show||!bubble.current||!anchor.current)return;const place=()=>{if(!bubble.current||!anchor.current)return;const r=anchor.current.getBoundingClientRect(),t=bubble.current.getBoundingClientRect(),{x,y}=clampOverlay(r.left+r.width/2-t.width/2,r.top-t.height-7,t.width,t.height,overlayBounds());bubble.current.style.left=x+'px';bubble.current.style.top=y+'px'};place();window.addEventListener('resize',place);return()=>window.removeEventListener('resize',place)},[show,label])
- const tooltip=show?createPortal(<div ref={bubble} className="dock-tooltip" aria-hidden="true">{label}</div>,document.body):null
+ useLayoutEffect(()=>{if(!show||!bubble.current||!anchor.current)return;const place=()=>{if(!bubble.current||!anchor.current)return;const r=anchor.current.getBoundingClientRect();placeFixedOverlay(bubble.current,t=>({x:r.left+r.width/2-t.width/2,y:r.top-t.height-7}))};place();window.addEventListener('resize',place);return()=>window.removeEventListener('resize',place)},[show,label])
+ const tooltip=show?createPortal(<div ref={bubble} className="dock-tooltip" style={initialOverlayStyle} aria-hidden="true">{label}</div>,document.body):null
  return {anchor,tooltip,onFocus:()=>setFocused(true),onBlur:()=>setFocused(false),onPointerEnter:(e:React.PointerEvent)=>{if(e.pointerType==='mouse')setHover(true)},onPointerLeave:()=>setHover(false)}
 }
 export function DockDesktopButton({mobile,onShow,children}:{mobile:boolean;onShow:()=>void;children:React.ReactNode}){
@@ -31,10 +31,9 @@ export function DockWindowButton({windowKey,label,active,minimized,expanded,mobi
 export function DockContextMenu({request,label,actions,onClose}:{request:DockMenuRequest;label:string;actions:DockAction[];onClose:(restoreFocus:boolean)=>void}){
  const ref=useRef<HTMLDivElement>(null),close=useRef(onClose);close.current=onClose
  useLayoutEffect(()=>{
-  const menu=ref.current!,rect=menu.getBoundingClientRect(),bounds=overlayBounds(),anchor=request.anchor.getBoundingClientRect()
-  const desired=request.y+rect.height>bounds.bottom?Math.min(request.y-rect.height,anchor.top-rect.height-4):request.y
-  const {x,y}=clampOverlay(request.x,desired,rect.width,rect.height,bounds)
-  menu.style.left=x+'px';menu.style.top=y+'px';menu.querySelector<HTMLButtonElement>('button')?.focus({preventScroll:true})
+  const menu=ref.current!,anchor=request.anchor.getBoundingClientRect()
+  placeFixedOverlay(menu,(rect,bounds)=>({x:request.x,y:request.y+rect.height>bounds.bottom?Math.min(request.y-rect.height,anchor.top-rect.height-4):request.y}))
+  menu.querySelector<HTMLButtonElement>('button')?.focus({preventScroll:true})
  },[request])
  useEffect(()=>{
   const outside=(e:PointerEvent)=>{if(e.target instanceof Node&&!ref.current?.contains(e.target))close.current(true)}
@@ -42,7 +41,7 @@ export function DockContextMenu({request,label,actions,onClose}:{request:DockMen
   document.addEventListener('pointerdown',outside,true);window.addEventListener('resize',resize)
   return()=>{document.removeEventListener('pointerdown',outside,true);window.removeEventListener('resize',resize)}
  },[])
- return createPortal(<div ref={ref} className="finder-menu dock-context-menu" role="menu" aria-label={'Window actions for '+label} tabIndex={-1} onKeyDown={e=>{
+ return createPortal(<div ref={ref} className="finder-menu dock-context-menu" style={initialOverlayStyle} role="menu" aria-label={'Window actions for '+label} tabIndex={-1} onKeyDown={e=>{
   if(e.key==='Escape'||e.key==='Tab'){e.preventDefault();e.stopPropagation();onClose(true);return}
   if(!['ArrowUp','ArrowDown','Home','End'].includes(e.key))return
   e.preventDefault();const buttons=[...e.currentTarget.querySelectorAll<HTMLButtonElement>('button')],idx=buttons.indexOf(document.activeElement as HTMLButtonElement),n=buttons.length

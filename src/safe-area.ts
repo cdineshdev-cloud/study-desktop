@@ -21,3 +21,18 @@ export function clampOverlay(x:number,y:number,width:number,height:number,bounds
  return {x:Math.max(bounds.left,Math.min(x,bounds.right-width)),y:Math.max(bounds.top,Math.min(y,bounds.bottom-height))}
 }
 export const overlayBounds=()=>safeViewport(currentSafeInsets(),window.innerWidth,window.innerHeight)
+
+/** Keep fixed portals inside the safe area even before their first measure.
+ * Visibility, unlike display:none, preserves measurable intrinsic geometry. */
+export const initialOverlayStyle={left:'calc(var(--safe-left, 0px) + 8px)',top:'calc(var(--safe-top, 0px) + 8px)',visibility:'hidden'} as const
+export function placeFixedOverlay(element:HTMLElement,desired:(rect:{width:number;height:number},bounds:ReturnType<typeof safeViewport>)=>{x:number;y:number}){
+ element.style.visibility='hidden';delete element.dataset.overlayPositioned
+ const bounds=overlayBounds()
+ // Constrain dimensions before measurement, also when orientation/safe insets
+ // change. The CSS fallback handles the initial commit before this method runs.
+ element.style.maxWidth=Math.max(0,bounds.right-bounds.left)+'px'
+ element.style.maxHeight=Math.max(0,bounds.bottom-bounds.top)+'px'
+ const r=element.getBoundingClientRect(),rect={width:r.width||element.offsetWidth,height:r.height||element.offsetHeight}
+ const requested=desired(rect,bounds),{x,y}=clampOverlay(requested.x,requested.y,rect.width,rect.height,bounds)
+ element.style.left=x+'px';element.style.top=y+'px';element.dataset.overlayPositioned='true';element.style.visibility='visible'
+}

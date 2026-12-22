@@ -1,6 +1,6 @@
 import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
-import {overlayBounds,clampOverlay} from './safe-area'
+import {initialOverlayStyle,placeFixedOverlay} from './safe-area'
 import {ArrowLeft,ArrowRight,ChevronRight,Grid2X2,List,Search,Plus,MoreHorizontal,FolderPlus,FileText,Layers3,Check,Star,Trash2,Palette,Download,Copy,Clipboard,Scissors,Info,Folder,Edit3,Move,Settings,ArrowUpDown,X,StickyNote,Lightbulb,GitBranch} from 'lucide-react'
 import {Icon,B,modal,field} from './common'
 import {flushAll} from './drafts'
@@ -232,7 +232,7 @@ export default function Finder({id,onOpen,onBack,onForward,canBack,canForward,on
  useLayoutEffect(()=>{
   if(!menu)return
   const el=menuRef.current;if(!el)return
-  const place=()=>{const {x,y}=clampOverlay(menu.x,menu.y,el.offsetWidth,el.offsetHeight,overlayBounds());el.style.left=x+'px';el.style.top=y+'px'}
+  const place=()=>placeFixedOverlay(el,()=>({x:menu.x,y:menu.y}))
   place();el.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({preventScroll:true})
   const outside=(e:PointerEvent)=>{if(!el.contains(e.target as Node))closeMenu(false)}
   const escape=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.stopPropagation();closeMenu()}}
@@ -322,7 +322,7 @@ export default function Finder({id,onOpen,onBack,onForward,canBack,canForward,on
   else if(meta&&e.shiftKey&&k==='n'){e.preventDefault();e.stopPropagation();newItem('folder')}
  }
  const ids=selected.map(x=>x.id)
- const menuUI=menu&&createPortal(<div ref={menuRef} className="finder-menu" role="menu" aria-label="File actions" style={{left:menu.x,top:menu.y,position:'fixed',zIndex:20000}} onKeyDown={e=>{
+ const menuUI=menu&&createPortal(<div ref={menuRef} className="finder-menu" role="menu" aria-label="File actions" style={{...initialOverlayStyle,position:'fixed',zIndex:20000}} onKeyDown={e=>{
   e.stopPropagation();if(e.key==='Escape'){e.preventDefault();closeMenu();return}
    if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();const controls=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')),i=controls.indexOf(document.activeElement as HTMLButtonElement);controls[(i+(e.key==='ArrowDown'?1:controls.length-1))%controls.length]?.focus()}
  }}>{menu.actions.map((a,i)=><button key={i} type="button" role="menuitem" className={a.danger?'delete':''} disabled={a.disabled} onClick={()=>{closeMenu(false);menuReturn.current?.focus({preventScroll:true});asyncAction(a.run)}}>{a.icon}<span>{a.label}</span></button>)}</div>,document.body)
