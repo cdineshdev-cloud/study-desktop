@@ -149,9 +149,8 @@ Archive writer calls may be coalesced to at most 4 MiB + one frame header; logic
 frame bytes, offsets, checksums, codec decisions and chained transcript are unchanged.
 Import uses a 4 MiB sequential file read-ahead buffer; crossing a buffer boundary
 copies only the requested bounded frame. It still verifies every frame before writing
-its content. In the staged database, strict asset commits batch at most 8 MiB/16
+its content. In the staged database, strict asset commits batch at most 8 MiB/4
 assets, with a larger single attachment using its own transaction. Each stored
 asset's metadata and every persisted binary chunk are read back and SHA-256 checked
-against the exact input digest already verified by the decoder. Four bounded
-readback operations may overlap. No integrity check is removed, and the active
+against the exact input digest already verified by the decoder. Readback and SHA verification are serial; single complete asset frames use a direct typed Blob, while zero-byte and multi-frame assets are assembled without changing bytes. The smaller strict batch and serial readback avoid the renderer crash reproduced with parallel readback on a representative 1,000-image archive. No integrity check is removed, and the active
 library pointer/old library retention are unchanged.

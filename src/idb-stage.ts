@@ -4,9 +4,12 @@
 import {TABLES, validateStagedWorkspace, type Table,type Row,type Manifest,type AssetHeader,type Report,type Stage,type StagedLookup} from './sdesk'
 import {LIBRARY_PREFIX,PORTABLE_SCHEMA,isPortableName,currentSelection,type LibraryRef} from './library-pointer'
 const PREFIX=LIBRARY_PREFIX
-// A transaction contains at most a small bounded media batch. A single
-// larger attachment (existing 50 MiB cap) gets its own transaction.
-const ASSET_BATCH_BYTES=8*1024*1024,ASSET_BATCH_COUNT=16,READBACK_PARALLEL=4
+// Bound the number of native Blob transports as well as bytes. Chromium
+// representative 1000-image verification crashed during parallel readback
+// at batch limits 16 and 8. Four assets with one reader and single-chunk
+// Blob construction passed the same exact browser fixture. Keep the
+// conservative verified policy; a >8 MiB attachment owns its transaction.
+const ASSET_BATCH_BYTES=8*1024*1024,ASSET_BATCH_COUNT=4,READBACK_PARALLEL=1
 type CheckedChunk={blob:Blob;digest:Uint8Array<ArrayBuffer>}
 type PendingAsset={meta:AssetHeader;blob:Blob;chunks:CheckedChunk[]}
 const sameBytes=(a:Uint8Array,b:Uint8Array)=>a.length===b.length&&a.every((v,i)=>v===b[i])
@@ -95,12 +98,16 @@ export class IdbSdeskStage implements Stage,StagedLookup {
   // before passing the chunk. Other adapter callers must compute it here.
   const digest=verifiedDigest?new Uint8Array(verifiedDigest):new Uint8Array(await crypto.subtle.digest('SHA-256',chunk))
   assert(digest.length===32,'Invalid stored attachment verification digest')
-  a.chunks.push({blob:new Blob([chunk]),digest});a.received+=chunk.length
+  // A single complete frame can own the final MIME directly. Avoid native
+  // nested Blob transport for the common case, preserving exactly the same
+  // bytes and digest; multi-frame attachments are assembled below.
+  const single=!a.received&&chunk.length===a.meta.size
+  a.chunks.push({blob:new Blob([chunk],single?{type:a.meta.mime}:undefined),digest});a.received+=chunk.length
  }
  async endAsset(){
   const a=this.active;if(!a)throw Error('No staged attachment')
   assert(a.received===a.meta.size,'Staged attachment incomplete')
-  const blob=new Blob(a.chunks.map(c=>c.blob),{type:a.meta.mime})
+  const blob=a.chunks.length===1?a.chunks[0].blob:new Blob(a.chunks.map(c=>c.blob),{type:a.meta.mime})
   this.options.signal?.throwIfAborted()
   if(this.pendingAssets.length&&(this.pendingAssets.length>=ASSET_BATCH_COUNT||this.pendingBytes+blob.size>ASSET_BATCH_BYTES))await this.flushAssets()
   this.pendingAssets.push({meta:a.meta,blob,chunks:a.chunks});this.pendingBytes+=blob.size;this.active=null
@@ -123,8 +130,8 @@ export class IdbSdeskStage implements Stage,StagedLookup {
   }catch(error){try{tx.abort()}catch{}await done.catch(()=>{});throw error}
   this.options.signal?.throwIfAborted()
   // Read back durable Blob handles and metadata in one indexed transaction.
-  // File bytes are still materialized one bounded chunk per reader, not the
-  // entire batch. Every persisted chunk SHA must match its verified input SHA.
+  // Materialize one bounded chunk at a time and verify its exact SHA;
+  // never issue simultaneous native Blob readbacks for a batch.
   const range=IDBKeyRange.bound(batch[0].meta.id,batch[batch.length-1].meta.id)
   const reading=this.database().transaction(['assets','assetMeta'],'readonly'),readDone=completion(reading)
   let saved:{id:string;name:string;blob:Blob}[],metadata:AssetHeader[]
@@ -148,7 +155,7 @@ export class IdbSdeskStage implements Stage,StagedLookup {
   }
   for(let i=0;i<batch.length;i+=READBACK_PARALLEL){
    this.options.signal?.throwIfAborted()
-   // Await all sibling checks so failure cleanup cannot race in-flight reads.
+   // READBACK_PARALLEL=1: await this read before beginning another or cleanup.
    const settled=await Promise.allSettled(batch.slice(i,i+READBACK_PARALLEL).map((a,j)=>verify(a,saved[i+j],metadata[i+j],this.options.signal)))
    for(const check of settled)if(check.status==='rejected')throw check.reason
   }

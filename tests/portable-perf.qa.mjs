@@ -53,10 +53,19 @@ test('buffered reader crosses chunk boundaries, retains strict hash and limits, 
  const damaged=new Blob([archive.slice(0,pos),byte,archive.slice(pos+1)])
  const bad=stage();await assert.rejects(()=>m.importSdesk(damaged,bad,{codec:zstd}));assert.ok(!bad.sealed);assert.ok(!(await names()).includes(bad.name))
 })
-test('strict staging commits and exact stored-asset readback are batched, all BLOB hashes preserved',async()=>{
+test('strict staging uses at most four BLOBs and one active readback, every byte and MIME preserved',async()=>{
  const orig=fake.IDBDatabase.prototype.transaction
- let commits=0,readbacks=0
+ let commits=0,readbacks=0,activeReads=0,peakReads=0
+ const counts=new Map(),origAdd=fake.IDBObjectStore.prototype.add,origArrayBuffer=Blob.prototype.arrayBuffer
  const s=stage()
+ fake.IDBObjectStore.prototype.add=function(value,...args){
+  if(this.transaction.db.name===s.name&&this.name==='assets')counts.set(this.transaction,(counts.get(this.transaction)||0)+1)
+  return origAdd.call(this,value,...args)
+ }
+ Blob.prototype.arrayBuffer=async function(...args){
+  activeReads++;peakReads=Math.max(peakReads,activeReads)
+  try{await new Promise(r=>setTimeout(r,0));return await origArrayBuffer.apply(this,args)}finally{activeReads--}
+ }
  fake.IDBDatabase.prototype.transaction=function(tables,mode,...args){
   const list=typeof tables==='string'?[tables]:tables
   if(this.name===s.name&&list.includes('assets')){if(mode==='readwrite')commits++;else if(list.includes('assetMeta'))readbacks++}
@@ -64,10 +73,12 @@ test('strict staging commits and exact stored-asset readback are batched, all BL
  }
  try{
   const r=await m.importSdesk(archive,s,{codec:zstd});assert.ok(r.verified)
-  assert.ok(commits<=4&&commits>0,{commits});assert.equal(readbacks,commits)
-  for(const a of original.assets)assert.equal(await hash((await s.getAsset(a.id)).blob),await hash(a.blob))
-  console.log(JSON.stringify({assets:original.assets.length,strictAssetCommits:commits,readbackTransactions:readbacks}))
- }finally{fake.IDBDatabase.prototype.transaction=orig;await s.dispose()}
+  assert.equal(commits,9);assert.equal(readbacks,commits)
+  assert.equal(counts.size,commits);assert.ok([...counts.values()].every(n=>n<=4));assert.equal([...counts.values()].reduce((a,b)=>a+b,0),original.assets.length)
+  assert.equal(peakReads,1,'Serial staged readback; never launch simultaneous native Blob reads')
+  for(const a of original.assets){const b=await s.getAsset(a.id);assert.equal(b.blob.type,a.blob.type);assert.equal(b.name,a.name);assert.equal(b.blob.size,a.blob.size);assert.equal(await hash(b.blob),await hash(a.blob))}
+  console.log(JSON.stringify({assets:original.assets.length,strictAssetCommits:commits,readbackTransactions:readbacks,maxAssetsPerBatch:Math.max(...counts.values()),peakActiveBlobReads:peakReads}))
+ }finally{Blob.prototype.arrayBuffer=origArrayBuffer;fake.IDBObjectStore.prototype.add=origAdd;fake.IDBDatabase.prototype.transaction=orig;await s.dispose()}
 })
 test('wrong stored readback digest fails before seal; batch insertion error and cancellation clean only isolated stage',async()=>{
  const s=stage(),manifest={schema:'study-desktop-v2',counts:{entries:0,progress:0,history:0,positions:0,preferences:1,assets:1},mediaBytes:3}
