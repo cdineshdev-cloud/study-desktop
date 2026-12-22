@@ -1037,7 +1037,10 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .term-editor-header:has(.dialog-operation-island){flex-wrap:wrap}
 .term-editor-header h2{margin:0;font-size:1.15rem;font-weight:700}
 .term-editor-header button{min-width:36px;min-height:36px;padding:5px}
-.term-editor-scroll{padding:12px 14px;display:grid;gap:9px;min-height:0;overflow:auto;overscroll-behavior:contain}
+/* The rich formatting toolbar owns its own horizontal scroll. Do not
+   let its intrinsic minimum widen the entire native Terms dialog grid. */
+.term-editor-scroll{padding:12px 14px;display:grid;grid-template-columns:minmax(0,1fr);gap:9px;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain}
+.term-editor-scroll>*{min-width:0}
 .term-input-label{display:flex;flex-direction:column;gap:4px;font-weight:650;font-size:.85rem;min-width:0}
 .term-input-label>span{display:contents;color:#a93838}
 .term-input-label input,.term-input-label textarea{width:100%;min-width:0;padding:8px 9px;line-height:1.45;font-weight:400;font-size:1rem}

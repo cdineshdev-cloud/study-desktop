@@ -121,6 +121,20 @@ async function shellGeometry(win,label,v){
  assert.equal(await win.getAttribute('data-win'),key,label+' closing Dock changed window identity')
  assert.deepEqual(await win.boundingBox(),original,label+' closing Dock resized window')
 }
+async function assertTermGrid(v){
+ const geometry=await page.locator('dialog[open].term-editor-dialog').evaluate(el=>{
+  const rect=node=>{const r=node.getBoundingClientRect();return {left:r.left,right:r.right,width:r.width,client:node.clientWidth,scroll:node.scrollWidth,scrollLeft:node.scrollLeft,minWidth:getComputedStyle(node).minWidth,columns:getComputedStyle(node).gridTemplateColumns}}
+  const body=el.querySelector('.term-editor-scroll'),form=el.querySelector('.term-editor-form'),text=el.querySelector('input[name=termText]'),extra=el.querySelector('.term-extra'),toolbar=el.querySelector('.editor-tools:not(.extra-tools)')
+  return {dialog:rect(el),form:rect(form),body:rect(body),text:rect(text),extra:rect(extra),toolbar:rect(toolbar)}
+ })
+ const {dialog,form,body,text,extra,toolbar}=geometry
+ const message='Terms dialog/grid clipping '+JSON.stringify({viewport:v,geometry})
+ assert.ok(dialog.left>=v.left-1&&dialog.right<=v.width-v.right+1,message)
+ for(const item of [form,body,text,extra,toolbar])assert.ok(item.left>=dialog.left-1&&item.right<=dialog.right+1,message)
+ assert.ok(text.left>=body.left-1&&text.right<=body.right+1,message)
+ // Only the rich toolbar may scroll horizontally, not the form's field grid.
+ assert.ok(body.scroll<=body.client+1&&Math.abs(body.scrollLeft)<=1,message)
+}
 async function checks(label,controls,{win,flow=false,modal=false}={}){
  phase=label
  for(const v of viewports){
@@ -128,6 +142,7 @@ async function checks(label,controls,{win,flow=false,modal=false}={}){
   if(win&&!modal)await shellGeometry(win,label+' '+v.width,v)
   else if(win)await settleWindow(win,v)
   phase=label+' '+v.width
+  if(modal)await assertTermGrid(v)
   if(flow){
    const back=btn(win,'Back to code')
    if(await back.isVisible())await back.click()
@@ -139,6 +154,7 @@ async function checks(label,controls,{win,flow=false,modal=false}={}){
    }
    measured.push(await measure(locator,name,opts))
   }
+  if(modal)await assertTermGrid(v)
   const layout=await page.evaluate(()=>({root:document.documentElement.scrollWidth,body:document.body.scrollWidth,width:innerWidth}))
   assert.ok(layout.root<=layout.width+1&&layout.body<=layout.width+1,label+' horizontal viewport overflow '+JSON.stringify(layout))
   results.push({editor:label,width:v.width,height:v.height,controls:measured.map(x=>({name:x.label,width:x.width,height:x.height,font:x.fontSize}))})
