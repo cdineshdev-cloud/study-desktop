@@ -130,7 +130,7 @@ try{
  report.measurements.exportMs=ms(exportStart)
  const archive=await stat(downloadPath);report.archive={bytes:archive.size,sha256:await hashFile(downloadPath)}
  assert.ok(workers.slice(workerStart).some(u=>u.endsWith('/backup-worker.js')),'No browser backup worker observed during export')
- const opfs=await page.evaluate(async()=>{const root=await navigator.storage.getDirectory(),dir=await root.getDirectoryHandle('study-desktop-portable-downloads-v1'),matches=[];for await(const [n,h]of dir.entries())if(n.endsWith('.ready.json')){const marker=JSON.parse(await(await h.getFile()).text()),f=await(await dir.getFileHandle('backup-'+marker.id+'.sdesk')).getFile();matches.push({marker,bytes:f.size})}return matches})
+ const opfs=await page.evaluate(async()=>{const root=await navigator.storage.getDirectory(),dir=await root.getDirectoryHandle('study-desktop-portable-downloads-v1'),matches=[];for await(const [n,h]of dir.entries())if(n.endsWith('.ready.json')){const marker=JSON.parse(await(await h.getFile()).text());if(!/^backup-[0-9a-f-]{36}$/.test(marker.id)||n!==marker.id+'.ready.json')throw Error('Unexpected OPFS marker identity');const f=await(await dir.getFileHandle(marker.id+'.sdesk')).getFile();matches.push({marker,bytes:f.size})}return matches})
  assert.equal(opfs.length,1);assert.equal(opfs[0].marker.status,'complete');assert.equal(opfs[0].bytes,archive.size)
  report.storageAfterExport=await snapshotStorage()
  if(await disk()<estimatedMedia*3+2*1024**3)throw Error('Disk guard before import: insufficient capacity for named download copy and staged library')

@@ -220,7 +220,15 @@ function App(){
    try{if(node.hasPointerCapture?.(id))node.releasePointerCapture(id)}catch{}
    delete el.dataset.windowGesture;delete el.dataset.windowDragFloated
    const current=latest.current.find(w=>w.key===win.key)
-   if(commit&&moved&&valid(current))applyGeometry(win,target?snappedPosition(win.p,target):next)
+   if(commit&&moved&&valid(current)){
+    const committed=target?snappedPosition(win.p,target):next
+    // Pointer dragging paints inline geometry for responsiveness. React may
+    // retain an equal virtual width/height when changing between snapped halves;
+    // explicitly restore committed geometry so stale preview styles cannot win.
+    if(committed.max)Object.assign(el.style,{left:'0px',top:'0px',width:'100%',height:'100%'})
+    else paint(displayPosition(committed,innerWidth,innerHeight))
+    applyGeometry(win,committed)
+   }
    else if(current?.id===win.id&&el.isConnected){if(current.p.max)Object.assign(el.style,{left:'0px',top:'0px',width:'100%',height:'100%'});else paint(displayPosition(current.p,innerWidth,innerHeight))}
   }
   const up=(ev:PointerEvent)=>{if(ev.pointerId===id){move(ev);finish(true)}}

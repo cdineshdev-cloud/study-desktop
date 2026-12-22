@@ -89,8 +89,8 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
   const root=await navigator.storage.getDirectory(),dir=await root.getDirectoryHandle('study-desktop-portable-downloads-v1')
   const pairs=[]
   for await(const [name,h] of dir.entries())if(name.endsWith('.ready.json')){
-   const marker=JSON.parse(await (await h.getFile()).text())
-   const archive=await (await dir.getFileHandle('backup-'+marker.id+'.sdesk')).getFile()
+   const marker=JSON.parse(await (await h.getFile()).text());if(!/^backup-[0-9a-f-]{36}$/.test(marker.id)||name!==marker.id+'.ready.json')throw Error('Unexpected OPFS marker identity')
+   const archive=await (await dir.getFileHandle(marker.id+'.sdesk')).getFile()
    const bytes=new Uint8Array(await archive.arrayBuffer()),digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))
    pairs.push({marker,bytes:bytes.length,hash:Array.from(digest,x=>x.toString(16).padStart(2,'0')).join('')})
   }
