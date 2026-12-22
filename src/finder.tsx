@@ -1,5 +1,6 @@
 import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
+import {overlayBounds,clampOverlay} from './safe-area'
 import {ArrowLeft,ArrowRight,ChevronRight,Grid2X2,List,Search,Plus,MoreHorizontal,FolderPlus,FileText,Layers3,Check,Star,Trash2,Palette,Download,Copy,Clipboard,Scissors,Info,Folder,Edit3,Move,Settings,ArrowUpDown,X,StickyNote,Lightbulb,GitBranch} from 'lucide-react'
 import {Icon,B,modal,field} from './common'
 import {flushAll} from './drafts'
@@ -228,16 +229,15 @@ export default function Finder({id,onOpen,onBack,onForward,canBack,canForward,on
   setMenu({x,y,actions})
  }
  function closeMenu(restore=true){setMenu(null);if(restore)requestAnimationFrame(()=>menuReturn.current?.focus({preventScroll:true}))}
- useEffect(()=>{
+ useLayoutEffect(()=>{
   if(!menu)return
   const el=menuRef.current;if(!el)return
-  el.style.left=Math.max(8,Math.min(menu.x,window.innerWidth-el.offsetWidth-8))+'px'
-  el.style.top=Math.max(8,Math.min(menu.y,window.innerHeight-el.offsetHeight-8))+'px'
-  el.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({preventScroll:true})
+  const place=()=>{const {x,y}=clampOverlay(menu.x,menu.y,el.offsetWidth,el.offsetHeight,overlayBounds());el.style.left=x+'px';el.style.top=y+'px'}
+  place();el.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({preventScroll:true})
   const outside=(e:PointerEvent)=>{if(!el.contains(e.target as Node))closeMenu(false)}
   const escape=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.stopPropagation();closeMenu()}}
-  window.addEventListener('pointerdown',outside);window.addEventListener('keydown',escape)
-  return()=>{window.removeEventListener('pointerdown',outside);window.removeEventListener('keydown',escape)}
+  window.addEventListener('pointerdown',outside);window.addEventListener('keydown',escape);window.addEventListener('resize',place)
+  return()=>{window.removeEventListener('pointerdown',outside);window.removeEventListener('keydown',escape);window.removeEventListener('resize',place)}
  },[menu])
  function itemMenu(e:React.MouseEvent|undefined,entry:Entry,x?:number,y?:number){
   e?.preventDefault();e?.stopPropagation()

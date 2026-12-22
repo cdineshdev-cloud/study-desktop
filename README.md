@@ -6,14 +6,14 @@ Local-first learning workspace. Public source; personal data stays in the curren
 
 Node 22+; tested on Node 24. Install with the lockfiles and run:
 
-\`\`\`sh
+```sh
 npm ci
 npm ci --prefix qa
 npm run build
 npm test
-\`\`\`
+```
 
-The app is built into \`dist/\` from source and static assets in \`public/\`. Vercel static hosting configuration is included. GitHub Actions runs the build, test and real Chromium offline gate; successful release changes on main deploy to GitHub Pages. A separate Vercel Hobby project may also build the same verified main revision. No manual deployment or paid service is needed. Development branch is never published.
+The app is built into `dist/` from source and static assets in `public/`. Vercel static hosting configuration is included. GitHub Actions runs the build, test and real Chromium offline gate; successful release changes on main deploy to GitHub Pages. A separate Vercel Hobby project may also build the same verified main revision. No manual deployment or paid service is needed. Development branch is never published.
 
 ## Local data and origin migration
 

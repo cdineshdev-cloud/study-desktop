@@ -55,6 +55,9 @@ jobs:
       - name: Real browser offline regression
         timeout-minutes: 15
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/pages-browser.mjs dist
+      - name: Asymmetric landscape safe-area regression
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/safe-area-landscape.mjs dist
       - name: Verify GitHub Pages asset paths
         run: node scripts/verify-pages.mjs
       - name: Upload verified Pages artifact
