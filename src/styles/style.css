@@ -1065,6 +1065,9 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
  .terms-view .term-scroll{padding:6px 7px 12px}
  .term-search input,.term-editor-dialog input,.term-editor-dialog textarea{font-size:16px}
  .term-add,.term-card-actions button,.term-flash-footer>button,.term-info,.term-editor-actions button,.term-lookup button{min-height:44px}
+ /* Match the desktop flip selector's specificity; the generic footer
+    button rule alone cannot override its 40px minimum. */
+ .term-flash-footer .term-flip-button{min-height:44px;min-width:44px}
  .term-card-actions button,.term-flash-footer>button:not(.term-flip-button),.term-info{min-width:44px;padding:5px}
  .term-card-actions{gap:0}
  .term-editor-dialog{width:calc(100% - 14px)!important;max-height:calc(100dvh - 14px)!important}

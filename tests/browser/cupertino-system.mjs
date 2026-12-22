@@ -60,10 +60,18 @@ try{
  const front=terms.locator('.term-paper[data-side=question]');await front.waitFor();assert.ok((await front.innerText()).includes('தமிழ் வினா'))
  const fg=await probe(front);assert.deepEqual(rgb(fg.background),[255,243,198]);assert.ok(contrast(rgb(fg.color),rgb(fg.background))>=4.5)
  assert.match(await front.evaluate(el=>getComputedStyle(el).backgroundImage),/repeating-linear-gradient/)
- const flip=btn(terms,'Tap here to flip தமிழ் வினா');assert.ok(await flip.evaluate(el=>el.getBoundingClientRect().height>=44));await flip.tap()
+ const checkFlip=async(locator,side)=>{
+  await locator.scrollIntoViewIfNeeded()
+  const control=await probe(locator),hit=await locator.evaluate(el=>{
+   const r=el.getBoundingClientRect(),point=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2),footer=el.closest('.term-flash-footer')?.getBoundingClientRect()
+   return {ok:!!point&&(point===el||el.contains(point)),target:point&&{tag:point.tagName,id:point.id,className:String(point.className),aria:point.getAttribute('aria-label')},footer:footer&&{x:footer.x,y:footer.y,width:footer.width,height:footer.height}}
+  })
+  assert.ok(control.height>=44&&control.width>=44&&hit.ok,'Flip '+side+' must have a real reachable 44px touch target '+JSON.stringify({control,hit}))
+ }
+ const flip=btn(terms,'Tap here to flip தமிழ் வினா');await checkFlip(flip,'front');await flip.tap()
  const back=terms.locator('.term-paper[data-side=answer]');await back.waitFor();assert.ok((await back.innerText()).includes('தமிழ் நினைவு'))
  const bg=await probe(back);assert.deepEqual(rgb(bg.background),[228,239,252]);assert.ok(contrast(rgb(bg.color),rgb(bg.background))>=4.5)
- await btn(terms,'Flip to text for தமிழ் வினா').tap();await terms.locator('header button[aria-label="Close window"]:visible').click();await terms.waitFor({state:'hidden'})
+ const reverse=btn(terms,'Flip to text for தமிழ் வினா');await checkFlip(reverse,'back');await reverse.tap();await terms.locator('header button[aria-label="Close window"]:visible').click();await terms.waitFor({state:'hidden'})
  await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&navigator.serviceWorker.controller)
  await context.setOffline(true);const cold=await page.reload({waitUntil:'domcontentloaded'});assert.equal(cold?.fromServiceWorker(),true)
  await page.waitForFunction(()=>document.documentElement.dataset.theme==='Index Cards')

@@ -14,13 +14,16 @@ await stat(join(dist,'index.html'))
 const server=createServer(async(req,res)=>{try{const u=new URL(req.url,'http://localhost'),leaf=decodeURIComponent(u.pathname.slice(prefix.length))||'index.html';if(req.method!=='GET'||!u.pathname.startsWith(prefix)||leaf.includes('/')||leaf.includes('\\')||leaf==='.'||leaf==='..'){res.writeHead(404);return res.end('not found')}const bytes=await readFile(join(dist,leaf));res.writeHead(200,{'Content-Type':mime[extname(leaf)]||'application/octet-stream','Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});res.end(bytes)}catch{if(!res.headersSent)res.writeHead(404);res.end('not found')}})
 await new Promise((ok,bad)=>server.listen(0,'127.0.0.1',ok).once('error',bad));const url='http://127.0.0.1:'+server.address().port+prefix,origin=new URL(url).origin
 const ts=1700000000000,row=(id,parentId,type,name,fields={})=>({id,parentId,type,name,updated:ts,order:ts,...fields})
+// Known synthetic floating geometry, equivalent to the original 390×844
+// default. React fits this saved rect per viewport while phone CSS fills it.
+const floating={x:25,y:81.28,w:340,h:641.44,max:false}
 const fixture={version:2,entries:[
  row('notes','','notes','QA Notes'),row('note','notes','note','QA note',{html:'<p>தமிழ் content</p>'}),
  row('terms','','deck','QA Terms'),row('term','terms','card','QA term',{trick:'தமிழ் memory',answer:'Meaning',html:'<p>Extra</p>'}),
  row('concepts','','concepts','QA Concepts'),row('concept','concepts','concept','QA concept',{trick:'தமிழ் memory',html:'<p>Extra</p>'}),
  row('flows','','flowcharts','QA Flows'),row('flow','flows','flowchart','QA diagram',{answer:'flowchart LR\n A[தமிழ்] --> B[Review]'}),
  row('stickies','','stickies','QA Stickies'),row('sticky','stickies','note','QA sticky',{label:'Study Desktop Sticky Note v1',color:'yellow',html:'<p>தமிழ் sticky</p>'})
-],prefs:{id:'prefs',theme:'Light',wall:'Lake',custom:'',size:74,gap:12,opacity:94,reduce:true,view:'grid',sort:'Manual',migrated:true},progress:[],positions:[],history:[],assets:[]}
+],prefs:{id:'prefs',theme:'Light',wall:'Lake',custom:'',size:74,gap:12,opacity:94,reduce:true,view:'grid',sort:'Manual',migrated:true},progress:[],positions:['notes','terms','concepts','flows','stickies'].map(id=>({id,...floating})),history:[],assets:[]}
 const viewports=[
  {width:320,height:780,top:12,right:0,bottom:18,left:0},
  {width:390,height:844,top:20,right:8,bottom:24,left:8},
@@ -64,7 +67,29 @@ async function measure(locator,label,{font=false}={}){
  return {label,...r}
 }
 const intersects=(a,b)=>a.x<b.x+b.width&&a.x+a.width>b.x&&a.y<b.y+b.height&&a.y+a.height>b.y
-async function shellGeometry(win,label){
+async function settleWindow(win,v){
+ const key=await win.getAttribute('data-win')
+ assert.ok(key,'active window must retain its identity')
+ const w=Math.min(floating.w,v.width),h=Math.min(floating.h,v.height)
+ const fit={x:Math.min(floating.x,v.width-w),y:Math.min(floating.y,v.height-h),w,h}
+ const phone=v.width<=650||v.height<=480
+ const expected=phone?{x:0,y:0,width:v.width,height:v.height}:{x:fit.x,y:fit.y,width:fit.w,height:fit.h}
+ // The resize event's React commit can lag CSS media-query changes. Require
+ // the exact new inline fit AND the intended physical window rectangle before
+ // capturing a baseline; neither an arbitrary sleep nor Dock action settles it.
+ await page.waitForFunction(({key,v,fit,expected,phone})=>{
+  const el=[...document.querySelectorAll('.window.active:not([hidden])[data-win]')].find(x=>x.dataset.win===key),dock=document.querySelector('#dock-shell')
+  if(!el||!dock||innerWidth!==v.width||innerHeight!==v.height||dock.classList.contains('mobile-dock')!==phone)return false
+  const inline={x:parseFloat(el.style.left),y:parseFloat(el.style.top),w:parseFloat(el.style.width),h:parseFloat(el.style.height)}
+  if(!Object.entries(fit).every(([k,n])=>Math.abs(inline[k]-n)<0.001))return false
+  const rect=el.getBoundingClientRect()
+  return Object.entries(expected).every(([k,n])=>Math.abs(rect[k]-n)<0.05)
+ },{key,v,fit,expected,phone},{timeout:10000})
+ assert.equal(await win.getAttribute('data-win'),key)
+ return key
+}
+async function shellGeometry(win,label,v){
+ const key=await settleWindow(win,v)
  phase=label+' shell geometry'
  const pill=page.locator('.island-pill'),header=win.locator(':scope > header'),handle=btn(page,'Show open windows'),dock=page.locator('#dock:not([hidden])')
  const original=await win.boundingBox()
@@ -87,18 +112,21 @@ async function shellGeometry(win,label){
  await measure(pill,label+' Island with Dock')
  const d=await dock.boundingBox(),is=await pill.boundingBox()
  assert.ok(!intersects(d,is)&&is.y+is.height<=d.y-6,label+' Dock intersects Island')
+ assert.equal(await win.getAttribute('data-win'),key,label+' Dock changed window identity')
  assert.deepEqual(await win.boundingBox(),original,label+' Dock resized window')
  const dockHits=await dock.evaluate(el=>{const d=el.getBoundingClientRect();return [...el.querySelectorAll('button')].flatMap(b=>{const r=b.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;if(!r.width||!r.height||getComputedStyle(b).visibility==='hidden'||x<d.left||x>d.right||y<d.top||y>d.bottom)return [];const hit=document.elementFromPoint(x,y);return [{label:b.getAttribute('aria-label')||b.textContent,width:r.width,height:r.height,hit:!!hit&&(hit===b||b.contains(hit))}]})})
  assert.ok(dockHits.length>0,label+' no visible Dock controls')
  for(const hit of dockHits)assert.ok(hit.hit&&hit.width>=43.9&&hit.height>=43.9,label+' Dock target '+JSON.stringify(hit))
  if(!wasOpen)await btn(dock,'Hide open windows').click()
+ assert.equal(await win.getAttribute('data-win'),key,label+' closing Dock changed window identity')
  assert.deepEqual(await win.boundingBox(),original,label+' closing Dock resized window')
 }
 async function checks(label,controls,{win,flow=false,modal=false}={}){
  phase=label
  for(const v of viewports){
   await viewport(v)
-  if(win&&!modal)await shellGeometry(win,label+' '+v.width)
+  if(win&&!modal)await shellGeometry(win,label+' '+v.width,v)
+  else if(win)await settleWindow(win,v)
   phase=label+' '+v.width
   if(flow){
    const back=btn(win,'Back to code')
@@ -138,7 +166,7 @@ try{
  await checks('Note editor', [['Note title',win.getByRole('textbox',{name:'Note title'}),{font:true}],['Save note',btn(win,'Save note')],['Cancel note editing',btn(win,'Cancel note editing')],...await richControls(win)],{win})
  await btn(win,'Cancel note editing').click();await close(win)
 
- win=await open('terms','QA Terms.terms','Terms File');for(const v of viewports){await viewport(v);await shellGeometry(win,'Terms window '+v.width)}await viewport(viewports[1]);await btn(win,'Add term').click()
+ win=await open('terms','QA Terms.terms','Terms File');for(const v of viewports){await viewport(v);await shellGeometry(win,'Terms window '+v.width,v)}await viewport(viewports[1]);await btn(win,'Add term').click()
  const term=page.getByRole('dialog',{name:'Add term'});await term.waitFor()
  await term.getByRole('textbox',{name:'Text',exact:true}).fill('தமிழ் term');await term.getByRole('textbox',{name:'Memory Trick',exact:true}).fill('தமிழ் memory')
  await checks('Terms editor',[['Close term editor',btn(term,'Close term editor')],['Minimize Terms window',btn(term,'Minimize Terms window')],['Term Text',term.getByRole('textbox',{name:'Text',exact:true}),{font:true}],['Term Meaning',term.getByRole('textbox',{name:'Meaning',exact:true}),{font:true}],['Term Memory Trick',term.getByRole('textbox',{name:'Memory Trick',exact:true}),{font:true}],['Meaning chip',btn(term,'Meaning')],['Save term',btn(term,'Save')],['Cancel term',btn(term,'Cancel')],...await richControls(term)],{win,modal:true})
