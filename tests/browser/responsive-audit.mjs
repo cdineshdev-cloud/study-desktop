@@ -61,7 +61,11 @@ async function named(page,name){await page.waitForFunction(n=>document.querySele
 async function create(page,kind,name,root=false){
  if(kind==='Note'){
   const owner=root?'':await active(page).getAttribute('data-entry-id'),parentName=root?'':await active(page).getAttribute('aria-label')
+  // Native legacy fixture seeding reloads the document. Preserve the
+  // synthetic safe-area overrides so the existing inset assertions remain real.
+  const safe=await page.evaluate(()=>Object.fromEntries(['top','right','bottom','left'].map(side=>[side,document.documentElement.style.getPropertyValue('--safe-'+side)])))
   await seedLegacyNote(page,name,owner||'')
+  await page.evaluate(values=>{for(const [side,value] of Object.entries(values))if(value)document.documentElement.style.setProperty('--safe-'+side,value)},safe)
   if(!root){await btn(page,parentName+' — Folder').press('Enter');await named(page,parentName)}
   await btn(root?page:active(page),name+' — Note').press('Enter');await named(page,name);return
  }
@@ -143,9 +147,9 @@ try{
     await click(page.locator('#dock-shell'),'Show open windows');const dock=page.locator('#dock');const r=await dock.boundingBox()
     assert.ok(r&&r.y+r.height<=height-inset.bottom+1,'synthetic bottom inset/Dock clipped')
     await page.keyboard.press('Escape');await dock.waitFor({state:'hidden'})
-    assert.ok(await page.locator('.corner-gesture:visible').count()===2)
+    assert.equal(await page.locator('.corner-gesture,.corner-switcher,.window-switch-button').count(),0,'old corner/header controls should not exist');await page.locator('#dock-trigger').waitFor({state:'visible'});const handle=await page.locator('#dock-trigger').boundingBox();assert.ok(handle&&handle.height>=44&&handle.width>=44,'mobile Dock handle touch target')
     await click(page,'Show open windows');await layout(page,'mobile-dock-switcher')
-    const fan=page.locator('#dock');await reach(btn(fan,'Show '+folder),'corner folder switch')
+    const fan=page.locator('#dock');await reach(btn(fan,'Show '+folder),'Dock folder switch')
     await click(fan,'Show '+folder);fw=await named(page,folder)
    }else fw=await switchWindow(page,folder,false)
    stages.push('Dock and mobile switcher preserve windows and content')
