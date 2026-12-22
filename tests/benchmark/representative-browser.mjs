@@ -1,7 +1,7 @@
 /** Opt-in realistic synthetic smart-WebP ingestion + practical backup benchmark; never run on a real profile. */
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
-import {readFile,stat,statfs,mkdtemp,rm,writeFile} from 'node:fs/promises'
+import {readFile,stat,statfs,mkdtemp,rm,writeFile,readdir} from 'node:fs/promises'
 import {tmpdir,cpus,totalmem,freemem} from 'node:os'
 import {resolve,join,extname} from 'node:path'
 import {createRequire} from 'node:module'
@@ -20,8 +20,54 @@ const memory=()=>({processRss:process.memoryUsage().rss,totalRam:totalmem(),free
 const disk=async()=>{const s=await statfs(scratch);return s.bavail*s.bsize}
 const required=estimatedMedia*7+3*1024**3 // source+stage+OPFS+download+temporary copies and 3GiB free reserve.
 const traceEnabled=process.env.STUDY_BENCH_PHASE_TRACE!=='0'
-const report={schemaVersion:2,status:'started',phaseTraceEnabled:traceEnabled,environment:{platform:process.platform,arch:process.arch,node:process.version,cpu:cpus()[0]?.model,logicalCPUs:cpus().length,runner:process.env.RUNNER_OS||'local',memory:memory()},fixture:{requestedImages:count,cardsPerImage:perImage,dataset:'Distinct deterministic structured learning screenshots/diagrams, textured scanned PNG study notes and JPEG whiteboards; original files up to ~1MB, actual pinned browser optimizer worker selects verified smaller output or retains original; synthetic realism not user photography'},requiredFreeDiskBytes:required,availableFreeDiskBytes:await disk(),measurements:{},limitations:['Disposable desktop Chromium profile, not a physical Android/iOS device','Seed bypasses CRUD to isolate bulk backup timing; actual production build UI/worker used for timed backup and restore','Timing excludes separate original generation, actual ingestion optimization and independent verification; stage + activation includes app verification and reload, not human typing delay','Single sample, not p50/p95 or guaranteed 10s/30s performance; only original vs selected stored media bytes, optimized PNG/JPEG no longer have original file hash']}
-let server,context,page
+const restartAfterIngest=process.env.STUDY_BENCH_RESTART_AFTER_INGEST==='YES'
+const report={schemaVersion:3,runMode:restartAfterIngest?'cold-process-restart-after-ingest':'continuous-ingest-and-backup',status:'started',phaseTraceEnabled:traceEnabled,environment:{platform:process.platform,arch:process.arch,node:process.version,cpu:cpus()[0]?.model,logicalCPUs:cpus().length,runner:process.env.RUNNER_OS||'local',memory:memory()},fixture:{requestedImages:count,cardsPerImage:perImage,dataset:'Distinct deterministic structured learning screenshots/diagrams, textured scanned PNG study notes and JPEG whiteboards; original files up to ~1MB, actual pinned browser optimizer worker selects verified smaller output or retains original; synthetic realism not user photography'},requiredFreeDiskBytes:required,availableFreeDiskBytes:await disk(),measurements:{},limitations:['Disposable desktop Chromium profile, not a physical Android/iOS device','Seed bypasses CRUD to isolate bulk backup timing; actual production build UI/worker used for timed backup and restore','Timing excludes separate original generation, actual ingestion optimization and independent verification; stage + activation includes app verification and reload, not human typing delay','Single sample, not p50/p95 or guaranteed 10s/30s performance; only original vs selected stored media bytes, optimized PNG/JPEG no longer have original file hash']}
+let server,context,page,cdp,timer,diagnosticPhase='initial',sampling=false,heapTimedOut=false
+const profilePath=join(scratch,'profile'),diagnostics={samples:[],peakChromiumRssBytes:0,peakRendererRssBytes:0,peakV8BackingStorageBytes:0,crashes:[],visiblePhaseEvents:[],notes:'RSS sum can double-count shared pages; cgroup paths may be unavailable. Periodic sampling is diagnostic and included in wall-clock timings.'}
+report.memoryDiagnostics=diagnostics
+const textOrNull=async p=>{try{return (await readFile(p,'utf8')).trim()}catch{return null}}
+async function procSnapshot(){
+ if(process.platform!=='linux')return null
+ const rows=[]
+ for(const name of await readdir('/proc').catch(()=>[]))if(/^\d+$/.test(name)){
+  const status=await textOrNull('/proc/'+name+'/status');if(!status)continue
+  const field=k=>status.match(new RegExp('^'+k+':\\s*(\\d+)','m'))?.[1]
+  const procName=status.match(/^Name:\s*(.*)$/m)?.[1]||''
+  const cmd=/chrome|chromium|headless/i.test(procName)?await textOrNull('/proc/'+name+'/cmdline'):null
+  const type=cmd?.match(/--type=([^\x00 ]+)/)?.[1]||'browser'
+  rows.push({pid:Number(name),ppid:Number(field('PPid')),rssBytes:Number(field('VmRSS')||0)*1024,anonBytes:Number(field('RssAnon')||0)*1024,hwmBytes:Number(field('VmHWM')||0)*1024,type,root:!!cmd?.includes('--user-data-dir='+profilePath)})
+ }
+ const pids=new Set(rows.filter(r=>r.root).map(r=>r.pid))
+ for(let changed=true;changed;){changed=false;for(const r of rows)if(pids.has(r.ppid)&&!pids.has(r.pid)){pids.add(r.pid);changed=true}}
+ const children=rows.filter(r=>pids.has(r.pid)).map(({root,...r})=>r)
+ return {processCount:children.length,chromiumRssBytes:children.reduce((n,r)=>n+r.rssBytes,0),rendererRssBytes:children.filter(r=>r.type==='renderer').reduce((n,r)=>n+r.rssBytes,0),children}
+}
+async function cgroupSnapshot(){
+ const cg=await textOrNull('/proc/self/cgroup'),path=cg?.split('\n').find(s=>s.startsWith('0::'))?.slice(3)
+ const candidates=path?['/sys/fs/cgroup'+path,'/sys/fs/cgroup']:['/sys/fs/cgroup']
+ for(const base of candidates){
+  const current=await textOrNull(base+'/memory.current');if(current!==null)return {currentBytes:Number(current),limit:await textOrNull(base+'/memory.max'),events:await textOrNull(base+'/memory.events')}
+ }
+ return null
+}
+async function sampleMemory(label,includeRenderer=true){
+ if(sampling)return
+ sampling=true
+ try{
+  const m={label,phase:diagnosticPhase,epochMs:Date.now(),host:memory(),chromium:await procSnapshot(),cgroup:await cgroupSnapshot()}
+  if(includeRenderer&&page&&!page.isClosed()&&cdp&&!heapTimedOut)try{
+   // V8 backingStorageSize includes external ArrayBuffer backing stores omitted
+   // by performance.memory.usedJSHeapSize.
+   m.v8=await Promise.race([cdp.send('Runtime.getHeapUsage'),new Promise(resolve=>setTimeout(()=>resolve(null),500))]);if(!m.v8)heapTimedOut=true
+  }catch(e){m.v8Error=String(e.message||e).slice(0,180)}
+  if(m.chromium){diagnostics.peakChromiumRssBytes=Math.max(diagnostics.peakChromiumRssBytes,m.chromium.chromiumRssBytes);diagnostics.peakRendererRssBytes=Math.max(diagnostics.peakRendererRssBytes,m.chromium.rendererRssBytes)}
+  diagnostics.peakV8BackingStorageBytes=Math.max(diagnostics.peakV8BackingStorageBytes,m.v8?.backingStorageSize||0)
+  // Preserve early fixture milestones and keep the most recent samples at bounded size.
+  diagnostics.samples.push(m);if(diagnostics.samples.length>160)diagnostics.samples.splice(20,1)
+ }catch(e){diagnostics.sampleError=String(e.message||e).slice(0,200)}finally{sampling=false}
+}
+function startSampling(phase){diagnosticPhase=phase;clearInterval(timer);timer=setInterval(()=>void sampleMemory('periodic'),1000);timer.unref?.()}
+function stopSampling(){clearInterval(timer);timer=undefined}
 const ms=t=>Math.round((performance.now()-t)*100)/100,hashFile=async path=>{const h=createHash('sha256');for await(const c of createReadStream(path))h.update(c);return h.digest('hex')}
 const button=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const click=async(scope,name)=>button(scope,name).click({timeout:30000})
@@ -47,17 +93,26 @@ try{
  report.environment.imageEncoder={sourceSha256:createHash('sha256').update(encoderSource).digest('hex'),webpDependency:packageSource.dependencies?.['@jsquash/webp'],lossless:true,exact:true,method:1,qualityEffort:60};
  await new Promise((r,j)=>server.listen(0,'127.0.0.1',r).once('error',j))
  const url='http://127.0.0.1:'+server.address().port+prefix
- context=await chromium.launchPersistentContext(join(scratch,'profile'),{headless:true,viewport:{width:1280,height:800},acceptDownloads:true,serviceWorkers:'allow',args:['--enable-precise-memory-info']})
- page=context.pages()[0]||await context.newPage();page.setDefaultTimeout(45000)
  const errors=[],workers=[]
- page.on('pageerror',e=>errors.push(e.message));page.on('worker',w=>workers.push(w.url()))
- page.on('request',r=>{const u=new URL(r.url());if(/^https?:/.test(u.protocol)&&!r.url().startsWith(url))errors.push('Unexpected asset path '+r.url())})
+ async function launchProfile(){
+  context=await chromium.launchPersistentContext(profilePath,{headless:true,viewport:{width:1280,height:800},acceptDownloads:true,serviceWorkers:'allow',args:['--enable-precise-memory-info']})
+  page=context.pages()[0]||await context.newPage();page.setDefaultTimeout(45000)
+  page.on('pageerror',e=>errors.push(e.message));page.on('worker',w=>workers.push(w.url()))
+  page.on('request',r=>{const u=new URL(r.url());if(/^https?:/.test(u.protocol)&&!r.url().startsWith(url))errors.push('Unexpected asset path '+r.url())})
+  page.on('crash',()=>{diagnostics.crashes.push({phase:diagnosticPhase,epochMs:Date.now()});stopSampling();void sampleMemory('renderer-crash',false)})
+  heapTimedOut=false;cdp=await context.newCDPSession(page).catch(()=>null)
+  await page.exposeBinding('__studyMemoryMilestone',async(_source,label)=>sampleMemory(String(label))).catch(()=>{})
+  await page.exposeBinding('__studyPhaseEvent',(_source,phase)=>{if(diagnostics.visiblePhaseEvents.length<120)diagnostics.visiblePhaseEvents.push(phase)}).catch(()=>{})
+ }
+ await launchProfile()
  await page.goto(url,{waitUntil:'domcontentloaded'});await button(page,'Create or manage desktop').waitFor()
  await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000})
  report.environment.userAgent=await page.evaluate(()=>navigator.userAgent)
  report.storageBefore=await snapshotStorage()
+ await sampleMemory('before-seed')
  assert.ok((report.storageBefore.estimate.quota-report.storageBefore.estimate.usage)>=estimatedMedia*5+256*1024**2,'Insufficient origin storage quota for safe staged benchmark')
  // Guard: only seed a newly initialized empty, isolated synthetic profile. Never modify existing user records.
+ diagnosticPhase='seed-ingestion'
  await context.setOffline(true) // Actual image optimizer and backup must work using verified offline shell.
  const seedStart=performance.now()
  const expected=await page.evaluate(async({count,perImage})=>{
@@ -74,13 +129,13 @@ try{
   const originalStats=[],decisionGroups={},pixelSamples=[]
   const seedDeadline=performance.now()+15*60_000
   let optimizer=null,serial=0,workerElapsedMs=0,generationElapsedMs=0,sampleVerifyElapsedMs=0
-  const stop=()=>{optimizer?.terminate();optimizer=null}
+  const stop=()=>{if(optimizer){optimizer.onmessage=null;optimizer.onerror=null;optimizer.onmessageerror=null;optimizer.terminate()}optimizer=null}
   function optimize(blob){
    if(!optimizer)optimizer=new Worker(new URL('image-optimizer-worker.js',location.href),{type:'module',name:'study-representative-image-benchmark'})
    const id=++serial,worker=optimizer
    return new Promise(resolve=>{
     let done=false
-    const finish=(result,terminate=false)=>{if(done)return;done=true;clearTimeout(timer);if(terminate)stop();resolve(result)}
+    const finish=(result,terminate=false)=>{if(done)return;done=true;clearTimeout(timer);worker.onmessage=null;worker.onerror=null;worker.onmessageerror=null;if(terminate)stop();resolve(result)}
     const timer=setTimeout(()=>finish({kind:'keep',reason:'timeout'},true),15000)
     worker.onmessage=e=>{if(e.data?.id===id)finish(e.data.result)}
     worker.onerror=()=>finish({kind:'keep',reason:'codec-unavailable'},true)
@@ -103,6 +158,7 @@ try{
    const width=cat==='screenshot'||cat==='diagram'?1280:768,height=cat==='screenshot'||cat==='diagram'?800:640
    const canvas=new OffscreenCanvas(width,height),ctx=canvas.getContext('2d',{willReadFrequently:true,colorSpace:'srgb'})
    if(!ctx)throw Error('Canvas unavailable')
+   try{
    const topic=['ARP and Ethernet','TCP flow control','Linux permissions','Subnetting','Python functions','SQL transactions','Cryptography basics','Incident response','HTTP headers','Access control'][Math.floor(n/10)%10]
    const fill=(x,y,w,h,c)=>{ctx.fillStyle=c;ctx.fillRect(x,y,w,h)}
    const text=(str,x,y,size=20,color='#203348',bold=false)=>{ctx.fillStyle=color;ctx.font=(bold?'bold ':'')+size+'px sans-serif';ctx.fillText(str,x,y)}
@@ -140,6 +196,7 @@ try{
    const hdr=new Uint8Array(13),v=new DataView(hdr.buffer);v.setUint32(0,width);v.setUint32(4,height);hdr[8]=8;hdr[9]=2
    const packed=new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer())
    return {blob:new Blob([new Uint8Array([137,80,78,71,13,10,26,10]),chunk('IHDR',hdr),chunk('IDAT',packed),chunk('IEND',new Uint8Array())],{type:'image/png'}),cat,width,height}
+   }finally{canvas.width=1;canvas.height=1}
   }
   async function chooseImage(n){
    if(performance.now()>seedDeadline)throw Error('Representative fixture seed/optimizer exceeded bounded 15-minute deadline')
@@ -197,6 +254,10 @@ try{
      for(let k=0;k<perImage;k++)batch.push(track(entry('qa-card-'+i+'-'+k,deck,'card',theme+' கேள்வி '+n+'/'+k,{answer:'Meaning '+k+': '+theme+' · பொருள் சொல்லுங்கள்',trick:'Recall '+n+' and connect one example',html:'<p><strong>Extra:</strong> practice '+k+'; verify explanation.</p>'})))
     }
     await write(batch,assets)
+    // Drop transient Blob refs as soon as the durable 4-image batch commits.
+    assets.length=0;batch.length=0
+    const done=Math.min(start+4,count)
+    if(done%100===0||done===count)await window.__studyMemoryMilestone?.('seed-'+done+'-images')
    }
    // One read-only sample decode confirms the generated PNG is a real raster; restore gate decodes again.
    const sample=(await read('assets','get','qa-asset-0000')).blob,bitmap=await createImageBitmap(sample);if(bitmap.width!==1280||bitmap.height!==800)throw Error('Invalid PNG fixture');bitmap.close()
@@ -215,7 +276,25 @@ try{
  console.log('REPRESENTATIVE_INGESTION '+JSON.stringify(report.ingestion))
 
  if(await disk()<estimatedMedia*5+2*1024**3)throw Error('Disk guard after fixture seed: insufficient capacity for backup and restore')
- await page.reload({waitUntil:'domcontentloaded'});await button(page,'Create or manage desktop').waitFor()
+ await sampleMemory('after-seed-worker-terminated')
+ diagnosticPhase='pre-export-reopen'
+ if(restartAfterIngest){
+  const reopenStart=performance.now()
+  // Close entire browser process, no force-GC. Reuse only the persisted synthetic
+  // profile. This is a separate explicit mode, not auto recovery after a crash.
+  await cdp?.detach().catch(()=>{});cdp=null
+  await context.close();context=null;page=null
+  await sampleMemory('after-ingest-browser-process-closed',false)
+  await launchProfile()
+  await context.setOffline(true)
+  const rsp=await page.goto(url,{waitUntil:'domcontentloaded'});assert.equal(rsp.status(),200);assert.equal(rsp.fromServiceWorker(),true,'Restart must reopen from verified offline shell')
+  await button(page,'Create or manage desktop').waitFor()
+  await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000})
+  report.measurements.restartAfterIngestMs=ms(reopenStart)
+ }else{
+  await page.reload({waitUntil:'domcontentloaded'});await button(page,'Create or manage desktop').waitFor()
+ }
+ await sampleMemory('after-ingest-reopen-before-timed-export')
  await context.setOffline(true)
  report.storageAfterSeed=await snapshotStorage()
  // Canonical logical baseline, not browser quota/indexedDB disk estimate. Read
@@ -247,7 +326,7 @@ try{
   window.__benchFallback=state.fallbacks
   const stamp=(event,more={})=>{
    const trace=state.operations[active];if(!trace||!enabled)return
-   if(trace.events.length<80)trace.events.push({event,elapsedMs:Math.round((clock()-trace.start)*100)/100,...more})
+   if(trace.events.length<80){const record={event,elapsedMs:Math.round((clock()-trace.start)*100)/100,...more};trace.events.push(record);void window.__studyPhaseEvent?.({operation:active,...record}).catch(()=>{})}
   }
   let markerStopped=false
   async function pollMarker(){
@@ -291,6 +370,7 @@ try{
   window.__studyBenchStopMarker=()=>{markerStopped=true}
  },{enabled:traceEnabled})
  const dlg=await openBackup()
+ startSampling('timed-export')
  const workerStart=workers.length,exportStart=performance.now(),downloadWait=page.waitForEvent('download',{timeout:15*60_000}).then(download=>{report.measurements.downloadEventMs=ms(exportStart);return download})
  await click(dlg,'Export Study Desktop backup')
  const download=await downloadWait;assert.equal(await download.failure(),null)
@@ -298,7 +378,8 @@ try{
  const downloadPath=await download.path()
  report.measurements.downloadPathAvailableMs=ms(exportStart)
  await dlg.getByText(/Temporary backup prepared\. Download offered/).waitFor({state:'visible',timeout:15*60_000})
- report.measurements.exportMs=ms(exportStart) // unchanged click-to-completed download + success UI gate
+ report.measurements.exportMs=ms(exportStart)
+ stopSampling();diagnosticPhase='post-export';await sampleMemory('export-complete') // unchanged click-to-completed download + success UI gate
  report.measurements.downloadTransferAfterEventMs=Math.round((report.measurements.downloadCompletedMs-report.measurements.downloadEventMs)*100)/100
  const archive=await stat(downloadPath);report.archive={bytes:archive.size,sha256:await hashFile(downloadPath)}
  report.archive.rawBaselineSavingsBytes=report.rawBaseline.totalBytes-archive.size
@@ -320,11 +401,13 @@ try{
  assert.equal((await stat(namedPath)).size,archive.size)
  if(await disk()<estimatedMedia*2+2*1024**3)throw Error('Disk guard after named download copy')
  // Actual file picker, worker decode, staged verification, explicit user confirmation and activation.
+ startSampling('timed-import-verification')
  const importStart=performance.now(),importWorkerStart=workers.length,picker=page.waitForEvent('filechooser').then(chooser=>{report.measurements.importFileChooserEventMs=ms(importStart);return chooser})
  await click(dlg,'Import Study Desktop backup');await(await picker).setFiles(namedPath)
  report.measurements.importFileSelectedMs=ms(importStart)
  await dlg.getByText('Backup verified.',{exact:true}).waitFor({state:'visible',timeout:15*60_000})
  report.measurements.importVerifyMs=ms(importStart)
+ stopSampling();diagnosticPhase='verified-staging';await sampleMemory('import-verified')
  const importTrace=await page.evaluate(()=>window.__studyBenchTrace)
  assert.ok(importTrace.operations.import,'Import trusted click instrumentation missing')
  report.phases.operations.import=importTrace.operations.import;report.phases.fallbacks=importTrace.fallbacks
@@ -332,6 +415,7 @@ try{
  assert.deepEqual(await page.evaluate(()=>window.__benchFallback),[],'Backup worker switched to compatibility compression')
  const confirmation=dlg.getByRole('textbox',{name:'Confirm verified backup replacement',exact:true})
  assert.equal(await button(dlg,'Replace with verified backup').isEnabled(),false);await confirmation.fill('REPLACE')
+ startSampling('timed-activation-and-first-usable')
  const activationStart=performance.now(),navigation=page.waitForEvent('framenavigated',{predicate:f=>f===page.mainFrame(),timeout:15*60_000}).then(frame=>{report.measurements.activationNavigationCommitMs=ms(activationStart);return frame})
  await click(dlg,'Replace with verified backup');await navigation;await button(page,'Create or manage desktop').waitFor()
  report.measurements.activateAndReloadMs=ms(activationStart)
@@ -339,6 +423,7 @@ try{
  report.measurements.importVerifyPlusReloadMs=Math.round((report.measurements.importVerifyMs+report.measurements.activateAndReloadMs)*100)/100
  await usableNote()
  report.measurements.firstRestoredNoteUsableMs=ms(activationStart)
+ stopSampling();diagnosticPhase='post-restore';await sampleMemory('first-restored-image-usable')
  report.phases.activation.firstRestoredNoteAndImageUsableMs=report.measurements.firstRestoredNoteUsableMs
  report.measurements.importVerifyPlusFirstUsableMs=Math.round((report.measurements.importVerifyMs+report.measurements.firstRestoredNoteUsableMs)*100)/100
  report.storageAfterImport=await snapshotStorage()
@@ -367,8 +452,9 @@ try{
  report.measurements.importMBps=Math.round(expected.mediaBytes/(report.measurements.importVerifyPlusFirstUsableMs/1000)/1e6*100)/100
  report.status='completed';console.log('PRACTICAL_BENCH_RESULT '+JSON.stringify(report))
  if(count===1000&&(!report.budget.export10s||!report.budget.import30s))console.log('USER TARGET NOT MET in this run; do not claim pass')
-}catch(e){if(page&&!page.isClosed())try{const trace=await page.evaluate(()=>window.__studyBenchTrace);if(trace)report.partialPhaseTrace=trace}catch{};report.status='failed';report.error=e.stack||String(e);console.error(report.error);process.exitCode=1}
+}catch(e){stopSampling();diagnostics.failureCgroup=await cgroupSnapshot();diagnostics.failureChromiumProcesses=await procSnapshot();await sampleMemory('caught-failure',false);if(page&&!page.isClosed())try{const trace=await page.evaluate(()=>window.__studyBenchTrace);if(trace)report.partialPhaseTrace=trace}catch{};report.status='failed';report.error=e.stack||String(e);console.error(report.error);process.exitCode=1}
 finally{
+ stopSampling();await sampleMemory('before-cleanup',false)
  report.diskBeforeCleanup=await disk().catch(()=>null);report.memoryEnd=memory()
  if(context)await context.close().catch(()=>{})
  if(server?.listening)await new Promise(r=>server.close(r))
