@@ -1,5 +1,7 @@
 name: Manual synthetic IndexedDB scaling benchmark
 on:
+  push:
+    branches: ['benchmark/practical-io-v2']
   workflow_dispatch:
     inputs:
       records:
@@ -32,7 +34,7 @@ jobs:
         timeout-minutes: 20
         env:
           STUDY_PLAYWRIGHT_MODULE: ${{ github.workspace }}/qa/browser/node_modules/playwright
-          STUDY_SCALE_RECORDS: ${{ inputs.records }}
+          STUDY_SCALE_RECORDS: ${{ inputs.records || '10000' }}
           STUDY_SCALE_ALLOW_LARGE: ${{ inputs.records == '1000000' && 'YES' || 'NO' }}
           STUDY_SCALE_CAP_MIB: ${{ inputs.records == '1000000' && '512' || '256' }}
           STUDY_SCALE_REPORT: ${{ runner.temp }}/study-scale-report.json
