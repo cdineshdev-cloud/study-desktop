@@ -1,0 +1,177 @@
+/** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
+import assert from 'node:assert/strict'
+import {createRequire} from 'node:module'
+import {mkdtemp,rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {resolve,join,dirname} from 'node:path'
+import {fileURLToPath,pathToFileURL} from 'node:url'
+import {build} from 'esbuild'
+const qaDeps=process.argv[2];if(!qaDeps)throw Error('Pass absolute test-only node_modules')
+const req=createRequire(join(resolve(qaDeps),'..','package.json'))
+const {JSDOM,VirtualConsole}=req('jsdom')
+const fake=req('fake-indexeddb')
+const dom=new JSDOM('<!doctype html><html><body><div id="root"></div><div id="warning" hidden></div><div id="toast" hidden></div></body></html>',{url:'https://qa-study-desktop.invalid/',pretendToBeVisual:true,virtualConsole:new VirtualConsole()})
+const set=(k,v)=>Object.defineProperty(globalThis,k,{value:v,writable:true,configurable:true})
+set('window',dom.window);set('document',dom.window.document);set('navigator',dom.window.navigator);set('localStorage',dom.window.localStorage);set('location',dom.window.location)
+for(const k of ['HTMLElement','HTMLInputElement','HTMLSelectElement','Element','Text','Node','DOMParser','MutationObserver','CustomEvent','Event','MouseEvent','KeyboardEvent','Range','Selection','FormData','DOMRect','HTMLDialogElement'])set(k,dom.window[k])
+for(const k of ['getSelection','getComputedStyle','requestAnimationFrame','cancelAnimationFrame'])set(k,dom.window[k].bind(dom.window))
+for(const k of ['indexedDB','IDBKeyRange','IDBCursor','IDBDatabase','IDBIndex','IDBObjectStore','IDBRequest','IDBTransaction','IDBOpenDBRequest'])set(k,fake[k])
+Object.defineProperty(navigator,'locks',{value:{request:(_name,_opts,fn)=>Promise.resolve(fn({name:_name}))}})
+dom.window.HTMLElement.prototype.scrollIntoView=function(){}
+if(!dom.window.Range.prototype.getClientRects)dom.window.Range.prototype.getClientRects=function(){return []}
+if(!dom.window.Range.prototype.getBoundingClientRect)dom.window.Range.prototype.getBoundingClientRect=function(){return new DOMRect()}
+if(!dom.window.document.elementFromPoint)dom.window.document.elementFromPoint=()=>document.body
+if(!dom.window.HTMLDialogElement.prototype.showModal)dom.window.HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','')}
+if(!dom.window.HTMLDialogElement.prototype.close)dom.window.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');this.dispatchEvent(new Event('close'))}
+set('FileReader',class{ async readAsDataURL(blob){try{this.result='data:'+blob.type+';base64,'+Buffer.from(await blob.arrayBuffer()).toString('base64');this.onload?.()}catch(e){this.error=e;this.onerror?.()}}})
+set('innerWidth',1280);set('innerHeight',800);dom.window.innerWidth=1280;dom.window.innerHeight=800
+const media=q=>({matches:innerWidth<=650&&/max-width|pointer:coarse/.test(q||''),addEventListener(){},removeEventListener(){},addListener(){},removeListener(){}})
+set('matchMedia',media);dom.window.matchMedia=media
+set('CSS',{escape:s=>String(s).replace(/[^a-zA-Z0-9_-]/g,'\\$&')})
+dom.window.HTMLElement.prototype.scrollTo=function(){}
+const blobs=new Map();let downloaded
+const createUrl=URL.createObjectURL.bind(URL);URL.createObjectURL=blob=>{const url=createUrl(blob);blobs.set(url,blob);return url}
+dom.window.HTMLAnchorElement.prototype.click=function(){if(this.download)downloaded={blob:blobs.get(this.href),filename:this.download}}
+const originalClick=dom.window.HTMLInputElement.prototype.click
+dom.window.HTMLInputElement.prototype.click=function(){if(this.type!=='file')originalClick.call(this)}
+const bundleDir=await mkdtemp(join(tmpdir(),'study-app-qa-'))
+const checkout=resolve(dirname(fileURLToPath(import.meta.url)),'..')
+const target=join(bundleDir,'app.mjs')
+const sleep=ms=>new Promise(r=>setTimeout(r,ms))
+const until=async(fn,label='',ms=60000)=>{const start=Date.now();while(Date.now()-start<ms){const result=fn();if(result)return result;await sleep(25)}throw Error('Timed out waiting for '+label+'; visible: '+document.body.textContent.slice(-650))}
+let module
+const results=[]
+async function test(name,fn){console.log('RUN',name);try{await fn();results.push({name,status:'PASS'});console.log('PASS',name)}catch(e){results.push({name,status:'FAIL',error:e.stack||String(e)});console.log('FAIL',name,e.message)}}
+const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+label+'"]')
+const active=()=>document.querySelector('.window.active:not([hidden])')
+const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
+async function click(label,scope=document){const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
+async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
+const dialog=()=>document.querySelector('dialog[open]')
+function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:input.tagName==='SELECT'?dom.window.HTMLSelectElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))}
+async function submit(text){const d=await until(dialog,'dialog');const b=await until(()=>[...d.querySelectorAll('button')].find(x=>x.textContent===text&&!x.disabled),text);b.click();await sleep(60)}
+async function create(kind,name,root=false){
+ await sleep(250)
+ const parent=root?document:await until(active,'active folder')
+ await click(root?'Create or manage desktop':'Create item',parent)
+ await menu('New '+kind)
+ const input=await until(()=>dialog()?.querySelector('input[name=name]'),'name input')
+ setValue(input,name);await submit('Create');await until(()=>!dialog(),'dialog saved')
+}
+async function selectFile(file){
+ const pick=await until(()=>document.querySelector('input[type=file]'),'file picker')
+ Object.defineProperty(pick,'files',{value:[file],configurable:true})
+ pick.dispatchEvent(new Event('change',{bubbles:true}));await sleep(60)
+}
+async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
+async function backupPanel(){await click('Create or manage desktop');await menu('Backup & Restore');await until(dialog,'backup panel')}
+try{
+ console.log('Bundling actual React application and store')
+ await build({stdin:{contents:"import './src/main';export * from './src/store';export * from './src/drafts';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
+ module=await import(pathToFileURL(target).href)
+
+ const root={id:'large-folder',parentId:'',name:'Large folder',type:'folder',updated:1,order:1}
+ const list=Array.from({length:330},(_,i)=>({id:'folder-'+String(i).padStart(3,'0'),parentId:root.id,type:'folder',name:'Folder '+String(i).padStart(3,'0'),order:i,updated:i}))
+ // Two notes exercise real rich-content search; only synthetic content.
+ list[17]={...list[17],type:'note',html:'<p>தமிழ் கெ Caf\u00e9</p>'}
+ list[319]={...list[319],type:'note',html:'<p>Other search target</p>'}
+ const tile=id=>active()?.querySelector('[data-file-id="'+id+'"] .file-tile')
+ const scoped=()=>active()?.querySelector('.finder')
+ const count=()=>scoped()?.querySelectorAll('[data-file-id]').length
+ const returnToRoot=async()=>{if(scoped()?.getAttribute('aria-label')!=='Large folder'){const back=button('Back',scoped());if(back&&!back.disabled){await click('Back',scoped());await until(()=>scoped()?.getAttribute('aria-label')==='Large folder','large folder restored')}}while(button('Previous page',scoped())&&!button('Previous page',scoped()).disabled){await click('Previous page',scoped());await sleep(30)}}
+ const key=(el,key,extra={})=>{el.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...extra}))}
+ const ctrlClick=(el,shift=false)=>el.dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:!shift,shiftKey:shift,detail:1}))
+ await test('Synthetic folder fixture opens actual Finder, bounded first/second/last page',async()=>{
+  await until(()=>button('Create or manage desktop'),'desktop ready')
+  await module.put(root)
+  for(let i=0;i<list.length;i+=50)await module.put(...list.slice(i,i+50))
+  await until(()=>button('Large folder — Folder'),'folder on desktop')
+  await click('Large folder — Folder')
+  await until(()=>tile('folder-000'),'first tile')
+  assert.equal(count(),144)
+  await click('Next page',scoped());await until(()=>tile('folder-144'),'second page');assert.equal(count(),144)
+  await click('Next page',scoped());await until(()=>tile('folder-288'),'third page');assert.equal(count(),42)
+  assert.equal(button('Next page',scoped()).disabled,true)
+  await click('Previous page',scoped());await click('Previous page',scoped());await until(()=>tile('folder-000'),'back to first page')
+ })
+ await test('Hidden selection is cleared by search and favourites; Delete and Cut cannot target the hidden entry',async()=>{
+  await returnToRoot()
+  const victim=tile('folder-000');ctrlClick(victim);await until(()=>victim.getAttribute('aria-pressed')==='true','selected victim')
+  const input=scoped().querySelector('input[aria-label="Search this folder"]')
+  setValue(input,'Other search target');await until(()=>count()===1&&tile('folder-319'),'filtered result')
+  key(scoped(),'Delete');key(scoped(),'x',{ctrlKey:true});await sleep(60)
+  assert.equal(dialog(),null);assert.equal(module.get('folder-000').trash,undefined)
+  await click('Folder actions',scoped());assert.equal([...document.querySelectorAll('[role=menuitem]')].find(x=>x.textContent==='Paste').disabled,true)
+  key(document.querySelector('[role=menuitem]'),'Escape')
+  await click('Clear search',scoped());await until(()=>tile('folder-000'),'search cleared')
+  assert.equal(tile('folder-000').getAttribute('aria-pressed'),'false')
+  ctrlClick(tile('folder-000'));await until(()=>tile('folder-000').getAttribute('aria-pressed')==='true','selected victim again')
+  await click('Folder actions',scoped());await menu('Show favourites');await until(()=>count()===0,'empty favourites')
+  key(scoped(),'Delete');key(scoped(),'x',{ctrlKey:true});await sleep(60);assert.equal(dialog(),null);assert.equal(module.get('folder-000').trash,undefined)
+  await click('Show all items',scoped());await until(()=>tile('folder-000'),'favourites cleared');assert.equal(tile('folder-000').getAttribute('aria-pressed'),'false')
+ })
+ await test('Roving tile focus and keyboard selection, focused context action, menu focus return, and focused Enter',async()=>{
+  await returnToRoot()
+  const a=tile('folder-000'),b=tile('folder-001')
+  a.focus();await sleep(30);assert.equal(a.tabIndex,0);assert.equal(b.tabIndex,-1)
+  key(a,' ');await until(()=>a.getAttribute('aria-pressed')==='true','Space selected first')
+  key(a,'ArrowRight');await until(()=>document.activeElement===b,'second focused');assert.equal(b.tabIndex,0);assert.equal(a.tabIndex,-1)
+  key(b,'ContextMenu');await until(()=>document.querySelector('[role=menuitem]'),'keyboard context menu')
+  assert.equal(b.getAttribute('aria-pressed'),'true');assert.equal(a.getAttribute('aria-pressed'),'false')
+  key(document.activeElement,'Escape');await until(()=>document.activeElement===b,'menu focus returned')
+  key(b,'End');await until(()=>document.activeElement===tile('folder-143'),'End focus')
+  key(document.activeElement,'Home');await until(()=>document.activeElement===a,'Home focus')
+  // Keep second selected; focused Enter must open the first rather than old selection.
+  key(a,'Enter');await until(()=>scoped()?.getAttribute('aria-label')==='Folder 000','focused folder opened')
+  await click('Back',scoped());await until(()=>tile('folder-000'),'back to parent')
+  const input=scoped().querySelector('input[aria-label="Search this folder"]')
+  input.focus();key(input,'n',{ctrlKey:true,shiftKey:true});key(input,'Delete');key(input,'a',{ctrlKey:true});await sleep(50);assert.equal(dialog(),null)
+ })
+ await test('Cross-page selection, clipboard and nested folder navigation remain operational',async()=>{
+  ctrlClick(tile('folder-000'));await sleep(80)
+  await click('Next page',scoped());await until(()=>tile('folder-144'),'second page')
+  ctrlClick(tile('folder-144'));await until(()=>scoped().textContent.includes('2 selected'),'cross-page selection')
+  await click('Selected item actions',scoped());await menu('Copy')
+  await click('Clear selection',scoped())
+  await click('Folder 145 — Folder',scoped());await until(()=>scoped()?.getAttribute('aria-label')==='Folder 145','child navigation')
+  await sleep(200);await click('Folder actions',scoped());await menu('Paste')
+  await until(()=>count()===2,'two pasted folders')
+  assert.equal(module.kids('folder-145').length,2)
+  await click('Back',scoped());await until(()=>tile('folder-000'),'return to parent')
+ })
+ await test('Search is cancellable, canonical Tamil/English rich text, paging reset and list/grid stay bounded',async()=>{
+  await returnToRoot();await click('Next page',scoped());await until(()=>tile('folder-144'),'second page')
+  const input=await until(()=>scoped()?.querySelector('input[aria-label="Search this folder"]'),'search input')
+  setValue(input,'Other search target');await sleep(15);setValue(input,'CAFÉ'.normalize('NFD'))
+  await until(()=>count()===1&&!!tile('folder-017'),'canonical rich search result')
+  assert.equal(!!tile('folder-319'),false)
+  setValue(input,'கெ'.normalize('NFD'));await until(()=>count()===1&&!!tile('folder-017')&&scoped().querySelector('[aria-busy]')?.getAttribute('aria-busy')==='false','Tamil search')
+  await click('Clear search',scoped());await until(()=>tile('folder-000'),'clear resets page')
+  await click('Switch to list view',scoped());await until(()=>scoped()?.querySelector('.finder-list'),'list view');assert.equal(count(),144)
+  await click('Next page',scoped());await until(()=>tile('folder-144'),'list page 2');assert.equal(count(),144)
+  await click('Switch to grid view',scoped());await until(()=>scoped()?.querySelector('.finder-grid'),'grid view');assert.ok(count()<=144)
+ })
+ await test('Name sort and explicit page selection retain ordering; mobile Finder remains bounded',async()=>{
+  await returnToRoot();await click('Folder actions',scoped());await menu('Sort by…');const d=await until(dialog,'sort dialog');setValue(d.querySelector('select[name=sort]'),'Name')
+  const transaction=module.db.transaction.bind(module.db);let release,entered=false
+  const gate=new Promise(r=>{release=r})
+  module.db.transaction=async(...args)=>{entered=true;await gate;return transaction(...args)}
+  try{
+   const apply=[...d.querySelectorAll('button')].find(x=>x.textContent==='Apply')
+   apply.click();await until(()=>entered,'sort write queued')
+   await sleep(25)
+   assert.equal(dialog(),d,'sort dialog must stay open until persistence commits')
+   assert.equal([...d.querySelectorAll('button')].find(x=>x.textContent==='Working…')?.disabled,true,'submit must remain busy')
+   assert.notEqual(module.get(root.id).sort,'Name','sort not yet persisted')
+  }finally{module.db.transaction=transaction;release()}
+  await until(()=>module.get(root.id).sort==='Name'&&!dialog()&&scoped()?.dataset.sort==='Name','sort persisted and dialog closed')
+  await until(()=>tile('folder-000'),'name sort first page')
+  const before=[...scoped().querySelectorAll('[data-file-id]')].map(x=>x.dataset.fileId)
+  assert.equal(before.length,144)
+  set('innerWidth',390);set('innerHeight',844);window.innerWidth=390;window.innerHeight=844;window.dispatchEvent(new Event('resize'));await until(()=>document.querySelector('.mobile-dock')&&scoped()?.dataset.sort==='Name','mobile shell and committed sort')
+  assert.equal(count(),144);await click('Next page',scoped());await until(()=>tile('folder-144'),'mobile next page');assert.equal(count(),144)
+ })
+}finally{
+ console.log(JSON.stringify({results,passed:results.filter(r=>r.status==='PASS').length,failed:results.filter(r=>r.status==='FAIL').length},null,2))
+ dom.window.close();await rm(bundleDir,{recursive:true,force:true});process.exitCode=results.some(r=>r.status==='FAIL')?1:0
+}

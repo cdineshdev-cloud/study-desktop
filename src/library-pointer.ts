@@ -1,0 +1,112 @@
+/** The active library is a small atomic pointer, not a destructive rename/clear.
+ * Only this app's strictly named local IndexedDB libraries may be selected.
+ */
+export const DEFAULT_LIBRARY='study-desktop'
+export const LIBRARY_PREFIX='study-desktop-library-'
+export const SELECTION_KEY='study.desktop.active-library.v1'
+export const CONTENT_SCHEMA={entries:'id,parentId,type,updated',assets:'id',progress:'id,due',history:'id,card,time',preferences:'id',positions:'id'} as const
+export const PORTABLE_SCHEMA={...CONTENT_SCHEMA,assetMeta:'id',marks:'id',workspaceMeta:'id'} as const
+export type LibraryRef=Readonly<{name:string;transcript:string|null}>
+export type LibrarySelection=Readonly<{version:1;generation:number;active:LibraryRef;retained:LibraryRef[]}>
+const standard=():LibraryRef=>({name:DEFAULT_LIBRARY,transcript:null})
+const plain=(x:unknown):x is Record<string,unknown>=>!!x&&typeof x==='object'&&!Array.isArray(x)&&Object.getPrototypeOf(x)===Object.prototype
+const exact=(x:Record<string,unknown>,keys:string[])=>Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k))
+export const isPortableName=(name:unknown):name is string=>typeof name==='string'&&/^study-desktop-library-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(name)
+const validTranscript=(x:unknown):x is string=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x)
+function ref(x:unknown):LibraryRef{
+ if(!plain(x)||!exact(x,['name','transcript'])||!((x.name===DEFAULT_LIBRARY&&x.transcript===null)||(isPortableName(x.name)&&validTranscript(x.transcript))))throw Error('The local library selection is invalid. Existing databases were not changed.')
+ return {name:x.name as string,transcript:x.transcript as string|null}
+}
+export function parseSelection(raw:string|null):LibrarySelection{
+ if(raw===null)return {version:1,generation:0,active:standard(),retained:[]}
+ try{
+  const value=JSON.parse(raw) as unknown
+  if(!plain(value)||!exact(value,['version','generation','active','retained'])||value.version!==1||!Number.isSafeInteger(value.generation)||Number(value.generation)<1||!Array.isArray(value.retained)||value.retained.length>1000)throw Error()
+  const active=ref(value.active),retained=value.retained.map(ref),names=[active.name,...retained.map(r=>r.name)]
+  if(new Set(names).size!==names.length)throw Error()
+  return {version:1,generation:value.generation as number,active,retained}
+ }catch{throw Error('The local library selection is unreadable. Choose a retained library to recover; no database was cleared.')}
+}
+export function selectionRaw(){return localStorage.getItem(SELECTION_KEY)}
+export function currentSelection(){return parseSelection(selectionRaw())}
+function uniqueRefs(active:LibraryRef,refs:LibraryRef[]){
+ const seen=new Set([active.name]);return refs.filter(x=>!seen.has(x.name)&&(seen.add(x.name),true))
+}
+/** Assumes caller holds app writer lock and has verified all candidate DB facts.
+ * Compare raw storage to the exact observed selection immediately before the
+ * single, synchronous atomic setItem. A failed storage write leaves the old
+ * selection untouched. No database clear/delete occurs here.
+ */
+export function switchSelection(expectedRaw:string|null,target:LibraryRef,recovered?:LibraryRef[]):LibrarySelection{
+ const targetRef=ref(target)
+ if(selectionRaw()!==expectedRaw)throw Error('The active library selection changed. Reload before switching libraries.')
+ let previous:LibrarySelection,validPrevious=true
+ try{previous=parseSelection(expectedRaw)}catch(e){if(!recovered)throw e;validPrevious=false;previous={version:1,generation:0,active:standard(),retained:[]}}
+ const prior=validPrevious?[previous.active,...previous.retained]:[]
+ const available=recovered?[...recovered.map(ref),...prior]:prior
+ const retained=uniqueRefs(targetRef,available)
+ if(retained.length>1000||previous.generation>=Number.MAX_SAFE_INTEGER)throw Error('Too many retained library selections; export and review them before switching.')
+ const next:LibrarySelection={version:1,generation:previous.generation+1,active:targetRef,retained}
+ localStorage.setItem(SELECTION_KEY,JSON.stringify(next))
+ return next
+}
+const request=<T>(r:IDBRequest<T>)=>new Promise<T>((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error??Error('Local database read failed'))})
+const completion=(tx:IDBTransaction)=>new Promise<void>((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error??Error('Local database transaction aborted'));tx.onerror=()=>{}})
+async function openExisting(name:string):Promise<IDBDatabase>{
+ if(name!==DEFAULT_LIBRARY&&!isPortableName(name))throw Error('Unrecognized library name')
+ return new Promise((resolve,reject)=>{
+  const r=indexedDB.open(name);let missing=false
+  r.onupgradeneeded=()=>{missing=true;r.transaction?.abort()} // never create an empty replacement
+  r.onerror=()=>reject(Error(missing?'The selected local library is missing. No empty workspace was created.':'Could not open the selected local library.'))
+  r.onblocked=()=>reject(Error('The selected library is blocked by another browser tab.'))
+  r.onsuccess=()=>{if(missing){r.result.close();reject(Error('The selected library is missing.'))}else resolve(r.result)}
+ })
+}
+/** Verify marker, schema, and preferences in the existing database without a
+ * schema upgrade or write. Marker is not a continuous content hash: later
+ * legitimate user edits do not update the initial import transcript.
+ */
+export async function inspectExistingLibrary(name:string,expected?:LibraryRef):Promise<LibraryRef>{
+ const connection=await openExisting(name)
+ try{
+  const portable=isPortableName(name),schema=portable?PORTABLE_SCHEMA:CONTENT_SCHEMA
+  for(const table of Object.keys(schema))if(!connection.objectStoreNames.contains(table))throw Error('Selected library has an incompatible database schema.')
+  const tx=connection.transaction(Object.keys(schema),'readonly'),done=completion(tx)
+  try{
+   for(const [table,description] of Object.entries(schema)){const [keyPath,...indexes]=description.split(','),store=tx.objectStore(table);if(store.keyPath!==keyPath||indexes.some(index=>!store.indexNames.contains(index)||store.index(index).keyPath!==index))throw Error('Selected library has incompatible database indexes.')}
+   const prefsRequest=request(tx.objectStore('preferences').get('prefs'))
+   const markerRequest=portable?request(tx.objectStore('workspaceMeta').get('activation')):Promise.resolve(undefined)
+   const [prefs,marker]=await Promise.all([prefsRequest,markerRequest]);await done
+   if(!prefs||prefs.id!=='prefs'||typeof prefs.theme!=='string'||prefs.migrated!==true)throw Error('Selected library preferences are missing or incompatible.')
+   const result=portable?ref({name,transcript:marker?.status==='verified'&&marker?.report?.verified===true?marker.report.transcript:null}):standard()
+   if(expected&&(result.name!==expected.name||result.transcript!==expected.transcript))throw Error('Selected library verification marker does not match the committed pointer.')
+   return result
+  }catch(e){await done.catch(()=>{});throw e}
+ }finally{connection.close()}
+}
+export async function discoverRetainedLibraries():Promise<LibraryRef[]>{
+ // Only inspect this app's exact names. No unrelated origins or IDB names.
+ const names=new Set<string>([DEFAULT_LIBRARY])
+ try{const selection=currentSelection();names.add(selection.active.name);for(const prior of selection.retained)names.add(prior.name)}catch{/* malformed pointer: discover by strict name */}
+ if(typeof indexedDB.databases==='function')for(const info of await indexedDB.databases())if(isPortableName(info.name))names.add(info.name)
+ const found:LibraryRef[]=[]
+ for(const name of names)try{found.push(await inspectExistingLibrary(name))}catch{/* missing/unverified/receiving stages are not selectable */}
+ return found
+}
+export async function hasVerifiedPortableLibrary(){
+ if(typeof indexedDB.databases!=='function')return false
+ for(const info of await indexedDB.databases())if(isPortableName(info.name))try{await inspectExistingLibrary(info.name);return true}catch{/* unverified stage */}
+ return false
+}
+
+export type LibraryDescription={ref:LibraryRef;entries:number;createdAt:number|null}
+export async function describeLibrary(library:LibraryRef):Promise<LibraryDescription>{
+ await inspectExistingLibrary(library.name,library)
+ const db=await openExisting(library.name)
+ try{
+  const portable=isPortableName(library.name),tx=db.transaction(portable?['entries','workspaceMeta']:['entries'],'readonly'),done=completion(tx)
+  try{const count=request(tx.objectStore('entries').count()),marker=portable?request(tx.objectStore('workspaceMeta').get('activation')):Promise.resolve(undefined)
+   const [entries,meta]=await Promise.all([count,marker]);await done;return {ref:library,entries,createdAt:Number.isFinite(meta?.createdAt)?meta.createdAt:null}
+  }catch(e){await done.catch(()=>{});throw e}
+ }finally{db.close()}
+}

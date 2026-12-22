@@ -1,0 +1,105 @@
+/** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
+import assert from 'node:assert/strict'
+import {createRequire} from 'node:module'
+import {mkdtemp,rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {resolve,join,dirname} from 'node:path'
+import {fileURLToPath,pathToFileURL} from 'node:url'
+import {build} from 'esbuild'
+const qaDeps=process.argv[2];if(!qaDeps)throw Error('Pass absolute test-only node_modules')
+const req=createRequire(join(resolve(qaDeps),'..','package.json'))
+const {JSDOM,VirtualConsole}=req('jsdom')
+const fake=req('fake-indexeddb')
+const dom=new JSDOM('<!doctype html><html><body><div id="root"></div><div id="warning" hidden></div><div id="toast" hidden></div></body></html>',{url:'https://qa-study-desktop.invalid/',pretendToBeVisual:true,virtualConsole:new VirtualConsole()})
+const set=(k,v)=>Object.defineProperty(globalThis,k,{value:v,writable:true,configurable:true})
+set('window',dom.window);set('document',dom.window.document);set('navigator',dom.window.navigator);set('localStorage',dom.window.localStorage);set('location',dom.window.location)
+for(const k of ['HTMLElement','HTMLInputElement','HTMLSelectElement','Element','Text','Node','DOMParser','MutationObserver','CustomEvent','Event','MouseEvent','KeyboardEvent','Range','Selection','FormData','DOMRect','HTMLDialogElement'])set(k,dom.window[k])
+for(const k of ['getSelection','getComputedStyle','requestAnimationFrame','cancelAnimationFrame'])set(k,dom.window[k].bind(dom.window))
+for(const k of ['indexedDB','IDBKeyRange','IDBCursor','IDBDatabase','IDBIndex','IDBObjectStore','IDBRequest','IDBTransaction','IDBOpenDBRequest'])set(k,fake[k])
+Object.defineProperty(navigator,'locks',{value:{request:(_name,_opts,fn)=>Promise.resolve(fn({name:_name}))}})
+dom.window.HTMLElement.prototype.scrollIntoView=function(){}
+if(!dom.window.Range.prototype.getClientRects)dom.window.Range.prototype.getClientRects=function(){return []}
+if(!dom.window.Range.prototype.getBoundingClientRect)dom.window.Range.prototype.getBoundingClientRect=function(){return new DOMRect()}
+if(!dom.window.document.elementFromPoint)dom.window.document.elementFromPoint=()=>document.body
+if(!dom.window.HTMLDialogElement.prototype.showModal)dom.window.HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','')}
+if(!dom.window.HTMLDialogElement.prototype.close)dom.window.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');this.dispatchEvent(new Event('close'))}
+set('FileReader',class{ async readAsDataURL(blob){try{this.result='data:'+blob.type+';base64,'+Buffer.from(await blob.arrayBuffer()).toString('base64');this.onload?.()}catch(e){this.error=e;this.onerror?.()}}})
+set('innerWidth',1280);set('innerHeight',800)
+let phoneMode=false;const media=q=>({matches:phoneMode&&/max-width|pointer:coarse/.test(q||''),addEventListener(){},removeEventListener(){},addListener(){},removeListener(){}})
+set('matchMedia',media);dom.window.matchMedia=media
+set('CSS',{escape:s=>String(s).replace(/[^a-zA-Z0-9_-]/g,'\\$&')})
+dom.window.HTMLElement.prototype.scrollTo=function(){}
+const blobs=new Map();let downloaded
+const createUrl=URL.createObjectURL.bind(URL);URL.createObjectURL=blob=>{const url=createUrl(blob);blobs.set(url,blob);return url}
+dom.window.HTMLAnchorElement.prototype.click=function(){if(this.download)downloaded={blob:blobs.get(this.href),filename:this.download}}
+const originalClick=dom.window.HTMLInputElement.prototype.click
+dom.window.HTMLInputElement.prototype.click=function(){if(this.type!=='file')originalClick.call(this)}
+const bundleDir=await mkdtemp(join(tmpdir(),'study-app-qa-'))
+const checkout=resolve(dirname(fileURLToPath(import.meta.url)),'..')
+const target=join(bundleDir,'app.mjs')
+const sleep=ms=>new Promise(r=>setTimeout(r,ms))
+const until=async(fn,label='',ms=60000)=>{const start=Date.now();while(Date.now()-start<ms){const result=fn();if(result)return result;await sleep(25)}throw Error('Timed out waiting for '+label+'; visible: '+document.body.textContent.slice(-650))}
+let module
+const results=[]
+async function test(name,fn){console.log('RUN',name);try{await fn();results.push({name,status:'PASS'});console.log('PASS',name)}catch(e){results.push({name,status:'FAIL',error:e.stack||String(e)});console.log('FAIL',name,e.message)}}
+const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+label+'"]')
+const active=()=>document.querySelector('.window.active:not([hidden])')
+const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
+async function click(label,scope=document){const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
+async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
+const dialog=()=>document.querySelector('dialog[open]')
+function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))}
+async function submit(text){const d=await until(dialog,'dialog');const b=await until(()=>[...d.querySelectorAll('button')].find(x=>x.textContent===text&&!x.disabled),text);b.click();await sleep(60)}
+async function create(kind,name,root=false){
+ await sleep(250)
+ const parent=root?document:await until(active,'active folder')
+ await click(root?'Create or manage desktop':'Create item',parent)
+ await menu('New '+kind)
+ const input=await until(()=>dialog()?.querySelector('input[name=name]'),'name input')
+ setValue(input,name);await submit('Create');await until(()=>!dialog(),'dialog saved')
+}
+async function selectFile(file){
+ const pick=await until(()=>document.querySelector('input[type=file]'),'file picker')
+ Object.defineProperty(pick,'files',{value:[file],configurable:true})
+ pick.dispatchEvent(new Event('change',{bubbles:true}));await sleep(60)
+}
+async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
+async function backupPanel(){await click('Create or manage desktop');await menu('Backup & Restore');await until(dialog,'backup panel')}
+try{
+ console.log('Bundling actual React application and store')
+ await build({stdin:{contents:"import './src/main';export * from './src/store';export * from './src/drafts';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
+ module=await import(pathToFileURL(target).href)
+ let alpha, beta, folder, child, normal
+ await test('Dock context menu acts on exact window, keyboard escapes and show desktop preserves all',async()=>{
+  await until(()=>button('Create or manage desktop'),'desktop ready')
+  await create('Note','Alpha',true);alpha=await until(()=>[...module.items.values()].find(x=>x.name==='Alpha'),'alpha');await until(editor,'alpha editor');await click('Minimize window',active())
+  await create('Note','Beta',true);beta=await until(()=>[...module.items.values()].find(x=>x.name==='Beta'),'beta');const ed=await until(editor,'beta editor');ed.commands.setContent('<p>தமிழ் draft</p>',{emitUpdate:true})
+  const dock=()=>document.querySelector('#dock'),icon=label=>button('Show '+label,dock()),context=()=>document.querySelector('.dock-context-menu'),ctxItem=label=>[...context()?.querySelectorAll('[role=menuitem]')??[]].find(x=>x.textContent===label)
+  const rightclick=target=>target.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:1278,clientY:798}))
+  rightclick(icon('Alpha'));await until(context,'Alpha Dock menu');assert.equal(active().getAttribute('aria-label'),'Beta');assert.equal(context().getAttribute('aria-label'),'Window actions for Alpha');assert.ok(ctxItem('Restore window'));assert.ok(ctxItem('Maximize window'));assert.ok(ctxItem('Open containing folder'));assert.ok(ctxItem('Show Desktop / Beta'));assert.ok(ctxItem('Close window'))
+  assert.equal(icon('Alpha').getAttribute('aria-expanded'),'true');assert.equal(document.activeElement,ctxItem('Restore window'));assert.ok(parseFloat(context().style.left)<=1280&&parseFloat(context().style.top)<=800)
+  document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));assert.equal(document.activeElement,ctxItem('Maximize window'))
+  document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await until(()=>!context(),'menu dismissed');assert.equal(document.activeElement,icon('Alpha'));assert.equal(document.querySelector('.dock-tooltip')?.textContent,'Alpha')
+  icon('Alpha').dispatchEvent(new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true}));await until(context,'keyboard menu');ctxItem('Restore window').click();await until(()=>active()?.getAttribute('aria-label')==='Alpha','restore selected window');assert.equal(document.querySelectorAll('[data-win]').length,2)
+  rightclick(icon('Alpha'));await until(context,'menu');ctxItem('Maximize window').click();await until(()=>active()?.classList.contains('maximized'),'maximized Alpha');assert.equal(active().style.width,'100%')
+  await click('Show open windows',document.querySelector('#dock-shell'));rightclick(icon('Alpha'));await until(context,'maximized menu');ctxItem('Restore window size').click();await until(()=>!active()?.classList.contains('maximized'),'restored size')
+  rightclick(icon('Beta'));await until(context,'Beta menu');ctxItem('Close window').click();await until(()=>document.querySelectorAll('[data-win]').length===1,'only Beta closed');assert.equal(active().getAttribute('aria-label'),'Alpha')
+  // Reopen Beta and preserve both logical windows on Desktop action.
+  button('Beta — Note').dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}));await until(()=>active()?.getAttribute('aria-label')==='Beta','beta reopened');assert.match((await until(editor,'beta editor')).getHTML(),/தமிழ் draft/)
+  await click('Show desktop',dock());assert.equal(active(),null);assert.equal(document.querySelectorAll('[data-win]').length,2);assert.equal(dock().hidden,false)
+  await click('Show Beta',dock());assert.equal(active().getAttribute('aria-label'),'Beta');assert.equal(document.querySelectorAll('[data-win]').length,2)
+  phoneMode=true;set('innerWidth',390);set('innerHeight',844);window.dispatchEvent(new Event('resize'));await sleep(50);await click('Show open windows',active().querySelector('header'))
+  const synth=(el,type,x,y)=>{const ev=new MouseEvent(type,{bubbles:true,cancelable:true,clientX:x,clientY:y,button:0});Object.defineProperties(ev,{pointerId:{value:7},pointerType:{value:'touch'},isPrimary:{value:true}});el.dispatchEvent(ev)}
+  let a=icon('Alpha');synth(a,'pointerdown',30,800);synth(a,'pointermove',65,800);await sleep(600);assert.equal(context(),null);synth(a,'pointercancel',65,800)
+  synth(a,'pointerdown',30,800);await until(context,'long press menu');assert.equal(context().getAttribute('aria-label'),'Window actions for Alpha');assert.equal(ctxItem('Maximize window'),undefined);synth(a,'pointerup',30,800);a.click();await sleep(45);assert.equal(active().getAttribute('aria-label'),'Beta')
+  document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await until(()=>!context(),'mobile menu dismissed');assert.equal(document.activeElement,a);assert.equal(document.querySelector('.dock-tooltip'),null)
+  await click('Show desktop',dock());assert.equal(active(),null);assert.equal(document.querySelectorAll('[data-win]').length,2);assert.equal(dock().hidden,false);await click('Show Alpha',dock());assert.equal(active().getAttribute('aria-label'),'Alpha')
+ })
+}finally{
+ module?.db.close();dom.window.close();await rm(bundleDir,{recursive:true,force:true})
+ const failed=results.filter(x=>x.status==='FAIL').length
+ console.log(JSON.stringify({environment:'Actual React UI + jsdom/fake-indexeddb; synthetic origin and files only',results,passed:results.length-failed,failed},null,2))
+ if(failed)process.exitCode=1
+ // Application export uses 30s Blob cleanup; synthetic process can end now.
+ process.exit(failed?1:0)
+}

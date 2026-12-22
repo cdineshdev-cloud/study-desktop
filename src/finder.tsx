@@ -1,4 +1,4 @@
-import React,{useEffect,useMemo,useRef,useState} from 'react'
+import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
 import {ArrowLeft,ArrowRight,ChevronRight,Grid2X2,List,Search,Plus,MoreHorizontal,FolderPlus,FileText,Layers3,Check,Star,Trash2,Palette,Download,Copy,Clipboard,Scissors,Info,Folder,Edit3,Move,Settings,ArrowUpDown,X,StickyNote,Lightbulb,GitBranch} from 'lucide-react'
 import {Icon,B,modal,field} from './common'
@@ -14,6 +14,8 @@ let fileClipboard:ClipboardState|undefined
 let dragged:string[]=[]
 const mime='application/x-study-desktop-entries'
 const pageSize=144
+const searchBatch=128
+const sameEntries=(a:Entry[],b:Entry[])=>a.length===b.length&&a.every((x,i)=>x===b[i])
 const nameCollator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'})
 const orderNames=['Manual','Name','Kind','Date modified'] as const
 type Sort=typeof orderNames[number]
@@ -54,10 +56,11 @@ export function createItem(parent:string,kind:Exclude<Kind,'card'>,onCreate?:(en
 }
 
 export default function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,desktop=false,onTrash,onAppearance,onBackup,onSpotlight}:FinderProps){
- const [rev,setRev]=useState(0)
- useEffect(()=>{const update=()=>setRev(n=>n+1);window.addEventListener('study-change',update);window.addEventListener('study-clipboard',update);return()=>{window.removeEventListener('study-change',update);window.removeEventListener('study-clipboard',update)}},[])
+ const [rev,setRev]=useState(0),[,setClipboardRev]=useState(0)
+ useEffect(()=>{const update=()=>setRev(n=>n+1),clipboardUpdate=()=>setClipboardRev(n=>n+1);window.addEventListener('study-change',update);window.addEventListener('study-clipboard',clipboardUpdate);return()=>{window.removeEventListener('study-change',update);window.removeEventListener('study-clipboard',clipboardUpdate)}},[])
  const [focusSticky,setFocusSticky]=useState('')
  const [selection,setSelection]=useState<Set<string>>(new Set()),anchor=useRef('')
+ const [focusedId,setFocusedId]=useState('')
  const [q,setQ]=useState(''),[page,setPage]=useState(0),[selecting,setSelecting]=useState(false),[favorites,setFavorites]=useState(false)
  const folder=get(id)
  const sort=((desktop?prefs.sort:folder?.sort??prefs.sort)||'Manual') as Sort
@@ -65,16 +68,52 @@ export default function Finder({id,onOpen,onBack,onForward,canBack,canForward,on
  const [menu,setMenu]=useState<{x:number,y:number,actions:Action[]}|null>(null)
  const menuRef=useRef<HTMLDivElement>(null),menuReturn=useRef<HTMLElement|null>(null), hold=useRef<{timer:number,x:number,y:number}|null>(null), suppressClick=useRef(0), container=useRef<HTMLDivElement>(null)
  const [dropTarget,setDropTarget]=useState<string|null>(null)
- const clipboard=fileClipboard
+ const clipboard=fileClipboard,cutIds=useMemo(()=>new Set(clipboard?.cut?clipboard.ids:[]),[clipboard])
+ const scrollRef=useRef<HTMLDivElement>(null)
  const stickies=useMemo(()=>desktop?ordered(kids('').filter(x=>isSticky(x)&&!trashed(x.id)),'Manual',true):[],[desktop,rev])
  const addSticky=async()=>{const x=await createSticky(id);if(desktop)setFocusSticky(x.id);else onOpen(x.id)}
- const entries=useMemo(()=>ordered(kids(id).filter(x=>x.type!=='card'&&!trashed(x.id)&&(!desktop||!isSticky(x))),orderNames.includes(sort)?sort:'Manual',desktop),[id,rev,sort,desktop])
- const filtered=useMemo(()=>entries.filter(x=>(!favorites||x.star)&&(!q||match(x,norm(q)))),[entries,q,favorites])
+ // Storage still owns the in-memory source. Avoid re-sorting an unchanged folder
+ // on unrelated document saves and do not rescan content on selection/clipboard.
+ const orderCache=useRef<{folder:string,sort:Sort,desktop:boolean,source:Entry[],ordered:Entry[]}|null>(null)
+ const entries=useMemo(()=>{
+  const source=kids(id).filter(x=>x.type!=='card'&&(!desktop||!isSticky(x)))
+  const cached=orderCache.current
+  if(cached&&cached.folder===id&&cached.sort===sort&&cached.desktop===desktop&&sameEntries(cached.source,source))return cached.ordered
+  const list=ordered(source,orderNames.includes(sort)?sort:'Manual',desktop)
+  orderCache.current={folder:id,sort,desktop,source,ordered:list};return list
+ },[id,rev,sort,desktop])
+ const positions=useMemo(()=>new Map(entries.map((x,i)=>[x.id,i])),[entries])
+ const candidates=useMemo(()=>favorites?entries.filter(x=>x.star):entries,[entries,favorites])
+ const query=norm(q)
+ const [result,setResult]=useState<{source:Entry[],query:string,matches:Entry[]}|null>(null)
+ // Bounded, cancellable per-tick scan. Never present old-query results as new ones.
+ useEffect(()=>{
+  if(!query){setResult(null);return}
+  let offset=0,timer=0,stopped=false;const matches:Entry[]=[]
+  const step=()=>{
+   if(stopped)return
+   const end=performance.now()+6,stop=Math.min(offset+searchBatch,candidates.length)
+   do{const entry=candidates[offset++];if(entry&&match(entry,query))matches.push(entry)}
+   while(offset<stop&&performance.now()<end)
+   if(offset>=candidates.length)setResult({source:candidates,query,matches})
+   else timer=window.setTimeout(step,0)
+  }
+  timer=window.setTimeout(step,80)
+  return()=>{stopped=true;window.clearTimeout(timer)}
+ },[candidates,query])
+ const searching=!!query&&!(result?.source===candidates&&result.query===query)
+ const filtered=query?(searching?[]:result!.matches):candidates
  const lastPage=Math.max(0,Math.ceil(filtered.length/pageSize)-1)
- const pageIndex=Math.min(page,lastPage),visible=filtered.slice(pageIndex*pageSize,(pageIndex+1)*pageSize)
- const selected=useMemo(()=>entries.filter(x=>selection.has(x.id)),[entries,selection])
- useEffect(()=>{setSelection(new Set());anchor.current='';setQ('');setPage(0);setFavorites(false);setSelecting(false);setMenu(null)},[id])
- useEffect(()=>{setPage(0)},[q,favorites,sort])
+ const pageIndex=Math.min(page,lastPage),visible=useMemo(()=>filtered.slice(pageIndex*pageSize,(pageIndex+1)*pageSize),[filtered,pageIndex])
+ // Selection spans pages, but never includes results hidden by a query/filter.
+ const visibleSelection=useMemo(()=>{const allowed=(query||favorites)?new Set(filtered.map(x=>x.id)):null;return new Set([...selection].filter(id=>positions.has(id)&&(!allowed||allowed.has(id))))},[selection,positions,query,favorites,filtered])
+ const selected=useMemo(()=>[...visibleSelection].map(id=>positions.get(id)!).sort((a,b)=>a-b).map(i=>entries[i]),[entries,positions,visibleSelection])
+ const focusId=visible.some(x=>x.id===focusedId)?focusedId:visible[0]?.id
+ // Clear immediately after changing filters, so clearing the search cannot revive stale selections.
+ useLayoutEffect(()=>{setSelection(new Set());anchor.current='';setFocusedId('');setMenu(null)},[query,favorites])
+ useEffect(()=>{if(scrollRef.current)scrollRef.current.scrollTop=0},[id,pageIndex,view,query,favorites,sort])
+ useLayoutEffect(()=>{setSelection(new Set());anchor.current='';setQ('');setPage(0);setFavorites(false);setSelecting(false);setMenu(null)},[id])
+ useLayoutEffect(()=>{setPage(0)},[q,favorites,sort])
  useEffect(()=>{return()=>{if(hold.current)window.clearTimeout(hold.current.timer)}},[])
  const mobile=()=>window.matchMedia('(pointer:coarse)').matches||window.innerWidth<=650
  function select(e:Entry,extend=false,toggle=false){
@@ -88,8 +127,8 @@ export default function Finder({id,onOpen,onBack,onForward,canBack,canForward,on
   if(e.type==='folder'&&!desktop&&!newWindow)onNavigate(e.id);else onOpen(e.id)
  }
  function newItem(kind:Exclude<Kind,'card'>){createItem(id,kind,e=>{setSelection(new Set([e.id]));anchor.current=e.id;if(e.type!=='folder')onOpen(e.id)})}
- function changeSetting(key:'sort'|'view',value:string){
-  asyncAction(async()=>{await flush();if(!id||desktop){const old=prefs[key];prefs[key]=value;try{await setPrefs()}catch(e){prefs[key]=old;throw e}changed()}else {const x=get(id);if(x)await put({...x,[key]:value})}})
+ async function changeSetting(key:'sort'|'view',value:string){
+  await flush();if(!id||desktop){const old=prefs[key];prefs[key]=value;try{await setPrefs()}catch(e){prefs[key]=old;throw e}changed()}else {const x=get(id);if(!x||trashed(id))throw Error('This folder is no longer available.');await put({...x,[key]:value})}
  }
  function rename(entry:Entry){
   modal('Rename '+(isSticky(entry)?'Sticky Note':names[entry.type]),<label>Name<input name="name" required maxLength={160} defaultValue={title(entry)} autoComplete="off"/></label>,'Rename',async f=>{
@@ -146,8 +185,8 @@ export default function Finder({id,onOpen,onBack,onForward,canBack,canForward,on
    await put(...current.map(x=>({...x,trash:now()})));setSelection(new Set());toast('Moved to Trash')
   },true)
  }
- function arrange(mode:Sort){
-  asyncAction(async()=>{await flush();const list=ordered(kids(id).filter(x=>x.type!=='card'&&!trashed(x.id)),mode,desktop);await put(...list.map((x,index)=>({...x,order:index,...(desktop?{slot:index}:{})})));changeSetting('sort','Manual');toast('Arranged')})
+ async function arrange(mode:Sort){
+  await flush();const list=ordered(kids(id).filter(x=>x.type!=='card'&&!trashed(x.id)),mode,desktop);await put(...list.map((x,index)=>({...x,order:index,...(desktop?{slot:index}:{})})));await changeSetting('sort','Manual');toast('Arranged')
  }
  function itemActions(entry:Entry,ids:string[]):Action[]{
   const single=ids.length===1,anyUnstarred=ids.some(k=>!get(k)?.star)
@@ -202,8 +241,8 @@ export default function Finder({id,onOpen,onBack,onForward,canBack,canForward,on
  },[menu])
  function itemMenu(e:React.MouseEvent|undefined,entry:Entry,x?:number,y?:number){
   e?.preventDefault();e?.stopPropagation()
-  const ids=selection.has(entry.id)?selected.map(z=>z.id):[entry.id]
-  if(!selection.has(entry.id)){setSelection(new Set(ids));anchor.current=entry.id}
+  const ids=visibleSelection.has(entry.id)?selected.map(z=>z.id):[entry.id]
+  if(!visibleSelection.has(entry.id)){setSelection(new Set(ids));anchor.current=entry.id}
   showMenu(x??e?.clientX??40,y??e?.clientY??40,itemActions(entry,ids))
  }
  function viaButton(e:React.MouseEvent,actions:Action[]){e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();showMenu(r.left,r.bottom+5,actions)}
@@ -215,9 +254,9 @@ export default function Finder({id,onOpen,onBack,onForward,canBack,canForward,on
  function clearHold(){if(hold.current){window.clearTimeout(hold.current.timer);hold.current=null}}
  function moveHold(e:React.PointerEvent){if(hold.current&&(Math.abs(e.clientX-hold.current.x)>10||Math.abs(e.clientY-hold.current.y)>10))clearHold()}
  function dragStart(e:React.DragEvent,entry:Entry){
-  const ids=selection.has(entry.id)?selected.map(x=>x.id):[entry.id]
+  const ids=visibleSelection.has(entry.id)?selected.map(x=>x.id):[entry.id]
   dragged=topIds(ids);e.dataTransfer.setData(mime,JSON.stringify(dragged));e.dataTransfer.effectAllowed='copyMove'
-  if(!selection.has(entry.id))setSelection(new Set([entry.id]))
+  if(!visibleSelection.has(entry.id))setSelection(new Set([entry.id]))
  }
  function dragIds(e:React.DragEvent){try{const raw=e.dataTransfer.getData(mime);if(raw){const v:unknown=JSON.parse(raw);if(Array.isArray(v)&&v.every(x=>typeof x==='string'))return topIds(v)}}catch{}return dragged}
  const isLocalDrag=(e:React.DragEvent)=>e.dataTransfer.types.includes(mime)
@@ -232,18 +271,21 @@ export default function Finder({id,onOpen,onBack,onForward,canBack,canForward,on
    if(ids.includes(target.id))return
    const list=entries.filter(x=>!ids.includes(x.id)),index=list.findIndex(x=>x.id===target.id),moving=entries.filter(x=>ids.includes(x.id))
    list.splice(Math.max(0,index),0,...moving)
-   await put(...list.map((x,i)=>({...x,order:i,...(desktop?{slot:i}:{})})));changeSetting('sort','Manual');toast('Reordered');return
+   await put(...list.map((x,i)=>({...x,order:i,...(desktop?{slot:i}:{})})));await changeSetting('sort','Manual');toast('Reordered');return
   }
   if(!copy&&ids.every(k=>get(k)?.parentId===destination)){
    if(!target&&destination===id){
     const moving=entries.filter(x=>ids.includes(x.id)),rest=entries.filter(x=>!ids.includes(x.id))
     let index=rest.length
-    // Find the closest visible grid slot; blank area below the files appends.
+    // Blank space after a page means after that page, not after hidden later files.
+    const nextVisible=filtered.slice((pageIndex+1)*pageSize).find(x=>!ids.includes(x.id))
+    if(nextVisible){const nextIndex=rest.findIndex(x=>x.id===nextVisible.id);if(nextIndex>=0)index=nextIndex}
+    // Find the closest visible grid slot.
     const nodes=Array.from(container.current?.querySelectorAll<HTMLElement>('.finder-item[data-file-id]')??[])
     for(const node of nodes){const r=node.getBoundingClientRect();if(cy<r.top+r.height/2||(cy<r.bottom&&cx<r.left+r.width/2)){const n=rest.findIndex(x=>x.id===node.dataset.fileId);if(n>=0){index=n;break}}}
     rest.splice(index,0,...moving)
     await put(...rest.map((x,i)=>({...x,order:i,...(desktop?{slot:i}:{})})))
-    changeSetting('sort','Manual');toast('Arranged');return
+    await changeSetting('sort','Manual');toast('Arranged');return
    }
    toast('Already here');return
   }
@@ -252,25 +294,39 @@ export default function Finder({id,onOpen,onBack,onForward,canBack,canForward,on
   toast(copy?'Copied':'Moved')
  }
  function keydown(e:React.KeyboardEvent){
-  if((e.target as HTMLElement).closest('input,textarea,select,[contenteditable=true]'))return
+  const target=e.target as HTMLElement
+  if(!container.current?.contains(target)||target.closest('input,textarea,select,[contenteditable]:not([contenteditable=false])'))return
+  const tile=target.closest<HTMLElement>('.file-tile'),entryId=tile?.closest<HTMLElement>('[data-file-id]')?.dataset.fileId,focused=visible.find(x=>x.id===entryId)
+  const focusTile=(next:Entry)=>{setFocusedId(next.id);const node=Array.from(container.current!.querySelectorAll<HTMLButtonElement>('.file-tile')).find(el=>el.closest<HTMLElement>('[data-file-id]')?.dataset.fileId===next.id);node?.focus();node?.scrollIntoView({block:'nearest',inline:'nearest'})}
+  if(focused&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+   const i=visible.indexOf(focused)
+   if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key)){
+    e.preventDefault();e.stopPropagation()
+    const nodes=Array.from(container.current!.querySelectorAll<HTMLButtonElement>('.file-tile')),first=nodes[0]?.getBoundingClientRect(),cols=view==='grid'&&first&&first.width>0?Math.max(1,nodes.filter(n=>Math.abs(n.getBoundingClientRect().top-first.top)<2).length):1
+    const next=visible[Math.max(0,Math.min(visible.length-1,e.key==='Home'?0:e.key==='End'?visible.length-1:i+(e.key==='ArrowLeft'?-1:e.key==='ArrowRight'?1:e.key==='ArrowUp'?-cols:cols)))]
+    if(e.shiftKey){if(!anchor.current)anchor.current=focused.id;select(next,true)}focusTile(next);return
+   }
+   if(e.key==='Enter'){e.preventDefault();e.stopPropagation();open(focused);return}
+   if(e.key===' '){e.preventDefault();e.stopPropagation();select(focused,e.shiftKey,true);return}
+  }
   if(e.key==='Escape'){setSelection(new Set());setSelecting(false);return}
   // The shell owns shortcuts for global search, settings and closing windows.
   const meta=e.ctrlKey||e.metaKey,k=e.key.toLowerCase(),ids=selected.map(x=>x.id)
-  if(meta&&k==='a'){e.preventDefault();e.stopPropagation();setSelection(new Set(filtered.map(x=>x.id)))}
+  if(meta&&k==='a'){e.preventDefault();e.stopPropagation();if(!searching)setSelection(new Set(filtered.map(x=>x.id)))}
   else if(meta&&k==='c'&&ids.length){e.preventDefault();e.stopPropagation();copy(ids)}
   else if(meta&&k==='x'&&ids.length){e.preventDefault();e.stopPropagation();copy(ids,true)}
   else if(meta&&k==='v'){e.preventDefault();e.stopPropagation();asyncAction(()=>paste())}
   else if(e.key==='Delete'&&ids.length){e.preventDefault();e.stopPropagation();trash(ids)}
   else if(e.key==='F2'&&selected.length===1){e.preventDefault();e.stopPropagation();rename(selected[0])}
-  else if(e.key==='Enter'&&selected.length===1&&(e.target as HTMLElement).closest('.file-tile')){e.preventDefault();open(selected[0])}
-  else if((e.shiftKey&&e.key==='F10')||e.key==='ContextMenu'){e.preventDefault();e.stopPropagation();const r=(e.target as HTMLElement).getBoundingClientRect();showMenu(r.left,r.bottom,selected.length?itemActions(selected[0],ids):backgroundActions())}
-  else if(e.shiftKey&&k==='n'){e.preventDefault();e.stopPropagation();newItem('folder')}
+  else if((e.shiftKey&&e.key==='F10')||e.key==='ContextMenu'){e.preventDefault();e.stopPropagation();const r=(e.target as HTMLElement).getBoundingClientRect();if(focused)itemMenu(undefined,focused,r.left,r.bottom);else showMenu(r.left,r.bottom,selected.length?itemActions(selected[0],ids):backgroundActions())}
+  else if(meta&&e.shiftKey&&k==='n'){e.preventDefault();e.stopPropagation();newItem('folder')}
  }
  const ids=selected.map(x=>x.id)
  const menuUI=menu&&createPortal(<div ref={menuRef} className="finder-menu" role="menu" aria-label="File actions" style={{left:menu.x,top:menu.y,position:'fixed',zIndex:20000}} onKeyDown={e=>{
-  if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();const controls=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')),i=controls.indexOf(document.activeElement as HTMLButtonElement);controls[(i+(e.key==='ArrowDown'?1:controls.length-1))%controls.length]?.focus()}
- }}>{menu.actions.map((a,i)=><button key={i} type="button" role="menuitem" className={a.danger?'delete':''} disabled={a.disabled} onClick={()=>{closeMenu(false);asyncAction(a.run)}}>{a.icon}<span>{a.label}</span></button>)}</div>,document.body)
- return <div ref={container} className={'finder '+(desktop?'finder-desktop'+(stickies.length?' has-stickies':''):'finder-window panel')} tabIndex={0} aria-label={desktop?'Desktop':folder?title(folder):'Desktop'} onKeyDown={keydown}>
+  e.stopPropagation();if(e.key==='Escape'){e.preventDefault();closeMenu();return}
+   if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();const controls=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')),i=controls.indexOf(document.activeElement as HTMLButtonElement);controls[(i+(e.key==='ArrowDown'?1:controls.length-1))%controls.length]?.focus()}
+ }}>{menu.actions.map((a,i)=><button key={i} type="button" role="menuitem" className={a.danger?'delete':''} disabled={a.disabled} onClick={()=>{closeMenu(false);menuReturn.current?.focus({preventScroll:true});asyncAction(a.run)}}>{a.icon}<span>{a.label}</span></button>)}</div>,document.body)
+ return <div ref={container} data-sort={sort} className={'finder '+(desktop?'finder-desktop'+(stickies.length?' has-stickies':''):'finder-window panel')} tabIndex={0} aria-label={desktop?'Desktop':folder?title(folder):'Desktop'} onKeyDown={keydown}>
   {desktop?<div className="desktop-actions"><B label="Create or manage desktop" on={e=>viaButton(e,backgroundActions())}><Plus/></B><B label="New sticky note" on={()=>asyncAction(addSticky)}><StickyNote/></B>{onSpotlight&&<B label="Spotlight search" on={onSpotlight}><Search/></B>}</div>:<>
    <div className="path finder-breadcrumb">
     {onBack&&<B label="Back" on={onBack} disabled={!canBack}><ArrowLeft/></B>}{onForward&&<B label="Forward" on={onForward} disabled={!canForward}><ArrowRight/></B>}
@@ -279,27 +335,28 @@ export default function Finder({id,onOpen,onBack,onForward,canBack,canForward,on
    <div className="bar finder-toolbar">
     <h2>{folder?title(folder):'Desktop'}</h2><div className="grow"/>
     <B label="Create item" cls="primary" on={e=>viaButton(e,backgroundActions().filter(a=>a.label.startsWith('New ')))}><Plus/>New</B>
-    <B label={view==='grid'?'Switch to list view':'Switch to grid view'} on={()=>changeSetting('view',view==='grid'?'list':'grid')}>{view==='grid'?<List/>:<Grid2X2/>}</B>
+    <B label={view==='grid'?'Switch to list view':'Switch to grid view'} on={()=>asyncAction(()=>changeSetting('view',view==='grid'?'list':'grid'))}>{view==='grid'?<List/>:<Grid2X2/>}</B>
     <B label="Folder actions" on={e=>viaButton(e,backgroundActions())}><MoreHorizontal/></B>
    </div>
    <div className="finder-search row"><Search/><input aria-label="Search this folder" value={q} onChange={e=>setQ(e.target.value)} placeholder="Search this folder"/>{q&&<B label="Clear search" on={()=>setQ('')}><X/></B>}</div>
   </>}
-  {(selecting||selection.size>1)&&<div className="finder-selection row"><span>{ids.length} selected</span><B label="Select all" on={()=>setSelection(new Set(filtered.map(x=>x.id)))}><Check/>All</B><B label="Selected item actions" disabled={!ids.length} on={e=>viaButton(e,itemActions(selected[0],ids))}><MoreHorizontal/></B><B label="Clear selection" on={()=>{setSelection(new Set());setSelecting(false)}}><X/></B></div>}
+  {(selecting||visibleSelection.size>1)&&<div className="finder-selection row"><span>{ids.length} selected</span><B label="Select all" disabled={searching} on={()=>setSelection(new Set(filtered.map(x=>x.id)))}><Check/>All</B><B label="Selected item actions" disabled={!ids.length} on={e=>viaButton(e,itemActions(selected[0],ids))}><MoreHorizontal/></B><B label="Clear selection" on={()=>{setSelection(new Set());setSelecting(false)}}><X/></B></div>}
   {favorites&&<div className="finder-selection row"><span>Favourites</span><B label="Show all items" on={()=>setFavorites(false)}><X/></B></div>}
   {desktop&&<StickyBoard entries={stickies} onOpen={onOpen} focusId={focusSticky}/>}
-  <div id={desktop?'files':undefined} className={(desktop?'':'scroll ')+(view==='list'?'finder-list list':'finder-grid grid')+(dropTarget==='$background'?' finder-drop-target':'')} onClick={e=>{if(e.target===e.currentTarget){setSelection(new Set());if(desktop)suppressClick.current=0}}} onContextMenu={e=>{e.preventDefault();e.stopPropagation();showMenu(e.clientX,e.clientY,backgroundActions())}} onPointerDown={e=>{if(!(e.target as HTMLElement).closest('.finder-item'))startHold(e)}} onPointerMove={moveHold} onPointerUp={clearHold} onPointerCancel={clearHold} onDragOver={e=>dragOver(e,'$background')} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDropTarget(null)}} onDrop={e=>asyncAction(()=>drop(e))}>
-   {visible.map(entry=><div key={entry.id} data-file-id={entry.id} className={'item finder-item'+(selection.has(entry.id)?' selected':'')+(fileClipboard?.cut&&fileClipboard.ids.includes(entry.id)?' finder-cut':'')+(dropTarget===entry.id?' finder-drop-target':'')} onContextMenu={e=>itemMenu(e,entry)} onDragOver={e=>dragOver(e,entry.id)} onDrop={e=>asyncAction(()=>drop(e,entry))}>
-    <button type="button" className="tile file-tile" aria-label={title(entry)+' — '+(isSticky(entry)?'Sticky Note':names[entry.type])} aria-pressed={selection.has(entry.id)} draggable onDragStart={e=>dragStart(e,entry)} onDragEnd={()=>{dragged=[];setDropTarget(null)}} onPointerDown={e=>startHold(e,entry)} onPointerMove={moveHold} onPointerUp={clearHold} onPointerCancel={clearHold} onClick={e=>{
+  <div ref={scrollRef} id={desktop?'files':undefined} aria-busy={searching} className={(desktop?'':'scroll ')+(view==='list'?'finder-list list':'finder-grid grid')+(dropTarget==='$background'?' finder-drop-target':'')} onClick={e=>{if(e.target===e.currentTarget){setSelection(new Set());if(desktop)suppressClick.current=0}}} onContextMenu={e=>{e.preventDefault();e.stopPropagation();showMenu(e.clientX,e.clientY,backgroundActions())}} onPointerDown={e=>{if(!(e.target as HTMLElement).closest('.finder-item'))startHold(e)}} onPointerMove={moveHold} onPointerUp={clearHold} onPointerCancel={clearHold} onDragOver={e=>dragOver(e,'$background')} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDropTarget(null)}} onDrop={e=>asyncAction(()=>drop(e))}>
+   {visible.map(entry=><div key={entry.id} data-file-id={entry.id} className={'item finder-item'+(visibleSelection.has(entry.id)?' selected':'')+(cutIds.has(entry.id)?' finder-cut':'')+(dropTarget===entry.id?' finder-drop-target':'')} onContextMenu={e=>itemMenu(e,entry)} onDragOver={e=>dragOver(e,entry.id)} onDrop={e=>asyncAction(()=>drop(e,entry))}>
+    <button type="button" className="tile file-tile" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} aria-label={title(entry)+' — '+(isSticky(entry)?'Sticky Note':names[entry.type])} aria-pressed={visibleSelection.has(entry.id)} draggable onDragStart={e=>dragStart(e,entry)} onDragEnd={()=>{dragged=[];setDropTarget(null)}} onPointerDown={e=>startHold(e,entry)} onPointerMove={moveHold} onPointerUp={clearHold} onPointerCancel={clearHold} onClick={e=>{
      e.stopPropagation();if(performance.now()<suppressClick.current)return
      if(selecting||e.metaKey||e.ctrlKey||e.shiftKey){select(entry,e.shiftKey,e.metaKey||e.ctrlKey);return}
      if(mobile()||e.detail===0){open(entry)}else select(entry)
-    }} onDoubleClick={e=>{e.preventDefault();if(!selecting&&!mobile())open(entry)}}><Icon x={entry}/><span className="file-name">{title(entry)}</span>{view==='list'&&<small>{isSticky(entry)?'Sticky Note':entry.type==='concept'?names.concept+(entry.label?' · '+entry.label:''):entry.label||names[entry.type]}</small>}{selecting&&selection.has(entry.id)&&<span className="finder-check"><Check/></span>}</button>
-    <button type="button" className="more file-actions" title={'Actions for '+title(entry)} aria-label={'Actions for '+title(entry)} onClick={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();itemMenu(undefined,entry,r.left,r.bottom)}}><MoreHorizontal/></button>
+    }} onDoubleClick={e=>{e.preventDefault();if(!selecting&&!mobile())open(entry)}}><Icon x={entry}/><span className="file-name">{title(entry)}</span>{view==='list'&&<small>{isSticky(entry)?'Sticky Note':entry.type==='concept'?names.concept+(entry.label?' · '+entry.label:''):entry.label||names[entry.type]}</small>}{selecting&&visibleSelection.has(entry.id)&&<span className="finder-check"><Check/></span>}</button>
+    <button type="button" className="more file-actions" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} title={'Actions for '+title(entry)} aria-label={'Actions for '+title(entry)} onClick={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();itemMenu(undefined,entry,r.left,r.bottom)}}><MoreHorizontal/></button>
    </div>)}
-   {!filtered.length&&!desktop&&<div className="finder-empty empty"><Folder/><b>{q?'No matching items':favorites?'No favourites':'This folder is empty'}</b><p>{q?'Try a different search.':favorites?'Star an item from its menu.':'Create a folder, note, flashcard file, concept, flowchart or sticky note.'}</p>{!q&&!favorites&&<B label="Create an item" cls="primary" on={e=>viaButton(e,backgroundActions().filter(a=>a.label.startsWith('New ')))}><Plus/>New</B>}</div>}
+   {searching&&<div className="finder-empty empty finder-searching" role="status"><Search/><b>Searching this folder…</b><p>Results appear when the search is complete.</p></div>}
+   {!searching&&!filtered.length&&!desktop&&<div className="finder-empty empty"><Folder/><b>{q?'No matching items':favorites?'No favourites':'This folder is empty'}</b><p>{q?'Try a different search.':favorites?'Star an item from its menu.':'Create a folder, note, flashcard file, concept, flowchart or sticky note.'}</p>{!q&&!favorites&&<B label="Create an item" cls="primary" on={e=>viaButton(e,backgroundActions().filter(a=>a.label.startsWith('New ')))}><Plus/>New</B>}</div>}
   </div>
-  {lastPage>0&&<div className="finder-pagination row"><B label="Previous page" disabled={pageIndex===0} on={()=>setPage(p=>Math.max(0,p-1))}><ArrowLeft/></B><span>Page {pageIndex+1} of {lastPage+1}</span><B label="Next page" disabled={pageIndex===lastPage} on={()=>setPage(p=>Math.min(lastPage,p+1))}><ArrowRight/></B></div>}
-  {!desktop&&<footer>{filtered.length} {filtered.length===1?'item':'items'}{selection.size>0?' · '+ids.length+' selected':''}</footer>}
+  {lastPage>0&&<div className="finder-pagination row"><B label="Previous page" disabled={pageIndex===0} on={()=>setPage(p=>Math.max(0,p-1))}><ArrowLeft/></B><span role="status">Page {pageIndex+1} of {lastPage+1} <small>({pageIndex*pageSize+1}–{Math.min(filtered.length,(pageIndex+1)*pageSize)} of {filtered.length})</small></span><B label="Next page" disabled={pageIndex===lastPage} on={()=>setPage(p=>Math.min(lastPage,p+1))}><ArrowRight/></B></div>}
+  {!desktop&&<footer>{searching?'Searching…':filtered.length+' '+(filtered.length===1?'item':'items')}{ids.length>0?' · '+ids.length+' selected':''}</footer>}
   {menuUI}
  </div>
 }

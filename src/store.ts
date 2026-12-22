@@ -1,5 +1,7 @@
 import Dexie,{type Table} from 'dexie'
 import DOMPurify from 'dompurify'
+import {DEFAULT_LIBRARY,CONTENT_SCHEMA,PORTABLE_SCHEMA,parseSelection,selectionRaw,switchSelection,inspectExistingLibrary,hasVerifiedPortableLibrary,discoverRetainedLibraries} from './library-pointer'
+import type {IdbSdeskStage} from './idb-stage'
 export const types=['folder','note','deck','card','concept','flowchart'] as const
 export type Kind=typeof types[number]
 export const names={folder:'Folder',note:'Note',deck:'Flashcard File',card:'Card',concept:'Concept',flowchart:'Flowchart'}
@@ -9,11 +11,16 @@ export type Level=typeof states[number]
 export type Progress={id:string,level:Level,due:number,wrong:boolean}
 export type Review={id:string,card:string,level:Level,time:number,wrong:boolean}
 export type Asset={id:string,name:string,blob:Blob}
-export type Position={id:string,x:number,y:number,w:number,h:number,max:boolean}
+export type Position={id:string,x:number,y:number,w:number,h:number,max:boolean,snap?:'left'|'right'}
 const defaults={id:'prefs',theme:'System',wall:'Lake',custom:'',size:74,gap:12,opacity:94,reduce:false,view:'grid',sort:'Manual',migrated:true}
 function allowedPrefs(imported:Partial<typeof defaults>){const valid={...defaults};for(const k of Object.keys(defaults) as (keyof typeof defaults)[])if(typeof imported[k]===typeof defaults[k])Object.assign(valid,{[k]:imported[k]});return valid}
-export const prefs={...defaults},db=new Dexie('study-desktop') as Dexie & {entries:Table<Entry,string>,assets:Table<Asset,string>,progress:Table<Progress,string>,history:Table<Review,string>,preferences:Table<typeof defaults,string>,positions:Table<Position,string>}
-db.version(1).stores({entries:'id,parentId,type,updated',assets:'id',progress:'id,due',history:'id,card,time',preferences:'id',positions:'id'})
+type WorkspaceDb=Dexie & {entries:Table<Entry,string>,assets:Table<Asset,string>,progress:Table<Progress,string>,history:Table<Review,string>,preferences:Table<typeof defaults,string>,positions:Table<Position,string>}
+function createWorkspaceDb(name:string):WorkspaceDb{const opened=new Dexie(name) as WorkspaceDb;opened.version(1).stores(name===DEFAULT_LIBRARY?CONTENT_SCHEMA:PORTABLE_SCHEMA);return opened}
+export const prefs={...defaults}
+export let db=createWorkspaceDb(DEFAULT_LIBRARY)
+const contentTables=()=>[db.entries,db.assets,db.progress,db.history,db.preferences,db.positions]
+let activeSelectionRaw:string|null=null
+let portableFreeze:symbol|null=null
 export const items=new Map<string,Entry>(),groups=new Map<string,Set<string>>(),progress=new Map<string,Progress>(),positions=new Map<string,Position>()
 export const uid=()=>crypto.randomUUID(),root='',get=(id:string)=>items.get(id),title=(x:Entry)=>x.name.trim()||('Untitled '+names[x.type].toLowerCase()),norm=(s:string)=>s.normalize().trim().toLowerCase()
 export const kids=(id:string)=>trashed(id)?[]:Array.from(groups.get(id)||[],k=>get(k)!).filter(x=>x&&!x.trash)
@@ -61,9 +68,67 @@ export async function lockWorkspace(){
  }).catch(reject)})
  try{await locking}finally{locking=undefined}
 }
-export function assertWrite(){if(!locked||restoring)throw Error('Workspace is not writable. Reload to open restored data.')}
+export function assertWrite(){
+ if(!locked||restoring)throw Error('Workspace is not writable. Reload to open the selected data.')
+ if(portableFreeze)throw Error('A portable backup is running. Wait for it to finish before saving changes.')
+ if(selectionRaw()!==activeSelectionRaw)throw Error('The active local library changed. Reload before saving.')
+}
+/** Freeze committed writers after the UI flushes editor drafts. All current
+ * application mutations pass assertWrite and the exclusive workspace lock. */
+export async function freezePortableSnapshot(){
+ assertWrite();await flushWrites();assertWrite()
+ if(unsaved()||document.querySelector('[data-attachment-busy]'))throw Error('Wait for all edits and attachments to finish before backing up.')
+ const token=Symbol('portable snapshot'),expected=activeSelectionRaw,connection=db.backendDB()
+ portableFreeze=token
+ const check=()=>{if(!locked||restoring||portableFreeze!==token||selectionRaw()!==expected||unsaved()||document.querySelector('[data-attachment-busy]'))throw Error('Workspace changed during backup. Existing data was not changed.')}
+ const release=()=>{if(portableFreeze===token)portableFreeze=null}
+ return {connection,expected,check,release}
+}
+/** Stage has already verified every frame/schema/relationship and read back
+ * stored bytes. Atomic single-pointer commit; never clear the old active DB. */
+export async function activatePortableStage(stage:IdbSdeskStage,signal?:AbortSignal){
+ const frozen=await freezePortableSnapshot()
+ try{
+  const target=stage.verifiedRef()
+  await inspectExistingLibrary(target.name,target)
+  signal?.throwIfAborted();frozen.check()
+  // Retain before pointer write, so a navigation/exception cannot trigger stage
+  // cleanup that deletes a library that may already be selected.
+  const retained=stage.retainForActivation()
+  frozen.check();signal?.throwIfAborted()
+  const selected=switchSelection(frozen.expected,retained)
+  restoring=true
+  return selected
+ }finally{frozen.release()}
+}
+/** Switch back to an explicit, verified retained library. The current library
+ * is retained as well, giving the user a reversible selection change. */
+export async function openRetainedLibrary(name:string,signal?:AbortSignal){
+ const frozen=await freezePortableSnapshot()
+ try{
+  const candidates=await discoverRetainedLibraries(),target=candidates.find(r=>r.name===name)
+  if(!target)throw Error('This retained library could not be verified.')
+  await inspectExistingLibrary(name,target)
+  signal?.throwIfAborted();frozen.check()
+  const selected=switchSelection(frozen.expected,target,candidates)
+  restoring=true;return selected
+ }finally{frozen.release()}
+}
+/** Startup recovery is explicit, including malformed pointer repair. When
+ * startup could not select data, do not silently switch or create empty DBs. */
+export async function recoverLibraryAtStartup(name:string){
+ await lockWorkspace()
+ try{
+  const expected=selectionRaw(),candidates=await discoverRetainedLibraries(),target=candidates.find(r=>r.name===name)
+  if(!target)throw Error('This retained library could not be verified.')
+  await inspectExistingLibrary(name,target)
+  const selected=switchSelection(expected,target,candidates)
+  restoring=true;return selected
+ }catch(e){releaseWorkspace();throw e}
+}
 export type StudyChange={kind:'entries'|'progress',parents:string[],ids:string[],structure:boolean}
-export const changed=(detail?:StudyChange)=>window.dispatchEvent(detail?new CustomEvent('study-change',{detail}):new Event('study-change'))
+let queryRevision=0
+export const changed=(detail?:StudyChange)=>{if(!detail||detail.kind==='entries')queryRevision++;return window.dispatchEvent(detail?new CustomEvent('study-change',{detail}):new Event('study-change'))}
 function entryChange(entries:readonly Entry[]):StudyChange{
  const parents=new Set<string>();let structure=false
  for(const x of entries){const old=get(x.id);parents.add(x.parentId);if(old)parents.add(old.parentId)
@@ -72,29 +137,76 @@ function entryChange(entries:readonly Entry[]):StudyChange{
 }
 export async function saveAsset(asset:Asset){assertWrite();if(!asset||!validId(asset.id)||typeof asset.name!=='string'||!(asset.blob instanceof Blob))throw Error('Invalid attachment.');const snapshot={...asset};await enqueue(async()=>{await safe(db.assets.add(snapshot))})}
 
-const textCache=new Map<string,string>(),grams=new Map<string,Set<string>>()
+// Bounded on-demand text cache only. Never build a global trigram index at startup.
 const decoder=document.createElement('textarea')
 function plain(html:string){if(!html)return '';decoder.innerHTML=html.replace(/<[^>]*>/g,' ');return decoder.value}
 function content(x:Entry){return norm([x.name,x.label,x.answer,x.trick,plain(x.html||'')].join(' '))}
-function tokens(s:string){const t=new Set<string>();for(let i=0;i<Math.min(s.length-2,1600);i++)t.add(s.slice(i,i+3));return t}
-const long=new Set<string>()
-function index(x:Entry,remove=false){
- const id=x.id,old=textCache.get(id)
- if(old)for(const k of tokens(old)){const g=grams.get(k);g?.delete(id);if(!g?.size)grams.delete(k)}
- long.delete(id);textCache.delete(id);if(remove)return
- const s=content(x);textCache.set(id,s);if(s.length>1600)long.add(id)
- for(const k of tokens(s)){if(!grams.has(k))grams.set(k,new Set());grams.get(k)!.add(id)}
+const textCache=new Map<string,{entry:Entry,text:string}>()
+let textUnits=0
+const textLimit=512*1024
+function index(x:Entry,_remove=false){const prior=textCache.get(x.id);if(prior){textUnits-=prior.text.length;textCache.delete(x.id)}}
+export function match(x:Entry,q:string){
+ const prior=textCache.get(x.id)
+ if(prior?.entry===x){textCache.delete(x.id);textCache.set(x.id,prior);return prior.text.includes(norm(q))}
+ index(x);const text=content(x)
+ if(text.length<=64*1024){
+  while(textCache.size>=128||textUnits+text.length>textLimit){const first=textCache.keys().next().value as string|undefined;if(first===undefined)break;const old=textCache.get(first)!;textUnits-=old.text.length;textCache.delete(first)}
+  textCache.set(x.id,{entry:x,text});textUnits+=text.length
+ }
+ return text.includes(norm(q))
 }
-let built=false
-function startIndex(){
- const it=items.values()
- function part(){const end=performance.now()+6;do{const n=it.next();if(n.done){built=true;return}index(n.value)}while(performance.now()<end);setTimeout(part,6)}
- part()
+/** Compatibility helper for existing callers/tests; interactive Spotlight uses a bounded async cursor. */
+export function find(query:string,limit=100){const q=norm(query),out:Entry[]=[];for(const x of items.values()){if(!trashed(x.id)&&match(x,q)){out.push(x);if(out.length>=limit)break}}return out}
+export type SearchCursor={query:string,last:string,revision:number}
+export type SearchPage={rows:Entry[],next:SearchCursor|null,scanned:number}
+export async function searchCommittedPage(query:string,after:SearchCursor|null,limit=50,budget=96,signal?:AbortSignal):Promise<SearchPage>{
+ const q=norm(query)
+ if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(budget)||budget<1||budget>256)throw Error('Invalid search page')
+ const revision=queryRevision
+ if(after&&(after.query!==q||after.revision!==revision||typeof after.last!=='string'))throw Error('Search continuation changed')
+ const aborted=()=>new DOMException('Search cancelled','AbortError')
+ if(signal?.aborted||restoring)throw aborted()
+ if(!q)return {rows:[],next:null,scanned:0}
+ const selected=db,connection=selected.backendDB(),expected=activeSelectionRaw
+ const selectionMatches=()=>{try{return selectionRaw()===expected}catch{return false}}
+ if(!selectionMatches())throw aborted()
+ return new Promise((resolve,reject)=>{
+  const tx=connection.transaction('entries','readonly'),rows:Entry[]=[];let last=after?.last??'',scanned=0,next:SearchCursor|null=null,failure:unknown
+  const clean=()=>signal?.removeEventListener('abort',cancel)
+  const cancel=()=>{failure=aborted();try{tx.abort()}catch{clean();reject(failure)}}
+  tx.onabort=()=>{clean();reject(failure??tx.error??aborted())}
+  tx.onerror=()=>{failure??=tx.error}
+  tx.oncomplete=()=>{clean();if(failure||signal?.aborted||db!==selected||!selectionMatches()||restoring||queryRevision!==revision)reject(failure??aborted());else resolve({rows,next,scanned})}
+  signal?.addEventListener('abort',cancel,{once:true});if(signal?.aborted){cancel();return}
+  const request=tx.objectStore('entries').openCursor(after?IDBKeyRange.lowerBound(after.last,true):null)
+  request.onerror=()=>{failure=request.error}
+  request.onsuccess=()=>{
+   if(signal?.aborted||db!==selected||!selectionMatches()||restoring||queryRevision!==revision){cancel();return}
+   const cursor=request.result;if(!cursor)return
+   if(rows.length===limit||scanned===budget){next={query:q,last,revision};return}
+   const entry=cursor.value as Entry;scanned++;last=entry.id
+   // The compatibility bridge still fully hydrates current-generation metadata.
+   // Refuse inconsistent/unloaded data; never treat absent metadata as visible.
+   const committed=get(entry.id)
+   if(!committed){failure=Error('Workspace changed during search. Try again.');try{tx.abort()}catch{reject(failure)}return}
+   try{if(!entry.trash&&!trashed(entry.id)&&content(entry).includes(q)){
+    const {html:_,answer:__,trick:___,...summary}=entry;rows.push(summary)
+   }
+   cursor.continue()}catch(e){failure=e;try{tx.abort()}catch{reject(e)}}
+  }
+ })
 }
-export function match(x:Entry,q:string){return (textCache.get(x.id)??content(x)).includes(norm(q))}
-export function find(query:string,limit=100){const q=norm(query),out:Entry[]=[]
- const src=built&&q.length>=3?new Set([...(grams.get(q.slice(0,3))||[]),...long]):items.keys()
- for(const id of src){const x=get(id);if(x&&match(x,q)&&!trashed(id)){out.push(x);if(out.length>=limit)break}}return out}
+/** Preserve complete synchronous maps until all UI callers are migrated, but
+ * avoid the additional full-array allocation of entries/progress/positions. */
+async function hydratePages<T extends {id:string}>(table:Table<T,string>,accept:(value:T)=>void){
+ let after:string|undefined
+ for(;;){
+  const page:T[]=await (after===undefined?table.orderBy('id'):table.where('id').above(after)).limit(128).toArray()
+  for(const value of page)accept(value)
+  if(page.length<128)return
+  after=page[page.length-1].id
+ }
+}
 function add(x:Entry){const old=get(x.id);if(old&&old.parentId!==x.parentId)groups.get(old.parentId)?.delete(x.id)
  items.set(x.id,x);if(!groups.has(x.parentId))groups.set(x.parentId,new Set());groups.get(x.parentId)!.add(x.id)}
 const validId=(value:unknown):value is string=>typeof value==='string'&&/^[\w-]{1,100}$/.test(value)
@@ -171,13 +283,59 @@ export function patch(id:string,fields:Partial<Entry>){
  })
 }
 export function setPrefs(){assertWrite();const snapshot={...prefs};prefsDirty=true;return enqueue(async()=>{await safe(db.preferences.put(snapshot));if(Object.keys(snapshot).every(k=>snapshot[k as keyof typeof snapshot]===prefs[k as keyof typeof prefs]))prefsDirty=false})}
-export function pos(p:Position){assertWrite();if(p.id!=='desktop'&&!get(p.id))return;if(![p.x,p.y,p.w,p.h].every(Number.isFinite)||p.w<=0||p.h<=0||typeof p.max!=='boolean')throw Error('Invalid window position.');const snapshot={...p};positions.set(p.id,snapshot);dirtyPositions.add(p.id);void enqueue(async()=>{if(p.id!=='desktop'&&!get(p.id)){positions.delete(p.id);dirtyPositions.delete(p.id);return}await safe(db.positions.put(snapshot));if(positions.get(p.id)===snapshot)dirtyPositions.delete(p.id)}).catch(()=>{})}
+export function pos(p:Position){assertWrite();if(p.id!=='desktop'&&!get(p.id))return;if(![p.x,p.y,p.w,p.h].every(Number.isFinite)||p.w<=0||p.h<=0||typeof p.max!=='boolean'||(p.snap!==undefined&&(p.max||!['left','right'].includes(p.snap))))throw Error('Invalid window position.');const snapshot={...p};positions.set(p.id,snapshot);dirtyPositions.add(p.id);void enqueue(async()=>{if(p.id!=='desktop'&&!get(p.id)){positions.delete(p.id);dirtyPositions.delete(p.id);return}await safe(db.positions.put(snapshot));if(positions.get(p.id)===snapshot)dirtyPositions.delete(p.id)}).catch(()=>{})}
 export function fresh(type:Kind,parentId:string,name:string):Entry{return {id:uid(),name,type,parentId,order:Date.now(),updated:Date.now()}}
 export function uniqueName(name:string,parent:string,skip=''){
  const used=new Set(kids(parent).filter(x=>x.id!==skip).map(x=>norm(x.name)))
  let n=name,i=2;while(used.has(norm(n)))n=name+' '+i++;return n
 }
 export function validParent(x:Entry,id:string){return (x.type==='card'?get(id)?.type==='deck':!id||get(id)?.type==='folder')&&!trashed(id)&&!chain(id).some(y=>y.id===x.id)}
+/** Inspect the entire destination ancestry, not just its immediate parent.
+ * A damaged or hidden hierarchy must not silently lose an item from Trash. */
+export function restoreLocation(x:Entry,to=x.parentId):'available'|'trashed'|'missing'{
+ if(!to)return x.type==='card'?'missing':'available'
+ let id=to,expected:Kind=x.type==='card'?'deck':'folder',seen=new Set([x.id])
+ while(id){
+  if(seen.has(id))return 'missing';seen.add(id)
+  const parent=get(id);if(!parent||parent.type!==expected)return 'missing'
+  if(parent.trash)return 'trashed'
+  expected='folder';id=parent.parentId
+ }
+ return 'available'
+}
+export function restoreNameTaken(x:Entry,parent=x.parentId,name=x.name){
+ return kids(parent).some(y=>y.id!==x.id&&norm(title(y))===norm(name.trim()||title({...x,name})))
+}
+export function restoreSuggestedName(x:Entry,parent=x.parentId){
+ const base=title(x).slice(0,145);let name=base,i=2
+ while(restoreNameTaken(x,parent,name))name=base+' '+i++
+ return name
+}
+/** Restore only the selected Trash root. Never replace the conflicting live
+ * file or rewrite a descendant, attachment, history or progress record. */
+export function restoreTrash(id:string,choice:{name?:string;destination?:string}={}){
+ assertWrite();const wanted={...choice}
+ return enqueue(async()=>{
+  assertWrite();assertNoFailedWrites()
+  const x=get(id);if(!x?.trash)throw Error('This item is no longer in Trash.')
+  const original=restoreLocation(x)
+  if(original==='trashed')throw Error('Restore the original parent folder or flashcard file from Trash first.')
+  const parent=wanted.destination??x.parentId
+  if(restoreLocation(x,parent)!=='available')throw Error(x.type==='card'?'Choose an available flashcard file to restore this card.':'The original folder is unavailable. Choose an available folder or Desktop.')
+  // Preserve the precise original name (including an untitled draft) unless
+  // the user explicitly supplies a replacement.
+  const name=wanted.name===undefined?x.name:wanted.name.trim()
+  if(wanted.name!==undefined&&(!name||name.length>160))throw Error('Enter a name between 1 and 160 characters.')
+  if(restoreNameTaken(x,parent,name))throw Error('This name is already used here. Choose another name to keep both items.')
+  const next={...x,name,parentId:parent,trash:undefined,...(parent!==x.parentId?{slot:undefined}:{})}
+  validateUpdates([next])
+  // An atomic one-record restore is retryable; a failed write leaves the
+  // original trash marker and every related record unchanged.
+  await safe(db.transaction('rw',db.entries,()=>db.entries.put(next)))
+  const detail=entryChange([next]);add(next);index(next);changed(detail)
+  return next
+ })
+}
 export async function transfer(ids:string[],to:string,copy=false){
  assertWrite();return enqueue(async()=>{
  assertNoFailedWrites();const roots=topIds([...ids]);if(!roots.length||roots.some(id=>trashed(id)||!validParent(get(id)!,to)))throw Error('Choose another destination outside the selection.')
@@ -271,15 +429,26 @@ export async function init(){
  return initializing
 }
 async function initialize(){
- await lockWorkspace();try{await db.open();const prev=await db.preferences.get('prefs');if(prev)Object.assign(prefs,allowedPrefs(prev))
- let data=await db.entries.toArray()
- if(!prev&&!data.length){
+ await lockWorkspace();try{
+ const raw=selectionRaw(),selection=parseSelection(raw)
+ if(raw===null&&await hasVerifiedPortableLibrary())throw Error('A verified local library exists but its selection is missing. Choose a retained library to recover. No empty workspace was created.')
+ if(raw!==null)await inspectExistingLibrary(selection.active.name,selection.active)
+ if(db.name!==selection.active.name){db.close();db=createWorkspaceDb(selection.active.name)}
+ await db.open()
+ if(selectionRaw()!==raw)throw Error('The local library selection changed while opening.')
+ const prev=await db.preferences.get('prefs')
+ if(raw!==null&&!prev)throw Error('Selected library preferences are unavailable. No empty workspace was created.')
+ activeSelectionRaw=raw;if(prev)Object.assign(prefs,allowedPrefs(prev))
+ const count=await db.entries.count()
+ if(!prev&&!count){
+  let data:Entry[]=[]
   const raw=localStorage.getItem('study.desktop.1'),converted=raw?convertV1(JSON.parse(raw)):null
   const migratedAssets:Asset[]=(converted?.assets??[]).map(a=>({id:a.id,name:a.name,blob:new Blob([Uint8Array.from(atob(a.data),c=>c.charCodeAt(0))],{type:a.mime})}))
   if(converted){data=converted.entries;validateUpdates(data);const ids=new Set(migratedAssets.map(a=>a.id));if(ids.size!==migratedAssets.length||data.some(x=>assetRefs(x.html||'').some(id=>!ids.has(id))))throw Error('The old backup contains unavailable attachments. Existing data was not changed.');Object.assign(prefs,converted.prefs)}
   await db.transaction('rw',[db.entries,db.progress,db.preferences,db.assets],async()=>{await db.entries.bulkAdd(data);await db.progress.bulkAdd(converted?.progress??[]);await db.assets.bulkAdd(migratedAssets);await db.preferences.put({...prefs})})
  }
- data.forEach(add);(await db.progress.toArray()).forEach(p=>progress.set(p.id,p));(await db.positions.toArray()).forEach(p=>positions.set(p.id,p));startIndex()}catch(e){db.close();releaseWorkspace();throw e}
+ items.clear();groups.clear();progress.clear();positions.clear();textCache.clear();textUnits=0
+ await hydratePages(db.entries,add);await hydratePages(db.progress,p=>progress.set(p.id,p));await hydratePages(db.positions,p=>positions.set(p.id,p));if(selectionRaw()!==raw)throw Error('The local library selection changed while opening.')}catch(e){items.clear();groups.clear();progress.clear();positions.clear();textCache.clear();textUnits=0;db.close();releaseWorkspace();throw e}
 }
 export function encode(blob:Blob):Promise<string>{return new Promise((res,rej)=>{const r=new FileReader();r.onerror=rej;r.onload=()=>res(String(r.result).split(',')[1]);r.readAsDataURL(blob)})}
 async function snapshotRecords(){
@@ -335,12 +504,12 @@ export async function clearWorkspace(verified:VerifiedBackupReceipt){
    if(recoverableEntries.size||recoverablePatches.size||prefsDirty||dirtyPositions.size||pendingDraftIds.size)throw Error('Some edits have not been saved. Export a new backup before clearing.')
    const current=await encodeSnapshot(await snapshotRecords())
    if(await revisionOf(current)!==receipt.revision)throw Error('The workspace changed after export. Nothing was cleared; export a new backup.')
-   await db.transaction('rw',db.tables,async()=>{
-    for(const table of db.tables)await table.clear()
+   await db.transaction('rw',contentTables(),async()=>{
+    for(const table of contentTables())await table.clear()
     // Keep migration marker. The older V1 localStorage is deliberately untouched.
     await db.preferences.put({...defaults,migrated:true})
    })
-   items.clear();groups.clear();progress.clear();positions.clear();textCache.clear();grams.clear();long.clear()
+   items.clear();groups.clear();progress.clear();positions.clear();textCache.clear();textUnits=0
    recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();prefsDirty=false;Object.assign(prefs,defaults)
    receipts.delete(receipt)
   })
@@ -369,8 +538,8 @@ export async function readBackup(file:File){
  }
  for(const k of Object.keys(defaults) as (keyof typeof defaults)[])if(typeof d.prefs[k]!==typeof defaults[k])bad()
  if(d.prefs.id!=='prefs'||d.prefs.custom&&!assetIds.has(d.prefs.custom)||![d.prefs.gap,d.prefs.size,d.prefs.opacity].every(Number.isFinite)||d.prefs.gap<0||d.prefs.gap>60||d.prefs.size<36||d.prefs.size>130||d.prefs.opacity<0||d.prefs.opacity>100)bad()
- const positionIds=new Set<string>(),progressIds=new Set<string>(),historyIds=new Set<string>();for(const p of d.positions){if(!p||positionIds.has(p.id)||(!map.has(p.id)&&p.id!=='desktop')||![p.x,p.y,p.w,p.h].every(Number.isFinite)||p.w<=0||p.h<=0||typeof p.max!=='boolean')bad();positionIds.add(p.id)}
+ const positionIds=new Set<string>(),progressIds=new Set<string>(),historyIds=new Set<string>();for(const p of d.positions){if(!p||positionIds.has(p.id)||(!map.has(p.id)&&p.id!=='desktop')||![p.x,p.y,p.w,p.h].every(Number.isFinite)||p.w<=0||p.h<=0||typeof p.max!=='boolean'||(p.snap!==undefined&&(p.max||!['left','right'].includes(p.snap))))bad();positionIds.add(p.id)}
  for(const p of d.progress){if(!p||progressIds.has(p.id)||map.get(p.id)?.type!=='card'||!states.includes(p.level)||!Number.isFinite(p.due)||typeof p.wrong!=='boolean')bad();progressIds.add(p.id)}
  for(const h of d.history){if(!h||!ok(h.id)||historyIds.has(h.id)||map.get(h.card)?.type!=='card'||!states.includes(h.level)||!Number.isFinite(h.time)||typeof h.wrong!=='boolean')bad();historyIds.add(h.id)}
- return {count:map.size,restore:async()=>{assertWrite();restoring=true;try{await enqueue(()=>{assertNoFailedWrites();return db.transaction('rw',db.tables,async()=>{for(const t of db.tables)await t.clear();await db.entries.bulkAdd(cleanEntries);await db.assets.bulkAdd(assets);await db.positions.bulkAdd(d.positions);await db.preferences.put(allowedPrefs(d.prefs));await db.progress.bulkAdd(d.progress);await db.history.bulkAdd(d.history)})})}catch(e){restoring=false;throw e}recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();prefsDirty=false;location.reload()}}
+ return {count:map.size,restore:async()=>{assertWrite();restoring=true;try{await enqueue(()=>{assertNoFailedWrites();return db.transaction('rw',contentTables(),async()=>{for(const t of contentTables())await t.clear();await db.entries.bulkAdd(cleanEntries);await db.assets.bulkAdd(assets);await db.positions.bulkAdd(d.positions);await db.preferences.put(allowedPrefs(d.prefs));await db.progress.bulkAdd(d.progress);await db.history.bulkAdd(d.history)})})}catch(e){restoring=false;throw e}recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();prefsDirty=false;location.reload()}}
 }

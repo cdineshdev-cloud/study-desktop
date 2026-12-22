@@ -27,5 +27,5 @@ for(const asset of assets){
  if(data.length!==asset.bytes||createHash('sha256').update(data).digest('hex')!==asset.sha256)throw Error('Asset digest mismatch '+asset.path)
 }
 for(const p of files){const rel=relative(root,p).split(sep).join('/');if(rel==='sw.js')continue;if(!names.has('./'+rel))throw Error('Runtime asset absent from offline manifest: '+rel)}
-for(const required of ['./index.html','./app.js','./flow-worker.js','./manifest.webmanifest'])if(!names.has(required))throw Error('Required runtime missing '+required)
+for(const required of ['./index.html','./app.js','./flow-worker.js','./backup-worker.js','./opfs-writer-worker.js','./manifest.webmanifest'])if(!names.has(required))throw Error('Required runtime missing '+required)
 console.log('PASS GitHub Pages scoped assets, manifest, offline SHA-256 integrity:',assets.length,'files')

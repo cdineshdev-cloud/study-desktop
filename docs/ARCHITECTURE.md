@@ -1,0 +1,16 @@
+# Architecture
+Study Desktop is an installable local-first browser learning workspace, built with React, TypeScript, esbuild and shared TipTap editing. It requires no backend, login, analytics, or cloud storage for core offline operations.
+
+## Storage and recovery
+Dexie/IndexedDB remains the compatibility-safe primary engine. Stable IDs and parent references describe nested folders and six user-visible file types. Attachment bytes are stored as binary; new raster images preserve original bytes and are rendered using safe previews. Autosave uses committed write status; user drafts stay recoverable during asynchronous saves. One writer lock coordinates tabs. The local storage selection pointer can select a separately verified IndexedDB library from portable import and retain prior libraries for explicit recovery. Existing JSON/Parquet imports remain supported, including supported legacy raster data URLs.
+
+Startup reads committed records in batches and avoids a second complete array and eager global trigram index. Current UI still retains complete synchronous record maps: this is not yet a validated 10-million-record architecture. Folder/deck DOM lists use bounded paging, and Spotlight scans committed entries in cancellable bounded cursor pages. A complete migration to asynchronous paginated metadata and content access needs a separate compatibility and device validation gate, not a silent database-engine replacement.
+
+## Offline
+A deterministic build lists each runtime asset including editor, diagram and compression workers/codecs, plus matching size and SHA-256. Service worker installation verifies the assets, and the UI reports offline ready only after the controlling worker confirms completeness. Server-independent offline launch should be tested with an actual browser restart. Updates do not overwrite user data.
+
+## Portable single-file backup
+The evolving versioned .sdesk format streams structured records and binary attachments, compresses suitable frames and validates checksums and relationships. A direct file picker is preferred where supported. OPFS file-backed temporary archives provide a large-file compatibility path where supported; such temporary archives remain available until explicitly removed. Memory-only fallback is intentionally capped if neither file-backed mechanism works. Import verifies an isolated library before explicit replacement; original data is not deleted. See the backup format and integration documents.
+
+## Hosting and security boundaries
+The same public source builds to GitHub Pages and can auto-deploy through a Git-linked Vercel Hobby project. No real notes, media or private personal library data should be committed. Both hosts are static; local data belongs to the browser origin, not the repository or a backend. Moving to a new host requires a complete validated backup/import. GitHub Pages projects on the same owner domain share origin-level browser storage; path-level hosting is not a separate security origin. Browser storage is not encryption or a permanent filesystem. The app limits executable/untrusted markup and uses local workers and asset validation; explicit user-initiated external video playback is not an offline dependency.

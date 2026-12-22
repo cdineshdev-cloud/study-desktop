@@ -39,7 +39,7 @@ const bundleDir=await mkdtemp(join(tmpdir(),'study-app-qa-'))
 const checkout=resolve(dirname(fileURLToPath(import.meta.url)),'..')
 const target=join(bundleDir,'app.mjs')
 const workerBundle=join(bundleDir,'flow-worker.mjs'),workerBridge=join(bundleDir,'worker-bridge.mjs')
-let started=0,terminated=0
+let started=0,terminated=0,deferNext=false,lastDeferred=null
 const workers=new Set()
 class TestWorker{
  constructor(){
@@ -47,11 +47,11 @@ class TestWorker{
   started++
   this.worker=new NodeWorker(workerBridge)
   workers.add(this)
-  this.worker.on('message',data=>this.onmessage?.({data}))
+  this.worker.on('message',data=>{if(this.deferred){this.held=data;return};this.onmessage?.({data})})
   this.worker.on('error',error=>this.onerror?.(error))
   this.worker.on('messageerror',error=>this.onmessageerror?.(error))
  }
- postMessage(data){this.worker.postMessage(data)}
+ postMessage(data){this.request=data;if(deferNext){deferNext=false;this.deferred=true;lastDeferred=this};this.worker.postMessage(data)}
  terminate(){terminated++;workers.delete(this);void this.worker.terminate()}
 }
 set('Worker',TestWorker)
@@ -144,6 +144,45 @@ try{
   await click('Export diagram SVG',win)
   assert.match(downloaded.filename,/\.svg$/)
   assert.equal(await downloaded.blob.text(),rendered)
+  // Switching a ready chart to the background releases its idle worker but preserves
+  // the immutable preview, local source, zoom, scroll coordinates and export.
+  const canvas=win.querySelector('.flowchart-canvas'),readyUrl=image().src,readyStarts=started,readyTerms=terminated
+  canvas.scrollLeft=37;canvas.scrollTop=21;canvas.dispatchEvent(new Event('scroll'))
+  await click('Show QA inner',document.querySelector('#dock'))
+  await until(()=>!win.classList.contains('active')&&terminated===readyTerms+1,'background worker released')
+  assert.equal(win.hidden,false,'inactive desktop window remains mounted')
+  assert.equal(image().src,readyUrl,'completed preview remains retained')
+  await click('Show QA flowchart',document.querySelector('#dock'))
+  await until(()=>entryWindow(flow.id),'chart reactivated')
+  await until(()=>canvas.scrollLeft===37&&canvas.scrollTop===21,'pan restored')
+  assert.match(win.querySelector('.flowchart-toolbar').textContent,/115%/)
+  assert.equal(started,readyStarts,'ready source should not start replacement worker')
+  assert.equal(image().src,readyUrl)
+  await click('Export diagram SVG',win)
+  assert.equal(await downloaded.blob.text(),rendered,'export remains identical after reactivation')
+  // Suspend a real in-flight render, hold its response at the test adapter, then resume.
+  const interrupted='flowchart TD\n A[Resume safely] --> B[Latest only]'
+  deferNext=true
+  setValue(code,interrupted)
+  await until(()=>lastDeferred&&lastDeferred.request?.source===interrupted,'actual worker submitted interrupted render')
+  const interruptedWorker=lastDeferred,interruptedTerms=terminated
+  await click('Minimize window',win)
+  await until(()=>win.hidden&&terminated===interruptedTerms+1,'minimized in-flight worker terminated')
+  assert.match(win.textContent,/Preview paused while this window is inactive/)
+  assert.equal(image(),null,'interrupted source cannot export stale preview')
+  assert.equal(button('Export diagram SVG',win),null)
+  await until(()=>module.get(flow.id)?.answer===interrupted,'minimized draft saved')
+  await click('Show QA flowchart',document.querySelector('#dock'))
+  await until(()=>entryWindow(flow.id),'minimized chart resumed')
+  await until(image,'fresh real worker result after resume')
+  assert.match(await svg(),/Resume safely/)
+  // Model a late posted callback after cancellation; generation and active checks must reject it.
+  interruptedWorker.onmessage?.({data:{kind:'error',id:interruptedWorker.request.id,message:'STALE CALLBACK'}})
+  await sleep(80)
+  assert.equal(win.textContent.includes('STALE CALLBACK'),false)
+  assert.match(await svg(),/Latest only/)
+  assert.match(win.querySelector('.flowchart-toolbar').textContent,/115%/)
+
   const blocked='flowchart TD\n click A javascript:alert(1)'
   setValue(code,blocked)
   await until(()=>win.querySelector('.flowchart-error')?.textContent.includes('disabled')&&win.querySelector('.flowchart-error'),'unsafe source status')
@@ -161,6 +200,14 @@ try{
   await until(()=>win.textContent.includes('Preview cancelled'),'preview cancelled')
   assert.equal(image(),null)
   await until(()=>module.get(flow.id)?.answer===src)
+  const cancelledStarts=started
+  await click('Minimize window',win)
+  await until(()=>win.hidden,'cancelled chart minimized')
+  await click('Show QA flowchart',document.querySelector('#dock'))
+  await until(()=>entryWindow(flow.id),'cancelled chart restored')
+  await sleep(450)
+  assert.match(win.textContent,/Preview cancelled/,'manual cancel persists across window switch')
+  assert.equal(started,cancelledStarts,'cancelled chart does not auto-restart')
   await click('Retry diagram preview',win)
   await until(image,'retry rendered valid source')
   assert.match(await svg(),/தமிழ்/)
@@ -171,7 +218,9 @@ try{
   assert.throws(()=>module.sanitizeDiagram({...unsafe,svg:'<svg xmlns="http://www.w3.org/2000/svg"><style>@import "https://example.invalid/";</style></svg>'}),/unsafe or external/)
   const p=module.pngDimensions(30000,20000)
   assert.ok(p.width<=4096&&p.height<=4096&&p.width*p.height<=8000000)
+  const beforeClose=terminated
   await closeActive()
+  await until(()=>terminated===beforeClose+1,'closed flowchart released worker')
  })
  await test('JSON and Parquet source/topic round-trip and validated restore',async()=>{
   snapshot=await module.makeBackup()

@@ -148,7 +148,19 @@ hr{border:0;border-top:1px solid var(--line);margin:8px 0}
 .bar{display:flex;align-items:center;padding:10px 16px 7px;flex-wrap:wrap}
 .bar h2{font-size:1.125rem;font-weight:650;letter-spacing:-.02em;min-width:0;overflow-wrap:anywhere}
 footer{padding:6px 12px;justify-content:center;border-top:1px solid var(--line);color:var(--sub);font-size:.8125rem;flex:none;gap:10px}
-.resize{position:absolute;bottom:0;right:0;width:18px;height:18px;cursor:nwse-resize;touch-action:none;opacity:.5;background:repeating-linear-gradient(-45deg,transparent 0 4px,var(--sub) 4px 5px);clip-path:polygon(100% 20%,100% 100%,20% 100%);z-index:9}
+/* Thin, unobtrusive mouse hit areas INSIDE the window's rounded bounds. */
+.window>.resize-handle{position:absolute;z-index:9;padding:0;margin:0;min-width:0;min-height:0;border:0;border-radius:0;background:transparent;touch-action:none;user-select:none;-webkit-user-select:none}
+.window>.resize-n,.window>.resize-s{left:13px;right:13px;height:7px;cursor:ns-resize}
+.window>.resize-n{top:0}.window>.resize-s{bottom:0}
+.window>.resize-w,.window>.resize-e{top:13px;bottom:13px;width:7px;cursor:ew-resize}
+.window>.resize-w{left:0}.window>.resize-e{right:0}
+.window>.resize-nw,.window>.resize-ne,.window>.resize-sw,.window>.resize-se{width:15px;height:15px}
+.window>.resize-nw{top:0;left:0;cursor:nwse-resize}.window>.resize-ne{top:0;right:0;cursor:nesw-resize}
+.window>.resize-sw{bottom:0;left:0;cursor:nesw-resize}.window>.resize-se{bottom:0;right:0;cursor:nwse-resize}
+.window>.resize-se::after{content:'';position:absolute;right:3px;bottom:3px;width:6px;height:6px;border-right:1px solid var(--sub);border-bottom:1px solid var(--sub);border-bottom-right-radius:1px;opacity:.55}
+.window>.resize-se:focus-visible{outline:2px solid var(--blue);outline-offset:-3px;border-radius:4px;background:var(--sheet)}
+.window[data-window-gesture]{user-select:none;-webkit-user-select:none}
+.window:has(.deck-full)>.resize-handle,.window.maximized>.resize-handle{display:none}
 #dock{
  position:fixed;bottom:calc(10px + var(--safe-bottom));left:50%;transform:translateX(-50%);
  display:flex;align-items:center;justify-content:flex-start;gap:4px;max-width:calc(100% - 24px - var(--safe-left) - var(--safe-right));
@@ -321,7 +333,7 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
  .window>header,.window-titlebar{background:var(--glass);cursor:default;min-height:50px;padding:4px 8px;touch-action:pan-y}
  .window header strong,.window-title{font-size:.95rem;text-align:center}
  .window header button{min-height:44px;min-width:42px;padding:8px}
- .window .lights,.window .resize,.window header .navbtn{display:none}
+ .window .lights,.window .resize-handle,.window header .navbtn{display:none}
  .phone{display:inline-flex!important;flex:none;color:var(--blue);font-size:.875rem}
  #dock{bottom:calc(5px + var(--safe-bottom));border-radius:17px;padding:3px;background:var(--glass);border:1px solid var(--line);box-shadow:0 2px 12px #0002;color:var(--ink);max-width:calc(100% - 12px - var(--safe-left) - var(--safe-right))}
  #dock button{min-height:44px;max-width:128px;padding:4px 7px;font-size:.8125rem}
@@ -466,7 +478,7 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .startup p{max-width:500px}
 @media(max-width:650px),(max-height:480px) and (pointer:coarse){
  .window{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important;border:0;border-radius:0;box-shadow:none!important;padding:var(--safe-top) var(--safe-right) calc(62px + var(--safe-bottom)) var(--safe-left);background:var(--sheet)}
- .window .lights,.window .resize,.window header .navbtn{display:none}
+ .window .lights,.window .resize-handle,.window header .navbtn{display:none}
  .window .phone{display:inline-flex!important;flex:none}
  .finder-desktop #files{padding-top:0;min-height:0}
  .finder-desktop .finder-selection{margin-top:0}
@@ -808,3 +820,37 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .flowchart-canvas:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
 .flowchart-diagram{width:auto;max-width:none;max-height:none;flex:none;object-fit:contain;user-select:none;-webkit-user-drag:none}
 @media(max-width:650px){.flowchart-export-actions button{min-height:42px}}
+
+/* Bounded Finder pages: keep navigation compact, searchable and non-overlapping. */
+.finder-pagination{flex:none}
+.finder-pagination>span{text-align:center;min-width:0;font-size:.875rem}
+.finder-pagination>span small{white-space:nowrap;font-size:.75rem;opacity:.85}
+.finder-searching{pointer-events:none}
+@media(max-width:480px){.finder-pagination>span small{display:block}.finder-pagination{padding:4px 6px;gap:6px}}
+
+/* A document has a single vertical scroll owner. Its block-layout editor
+   expands to its contents, so an inner overflow:auto + contain box traps
+   wheel/touch scrolling even though the inner box itself cannot scroll. */
+.document.scroll .editor-surface{overflow:visible;overscroll-behavior:auto}
+/* Diagram previews keep native pan scrolling, but when there is no more
+   vertical room to pan, the enclosing file can continue scrolling. */
+.document.scroll .flowchart-canvas{overscroll-behavior:auto}
+
+/* Dock context menu follows Finder's compact floating menu, never reserves space. */
+.dock-context-menu{position:fixed;z-index:30000;max-width:calc(100vw - 16px);width:max-content;min-width:min(210px,calc(100vw - 16px));max-height:calc(100dvh - 16px);overflow:auto;overscroll-behavior:contain}
+.dock-context-menu button span{min-width:0;overflow-wrap:anywhere}
+.dock-context-menu button svg{flex:none;width:17px;height:17px}
+#dock .dock-window[aria-expanded=true]{background:var(--active)}
+/* Dedicated Desktop remains available even with a long, scrollable Dock. */
+#dock .dock-items>.dock-desktop{position:sticky;left:0;z-index:2;background:var(--glass)}
+#dock .dock-items>.dock-desktop:is(:hover,:focus-visible){background:var(--active)}
+.mobile-dock #dock .dock-items>.dock-desktop .dock-label{display:block;font-size:.7rem;line-height:1.05;white-space:nowrap}
+#dock .dock-items>.dock-desktop .dock-system-icon{background:linear-gradient(155deg,#cae8fa 0%,#77badf 38%,#3c879d 39%,#36769e 67%,#214762 68%);color:white;box-shadow:0 1px 3px #12334b48,inset 0 0 0 1px #fff8}
+@media(max-width:650px),(max-height:480px) and (pointer:coarse){.mobile-dock #dock .dock-items>.dock-desktop{top:0;left:auto}}
+
+.dock-tooltip{position:fixed;z-index:30001;pointer-events:none;padding:5px 9px;max-width:calc(100vw - 16px);overflow-wrap:anywhere;background:var(--glass);color:var(--ink);border:1px solid var(--edge);border-radius:7px;box-shadow:0 2px 8px #00182c31;font-size:.78rem;line-height:1.25}
+
+.window.snapped{border-radius:0}
+.window[data-window-drag-floated=true].snapped,.window[data-window-drag-floated=true].maximized{border-radius:var(--radius);border:1px solid var(--edge)}
+.window-snap-preview{position:fixed;z-index:9998;pointer-events:none;box-sizing:border-box;background:color-mix(in srgb,var(--blue) 17%,transparent);border:2px solid color-mix(in srgb,var(--blue) 75%,transparent);border-radius:9px}
+@media(max-width:650px),(max-height:480px) and (pointer:coarse){.window-snap-preview{display:none}}
