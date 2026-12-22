@@ -1,5 +1,7 @@
 name: Manual representative smart-WebP browser benchmark
 on:
+  push:
+    branches: ['benchmark/import-batch-diagnostic-v1']
   workflow_dispatch:
     inputs:
       fixture:
@@ -21,6 +23,19 @@ concurrency:
   cancel-in-progress: false
 jobs:
   benchmark:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - batch: '16'
+            parallel: '4'
+            single: 'NO'
+          - batch: '8'
+            parallel: '4'
+            single: 'NO'
+          - batch: '4'
+            parallel: '1'
+            single: 'YES'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -40,10 +55,14 @@ jobs:
         timeout-minutes: 35
         env:
           STUDY_PLAYWRIGHT_MODULE: ${{ github.workspace }}/qa/browser/node_modules/playwright
-          STUDY_BENCH_IMAGES: ${{ inputs.fixture == 'representative-1000' && '1000' || '12' }}
-          STUDY_BENCH_ALLOW_LARGE: ${{ inputs.fixture == 'representative-1000' && 'YES' || 'NO' }}
+          STUDY_BENCH_IMAGES: ${{ (github.event_name == 'push' || inputs.fixture == 'representative-1000') && '1000' || '12' }}
+          STUDY_BENCH_ALLOW_LARGE: ${{ (github.event_name == 'push' || inputs.fixture == 'representative-1000') && 'YES' || 'NO' }}
+          STUDY_BENCH_IMPORT_BATCH: ${{ matrix.batch }}
+          STUDY_BENCH_IMPORT_PARALLEL: ${{ matrix.parallel }}
+          STUDY_BENCH_IMPORT_SINGLE_BLOB: ${{ matrix.single }}
+          DEBUG: 'pw:browser'
           STUDY_BENCH_REPORT: ${{ runner.temp }}/representative-webp-report.json
-          STUDY_BENCH_RESTART_AFTER_INGEST: ${{ inputs.session_mode == 'restart-after-ingest' && 'YES' || 'NO' }}
+          STUDY_BENCH_RESTART_AFTER_INGEST: ${{ (github.event_name == 'push' || inputs.session_mode == 'restart-after-ingest') && 'YES' || 'NO' }}
         run: node tests/benchmark/representative-browser.mjs dist
       - name: Show synthetic report only
         if: always()

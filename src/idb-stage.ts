@@ -1,3 +1,4 @@
+import {importDiagnostic,diagnosticOptions} from './import-diagnostic'
 /** Temporary IndexedDB implementation of sdesk staging contract.
  * This proof never opens the live "study-desktop" database.
  */
@@ -58,6 +59,7 @@ export class IdbSdeskStage implements Stage,StagedLookup {
  private state:'new'|'receiving'|'sealed'|'aborted'='new'
  private mediaCount=0
  private mediaBytes=0
+ private readonly diagnostic=diagnosticOptions()
  constructor(private readonly options:IdbStageOptions){}
  get sealed(){return this.state==='sealed'}
  get retainedForRecovery(){return this.retained}
@@ -95,26 +97,30 @@ export class IdbSdeskStage implements Stage,StagedLookup {
   // before passing the chunk. Other adapter callers must compute it here.
   const digest=verifiedDigest?new Uint8Array(verifiedDigest):new Uint8Array(await crypto.subtle.digest('SHA-256',chunk))
   assert(digest.length===32,'Invalid stored attachment verification digest')
-  a.chunks.push({blob:new Blob([chunk]),digest});a.received+=chunk.length
+  const single=this.diagnostic.singleChunkBlob&&!a.received&&chunk.length===a.meta.size
+  a.chunks.push({blob:new Blob([chunk],single?{type:a.meta.mime}:undefined),digest});a.received+=chunk.length
  }
  async endAsset(){
   const a=this.active;if(!a)throw Error('No staged attachment')
   assert(a.received===a.meta.size,'Staged attachment incomplete')
-  const blob=new Blob(a.chunks.map(c=>c.blob),{type:a.meta.mime})
+  const blob=this.diagnostic.singleChunkBlob&&a.chunks.length===1?a.chunks[0].blob:new Blob(a.chunks.map(c=>c.blob),{type:a.meta.mime})
   this.options.signal?.throwIfAborted()
-  if(this.pendingAssets.length&&(this.pendingAssets.length>=ASSET_BATCH_COUNT||this.pendingBytes+blob.size>ASSET_BATCH_BYTES))await this.flushAssets()
+  if(this.pendingAssets.length&&(this.pendingAssets.length>=this.diagnostic.batchCount||this.pendingBytes+blob.size>ASSET_BATCH_BYTES))await this.flushAssets()
   this.pendingAssets.push({meta:a.meta,blob,chunks:a.chunks});this.pendingBytes+=blob.size;this.active=null
-  if(this.pendingBytes>=ASSET_BATCH_BYTES||this.pendingAssets.length>=ASSET_BATCH_COUNT)await this.flushAssets()
+  if(this.pendingBytes>=ASSET_BATCH_BYTES||this.pendingAssets.length>=this.diagnostic.batchCount)await this.flushAssets()
  }
  private async flushAssets(){
   if(!this.pendingAssets.length)return
   this.options.signal?.throwIfAborted()
   const batch=this.pendingAssets
-  for(let i=0;i<batch.length;i+=READBACK_PARALLEL){
+  const trace=(event:string,extra:Record<string,number|string>={})=>importDiagnostic(event,{committedAssets:this.mediaCount,committedBytes:this.mediaBytes,batchCount:batch.length,batchBytes:this.pendingBytes,...extra})
+  trace('stage-batch-start')
+  for(let i=0;i<batch.length;i+=this.diagnostic.parallel){
    this.options.signal?.throwIfAborted()
-   const settled=await Promise.allSettled(batch.slice(i,i+READBACK_PARALLEL).map(a=>this.options.validateAsset?.(a.meta,a.blob)))
+   const settled=await Promise.allSettled(batch.slice(i,i+this.diagnostic.parallel).map(a=>this.options.validateAsset?.(a.meta,a.blob)))
    for(const check of settled)if(check.status==='rejected')throw check.reason
   }
+  trace('stage-batch-before-write')
   const tx=this.durable(['assets','assetMeta']),done=completion(tx)
   try{
    const assets=tx.objectStore('assets'),meta=tx.objectStore('assetMeta')
@@ -122,6 +128,7 @@ export class IdbSdeskStage implements Stage,StagedLookup {
    await done
   }catch(error){try{tx.abort()}catch{}await done.catch(()=>{});throw error}
   this.options.signal?.throwIfAborted()
+  trace('stage-batch-written')
   // Read back durable Blob handles and metadata in one indexed transaction.
   // File bytes are still materialized one bounded chunk per reader, not the
   // entire batch. Every persisted chunk SHA must match its verified input SHA.
@@ -135,6 +142,7 @@ export class IdbSdeskStage implements Stage,StagedLookup {
    ]) as [{id:string;name:string;blob:Blob}[],AssetHeader[]]
    await readDone
   }catch(e){await readDone.catch(()=>{});throw e}
+  trace('stage-batch-readback-handles',{saved:saved.length,metadata:metadata.length})
   assert(saved.length===batch.length&&metadata.length===batch.length,'Stored asset batch count differs')
   async function verify(a:PendingAsset,stored:{id:string;name:string;blob:Blob},meta:AssetHeader,signal?:AbortSignal){
    assert(JSON.stringify(meta)===JSON.stringify(a.meta)&&stored.id===a.meta.id&&stored.name===a.meta.name&&stored.blob.type===a.meta.mime&&stored.blob.size===a.meta.size,'Stored asset metadata differs')
@@ -146,12 +154,15 @@ export class IdbSdeskStage implements Stage,StagedLookup {
    }
    assert(offset===a.meta.size,'Stored asset chunk count differs')
   }
-  for(let i=0;i<batch.length;i+=READBACK_PARALLEL){
+  for(let i=0;i<batch.length;i+=this.diagnostic.parallel){
    this.options.signal?.throwIfAborted()
    // Await all sibling checks so failure cleanup cannot race in-flight reads.
-   const settled=await Promise.allSettled(batch.slice(i,i+READBACK_PARALLEL).map((a,j)=>verify(a,saved[i+j],metadata[i+j],this.options.signal)))
+   trace('stage-batch-check-group',{groupStart:i})
+   const settled=await Promise.allSettled(batch.slice(i,i+this.diagnostic.parallel).map((a,j)=>verify(a,saved[i+j],metadata[i+j],this.options.signal)))
+   trace('stage-batch-group-checked',{groupStart:i})
    for(const check of settled)if(check.status==='rejected')throw check.reason
   }
+  trace('stage-batch-done')
   this.mediaCount+=batch.length;this.mediaBytes+=this.pendingBytes
   this.pendingAssets=[];this.pendingBytes=0
  }

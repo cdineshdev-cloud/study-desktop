@@ -95,9 +95,21 @@ try{
  const url='http://127.0.0.1:'+server.address().port+prefix
  const errors=[],workers=[]
  async function launchProfile(){
-  context=await chromium.launchPersistentContext(profilePath,{headless:true,viewport:{width:1280,height:800},acceptDownloads:true,serviceWorkers:'allow',args:['--enable-precise-memory-info']})
+  context=await chromium.launchPersistentContext(profilePath,{headless:true,viewport:{width:1280,height:800},acceptDownloads:true,serviceWorkers:'allow',args:['--enable-precise-memory-info','--enable-logging=stderr']})
   page=context.pages()[0]||await context.newPage();page.setDefaultTimeout(45000)
   page.on('pageerror',e=>errors.push(e.message));page.on('worker',w=>workers.push(w.url()))
+  diagnostics.importStructuralTrace??={count:0,last:[],lastFrame:null,lastBatch:null}
+  page.on('console',message=>{
+   const text=message.text();if(!text.startsWith('STUDY_IMPORT_TRACE '))return
+   try{const event=JSON.parse(text.slice('STUDY_IMPORT_TRACE '.length)),trace=diagnostics.importStructuralTrace;trace.count++;trace.last.push(event);if(trace.last.length>150)trace.last.shift();if(event.event==='frame-before-read')trace.lastFrame=event;if(event.event.startsWith('stage-batch-'))trace.lastBatch=event}catch{}
+  })
+  const traceOptions={batchCount:Number(process.env.STUDY_BENCH_IMPORT_BATCH||16),parallel:Number(process.env.STUDY_BENCH_IMPORT_PARALLEL||4),singleChunkBlob:process.env.STUDY_BENCH_IMPORT_SINGLE_BLOB==='YES',fullTrace:process.env.STUDY_BENCH_IMPORT_FULL_TRACE==='YES'}
+  diagnostics.importStructuralOptions=traceOptions
+  await page.addInitScript(options=>{
+   window.__studyImportDiagnosticOptions=options
+   window.__studyImportDiagnostic=event=>console.debug('STUDY_IMPORT_TRACE '+JSON.stringify(event))
+  },traceOptions)
+
   page.on('request',r=>{const u=new URL(r.url());if(/^https?:/.test(u.protocol)&&!r.url().startsWith(url))errors.push('Unexpected asset path '+r.url())})
   page.on('crash',()=>{diagnostics.crashes.push({phase:diagnosticPhase,epochMs:Date.now()});stopSampling();void sampleMemory('renderer-crash',false)})
   heapTimedOut=false;cdp=await context.newCDPSession(page).catch(()=>null)

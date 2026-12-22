@@ -1,3 +1,4 @@
+import {importDiagnostic} from './import-diagnostic'
 /**
  * Study Desktop portable binary archive v1 — isolated candidate.
  * Codec only: never reads/writes the active database. The caller supplies an
@@ -313,14 +314,20 @@ export async function importSdesk(archive:Blob,stage:Stage,opts:Options={}):Prom
     if(kind===MEDIA)assert(active&&len===Math.min(remaining,CHUNK),'Unexpected asset chunk')
     if(kind===FOOTER)assert(!active&&codec===0&&len<=MAX_MANIFEST,'Invalid archive footer')
    }
+   importDiagnostic('frame-before-read',{seq,kind,codec,len,stored,assets:stats.counts.assets,mediaBytes:stats.mediaBytes})
    const data=await take(stored);let raw=data
+   importDiagnostic('frame-read',{seq,kind,codec,len,stored})
    if(codec===1){
     assert(opts.codec,'This archive requires the offline ZSTD codec')
     checkZstdFrame(data,len)
+    importDiagnostic('frame-before-zstd',{seq,kind,len,stored})
     raw=new Uint8Array(await opts.codec!.decompress(data));abortCheck(opts)
+    importDiagnostic('frame-zstd-done',{seq,kind,len,stored})
    }
    assert(raw.length===len,'Frame integrity check failed')
+   importDiagnostic('frame-before-sha',{seq,kind,len,stored})
    const verifiedDigest=await sha(raw)
+   importDiagnostic('frame-sha-done',{seq,kind,len,stored})
    assert(eq(verifiedDigest,header.subarray(16)),'Frame integrity check failed')
    if(kind===FOOTER){
     checkComplete(stats,manifest)
@@ -342,7 +349,7 @@ export async function importSdesk(archive:Blob,stage:Stage,opts:Options={}):Prom
     for(const row of rows){assert(row.id>lastIDs[t],'Record identifiers duplicate or out of order');lastIDs[t]=row.id}
     stats.counts[name]+=rows.length
     assert(stats.counts[name]<=manifest.counts[name],'Unexpected additional records')
-    await stage.addRecords(name,rows)
+    importDiagnostic('record-stage-start',{seq,table:t,rows:rows.length});await stage.addRecords(name,rows);importDiagnostic('record-stage-done',{seq,table:t,rows:rows.length})
    }else if(kind===ASSET){
     mediaStarted=true;active=assetCheck(json(raw))
     assert(active.id>previousAsset,'Asset identifiers duplicate or out of order');previousAsset=active.id
@@ -352,9 +359,12 @@ export async function importSdesk(archive:Blob,stage:Stage,opts:Options={}):Prom
     if(remaining===0){await stage.endAsset();active=null}
    }else{
     remaining-=len;stats.mediaBytes+=len;statsBounds(stats,opts)
+    importDiagnostic('media-stage-start',{seq,assets:stats.counts.assets,len,remaining})
     await stage.writeAsset(raw,verifiedDigest)
+    importDiagnostic('media-stage-written',{seq,assets:stats.counts.assets,len,remaining})
     if(remaining===0){await stage.endAsset();active=null}
    }
+   importDiagnostic('frame-staged',{seq,kind,assets:stats.counts.assets,mediaBytes:stats.mediaBytes})
    reportProgress(stats,opts)
   }
  }catch(error){if(began)try{await stage.abort(error)}catch(cleanup){throw new AggregateError([error,cleanup],'Import failed and temporary staging cleanup also failed')}throw error}
