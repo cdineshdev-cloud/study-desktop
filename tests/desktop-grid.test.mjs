@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {desktopSlotPlan,movedDesktopSlots,desktopSlotAt} from '../src/desktop/desktop-grid.ts'
+import {desktopSlotPlan,movedDesktopSlots,desktopSlotAt,createTrailingClickGate,sparseDesktopTarget} from '../src/desktop/desktop-grid.ts'
 test('one folder can occupy an actual blank slot rather than compacting to index 0',()=>{
  const rows=[{id:'a',slot:0}],next=movedDesktopSlots(rows,'a',7)
  assert.equal(next.get('a'),7)
@@ -30,4 +30,27 @@ test('grid hit testing snaps on actual resolved column/row geometry and excludes
  assert.equal(desktopSlotAt(shape,194,206),4)
  assert.equal(desktopSlotAt(shape,320,741),null)
  assert.equal(desktopSlotAt(shape,320,90),null)
+})
+
+test('new tap is never swallowed after drag, keyboard bypasses, trailing click consumes once',()=>{
+ const gate=createTrailingClickGate();gate.arm(100)
+ assert.equal(gate.consume(0,110),false,'assistive/keyboard click bypasses')
+ assert.equal(gate.consume(1,120),true,'one compatibility click is suppressed')
+ assert.equal(gate.consume(1,130),false,'the token cannot suppress a second click')
+ gate.arm(140);gate.reset();assert.equal(gate.consume(1,141),false,'new pointerdown permits immediate fresh tap')
+ gate.arm(200);assert.equal(gate.consume(1,1201),false,'expired token ignored')
+})
+test('sparse directional keys use actual columns and nearest occupied cell, not first-row item count',()=>{
+ const slots=new Map([['source',0],['diagonal',5],['lower-aligned',6],['far',15]])
+ assert.equal(sparseDesktopTarget(slots,'source',3,'ArrowDown'),'lower-aligned')
+ assert.equal(sparseDesktopTarget(slots,'lower-aligned',3,'ArrowUp'),'source')
+ assert.equal(sparseDesktopTarget(slots,'source',3,'ArrowLeft'),'source')
+ assert.equal(sparseDesktopTarget(slots,'far',3,'Home'),'source')
+ assert.equal(sparseDesktopTarget(slots,'source',3,'End'),'far')
+})
+test('sparse direction is deterministic under equal distances and no wrap',()=>{
+ const slots=new Map([['right-below',8],['origin',4],['left-below',6],['right-same',5]])
+ assert.equal(sparseDesktopTarget(slots,'origin',3,'ArrowDown'),'left-below')
+ assert.equal(sparseDesktopTarget(slots,'origin',3,'ArrowRight'),'right-same')
+ assert.equal(sparseDesktopTarget(slots,'right-same',3,'ArrowRight'),'right-same')
 })

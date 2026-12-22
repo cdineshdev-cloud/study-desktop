@@ -1,7 +1,7 @@
 import React,{lazy,Suspense,useEffect,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
 import {BookOpen,Copy,Minus,X} from 'lucide-react'
-import {prepareStagedAttachment} from '../../shared/common'
+import {prepareStagedAttachment,DialogOperationPill} from '../../shared/common'
 import {get,fresh,markDraftPending,markDraftSaved,saveCollectionItemManual,toast,type Entry,type Asset} from '../../storage/store'
 import {COLLECTION_NEW_ITEM,registerCollectionGuard,registerCollectionDraftActions,notifyCollectionDraftActions,displayFileName} from '../../desktop/collection-routing'
 
@@ -73,9 +73,9 @@ export function TermEditor({ownerId,childId,onClose,active=true,onMinimize}:{own
   try{await navigator.clipboard.writeText(prompt);if(mounted.current)setCopyStatus('Prompt copied. No AI service was contacted.')}
   catch{if(mounted.current)setCopyStatus(prompt)}
  }
- return createPortal(<dialog ref={dialog} className="term-editor-dialog" aria-label={base?'Edit term':'Add term'} onCancel={e=>{e.preventDefault();requestClose()}}>
+ return createPortal(<dialog ref={dialog} className="term-editor-dialog" data-operation-dialog="" aria-label={base?'Edit term':'Add term'} onCancel={e=>{e.preventDefault();requestClose()}}>
  <form ref={liveForm} onSubmit={e=>{e.preventDefault();void save()}} className="term-editor-form">
-  <header className="term-editor-header"><h2>{base?'Edit term':'Add term'}</h2><div className="row">{onMinimize&&<button type="button" aria-label="Minimize Terms window" title="Minimize Terms window" onClick={onMinimize} disabled={saving||attachmentBusy}><Minus/></button>}<button type="button" aria-label="Close term editor" onClick={requestClose} disabled={saving||attachmentBusy}><X/></button></div></header>
+  <header className="term-editor-header"><h2>{base?'Edit term':'Add term'}</h2><div className="row">{onMinimize&&<button type="button" aria-label="Minimize Terms window" title="Minimize Terms window" onClick={onMinimize} disabled={saving||attachmentBusy}><Minus/></button>}<button type="button" aria-label="Close term editor" onClick={requestClose} disabled={saving||attachmentBusy}><X/></button></div><DialogOperationPill/></header>
   <div className="term-editor-scroll scroll" inert={saving}>
    <label className="term-input-label">Text <span aria-hidden="true">*</span><input ref={input} aria-label="Text" name="termText" required placeholder="Word, concept or phrase" value={text} onChange={e=>{draftName.current=e.target.value;setText(e.target.value);touch()}}/></label>
    <div className="term-lookup row"><button type="button" onClick={()=>void lookUp()} disabled={!text.trim()||text.trim().length>80||looking||saving}><BookOpen/> {looking?'Looking up…':'Look up (online)'}</button><button type="button" onClick={()=>void copyPrompt()} disabled={!text.trim()||saving}><Copy/> AI Prompt</button></div>

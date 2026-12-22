@@ -12,18 +12,32 @@ let browser,context
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const bounds=async locator=>{await locator.waitFor();const r=await locator.boundingBox();assert.ok(r);return r}
 const intersect=(a,b)=>a.x<b.x+b.width&&a.x+a.width>b.x&&a.y<b.y+b.height&&a.y+a.height>b.y
+async function assertReachable(control,phase){await control.scrollIntoViewIfNeeded();const hit=await control.evaluate(el=>{const r=el.getBoundingClientRect(),point=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {ok:!!point&&(point===el||el.contains(point)),label:el.getAttribute('aria-label')||el.textContent,hit:point?.className}});assert.ok(hit.ok,phase+' control intercepted '+JSON.stringify(hit))}
+async function assertHeaderClear(win,pill,phase){
+ const header=await bounds(win.locator('header')),island=await bounds(pill)
+ assert.ok(!intersect(header,island),phase+' pill overlaps titlebar '+JSON.stringify({header,island}))
+ const targets=win.locator('header strong,header button:visible')
+ for(const control of await targets.all()){
+  const hit=await control.evaluate(el=>{const r=el.getBoundingClientRect(),point=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {ok:!!point&&(point===el||el.contains(point)),label:el.getAttribute('aria-label')||el.textContent,hit:point?.className}})
+  assert.ok(hit.ok,phase+' titlebar control intercepted '+JSON.stringify(hit))
+ }
+}
+
 try{
  browser=await chromium.launch({headless:true})
  context=await browser.newContext({viewport:{width:320,height:780},isMobile:true,hasTouch:true,deviceScaleFactor:1,reducedMotion:'reduce',acceptDownloads:true})
  await context.addInitScript(()=>Object.defineProperty(window,'showSaveFilePicker',{value:undefined,configurable:true}));const page=await context.newPage();page.setDefaultTimeout(45000);await page.goto(url)
- const pill=page.locator('.island-pill');await pill.waitFor();assert.ok((await bounds(pill)).height>=44)
+ const pill=page.locator('.island-pill');await pill.waitFor();const homePill=await bounds(pill);assert.ok(homePill.height>=44);assert.ok(Math.abs(homePill.x+homePill.width/2-160)<=1,'mobile Home pill not centered');assert.ok(homePill.y<16)
  const shortcut=btn(page,'Create or manage desktop');await shortcut.focus();await shortcut.click();await page.getByRole('menuitem',{name:'New Notes File (.notes)',exact:true}).click()
  const dialog=page.locator('dialog[open]');await dialog.locator('input[name=name]').fill('Island QA');await btn(dialog,'Create').click();await dialog.waitFor({state:'hidden'})
  const win=page.locator('.window.active:not([hidden])');await win.waitFor();const windowBefore=await bounds(win),before=await bounds(pill)
- for(const label of ['Back','Minimize window','Close window'])for(const control of await win.locator('header button[aria-label='+JSON.stringify(label)+']:visible').all())assert.ok(!intersect(before,await bounds(control)),label+' overlaps island')
+ await assertHeaderClear(win,pill,'mobile idle')
  await btn(win,'New note').click();await win.getByRole('textbox',{name:'Note title',exact:true}).fill('தமிழ் draft')
  await win.locator('.editor.tiptap').fill('தமிழ் local draft')
  await page.waitForFunction(()=>document.querySelector('.island-pill')?.textContent.includes('1 unsaved'))
+ await assertHeaderClear(win,pill,'mobile dirty');await assertReachable(btn(win,'Save note'),'Notes Save');await assertReachable(btn(win,'Cancel note editing'),'Notes Cancel')
+ const dockHandle=btn(page,'Show open windows');await assertReachable(dockHandle,'center Dock handle');assert.ok(!intersect(await bounds(pill),await bounds(dockHandle)))
+ await dockHandle.click();const dock=page.locator('#dock');await dock.waitFor();assert.ok(!intersect(await bounds(pill),await bounds(dock)),'visible Dock overlaps Island');await btn(dock,'Hide open windows').click()
  await pill.click();const panel=page.getByRole('region',{name:'Activity and focus timer'});const panelRect=await bounds(panel);assert.ok(panelRect.x>=0&&panelRect.x+panelRect.width<=320+1);assert.deepEqual(await bounds(win),windowBefore)
  await btn(panel,'Save selected file').click();await win.getByRole('button',{name:'Edit note',exact:true}).waitFor();assert.match(await win.locator('.notes-reading').innerText(),/தமிழ் local draft/)
  await page.waitForFunction(()=>document.querySelector('.island-unsaved')?.textContent.includes('No unsaved files'))
@@ -34,11 +48,30 @@ try{
   await page.waitForFunction(w=>innerWidth===w,width)
   const rect=await bounds(panel);assert.ok(rect.x>=L-1&&rect.x+rect.width<=width-R+1&&rect.y>=T-1&&rect.y+rect.height<=height-B+1,JSON.stringify({rect,width,height,L,R,T,B}))
  }
+ // Desktop idle and running timer cannot intercept a maximized titlebar.
+ await pill.click();await assertHeaderClear(win,pill,'desktop idle')
+ await btn(win,'Maximize / restore window').click();await page.waitForFunction(()=>document.querySelector('.window.active')?.classList.contains('maximized'))
+ await assertHeaderClear(win,pill,'maximized desktop idle')
+ await pill.click();await btn(panel,'Start timer').click();await btn(panel,'Pause timer').waitFor();await pill.click()
+ await assertHeaderClear(win,pill,'maximized desktop running timer')
+ await win.locator('header strong').dblclick();await page.waitForFunction(()=>!document.querySelector('.window.active')?.classList.contains('maximized'))
+ await assertHeaderClear(win,pill,'restored desktop running timer')
+ await pill.click();await btn(panel,'Reset timer').click()
  // Actual portable export publishes genuine phase progress. Observe the pill
  // through the native dialog rather than attempting to click through its backdrop.
  await page.setViewportSize({width:390,height:844})
  await page.evaluate(()=>{for(const side of ['left','right','top','bottom'])document.documentElement.style.setProperty('--safe-'+side,'0px')})
  await pill.click();await win.locator('header button[aria-label="Close window"]:visible').click();await win.waitFor({state:'hidden'})
+ // Inline editor footer has an explicit right-aligned Save/Cancel row.
+ await page.setViewportSize({width:320,height:420});await shortcut.focus();await shortcut.click();await page.getByRole('menuitem',{name:'New Sticky File (.sticky)',exact:true}).click()
+ const stickyName=page.locator('dialog[open]');await stickyName.locator('input[name=name]').fill('Sticky QA');await btn(stickyName,'Create').click();await stickyName.waitFor({state:'hidden'})
+ await btn(win,'Add sticky').click();await win.getByRole('textbox',{name:'Sticky title',exact:true}).fill('Manual footer QA')
+ await page.waitForFunction(()=>document.querySelector('.island-pill')?.textContent.includes('1 unsaved'))
+ await assertReachable(btn(win,'Save sticky'),'Sticky Save, narrow short viewport');await assertReachable(btn(win,'Cancel sticky'),'Sticky Cancel, narrow short viewport')
+ const leftPill=await bounds(pill);assert.ok(leftPill.x<12,'footer action mode must anchor left')
+ page.once('dialog',d=>d.accept());await btn(win,'Cancel sticky').click();await btn(win,'Add sticky').waitFor()
+ await win.locator('header button[aria-label="Close window"]:visible').click();await win.waitFor({state:'hidden'})
+ await page.setViewportSize({width:390,height:844})
  await shortcut.focus();await shortcut.click();await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click()
  const backup=page.locator('dialog[open]');await btn(backup,'Export Study Desktop backup').waitFor()
  await page.evaluate(()=>{window.__islandStates=[];const root=document.querySelector('dialog[open][data-operation-dialog]');const record=()=>{const badge=root.querySelector('.dialog-operation-island');if(!badge)return;const r=badge.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);window.__islandStates.push({text:badge.textContent,visible:r.width>0&&r.height>0&&r.y>=0&&r.y+r.height<=innerHeight+1&&!!hit&&badge.contains(hit),rootHidden:getComputedStyle(document.querySelector('.dynamic-island')).visibility==='hidden'})};new MutationObserver(record).observe(root,{childList:true,subtree:true,characterData:true});record()})

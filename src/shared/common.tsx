@@ -70,7 +70,7 @@ export function Icon({x}:{x:Entry}){
 export function B({label,children,on,cls='',disabled=false}:{label:string,children:React.ReactNode,on?:React.MouseEventHandler<HTMLButtonElement>,cls?:string,disabled?:boolean}){return <button type="button" className={cls} onClick={on} title={label} aria-label={label} disabled={disabled}>{children}</button>}
 /** Native dialogs occupy the browser top layer. Use the same real operation
  * store for their visible activity pill; never create another progress job. */
-function DialogOperationPill(){
+export function DialogOperationPill(){
  const progress=React.useSyncExternalStore(subscribeOperationProgress,getOperationProgress,getServerOperationProgress)
  if(!progress)return null
  const kind=progress.kind==='import'?'Import':progress.kind==='export'?'Export':'Compress'

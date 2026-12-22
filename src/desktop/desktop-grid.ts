@@ -37,3 +37,38 @@ export function desktopSlotAt(shape:NonNullable<ReturnType<typeof desktopGridSha
  const r=Math.max(0,Math.floor((y-top+gapY/2)/(row+gapY))),slot=r*widths.length+col
  return slot<limit?slot:null
 }
+
+/** One compatibility click may follow a pointer gesture even after release.
+ * Unlike a time-window blockade, a new pointerdown always permits a new tap,
+ * keyboard/assistive activation (detail=0) never consumes the token, and a
+ * trailing click can be ignored at most once. */
+export function createTrailingClickGate(){
+ let until:number|null=null
+ return {
+  reset(){until=null},
+  arm(now:number){until=now+1000},
+  consume(detail:number,now:number){
+   if(detail===0)return false
+   const suppress=until!==null&&now<=until;until=null;return suppress
+  }
+ }
+}
+type GridKey='ArrowLeft'|'ArrowRight'|'ArrowUp'|'ArrowDown'|'Home'|'End'
+/** Sparse grids navigate actual occupied cells, not the number of items in
+ * the first row. Pick nearest directional cell by squared cell distance,
+ * then cross-axis alignment and finally slot index for stable ties. */
+export function sparseDesktopTarget(slots:ReadonlyMap<string,number>,id:string,columns:number,key:GridKey){
+ const origin=slots.get(id);if(origin===undefined||!Number.isSafeInteger(columns)||columns<1)return id
+ const row=Math.floor(origin/columns),col=origin%columns
+ if(key==='Home'||key==='End'){let best=id,bestSlot=origin;for(const [candidate,slot] of slots)if(key==='Home'?slot<bestSlot:slot>bestSlot){best=candidate;bestSlot=slot}return best}
+ const vertical=key==='ArrowUp'||key==='ArrowDown',sign=key==='ArrowUp'||key==='ArrowLeft'?-1:1
+ let best=id,bestScore=Infinity,bestCross=Infinity,bestSlot=Infinity
+ for(const [candidate,slot] of slots){
+  if(candidate===id)continue
+  const dr=Math.floor(slot/columns)-row,dc=slot%columns-col,forward=(vertical?dr:dc)*sign,cross=Math.abs(vertical?dc:dr)
+  if(forward<=0)continue
+  const score=forward*forward+cross*cross
+  if(score<bestScore||score===bestScore&&(cross<bestCross||cross===bestCross&&slot<bestSlot)){best=candidate;bestScore=score;bestCross=cross;bestSlot=slot}
+ }
+ return best
+}

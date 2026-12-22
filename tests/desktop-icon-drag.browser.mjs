@@ -6,7 +6,7 @@ export async function verifyMobileDesktopIconDrag(page,folderId){
  const tile=page.locator('[data-file-id='+JSON.stringify(folderId)+']')
  await tile.waitFor({state:'visible'})
  const geometry=await tile.evaluate(el=>{
-  const grid=el.parentElement,r=grid.getBoundingClientRect(),t=el.getBoundingClientRect(),css=getComputedStyle(grid)
+  const grid=el.parentElement,r=grid.getBoundingClientRect(),t=el.querySelector('.file-tile').getBoundingClientRect(),css=getComputedStyle(grid)
   const widths=css.gridTemplateColumns.split(/\s+/).map(parseFloat).filter(n=>n>0),gap=parseFloat(css.columnGap)||0,rowGap=parseFloat(css.rowGap)||0,row=parseFloat(css.gridTemplateRows)||parseFloat(css.gridAutoRows)
   const left=r.right-(parseFloat(css.paddingRight)||0)-widths.reduce((a,b)=>a+b,0)-Math.max(0,widths.length-1)*gap,top=r.top+(parseFloat(css.paddingTop)||0)
   const col=Number(el.style.gridColumnStart)-1,oldRow=Number(el.style.gridRowStart)-1
@@ -21,11 +21,34 @@ export async function verifyMobileDesktopIconDrag(page,folderId){
   await page.waitForTimeout(400)
   for(let i=1;i<=8;i++){await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+(toX-x)*i/8,y:y+(toY-y)*i/8}]});await page.waitForTimeout(25)}
   await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+  const released=Date.now()
   await page.waitForFunction(({id,row,col})=>{const e=document.querySelector('[data-file-id='+JSON.stringify(id)+']');return e?.style.gridRowStart===String(row)&&e.style.gridColumnStart===String(col)},{id:folderId,row:geometry.expectedRow,col:geometry.col})
   assert.ok(await tile.isVisible())
   assert.equal(await page.locator('.window.active:not([hidden])').count(),0,'Drag must not open folder')
+  // A NEW trusted pointerdown immediately after the completed drag must not
+  // be swallowed by the previous gesture's trailing-click token.
+  const tap=await tile.locator('.file-tile').boundingBox()
+  assert.ok(tap,'Moved icon has a tap target')
+  assert.ok(Date.now()-released<1000,'Regression needs a new tap inside the old one-second suppression interval')
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:tap.x+tap.width/2,y:tap.y+tap.height/2}]})
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+  await page.locator('.window.active[data-entry-id='+JSON.stringify(folderId)+']').waitFor({state:'visible'})
   await page.reload();await tile.waitFor({state:'visible'})
   await page.waitForFunction(({id,row})=>document.querySelector('[data-file-id='+JSON.stringify(id)+']')?.style.gridRowStart===String(row),{id:folderId,row:geometry.expectedRow})
-  console.log('PASS trusted touch drag to actual blank desktop cell and persisted position after reload')
+  console.log('PASS trusted touch drag to blank cell, immediate fresh tap opens folder, and position survives reload')
  }finally{await cdp.detach()}
+}
+
+// Caller seeds the three sparse icons described in desktop-grid.test.mjs:
+// start slot 0, off-axis slot columns+2, aligned slot columns*2 (3+ cols).
+// The first row contains only start; old rendered-row counting navigated to
+// off-axis icon instead of nearest real directional cell.
+export async function verifySparseDesktopKeyboard(page,startId,alignedId){
+ const tile=id=>page.locator('#desktop [data-file-id='+JSON.stringify(id)+'] .file-tile')
+ await tile(startId).focus()
+ await page.keyboard.press('ArrowDown')
+ assert.equal(await page.evaluate(()=>document.activeElement?.closest('[data-file-id]')?.getAttribute('data-file-id')),alignedId)
+ await page.keyboard.press('ArrowUp')
+ assert.equal(await page.evaluate(()=>document.activeElement?.closest('[data-file-id]')?.getAttribute('data-file-id')),startId)
+ console.log('PASS trusted sparse ArrowDown/Up focus nearest occupied actual slots')
 }

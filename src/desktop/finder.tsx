@@ -1,7 +1,7 @@
 import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
 import {initialOverlayStyle,placeFixedOverlay} from './safe-area'
-import {desktopSlotPlan,movedDesktopSlots,desktopGridShape,desktopSlotAt} from './desktop-grid'
+import {desktopSlotPlan,movedDesktopSlots,desktopGridShape,desktopSlotAt,createTrailingClickGate,sparseDesktopTarget} from './desktop-grid'
 import {ArrowLeft,ArrowRight,ChevronRight,Grid2X2,List,Search,Plus,MoreHorizontal,FolderPlus,FileText,Layers3,Check,Star,Trash2,Palette,Download,Copy,Clipboard,Scissors,Info,Folder,Edit3,Move,Settings,ArrowUpDown,X,StickyNote,Lightbulb,GitBranch} from 'lucide-react'
 import {Icon,B,modal,field} from '../shared/common'
 import {flushAll} from '../shared/editor/drafts'
@@ -70,8 +70,9 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
  const sort=((desktop?prefs.sort:folder?.sort??prefs.sort)||'Manual') as Sort
  const view=(desktop?'grid':folder?.view??prefs.view)==='list'?'list':'grid'
  const [menu,setMenu]=useState<{x:number,y:number,actions:Action[]}|null>(null)
- const menuRef=useRef<HTMLDivElement>(null),menuReturn=useRef<HTMLElement|null>(null), hold=useRef<{timer:number,x:number,y:number}|null>(null), suppressClick=useRef(0), container=useRef<HTMLDivElement>(null)
+ const menuRef=useRef<HTMLDivElement>(null),menuReturn=useRef<HTMLElement|null>(null), hold=useRef<{timer:number,x:number,y:number}|null>(null), contextSuppressUntil=useRef(0), container=useRef<HTMLDivElement>(null)
  const [dropTarget,setDropTarget]=useState<string|null>(null)
+ const trailingClick=useMemo(()=>createTrailingClickGate(),[])
  const touchDrag=useRef<{pointer:number;entry:string;x:number;y:number;lastY:number;timer:number;armed:boolean;moving:boolean;scrolling:boolean}|null>(null),ghostRef=useRef<HTMLDivElement>(null)
  const [touchGhost,setTouchGhost]=useState<{entry:Entry;x:number;y:number}|null>(null)
  const [columns,setColumns]=useState(1)
@@ -260,10 +261,13 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
   showMenu(x??e?.clientX??40,y??e?.clientY??40,itemActions(entry,ids))
  }
  function viaButton(e:React.MouseEvent,actions:Action[]){e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();showMenu(r.left,r.bottom+5,actions)}
+ function freshPointer(){trailingClick.reset();contextSuppressUntil.current=0}
+ function armTrailingClick(){const now=performance.now();trailingClick.arm(now);contextSuppressUntil.current=now+1000}
  function startHold(e:React.PointerEvent,entry?:Entry){
+  if(!touchDrag.current)freshPointer()
   if(e.pointerType!=='touch'||(e.target as HTMLElement).closest('.file-actions,.desktop-actions,button:not(.file-tile),input,select'))return
   clearHold();const x=e.clientX,y=e.clientY
-  hold.current={x,y,timer:window.setTimeout(()=>{suppressClick.current=performance.now()+1000;if(entry)itemMenu(undefined,entry,x,y);else showMenu(x,y,backgroundActions());hold.current=null},480)}
+  hold.current={x,y,timer:window.setTimeout(()=>{armTrailingClick();if(entry)itemMenu(undefined,entry,x,y);else showMenu(x,y,backgroundActions());hold.current=null},480)}
  }
  function clearHold(){if(hold.current){window.clearTimeout(hold.current.timer);hold.current=null}}
  function moveHold(e:React.PointerEvent){if(hold.current&&(Math.abs(e.clientX-hold.current.x)>10||Math.abs(e.clientY-hold.current.y)>10))clearHold()}
@@ -289,6 +293,7 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
   return slotMode&&slot!==null?{slot}:null
  }
  function touchStart(e:React.PointerEvent<HTMLButtonElement>,entry:Entry){
+  if(!touchDrag.current)freshPointer()
   if(!slotMode||e.pointerType!=='touch'){startHold(e,entry);return}
   if(e.button!==0||touchDrag.current)return
   clearHold();const pointer=e.pointerId,x=e.clientX,y=e.clientY
@@ -299,10 +304,10 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
  function touchMove(e:React.PointerEvent<HTMLButtonElement>){
   const g=touchDrag.current;if(!g||g.pointer!==e.pointerId){moveHold(e);return}
   const delta=Math.hypot(e.clientX-g.x,e.clientY-g.y),dy=e.clientY-g.lastY;g.lastY=e.clientY
-  if(!g.armed&&delta>10){window.clearTimeout(g.timer);g.scrolling=true;suppressClick.current=performance.now()+1000}
+  if(!g.armed&&delta>10){window.clearTimeout(g.timer);g.scrolling=true}
   if(g.scrolling){const desktopEl=document.getElementById('desktop');if(desktopEl)desktopEl.scrollTop-=dy;e.preventDefault();return}
   if(!g.armed||delta<7&&!g.moving)return
-  e.preventDefault();suppressClick.current=performance.now()+1000
+  e.preventDefault()
   if(!g.moving){const x=get(g.entry);if(!x)return;g.moving=true;setSelection(new Set([g.entry]));setTouchGhost({entry:x,x:e.clientX,y:e.clientY})}
   else if(ghostRef.current)ghostRef.current.style.transform='translate3d('+e.clientX+'px,'+e.clientY+'px,0)'
   const destination=desktopDropAt(e.clientX,e.clientY,g.entry)
@@ -311,7 +316,7 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
  function touchEnd(e:React.PointerEvent<HTMLButtonElement>,cancelled=false){
   const g=touchDrag.current;if(!g||g.pointer!==e.pointerId){clearHold();return}
   touchDrag.current=null;window.clearTimeout(g.timer);setTouchGhost(null);setDropTarget(null)
-  if(g.moving||g.scrolling||g.armed)suppressClick.current=performance.now()+1000
+  if(g.moving||g.scrolling||g.armed)armTrailingClick()
   if(cancelled||g.scrolling)return
   if(g.moving){
    const destination=desktopDropAt(e.clientX,e.clientY,g.entry);if(!destination)return
@@ -377,8 +382,14 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
    const i=visible.indexOf(focused)
    if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key)){
     e.preventDefault();e.stopPropagation()
-    const nodes=Array.from(container.current!.querySelectorAll<HTMLButtonElement>('.file-tile')),first=nodes[0]?.getBoundingClientRect(),cols=view==='grid'&&first&&first.width>0?Math.max(1,nodes.filter(n=>Math.abs(n.getBoundingClientRect().top-first.top)<2).length):1
-    const next=visible[Math.max(0,Math.min(visible.length-1,e.key==='Home'?0:e.key==='End'?visible.length-1:i+(e.key==='ArrowLeft'?-1:e.key==='ArrowRight'?1:e.key==='ArrowUp'?-cols:cols)))]
+    let next:Entry
+    if(slotMode&&slots.has(focused.id)){
+     const key=e.key as 'ArrowLeft'|'ArrowRight'|'ArrowUp'|'ArrowDown'|'Home'|'End'
+     const targetId=sparseDesktopTarget(slots,focused.id,columns,key);next=visible.find(x=>x.id===targetId)??focused
+    }else{
+     const nodes=Array.from(container.current!.querySelectorAll<HTMLButtonElement>('.file-tile')),first=nodes[0]?.getBoundingClientRect(),cols=view==='grid'&&first&&first.width>0?Math.max(1,nodes.filter(n=>Math.abs(n.getBoundingClientRect().top-first.top)<2).length):1
+     next=visible[Math.max(0,Math.min(visible.length-1,e.key==='Home'?0:e.key==='End'?visible.length-1:i+(e.key==='ArrowLeft'?-1:e.key==='ArrowRight'?1:e.key==='ArrowUp'?-cols:cols)))]
+    }
     if(e.shiftKey){if(!anchor.current)anchor.current=focused.id;select(next,true)}focusTile(next);return
    }
    if(e.key==='Enter'){e.preventDefault();e.stopPropagation();open(focused);return}
@@ -418,10 +429,10 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
   {(selecting||visibleSelection.size>1)&&<div className="finder-selection row"><span>{ids.length} selected</span><B label="Select all" disabled={searching} on={()=>setSelection(new Set(filtered.map(x=>x.id)))}><Check/>All</B><B label="Selected item actions" disabled={!ids.length} on={e=>viaButton(e,itemActions(selected[0],ids))}><MoreHorizontal/></B><B label="Clear selection" on={()=>{setSelection(new Set());setSelecting(false)}}><X/></B></div>}
   {favorites&&<div className="finder-selection row"><span>Favourites</span><B label="Show all items" on={()=>setFavorites(false)}><X/></B></div>}
   {desktop&&<StickyBoard entries={stickies} onOpen={onOpen} focusId=""/>}
-  <div ref={scrollRef} id={desktop?'files':undefined} aria-busy={searching} className={(desktop?'':'scroll ')+(view==='list'?'finder-list list':'finder-grid grid')+(slotMode?' desktop-slot-grid':'')+(dropTarget==='$background'?' finder-drop-target':'')} onClick={e=>{if(e.target===e.currentTarget){setSelection(new Set());if(desktop)suppressClick.current=0}}} onContextMenu={e=>{e.preventDefault();e.stopPropagation();showMenu(e.clientX,e.clientY,backgroundActions())}} onPointerDown={e=>{if(!(e.target as HTMLElement).closest('.finder-item'))startHold(e)}} onPointerMove={moveHold} onPointerUp={clearHold} onPointerCancel={clearHold} onDragOver={e=>dragOver(e,'$background')} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDropTarget(null)}} onDrop={e=>asyncAction(()=>drop(e))}>
-   {visible.map(entry=><div key={entry.id} data-file-id={entry.id} style={slotMode&&slots.has(entry.id)?{gridColumnStart:slots.get(entry.id)!%columns+1,gridRowStart:Math.floor(slots.get(entry.id)!/columns)+1}:undefined} className={'item finder-item'+(visibleSelection.has(entry.id)?' selected':'')+(cutIds.has(entry.id)?' finder-cut':'')+(dropTarget===entry.id?' finder-drop-target':'')} onContextMenu={e=>{if(touchDrag.current||mobile()&&performance.now()<suppressClick.current){e.preventDefault();e.stopPropagation()}else itemMenu(e,entry)}} onDragOver={e=>dragOver(e,entry.id)} onDrop={e=>asyncAction(()=>drop(e,entry))}>
+  <div ref={scrollRef} id={desktop?'files':undefined} aria-busy={searching} className={(desktop?'':'scroll ')+(view==='list'?'finder-list list':'finder-grid grid')+(slotMode?' desktop-slot-grid':'')+(dropTarget==='$background'?' finder-drop-target':'')} onClick={e=>{if(e.target===e.currentTarget){if(trailingClick.consume(e.detail,performance.now()))return;setSelection(new Set())}}} onContextMenu={e=>{e.preventDefault();e.stopPropagation();if(touchDrag.current||performance.now()<contextSuppressUntil.current)return;showMenu(e.clientX,e.clientY,backgroundActions())}} onPointerDown={e=>{if(!(e.target as HTMLElement).closest('.finder-item'))startHold(e)}} onPointerMove={moveHold} onPointerUp={clearHold} onPointerCancel={clearHold} onDragOver={e=>dragOver(e,'$background')} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDropTarget(null)}} onDrop={e=>asyncAction(()=>drop(e))}>
+   {visible.map(entry=><div key={entry.id} data-file-id={entry.id} style={slotMode&&slots.has(entry.id)?{gridColumnStart:slots.get(entry.id)!%columns+1,gridRowStart:Math.floor(slots.get(entry.id)!/columns)+1}:undefined} className={'item finder-item'+(visibleSelection.has(entry.id)?' selected':'')+(cutIds.has(entry.id)?' finder-cut':'')+(dropTarget===entry.id?' finder-drop-target':'')} onContextMenu={e=>{if(touchDrag.current||performance.now()<contextSuppressUntil.current){e.preventDefault();e.stopPropagation()}else itemMenu(e,entry)}} onDragOver={e=>dragOver(e,entry.id)} onDrop={e=>asyncAction(()=>drop(e,entry))}>
     <button type="button" className="tile file-tile" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} aria-label={displayFileName(entry)+' — '+(isSticky(entry)?'Sticky Note':displayKindName(entry.type))} aria-pressed={visibleSelection.has(entry.id)} draggable onDragStart={e=>dragStart(e,entry)} onDragEnd={()=>{dragged=[];setDropTarget(null)}} onPointerDown={e=>touchStart(e,entry)} onPointerMove={touchMove} onPointerUp={e=>touchEnd(e)} onPointerCancel={e=>touchEnd(e,true)} onLostPointerCapture={e=>{if(touchDrag.current?.pointer===e.pointerId)touchEnd(e,true)}} onClick={e=>{
-     e.stopPropagation();if(performance.now()<suppressClick.current)return
+     e.stopPropagation();if(trailingClick.consume(e.detail,performance.now()))return
      if(selecting||e.metaKey||e.ctrlKey||e.shiftKey){select(entry,e.shiftKey,e.metaKey||e.ctrlKey);return}
      if(mobile()||e.detail===0){open(entry)}else select(entry)
     }} onDoubleClick={e=>{e.preventDefault();if(!selecting&&!mobile())open(entry)}}><Icon x={entry}/><span className="file-name">{displayFileName(entry)}</span>{view==='list'&&<small>{isSticky(entry)?'Sticky Note':entry.type==='concept'?names.concept+(entry.label?' · '+entry.label:''):entry.label||displayKindName(entry.type)}</small>}{selecting&&visibleSelection.has(entry.id)&&<span className="finder-check"><Check/></span>}</button>
