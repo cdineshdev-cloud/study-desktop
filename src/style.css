@@ -711,31 +711,40 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
  .corner-gesture svg{width:18px;height:18px;stroke-width:1.8}
  .corner-gesture-left{left:calc(6px + var(--safe-left))}
  .corner-gesture-right{right:calc(6px + var(--safe-right))}
- .corner-switcher{display:block;position:fixed;bottom:calc(6px + var(--safe-bottom));z-index:10001;width:min(278px,calc(100% - 16px - var(--safe-left) - var(--safe-right)));height:min(278px,calc(100dvh - 16px - var(--safe-top) - var(--safe-bottom)));background:var(--glass);color:var(--ink);border:1px solid var(--edge);box-shadow:0 8px 28px #0716374d}
- .corner-switcher.corner-left{left:calc(6px + var(--safe-left));border-radius:15px 100% 15px 15px}
- .corner-switcher.corner-right{right:calc(6px + var(--safe-right));border-radius:100% 15px 15px 15px}
- .corner-switcher .corner-fan-item{position:absolute;bottom:var(--fan-y);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:56px;max-width:56px;min-width:56px;height:57px;min-height:57px;padding:4px;border-radius:11px;color:var(--ink)}
- .corner-left .corner-fan-item,.corner-left .corner-fan-item:active:not(:disabled){left:var(--fan-x);transform:translate(-50%,50%)}
- .corner-right .corner-fan-item,.corner-right .corner-fan-item:active:not(:disabled){right:var(--fan-x);transform:translate(50%,50%)}
- .corner-fan-item>span:last-child{display:block;width:100%;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.69rem;line-height:1.15}
- .corner-fan-item.current,.corner-fan-item:hover,.corner-fan-item:focus-visible{background:var(--active)}
- .corner-fan-item.corner-min{opacity:.8}
- .corner-fan-item .fileicon{width:33px;height:31px;margin:0}
- .corner-fan-item .folder{width:33px;height:30px}
- .corner-fan-item .fileicon.note>svg,.corner-fan-item .fileicon.deck>svg,.corner-fan-item .fileicon.card>svg{width:30px;height:30px;padding:4px}
+ .corner-switcher{--fan-size:min(236px,calc(100vw - 12px - var(--safe-left) - var(--safe-right)),calc(100dvh - 12px - var(--safe-top) - var(--safe-bottom)));display:block;position:fixed;bottom:calc(6px + var(--safe-bottom));z-index:10001;width:var(--fan-size);height:var(--fan-size);color:var(--ink);container-type:inline-size}
+ .corner-switcher.corner-left{left:calc(6px + var(--safe-left));--fan-origin:left}
+ .corner-switcher.corner-right{right:calc(6px + var(--safe-right));--fan-origin:right}
+ .corner-surface{position:absolute;inset:0;pointer-events:none;border:1px solid var(--edge);box-shadow:0 5px 18px #07163738;background:radial-gradient(circle var(--fan-size) at var(--fan-origin) bottom,var(--sheet) 0 27%,var(--edge) 27.3% 27.8%,color-mix(in srgb,var(--soft) 88%,var(--sheet)) 28% 52%,var(--edge) 52.3% 53%,var(--glass) 53.3% 100%)}
+ .corner-left .corner-surface{border-radius:10px 100% 10px 10px}
+ .corner-right .corner-surface{border-radius:100% 10px 10px 10px}
+ .corner-utility-ring,.corner-recent-arc{position:absolute;inset:0;pointer-events:none}
+ .corner-switcher :is(.corner-fan-item,.corner-utility-action){position:absolute;bottom:var(--fan-y);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:3px;color:var(--ink);pointer-events:auto}
+ .corner-switcher .corner-fan-item{width:48px;max-width:48px;min-width:48px;height:50px;min-height:50px;border-radius:10px}
+ .corner-switcher .corner-utility-action{width:44px;max-width:44px;min-width:44px;height:46px;min-height:46px;border-radius:11px;background:color-mix(in srgb,var(--sheet) 82%,transparent);border:1px solid var(--edge)}
+ .corner-left :is(.corner-fan-item,.corner-utility-action),.corner-left :is(.corner-fan-item,.corner-utility-action):active:not(:disabled){left:var(--fan-x);transform:translate(-50%,50%)}
+ .corner-right :is(.corner-fan-item,.corner-utility-action),.corner-right :is(.corner-fan-item,.corner-utility-action):active:not(:disabled){right:var(--fan-x);transform:translate(50%,50%)}
+ :is(.corner-fan-item,.corner-utility-action)>span:last-child{display:block;width:100%;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.65rem;line-height:1.1}
+ .corner-fan-item.current,.corner-fan-item:hover,.corner-fan-item:focus-visible,.corner-utility-action:hover,.corner-utility-action:focus-visible{background:var(--active)}
+ .corner-fan-item.current{outline:1px solid var(--blue);outline-offset:-1px}
+ .corner-fan-item.corner-min{opacity:.85}
+ .corner-fan-item .fileicon{width:30px;height:29px;margin:0}
+ .corner-fan-item .folder{width:30px;height:27px}
+ .corner-fan-item .fileicon.note>svg,.corner-fan-item .fileicon.deck>svg,.corner-fan-item .fileicon.card>svg{width:28px;height:28px;padding:3px}
  .corner-fan-item .fileicon b,.corner-fan-item .fav{display:none}
- .corner-icon{position:relative;display:grid;place-items:center;width:32px;height:32px;flex:none;border-radius:8px;background:linear-gradient(145deg,#e8f4ff,#70aff2 65%,#438ad2);color:#194d92;box-shadow:0 1px 3px #183c6e36,inset 0 0 0 1px #fff8}
- .corner-icon svg{width:22px;height:22px;stroke-width:1.8}
- .corner-icon small{position:absolute;right:-4px;top:-4px;min-width:17px;min-height:17px;display:grid;place-items:center;background:var(--blue);color:var(--sheet);font-size:.67rem;font-weight:700;border-radius:8px}
- .corner-fan-close{position:absolute;bottom:2px;min-width:34px;min-height:34px;width:34px;height:34px;padding:5px;border-radius:9px}
+ .corner-icon,.corner-utility-icon{position:relative;display:grid;place-items:center;width:28px;height:28px;flex:none;border-radius:8px;background:var(--active);color:var(--blue)}
+ .corner-utility-icon{background:transparent;color:var(--ink)}
+ .corner-icon svg,.corner-utility-icon svg{width:20px;height:20px;stroke-width:1.8}
+ .corner-utility-icon small{position:absolute;right:-5px;top:-4px;min-width:16px;height:16px;padding:0 3px;display:grid;place-items:center;background:var(--blue);color:var(--sheet);font-size:.63rem;font-weight:700;border-radius:8px}
+ .corner-fan-close{position:absolute;bottom:2px;min-width:44px;min-height:44px;width:44px;height:44px;padding:5px;border-radius:9px;z-index:1}
  .corner-left .corner-fan-close{left:2px}
  .corner-right .corner-fan-close{right:2px}
+
 }
 #dock .dock-items{min-width:0}
 @media(max-width:650px),(max-height:480px) and (pointer:coarse){
  /* While typing or in the flashcard full-screen study view use the normal header switcher. */
  #root:has(.window.active :is(input,textarea,select,[contenteditable=true]):focus) .corner-gesture,#root:has(.deck-full) .corner-gesture{display:none}
- .corner-fan-item .fileicon-art{width:33px;height:31px}
+ .corner-fan-item .fileicon-art{width:30px;height:29px}
 }
 
 /* Desktop sticky notes: pinned notes use existing note metadata, never the dock
@@ -859,3 +868,109 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 /* Deferred feature errors stay within their own window/modal, not the desktop. */
 .lazy-outlet-error{margin:10px;padding:12px;border:1px solid var(--line);border-radius:10px;color:var(--ink);background:var(--soft);overflow-wrap:anywhere;flex:none}
 .lazy-outlet-error p{margin:6px 0;font-size:.875rem;line-height:1.5}
+
+/* If safe-area or short landscape shrinks the radial radius below the
+   comfortable touch-target geometry, use a compact scrollable switcher. */
+@container (max-width:228px){
+ .corner-surface{border-radius:12px!important;background:var(--glass)}
+ .corner-switcher .corner-fan-close{top:3px;bottom:auto}
+ .corner-left .corner-fan-close{left:auto;right:3px}
+ .corner-right .corner-fan-close{right:auto;left:3px}
+ .corner-utility-ring{inset:3px 50px auto 3px;display:flex;gap:4px;height:46px}
+ .corner-right .corner-utility-ring{inset:3px 3px auto 50px;justify-content:flex-end}
+ .corner-recent-arc{inset:53px 4px 4px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:50px;gap:3px;overflow:auto;overscroll-behavior:contain;pointer-events:auto;align-content:start}
+ .corner-switcher :is(.corner-utility-action,.corner-fan-item){position:static;transform:none!important}
+ .corner-switcher .corner-fan-item{width:100%;max-width:none;min-width:0}
+}
+
+/* Desktop Finder & Dock refinement: smaller physical artwork, quiet chrome,
+   original vector icons, no blur/animation and no window space reserved. */
+@media (min-width:651px) and (pointer:fine){
+ /* An actual action strip instead of a floating oversized button pill. Keep
+    it below window stacking so snapped/maximized titlebars remain usable. */
+ #desktop{padding-top:calc(36px + var(--safe-top));padding-bottom:calc(58px + var(--safe-bottom))}
+ #root:not(:has(#dock-shell)) #desktop{padding-bottom:calc(18px + var(--safe-bottom))}
+ #desktop .desktop-actions{z-index:5;left:0;right:0;top:var(--safe-top);height:30px;min-height:30px;padding:0 calc(10px + var(--safe-right)) 0 calc(10px + var(--safe-left));gap:3px;border:0;border-bottom:1px solid #ffffff52;border-radius:0;background:#162a3aba;box-shadow:0 1px 3px #07163722}
+ #desktop .desktop-actions::before{content:'Study Desktop';font-size:.78rem;font-weight:650;letter-spacing:.01em;margin-right:auto;color:#fff;white-space:nowrap}
+ #desktop .desktop-actions button{min-width:30px;min-height:26px;padding:4px 8px;border-radius:5px}
+ #desktop .desktop-actions button svg{width:15px;height:15px}
+ #desktop .finder-desktop:not(.has-stickies) #files{padding-top:4px}
+ #desktop .finder-desktop:not(.has-stickies) #files.finder-grid{--desktop-icon-unit:clamp(38px,calc(var(--icon-size) * .82),108px);padding-top:4px;grid-template-columns:repeat(auto-fill,minmax(calc(var(--desktop-icon-unit) + 20px),max(92px,calc(var(--desktop-icon-unit) + 20px))));grid-auto-rows:minmax(80px,auto);gap:6px;justify-content:end}
+ #desktop .finder-desktop:not(.has-stickies) .finder-grid .file-tile{gap:3px;padding:5px 4px 6px;border-radius:7px;font-size:.8rem}
+ #desktop .finder-desktop:not(.has-stickies) .finder-grid .fileicon{width:var(--desktop-icon-unit);height:calc(var(--desktop-icon-unit) * .85)}
+ #desktop .finder-desktop:not(.has-stickies) .finder-grid .fileicon.folder>b{font-size:calc(var(--desktop-icon-unit) * .22)}
+ #desktop .finder-desktop:not(.has-stickies) #files.finder-list{display:flex;align-items:stretch;gap:1px}
+ #desktop .finder-desktop:not(.has-stickies) .finder-selection{margin-top:2px}
+ #desktop .finder-desktop:not(.has-stickies) .finder-selection+#files{padding-top:2px}
+ /* Only Finder window chrome, not flashcard/document layout. */
+ .window:has(>.panel>.finder-window):not(.maximized):not(.snapped){border-radius:12px;box-shadow:0 6px 24px #07163735,0 1px 4px #00112525}
+ .window.active:has(>.panel>.finder-window):not(.maximized):not(.snapped){box-shadow:0 9px 29px #07163744,0 1px 4px #00112525}
+ .window:has(>.panel>.finder-window)>header{min-height:36px;padding:4px 10px;gap:6px}
+ .window:has(>.panel>.finder-window)>header>strong{font-size:.85rem;font-weight:650}
+ .window:has(>.panel>.finder-window)>header .lights button{min-width:24px;min-height:24px;padding:4px}
+ .window:has(>.panel>.finder-window)>header .lights b{width:12px;height:12px}
+ .finder-window{--finder-icon-unit:clamp(34px,calc(var(--icon-size) * .70),96px)}
+ .finder-window>.finder-breadcrumb{padding:2px 8px;gap:2px;min-height:31px}
+ .finder-window>.finder-breadcrumb button{min-height:26px;padding:3px 5px;font-size:.75rem;border-radius:5px}
+ .finder-window>.finder-breadcrumb svg{width:12px;height:12px}
+ .finder-window>.finder-toolbar{padding:4px 8px;gap:4px;min-height:36px}
+ /* The window title and breadcrumb already show this name. Keep its semantic
+    heading for assistive technology instead of repeating a large title. */
+ .finder-window>.finder-toolbar>h2{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ .finder-window>.finder-toolbar button{min-height:28px;min-width:28px;padding:4px 7px;gap:4px;border-radius:6px;font-size:.78rem}
+ .finder-window>.finder-toolbar button svg{width:15px;height:15px}
+ .finder-window>.finder-toolbar .primary{background:var(--soft);color:var(--ink)}
+ .finder-window>.finder-toolbar .primary:not(:disabled):hover{background:var(--active);color:var(--ink)}
+ .finder-window>.finder-search.row{margin:5px 8px 5px;padding:0 7px;gap:4px;border-radius:7px;min-height:30px}
+ .finder-window>.finder-search input{height:28px;min-height:28px;padding:3px 4px;font-size:.79rem}
+ .finder-window>.finder-search button{min-height:26px;min-width:26px;padding:3px}
+ .finder-window>.finder-search svg{width:15px;height:15px}
+ .finder-window>.finder-selection{padding:4px 8px;gap:5px;font-size:.78rem}
+ .finder-window>.scroll{padding:10px 12px}
+ .finder-window>.finder-grid{grid-template-columns:repeat(auto-fill,minmax(max(82px,calc(var(--finder-icon-unit) + 20px)),1fr));gap:max(6px,calc(var(--grid-gap) * .65));justify-items:center;align-items:start}
+ .finder-window>.finder-grid>.finder-item{width:100%;max-width:110px}
+ .finder-window>.finder-grid .file-tile{gap:4px;padding:6px 4px;min-height:0;border-radius:7px;font-size:.79rem;font-weight:500}
+ .finder-window>.finder-grid .fileicon{width:var(--finder-icon-unit);height:calc(var(--finder-icon-unit) * .85)}
+ .finder-window>.finder-grid .fileicon.folder>b{font-size:calc(var(--finder-icon-unit) * .22)}
+ .finder-window>.finder-grid .file-name{line-height:1.2}
+ .finder-window>.finder-grid .file-actions{min-height:26px;min-width:26px;padding:4px;right:2px;top:2px;border-radius:5px}
+ .finder-window>.finder-list .file-tile{padding:4px 36px 4px 8px;gap:8px;font-size:.8rem;font-weight:500;border-radius:4px;min-height:34px}
+ .finder-window>.finder-list .fileicon{width:29px;height:29px}
+ .finder-window>.finder-list .file-actions{min-height:26px;min-width:26px;padding:4px}
+ .finder-window>footer{min-height:24px;padding:3px 8px;font-size:.73rem}
+ .finder-window>.finder-pagination{padding:4px 8px}
+ /* A consistent square footprint gives each original file symbol room to
+    read at a small size. The tray is floating, fixed and has no blur. */
+ #dock-shell:not(.mobile-dock) #dock{padding:4px;gap:0;border-radius:13px;background:color-mix(in srgb,var(--glass) 87%,transparent);box-shadow:0 5px 14px #07163735}
+ #dock-shell:not(.mobile-dock) .dock-items{gap:2px;padding:1px 2px 3px}
+ #dock-shell:not(.mobile-dock) .dock-items>button{width:44px;min-width:44px;max-width:44px;min-height:44px;padding:3px 3px 8px;border-radius:8px}
+ #dock-shell:not(.mobile-dock) .dock-items>button .fileicon{width:32px;height:32px;padding:2px;border-radius:8px;display:grid;place-items:center;filter:none;background:linear-gradient(145deg,#f4faff,#c6d9e9);box-shadow:0 1px 2px #16395c35,inset 0 0 0 1px #fff8}
+ #dock-shell:not(.mobile-dock) .dock-items>button .fileicon.folder{background:linear-gradient(145deg,#e5f6ff,#90bde3)}
+ #dock-shell:not(.mobile-dock) .dock-items>button .fileicon.deck{background:linear-gradient(145deg,#f7f5fc,#d6cee9)}
+ #dock-shell:not(.mobile-dock) .dock-items>button .fileicon.concept{background:linear-gradient(145deg,#fff7dc,#edc38a)}
+ #dock-shell:not(.mobile-dock) .dock-items>button .fileicon.flowchart{background:linear-gradient(145deg,#eef7ff,#bdd4f1)}
+ #dock-shell:not(.mobile-dock) .dock-items>button .fileicon.card{background:linear-gradient(145deg,#edfcf6,#b5d9c8)}
+ #dock-shell:not(.mobile-dock) .dock-items>button .fileicon[data-icon-kind=sticky]{background:linear-gradient(145deg,#fff4cd,#edce73)}
+ #dock-shell:not(.mobile-dock) .dock-items>button .fileicon.folder>b{font-size:8px}
+ #dock-shell:not(.mobile-dock) .dock-items>button .fileicon>.fav{width:12px;height:12px}
+ #dock-shell:not(.mobile-dock) .dock-items>button .dock-system-icon{width:32px;height:32px;border-radius:8px}
+ #dock-shell:not(.mobile-dock) .dock-window:after{bottom:3px;width:4px;height:4px;left:calc(50% - 2px);background:color-mix(in srgb,var(--sub) 62%,transparent)}
+ #dock-shell:not(.mobile-dock) .dock-window.current:after{width:4px;height:4px;left:calc(50% - 2px);background:var(--ink)}
+ #dock-shell:not(.mobile-dock) .dock-window.min:after{background:transparent;border:1px solid var(--sub)}
+ #dock-shell:not(.mobile-dock) .dock-desktop::before{right:-3px;top:4px;bottom:4px}
+}
+@media (min-width:651px) and (pointer:fine){
+ @container (min-width:620px){
+  /* Wide Finder: three existing controls share one toolbar; empty optional
+     rows collapse to zero. Narrow resized windows retain the flex stack. */
+  .finder-window{display:grid;grid-template-columns:minmax(110px,1fr) max-content minmax(140px,220px);grid-template-rows:auto auto auto minmax(0,1fr) auto auto;align-items:start}
+  .finder-window>.finder-breadcrumb{grid-column:1;grid-row:1;align-self:center;border-bottom:0;min-height:35px}
+  .finder-window>.finder-toolbar{grid-column:2;grid-row:1;align-self:center;border-bottom:0;min-height:35px;padding-inline:4px}
+  .finder-window>.finder-search.row{grid-column:3;grid-row:1;align-self:center;margin:3px 8px 3px 4px}
+  .finder-window>.finder-selection{grid-column:1/-1;grid-row:2}
+  .finder-window>.finder-selection+.finder-selection{grid-row:3}
+  .finder-window>.scroll{grid-column:1/-1;grid-row:4;align-self:stretch;border-top:1px solid var(--line);width:100%}
+  .finder-window>.finder-pagination{grid-column:1/-1;grid-row:5}
+  .finder-window>footer{grid-column:1/-1;grid-row:6}
+ }
+}

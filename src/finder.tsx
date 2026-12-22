@@ -6,7 +6,7 @@ import {Icon,B,modal,field} from './common'
 import {flushAll} from './drafts'
 import StickyBoard,{createSticky,isSticky} from './sticky'
 import {DEFAULT_FLOW} from './flowchart'
-import {type Entry,type Kind,names,items,prefs,get,kids,chain,path,tree,topIds,trashed,transfer,validParent,fresh,norm,title,uniqueName,put,setPrefs,toast,changed,match} from './store'
+import {type Entry,type Kind,type StudyChange,names,items,prefs,get,kids,chain,path,tree,topIds,trashed,transfer,validParent,fresh,norm,title,uniqueName,put,setPrefs,toast,changed,match} from './store'
 
 export type FinderProps={id:string,onOpen:(id:string)=>void,onBack?:()=>void,onForward?:()=>void,canBack?:boolean,canForward?:boolean,onNavigate:(id:string)=>void,desktop?:boolean,onTrash?:()=>void,onAppearance?:()=>void,onBackup?:()=>void,onSpotlight?:()=>void}
 type Action={label:string,run:()=>unknown,icon?:React.ReactNode,disabled?:boolean,danger?:boolean}
@@ -56,9 +56,14 @@ export function createItem(parent:string,kind:Exclude<Kind,'card'>,onCreate?:(en
  })
 }
 
-export default function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,desktop=false,onTrash,onAppearance,onBackup,onSpotlight}:FinderProps){
+function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,desktop=false,onTrash,onAppearance,onBackup,onSpotlight}:FinderProps){
  const [rev,setRev]=useState(0),[,setClipboardRev]=useState(0)
- useEffect(()=>{const update=()=>setRev(n=>n+1),clipboardUpdate=()=>setClipboardRev(n=>n+1);window.addEventListener('study-change',update);window.addEventListener('study-clipboard',clipboardUpdate);return()=>{window.removeEventListener('study-change',update);window.removeEventListener('study-clipboard',clipboardUpdate)}},[])
+ useEffect(()=>{const update=(event:Event)=>{
+  const detail=(event as CustomEvent<StudyChange>).detail
+  // Preferences/global restore retain the broad invalidation. Entry mutations
+  // affect this folder's children, its own settings or its breadcrumb ancestry.
+  if(!detail||detail.kind==='entries'&&(detail.parents.includes(id)||detail.ids.includes(id)||id&&chain(id).some(x=>detail.ids.includes(x.id))))setRev(n=>n+1)
+ },clipboardUpdate=()=>setClipboardRev(n=>n+1);window.addEventListener('study-change',update);window.addEventListener('study-clipboard',clipboardUpdate);return()=>{window.removeEventListener('study-change',update);window.removeEventListener('study-clipboard',clipboardUpdate)}},[id])
  const [focusSticky,setFocusSticky]=useState('')
  const [selection,setSelection]=useState<Set<string>>(new Set()),anchor=useRef('')
  const [focusedId,setFocusedId]=useState('')
@@ -360,3 +365,5 @@ export default function Finder({id,onOpen,onBack,onForward,canBack,canForward,on
   {menuUI}
  </div>
 }
+
+export default React.memo(Finder)

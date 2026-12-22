@@ -8,15 +8,15 @@ export function Icon({x}:{x:Entry}){
  const id='fi-'+React.useId().replace(/[^a-zA-Z0-9_-]/g,'')
  const grad=(name:string)=>'url(#'+id+'-'+name+')'
  const gradientId=(name:string)=>id+'-'+name
- return <span className={'fileicon '+x.type} aria-hidden="true">
+ return <span className={'fileicon '+x.type} data-icon-kind={x.type==='note'&&x.label==='Study Desktop Sticky Note v1'?'sticky':x.type} aria-hidden="true">
  {x.type==='folder'?<>
-  <svg className="folder fileicon-art" viewBox="0 0 96 82" focusable="false" style={{filter:'hue-rotate('+(Number(x.color)||0)+'deg)'}}>
+  <svg className="folder fileicon-art" viewBox="0 0 96 82" focusable="false" style={Number(x.color)?{filter:'hue-rotate('+Number(x.color)+'deg)'}:undefined}>
    <defs>
-    <linearGradient id={gradientId('back')} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#80d4ff"/><stop offset="1" stopColor="#238fde"/></linearGradient>
-    <linearGradient id={gradientId('front')} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#8ce1ff"/><stop offset=".53" stopColor="#56bdf8"/><stop offset="1" stopColor="#259ce9"/></linearGradient>
+    <linearGradient id={gradientId('back')} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#a6dbf9"/><stop offset="1" stopColor="#3989c9"/></linearGradient>
+    <linearGradient id={gradientId('front')} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#a7dcf9"/><stop offset=".53" stopColor="#76baf1"/><stop offset="1" stopColor="#459be2"/></linearGradient>
    </defs>
    <path d="M5 17a7 7 0 0 1 7-7h22a7 7 0 0 1 5 2.5l5 5.5h40a7 7 0 0 1 7 7v42a7 7 0 0 1-7 7H12a7 7 0 0 1-7-7Z" fill={grad('back')} stroke="#298add" strokeWidth=".7"/>
-   <path d="M9 25a5 5 0 0 1 5-5h68a5 5 0 0 1 5 5v30H9Z" fill="#cfeeff"/>
+   <path d="M9 25a5 5 0 0 1 5-5h68a5 5 0 0 1 5 5v30H9Z" fill="#e8f5ff"/><path d="M14 23h67" stroke="#b5dcef" strokeWidth="1.2"/>
    <rect x="4.5" y="26" width="87" height="48" rx="7" fill={grad('front')} stroke="#278fdf" strokeWidth=".7"/>
    <path d="M5.5 33a6 6 0 0 1 6-6h73a6 6 0 0 1 6 6" fill="none" stroke="#ddf7ff" strokeOpacity=".8" strokeWidth="1.25"/>
    <path d="M14 73H82" fill="none" stroke="#1679bf" strokeOpacity=".25"/>
@@ -31,12 +31,14 @@ export function Icon({x}:{x:Entry}){
    <path d="M30 25h16" stroke="#3d94e5" strokeWidth="3" strokeLinecap="round"/>
   </svg>:x.type==='deck'?
   <svg className="fileicon-art" viewBox="0 0 96 82" focusable="false">
-   <defs><linearGradient id={gradientId('deck')} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#fff"/><stop offset="1" stopColor="#f0e8ff"/></linearGradient></defs>
-   <rect x="25" y="10" width="55" height="54" rx="8" fill="#b38df0" stroke="#9f7ee1" transform="rotate(8 25 10)"/>
-   <rect x="17" y="15" width="60" height="59" rx="9" fill="#ded0ff" stroke="#baa8e8" transform="rotate(-5 17 15)"/>
-   <rect x="18" y="20" width="64" height="54" rx="9" fill={grad('deck')} stroke="#af9be0"/>
-   <path d="M30 33h22" stroke="#9474d6" strokeWidth="5" strokeLinecap="round"/>
-   <path d="M31 45h35M31 54h29M31 63h17" stroke="#b7a3db" strokeWidth="2.5" strokeLinecap="round"/>
+   <defs><linearGradient id={gradientId('deck')} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#fff"/><stop offset="1" stopColor="#f4f1f9"/></linearGradient></defs>
+   {/* Landscape, ruled paper index cards, visibly stacked (not a database or app logo). */}
+   <rect x="21" y="7" width="66" height="51" rx="5" fill="#c6bedc" stroke="#a292c3"/>
+   <rect x="16" y="13" width="68" height="53" rx="5" fill="#e6e0f1" stroke="#b4a7cb"/>
+   <rect x="9" y="20" width="72" height="53" rx="5" fill={grad('deck')} stroke="#a69bbd"/>
+   <path d="M16 34h58" stroke="#9f8bc4" strokeWidth="3" strokeLinecap="round"/>
+   <path d="M16 44h58M16 53h58M16 63h42" stroke="#acbdd1" strokeWidth="2.2" strokeLinecap="round"/>
+   <path d="M26 26v41" stroke="#d8b2b5" strokeWidth="1.6"/>
   </svg>:x.type==='concept'?
   <svg className="fileicon-art" viewBox="0 0 96 82" focusable="false">
    <defs><linearGradient id={gradientId('concept')} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#fff8df"/><stop offset="1" stopColor="#ffdaa0"/></linearGradient></defs>
@@ -48,7 +50,7 @@ export function Icon({x}:{x:Entry}){
   <svg className="fileicon-art" viewBox="0 0 96 82" focusable="false">
    <defs><linearGradient id={gradientId('flowchart')} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#fff"/><stop offset="1" stopColor="#e0efff"/></linearGradient></defs>
    <rect x="12" y="7" width="72" height="68" rx="9" fill={grad('flowchart')} stroke="#a4bddf"/>
-   <path d="M48 28v11H32v9M48 39h16v9" fill="none" stroke="#688dbd" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+   <path d="M48 28v11H32v9M48 39h16v9" fill="none" stroke="#557dab" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>
    <rect x="35" y="17" width="26" height="12" rx="3" fill="#75b7f6" stroke="#458ed3"/>
    <rect x="19" y="48" width="26" height="14" rx="3" fill="#e0efff" stroke="#78a8dc"/>
    <rect x="51" y="48" width="26" height="14" rx="3" fill="#ded3fa" stroke="#ad98da"/>
@@ -140,9 +142,9 @@ export function imageDownloadName(name:string,mime:string){
  if(allowed.includes(extension))return name
  return (dot>0?name.slice(0,dot):name||'Image')+'.'+allowed[0]
 }
-export async function wallpaper(){
+export async function wallpaper(expectedId?:string){
  try{
-  const id=(await db.preferences.get('prefs'))?.custom;if(!id)return ''
+  const id=(await db.preferences.get('prefs'))?.custom;if(!id||(expectedId!==undefined&&id!==expectedId))return ''
   const a=await db.assets.get(id);if(!a||!/^image\/(webp|png|jpeg|gif|avif|bmp)$/.test(a.blob.type)||await rasterMime(a.blob)!==a.blob.type)return ''
   // Preserve the saved preference/bytes for recovery but render the default
   // wallpaper when unsupported, missing or mismatched. Never inline SVG.

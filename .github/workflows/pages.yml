@@ -61,6 +61,15 @@ jobs:
       - name: Actual PWA update safety regression
         timeout-minutes: 8
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/pwa-update-safety.mjs dist
+      - name: Compact mobile radial switcher geometry
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/radial-layout.mjs dist
+      - name: Offline custom wallpaper and portable restore
+        timeout-minutes: 8
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/wallpaper-offline.mjs dist
+      - name: Desktop Finder and Dock polish regression
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/desktop-polish.mjs dist
       - name: Verify GitHub Pages asset paths
         run: node scripts/verify-pages.mjs
       - name: Upload verified Pages artifact
