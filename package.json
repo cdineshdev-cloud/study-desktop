@@ -1,0 +1,40 @@
+{
+  "name": "study-desktop",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@tiptap/core": "^3.4.0",
+    "@tiptap/extension-code-block-lowlight": "^3.4.0",
+    "@tiptap/extension-highlight": "^3.4.0",
+    "@tiptap/extension-list": "^3.4.0",
+    "@tiptap/extension-table": "^3.4.0",
+    "@tiptap/extension-text-align": "^3.4.0",
+    "@tiptap/extension-text-style": "^3.4.0",
+    "@tiptap/starter-kit": "^3.4.0",
+    "dexie": "^4.0.11",
+    "dompurify": "^3.2.6",
+    "highlight.js": "^11.11.1",
+    "hyparquet": "1.35.3",
+    "hyparquet-writer": "0.18.12",
+    "lowlight": "^3.3.0",
+    "lucide-react": "^0.544.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "mermaid": "13.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "esbuild": "^0.25.10",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.9.2"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node build.mjs",
+    "test": "node scripts/test.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

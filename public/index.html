@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Study Desktop</title>
+<meta name="theme-color" content="#183e89">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="app-icon-192.png">
+<link rel="apple-touch-icon" href="app-icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="preload" href="lake.svg" as="image"><link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<div id="root"></div><div id="toast" role="status" hidden></div><div id="warning" role="alert" hidden></div>
+<svg style="position:absolute;width:0;height:0" aria-hidden="true">
+<defs>
+<linearGradient id="blue" x2="0" y2="1"><stop stop-color="#80e2ff"/><stop offset="1" stop-color="#379af0"/></linearGradient>
+<linearGradient id="tab" x2="0" y2="1"><stop stop-color="#65cbff"/><stop offset=".5" stop-color="#1874c5"/></linearGradient>
+<symbol id="folder" viewBox="0 0 88 74">
+<path fill="url(#tab)" stroke="#227fc8" stroke-width=".7" d="M4 14Q4 7 11 7H31C34 7 37 13 40 13H77Q84 13 84 20V59H4Z"/>
+<rect x="7" y="18" width="74" height="36" rx="4" fill="#d5f4ff"/>
+<rect x="3.5" y="21" width="81" height="47" rx="6.5" fill="url(#blue)" stroke="#0b77ca" stroke-width=".8"/>
+<path fill="none" stroke="#bcebff" stroke-width="1.6" d="M5 28Q5 22 11 22H77Q83 22 83 28"/>
+</symbol></defs></svg>
+</body></html>

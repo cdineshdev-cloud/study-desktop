@@ -1,0 +1,184 @@
+import React,{useEffect,useState} from 'react'
+import {type Entry,db,toast,uid,link,clean,assertWrite,saveAsset} from './store'
+import {Star,X} from 'lucide-react'
+import {createRoot} from 'react-dom/client'
+/** Small, original vector artwork, shared by Finder, search results, Trash and Dock. */
+export function Icon({x}:{x:Entry}){
+ const id='fi-'+React.useId().replace(/[^a-zA-Z0-9_-]/g,'')
+ const grad=(name:string)=>'url(#'+id+'-'+name+')'
+ const gradientId=(name:string)=>id+'-'+name
+ return <span className={'fileicon '+x.type} aria-hidden="true">
+ {x.type==='folder'?<>
+  <svg className="folder fileicon-art" viewBox="0 0 96 82" focusable="false" style={{filter:'hue-rotate('+(Number(x.color)||0)+'deg)'}}>
+   <defs>
+    <linearGradient id={gradientId('back')} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#80d4ff"/><stop offset="1" stopColor="#238fde"/></linearGradient>
+    <linearGradient id={gradientId('front')} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#8ce1ff"/><stop offset=".53" stopColor="#56bdf8"/><stop offset="1" stopColor="#259ce9"/></linearGradient>
+   </defs>
+   <path d="M5 17a7 7 0 0 1 7-7h22a7 7 0 0 1 5 2.5l5 5.5h40a7 7 0 0 1 7 7v42a7 7 0 0 1-7 7H12a7 7 0 0 1-7-7Z" fill={grad('back')} stroke="#298add" strokeWidth=".7"/>
+   <path d="M9 25a5 5 0 0 1 5-5h68a5 5 0 0 1 5 5v30H9Z" fill="#cfeeff"/>
+   <rect x="4.5" y="26" width="87" height="48" rx="7" fill={grad('front')} stroke="#278fdf" strokeWidth=".7"/>
+   <path d="M5.5 33a6 6 0 0 1 6-6h73a6 6 0 0 1 6 6" fill="none" stroke="#ddf7ff" strokeOpacity=".8" strokeWidth="1.25"/>
+   <path d="M14 73H82" fill="none" stroke="#1679bf" strokeOpacity=".25"/>
+  </svg>
+  {!!x.symbol&&<b>{x.symbol}</b>}
+ </>:x.type==='note'&&x.label==='Study Desktop Sticky Note v1'?<svg className="fileicon-art" viewBox="0 0 96 82" focusable="false"><path d="M19 8h58v43L56 75H19z" fill="#ffe589" stroke="#cfad48" strokeLinejoin="round"/><path d="M56 75V53h21" fill="#f4c65a" stroke="#cfad48" strokeLinejoin="round"/><path d="M29 24h37M29 34h33M29 44h25" stroke="#a67d24" strokeWidth="2.4" strokeLinecap="round"/></svg>:x.type==='note'?
+  <svg className="fileicon-art" viewBox="0 0 96 82" focusable="false">
+   <defs><linearGradient id={gradientId('paper')} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#fff"/><stop offset="1" stopColor="#e9f2fc"/></linearGradient></defs>
+   <path d="M24 5h32l17 17v49a6 6 0 0 1-6 6H24a6 6 0 0 1-6-6V11a6 6 0 0 1 6-6Z" fill={grad('paper')} stroke="#aebdce"/>
+   <path d="M56 5v12a5 5 0 0 0 5 5h12Z" fill="#d0e3f6" stroke="#b0c6dc" strokeLinejoin="round"/>
+   <path d="M30 32h28M30 40h31M30 48h30M30 56h19" stroke="#80a4cb" strokeWidth="2.4" strokeLinecap="round"/>
+   <path d="M30 25h16" stroke="#3d94e5" strokeWidth="3" strokeLinecap="round"/>
+  </svg>:x.type==='deck'?
+  <svg className="fileicon-art" viewBox="0 0 96 82" focusable="false">
+   <defs><linearGradient id={gradientId('deck')} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#fff"/><stop offset="1" stopColor="#f0e8ff"/></linearGradient></defs>
+   <rect x="25" y="10" width="55" height="54" rx="8" fill="#b38df0" stroke="#9f7ee1" transform="rotate(8 25 10)"/>
+   <rect x="17" y="15" width="60" height="59" rx="9" fill="#ded0ff" stroke="#baa8e8" transform="rotate(-5 17 15)"/>
+   <rect x="18" y="20" width="64" height="54" rx="9" fill={grad('deck')} stroke="#af9be0"/>
+   <path d="M30 33h22" stroke="#9474d6" strokeWidth="5" strokeLinecap="round"/>
+   <path d="M31 45h35M31 54h29M31 63h17" stroke="#b7a3db" strokeWidth="2.5" strokeLinecap="round"/>
+  </svg>:x.type==='concept'?
+  <svg className="fileicon-art" viewBox="0 0 96 82" focusable="false">
+   <defs><linearGradient id={gradientId('concept')} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#fff8df"/><stop offset="1" stopColor="#ffdaa0"/></linearGradient></defs>
+   <path d="M22 7h52a8 8 0 0 1 8 8v52a8 8 0 0 1-8 8H22a8 8 0 0 1-8-8V15a8 8 0 0 1 8-8Z" fill={grad('concept')} stroke="#dfbf83"/>
+   <path d="M48 20a14 14 0 0 1 9.6 24.2c-2.7 2.5-3.6 4-3.9 7H42.3c-.3-3-1.2-4.5-3.9-7A14 14 0 0 1 48 20Z" fill="#ffc348" stroke="#c38726" strokeWidth="1.6"/>
+   <path d="M42.5 56h11M44.5 60h7" stroke="#ab792b" strokeWidth="2.2" strokeLinecap="round"/>
+   <path d="M48 15v-3M25 34h-3M71 34h3M31 17l-2-2M65 17l2-2" stroke="#d3a04b" strokeWidth="2" strokeLinecap="round"/>
+  </svg>:x.type==='flowchart'?
+  <svg className="fileicon-art" viewBox="0 0 96 82" focusable="false">
+   <defs><linearGradient id={gradientId('flowchart')} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#fff"/><stop offset="1" stopColor="#e0efff"/></linearGradient></defs>
+   <rect x="12" y="7" width="72" height="68" rx="9" fill={grad('flowchart')} stroke="#a4bddf"/>
+   <path d="M48 28v11H32v9M48 39h16v9" fill="none" stroke="#688dbd" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+   <rect x="35" y="17" width="26" height="12" rx="3" fill="#75b7f6" stroke="#458ed3"/>
+   <rect x="19" y="48" width="26" height="14" rx="3" fill="#e0efff" stroke="#78a8dc"/>
+   <rect x="51" y="48" width="26" height="14" rx="3" fill="#ded3fa" stroke="#ad98da"/>
+  </svg>:
+  <svg className="fileicon-art" viewBox="0 0 96 82" focusable="false">
+   <defs><linearGradient id={gradientId('card')} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#fff"/><stop offset="1" stopColor="#e1f6f1"/></linearGradient></defs>
+   <rect x="12" y="14" width="72" height="54" rx="8" fill={grad('card')} stroke="#9dc9c0"/>
+   <path d="M24 30h30" stroke="#3fa898" strokeWidth="4" strokeLinecap="round"/>
+   <path d="M24 47h47M24 55h34" stroke="#8abbb1" strokeWidth="2.5" strokeLinecap="round"/>
+   <circle cx="70" cy="29" r="4" fill="#78c9ba"/>
+  </svg>}
+ {x.star&&<Star className="fav" fill="#ffbd25"/>}</span>
+}
+export function B({label,children,on,cls='',disabled=false}:{label:string,children:React.ReactNode,on?:React.MouseEventHandler<HTMLButtonElement>,cls?:string,disabled?:boolean}){return <button type="button" className={cls} onClick={on} title={label} aria-label={label} disabled={disabled}>{children}</button>}
+type Body=React.ReactNode|((close:()=>void)=>React.ReactNode)
+export function modal(name:string,body:Body,submit?:string,action?:(data:FormData)=>unknown,danger=false,cls=''){
+ const el=document.createElement('dialog'),root=createRoot(el);el.className=cls;document.body.append(el);el.setAttribute('aria-label',name)
+ const previous=document.activeElement instanceof HTMLElement?document.activeElement:null
+ let closed=false
+ const close=()=>{if(el.open)el.close()}
+ function Form(){
+  const [msg,error]=useState(''),[busy,set]=useState(false)
+  const running=React.useRef(false)
+  useEffect(()=>{el.showModal();el.querySelector<HTMLInputElement>('input:not([type=hidden]),textarea')?.focus()},[])
+  useEffect(()=>{const cancel=(e:Event)=>{if(running.current)e.preventDefault()};el.addEventListener('cancel',cancel);return ()=>el.removeEventListener('cancel',cancel)},[])
+  return <form onSubmit={async e=>{e.preventDefault();if(running.current||!submit)return;running.current=true;set(true);try{await action?.(new FormData(e.currentTarget));close()}catch(e){if(!closed){error((e as Error).message||'Unable to complete this action.');set(false)}running.current=false}}}>
+  <div className="row justify-between mb-3"><h2>{name}</h2><B label="Close dialog" disabled={busy} on={close}><X/></B></div>
+  {typeof body==='function'?body(close):body}<div role="alert" className="delete">{msg}</div>
+  {submit&&<div className="actions"><B label="Cancel" disabled={busy} on={close}>Cancel</B><button disabled={busy} className={danger?'danger':'primary'}>{busy?'Working…':submit}</button></div>}</form>
+ }
+ el.onclose=()=>{closed=true;root.unmount();el.remove();if(previous?.isConnected)previous.focus({preventScroll:true})};root.render(<Form/>);return close
+}
+export function field(f:FormData,k:string){return String(f.get(k)||'').trim()}
+export function pick(accept:string,cb:(f:File)=>unknown){
+ const i=document.createElement('input');i.type='file';i.accept=accept;i.style.display='none';document.body.append(i)
+ const dispose=()=>{i.remove();i.onchange=null;i.oncancel=null}
+ i.onchange=()=>{const f=i.files?.[0];dispose();if(f)Promise.resolve().then(()=>cb(f)).catch(e=>toast((e as Error).message))}
+ i.oncancel=dispose;i.click()
+}
+// Sniff a small prefix instead of trusting the browser-supplied filename/MIME.
+// Never treat SVG, HTML or arbitrary attachments as inline active content.
+export async function rasterMime(blob:Blob):Promise<string>{
+ const bytes=new Uint8Array(await blob.slice(0,64).arrayBuffer()),ascii=(start:number,end:number)=>String.fromCharCode(...bytes.slice(start,end))
+ if(bytes.length>=8&&[137,80,78,71,13,10,26,10].every((b,i)=>bytes[i]===b))return 'image/png'
+ if(bytes.length>=3&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255)return 'image/jpeg'
+ if(bytes.length>=12&&ascii(0,4)==='RIFF'&&ascii(8,12)==='WEBP')return 'image/webp'
+ if(bytes.length>=6&&['GIF87a','GIF89a'].includes(ascii(0,6)))return 'image/gif'
+ if(bytes.length>=14&&ascii(0,2)==='BM')return 'image/bmp'
+ if(bytes.length>=16&&ascii(4,8)==='ftyp'){
+  const boxSize=new DataView(bytes.buffer).getUint32(0),brands=[ascii(8,12)]
+  for(let i=16;i+4<=Math.min(boxSize,bytes.length);i+=4)brands.push(ascii(i,i+4))
+  if(brands.some(b=>b==='avif'||b==='avis'))return 'image/avif'
+ }
+ return ''
+}
+export async function storeFile(f:File,image=false){
+ assertWrite()
+ if(f.size===0)throw Error('This file is empty.')
+ if(f.size>50*1024*1024)throw Error('Choose an attachment smaller than 50 MB.')
+ const mime=image?await rasterMime(f):''
+ if(image&&!mime)throw Error('Choose a PNG, JPEG, WebP, GIF, AVIF or BMP image.')
+ // Blob slicing changes only the safe MIME metadata, not bytes, and does not
+ // resample/re-encode images. Each attachment retains its name and unique ID.
+ const blob=f.slice(0,f.size,mime||'application/octet-stream')
+ const id=uid();await saveAsset({id,name:f.name,blob});return id
+}
+export async function wallpaper(){const id=(await db.preferences.get('prefs'))?.custom;if(!id)return '';const a=await db.assets.get(id);return a?URL.createObjectURL(a.blob):''}
+export type MediaAttrs={asset?:string,media?:string,src?:string,width?:string,align?:string,caption?:string}
+export const attrs=['asset','media','src','width','align','caption'] as const
+export function preview(src:string,caption:string){
+ modal('Image preview',close=><><img alt={caption||'Image preview'} src={src}/>{caption&&<p>{caption}</p>}<B label="Close preview" on={close}>Close</B></>,undefined,undefined,false,'bigimage')
+}
+function previewBlob(blob:Blob,caption:string){
+ function Viewer(){const [src,setSrc]=useState('');useEffect(()=>{const u=URL.createObjectURL(blob);setSrc(u);return ()=>URL.revokeObjectURL(u)},[]);return src?<img src={src} alt={caption||'Image preview'}/>:null}
+ modal('Image preview',close=><><Viewer/>{caption&&<p>{caption}</p>}<B label="Close preview" on={close}>Close</B></>,undefined,undefined,false,'bigimage')
+}
+export function mountMedia(el:HTMLElement,a:MediaAttrs,edit?:(data:MediaAttrs)=>void,remove?:()=>void){
+ let live=true,url='',observer:IntersectionObserver|undefined
+ el.textContent='';el.className='embed';el.contentEditable='false'
+ const button=(s:string,cb:()=>void,p:HTMLElement=el)=>{const b=document.createElement('button');b.type='button';b.textContent=s;b.onclick=e=>{e.stopPropagation();cb()};p.append(b);return b}
+ const cap=a.caption||'',src=link(a.src||'')
+ const bar=document.createElement('div');bar.className='row flex-wrap'
+ if(a.asset){
+  const ph=document.createElement('div');ph.textContent='Attachment';el.append(ph)
+  const load=()=>{
+   observer?.disconnect()
+   db.assets.get(a.asset!).then(obj=>{
+    if(!live)return
+    if(!obj){ph.textContent='Attachment unavailable';return}
+    ph.textContent=''
+    if(a.media==='image'&&/^image\/(webp|png|jpeg|gif|avif|bmp)$/.test(obj.blob.type)){
+     url=URL.createObjectURL(obj.blob)
+     const img=document.createElement('img');img.src=url;img.alt=cap||obj.name;img.loading='lazy';img.decoding='async';img.style.width='100%'
+     const open=button('',()=>previewBlob(obj.blob,cap||obj.name),ph);open.setAttribute('aria-label','Preview '+(cap||obj.name));open.style.width=Math.min(100,Math.max(15,Number(a.width)||90))+'%';open.style.padding='0';open.append(img)
+     ph.style.textAlign=a.align==='left'?'left':a.align==='right'?'right':'center'
+     if(cap){const t=document.createElement('figcaption');t.textContent=cap;ph.append(t)}
+     const dl=document.createElement('a');dl.href=url;dl.download=obj.name;dl.rel='noopener noreferrer';dl.textContent='Download original '+obj.name;ph.append(dl)
+     img.onerror=()=>{open.remove();const status=document.createElement('span');status.textContent='Preview unavailable. Original image saved.';ph.prepend(status)}
+    }else{
+     // Force download rather than open arbitrary active content with this origin.
+     url=URL.createObjectURL(new Blob([obj.blob],{type:'application/octet-stream'}))
+     const dl=document.createElement('a');dl.href=url;dl.download=obj.name;dl.rel='noopener noreferrer';dl.textContent='Download '+obj.name;ph.append(dl)
+    }
+   }).catch(()=>{if(live)ph.textContent='Attachment could not load.'})
+  }
+  // Editable node views should load immediately; read-only collapsed/offscreen cards are lazy.
+  if(edit||typeof IntersectionObserver==='undefined')load()
+  else{observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting))load()},{rootMargin:'200px'});observer.observe(el)}
+  if(edit&&a.media==='image')button('Image options',()=>modal('Image options',<>
+   <label>Width (%)<input name="width" type="range" min="15" max="100" defaultValue={a.width||90}/></label>
+   <label>Alignment<select name="align" defaultValue={a.align||'center'}><option>left</option><option>center</option><option>right</option></select></label>
+   <label>Caption<input name="caption" defaultValue={cap}/></label></>,'Apply',f=>edit({...a,width:field(f,'width'),align:field(f,'align'),caption:field(f,'caption')})),bar)
+ }else if(src.startsWith('https://')){
+  if(a.media==='youtube'){
+   const id=videoId(src)
+   if(id){const play=button('Preview YouTube video',()=>{const v=document.createElement('iframe');v.src='https://www.youtube-nocookie.com/embed/'+id;v.allowFullscreen=true;v.title='Video preview';v.referrerPolicy='no-referrer';v.setAttribute('sandbox','allow-scripts allow-same-origin allow-presentation');play.replaceWith(v)})}
+  }else if(a.media==='audio'||a.media==='video'){
+   const play=button('Load '+a.media,()=>{const player=document.createElement(a.media==='audio'?'audio':'video');player.controls=true;player.preload='none';player.src=src;play.replaceWith(player)})
+  }
+  const aTag=document.createElement('a');aTag.textContent='Open original';aTag.href=src;aTag.target='_blank';aTag.rel='noopener noreferrer';bar.append(aTag)
+ }else if(!a.asset){el.textContent='Unsupported attachment or media link.'}
+ if(remove)button('Remove',remove,bar);el.append(bar)
+ return ()=>{live=false;observer?.disconnect();el.querySelectorAll('audio,video').forEach(p=>(p as HTMLMediaElement).pause());if(url)URL.revokeObjectURL(url)}
+}
+export function videoId(src:string){try{const u=new URL(src);if(!/^(www\.|m\.)?(youtu\.be|youtube\.com|youtube-nocookie\.com)$/.test(u.hostname))return '';const id=u.searchParams.get('v')||u.pathname.split('/').pop()||'';return /^[a-zA-Z0-9_-]{11}$/.test(id)?id:''}catch{return ''}}
+export function Rich({html}:{html:string}){
+ const ref=React.useRef<HTMLDivElement>(null)
+ useEffect(()=>{const root=ref.current!;root.innerHTML=clean(html)
+ let alive=true
+ const dispose=Array.from(root.querySelectorAll('figure'),el=>mountMedia(el,{...el.dataset}))
+ if(root.querySelector('pre'))import('./syntax').then(m=>{if(alive)root.querySelectorAll('pre').forEach(el=>{if((el.textContent?.length||0)<50000)m.paint(el)})}).catch(()=>{})
+ return ()=>{alive=false;dispose.forEach(fn=>fn())}},[html])
+ return <div className="rich" ref={ref}/>
+}

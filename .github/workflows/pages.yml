@@ -12,6 +12,8 @@ on:
       - 'package-lock.json'
       - 'build.mjs'
       - 'tsconfig.json'
+      - 'vercel.json'
+      - '.github/workflows/pages.yml'
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -26,7 +28,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -44,6 +46,15 @@ jobs:
         run: npm run build
       - name: Regression tests
         run: npm test
+      - name: Check production dependencies
+        run: npm audit --omit=dev --audit-level=high
+      - name: Install pinned Chromium browser test tooling
+        run: |
+          npm ci --prefix qa/browser
+          qa/browser/node_modules/.bin/playwright install --with-deps chromium
+      - name: Real browser offline regression
+        timeout-minutes: 15
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/pages-browser.mjs dist
       - name: Verify GitHub Pages asset paths
         run: node scripts/verify-pages.mjs
       - name: Upload verified Pages artifact
