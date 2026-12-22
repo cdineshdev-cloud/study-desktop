@@ -85,7 +85,7 @@ are multiple frames' worth during hashing/compression, not whole database size.
 
 `sourceFromFrozenIdb(db, assertFrozen)` is an optional current-store adapter. It
 does not open or alter the database. It pages records in 16-row primary-key
-queries and assets one Blob at a time, using metadata counts and Blob sizes.
+queries and bounded pages of 32 file-backed Blob handles, using metadata counts and Blob sizes; only individual binary chunks are materialized.
 The application **must** flush drafts and recoverable writes, refuse export if
 uncommitted edits exist, and hold its exclusive writer queue and workspace lock
 from BEFORE source initialization to writer close/abort. A Dexie await outside
@@ -102,8 +102,7 @@ before stage.validate; validate must check every stored hierarchy, attachment,
 progress, history, position, preferences and content-security constraint.
 `validateStagedWorkspace` provides indexed relationship checks, and uses persistent
 temporary validation marks to avoid retaining a full database graph in a JS Map.
-It still has per-path memory proportional to folder depth and needs an indexed
-adapter; future profiling should batch lookup/mark calls.
+It still has per-path memory proportional to folder depth and needs an indexed adapter. The integrated validator uses bounded metadata/key caches (8,192 links/positive marks/references), 128-entry mark lookups, 256 attachment-key queries and 1,024 strict temporary mark commits; no full-database row/Blob cache.
 
 `IdbSdeskStage` is a candidate temporary named IndexedDB implementation, optional
 for current V2 app integration. It only opens a random
@@ -143,3 +142,16 @@ reported as timing for this codec. The codec has deterministic/negative tests in
 `tests/codec.test.mjs`, and current IndexedDB contract tests in
 `tests/idb.test.mjs` using fake IndexedDB, plus an optional real browser fixture
 proof in `tests/browser_test.py` (requires working Chromium). See logs.
+
+## Bounded I/O optimization (same v1 wire format)
+
+Archive writer calls may be coalesced to at most 4 MiB + one frame header; logical
+frame bytes, offsets, checksums, codec decisions and chained transcript are unchanged.
+Import uses a 4 MiB sequential file read-ahead buffer; crossing a buffer boundary
+copies only the requested bounded frame. It still verifies every frame before writing
+its content. In the staged database, strict asset commits batch at most 8 MiB/16
+assets, with a larger single attachment using its own transaction. Each stored
+asset's metadata and every persisted binary chunk are read back and SHA-256 checked
+against the exact input digest already verified by the decoder. Four bounded
+readback operations may overlap. No integrity check is removed, and the active
+library pointer/old library retention are unchanged.

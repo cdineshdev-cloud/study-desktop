@@ -30,7 +30,7 @@ export interface Stage {
   begin(manifest:Manifest):Promise<void>
   addRecords(table:Table,rows:Row[]):Promise<void>
   beginAsset(meta:AssetHeader):Promise<void>
-  writeAsset(chunk:Uint8Array<ArrayBuffer>):Promise<void>
+  writeAsset(chunk:Uint8Array<ArrayBuffer>,verifiedDigest?:Uint8Array<ArrayBuffer>):Promise<void>
   endAsset():Promise<void>
   // Called only after full structural/hash/count/EOF verification.
   validate(manifest:Manifest):Promise<void>
@@ -186,15 +186,34 @@ async function doExport(source:Source,writer:Writer,opts:Options):Promise<Report
  const h=new Uint8Array(HEAD),v=new DataView(h.buffer);h.set(MAGIC);v.setUint32(8,1,false);v.setUint32(12,man.length,false)
  const manHash=await sha(man)
  let transcript=await sha(concat(h,manHash))
- async function write(data:Uint8Array<ArrayBuffer>){abortCheck(opts);await writer.write(data);stats.archiveBytes+=data.length}
+ // Coalesce headers and payloads into bounded sequential writes. Logical
+ // archive offsets/byte order are unchanged; at most one pending buffer is
+ // held. SHA frames/transcript remain exactly v1.
+ const writeCap=CHUNK+FRAME
+ let pending:Uint8Array<ArrayBuffer>[]=[];let pendingBytes=0
+ async function flushOutput(){
+  if(!pendingBytes)return
+  abortCheck(opts)
+  const parts=pending,total=pendingBytes;pending=[];pendingBytes=0
+  let block=parts[0]
+  if(parts.length>1){block=new Uint8Array(total);let at=0;for(const p of parts){block.set(p,at);at+=p.length}}
+  await writer.write(block);abortCheck(opts)
+ }
+ async function write(data:Uint8Array<ArrayBuffer>){
+  abortCheck(opts)
+  if(pendingBytes+data.length>writeCap)await flushOutput()
+  if(data.length>writeCap){await writer.write(data);abortCheck(opts)}
+  else{pending.push(data);pendingBytes+=data.length}
+  stats.archiveBytes+=data.length
+ }
  async function frame(kind:number,table:number,raw:Uint8Array<ArrayBuffer>,allowCompress:boolean){
   abortCheck(opts);assert(raw.length>0&&raw.length<=CHUNK,'Frame exceeds safety limit')
-  let packed=raw,c=0
+  let packed=raw,c=0,digest:Uint8Array<ArrayBuffer>
   if(allowCompress&&opts.codec&&raw.length>=128){
-   const result=await opts.codec.compress(raw,opts.compressionLevel??3);abortCheck(opts)
+   const [result,hashed]=await Promise.all([opts.codec.compress(raw,opts.compressionLevel??3),sha(raw)]);abortCheck(opts);digest=hashed
    if(result.length+16<raw.length){checkZstdFrame(result,raw.length);packed=new Uint8Array(result);c=1}
-  }
-  const header=packFrame(kind,table,stats.frames,raw.length,packed.length,c,await sha(raw))
+  }else digest=await sha(raw)
+  const header=packFrame(kind,table,stats.frames,raw.length,packed.length,c,digest)
   if(kind!==FOOTER){stats.frames++;stats.rawBytes+=raw.length;statsBounds(stats,opts);transcript=await sha(concat(transcript,header))}
   await write(header);await write(packed);reportProgress(stats,opts)
  }
@@ -232,7 +251,7 @@ async function doExport(source:Source,writer:Writer,opts:Options):Promise<Report
   checkComplete(stats,manifest)
   const payload=bytes(footerValue(stats,transcript))
   await frame(FOOTER,0,payload,false)
-  abortCheck(opts);await writer.close?.()
+  await flushOutput();abortCheck(opts);await writer.close?.()
   return {...snapshot(stats),verified:false,transcript:hex(transcript)}
 }
 export async function inspectSdesk(archive:Blob,opts:Options={}):Promise<{manifest:Manifest;offset:number;transcript:Uint8Array<ArrayBuffer>}>{
@@ -254,10 +273,32 @@ export async function importSdesk(archive:Blob,stage:Stage,opts:Options={}):Prom
   let pos=inspected.offset,transcript=inspected.transcript
   stats.archiveBytes=pos
   let table=-1,lastIDs=TABLES.map(()=>''),previousAsset='',active:AssetHeader|null=null,remaining=0,mediaStarted=false
-  async function take(n:number){abortCheck(opts);assert(pos+n<=archive.size,'Truncated archive');const raw=new Uint8Array(await archive.slice(pos,pos+n).arrayBuffer());assert(raw.length===n,'Truncated archive');pos+=n;return raw}
+  // Read ahead a bounded window rather than performing a Blob/file read for
+  // every tiny frame header/descriptor. Views are immutable; crossing windows
+  // copies only the requested frame, never the full archive.
+  let windowBytes=new Uint8Array(0),windowStart=pos
+  async function refill(){
+   abortCheck(opts);windowStart=pos
+   windowBytes=new Uint8Array(await archive.slice(pos,Math.min(pos+CHUNK,archive.size)).arrayBuffer())
+   abortCheck(opts);assert(windowBytes.length>0,'Truncated archive')
+  }
+  async function take(n:number):Promise<Uint8Array<ArrayBuffer>>{
+   abortCheck(opts);assert(pos+n<=archive.size,'Truncated archive')
+   if(pos<windowStart||pos>=windowStart+windowBytes.length)await refill()
+   const local=pos-windowStart,available=windowBytes.length-local
+   if(n<=available){const value=windowBytes.subarray(local,local+n);pos+=n;return value}
+   const result=new Uint8Array(n);let written=0
+   while(written<n){
+    const off=pos-windowStart,remaining=windowBytes.length-off
+    if(remaining<=0){await refill();continue}
+    const count=Math.min(remaining,n-written)
+    result.set(windowBytes.subarray(off,off+count),written);written+=count;pos+=count
+   }
+   return result
+  }
   began=true;await stage.begin(manifest)
   while(true){
-   const header=await take(FRAME),view=new DataView(header.buffer)
+   const header=await take(FRAME),view=new DataView(header.buffer,header.byteOffset,header.byteLength)
    const [kind,codec,t,flags]=header,seq=view.getUint32(4,false),len=view.getUint32(8,false),stored=view.getUint32(12,false)
    assert(flags===0&&seq===stats.frames&&len>0&&len<=CHUNK&&stored>0&&stored<=MAX_PACKED,'Invalid frame header')
    assert(codec===0||codec===1,'Unknown compression codec')
@@ -278,7 +319,9 @@ export async function importSdesk(archive:Blob,stage:Stage,opts:Options={}):Prom
     checkZstdFrame(data,len)
     raw=new Uint8Array(await opts.codec!.decompress(data));abortCheck(opts)
    }
-   assert(raw.length===len&&eq(await sha(raw),header.subarray(16)),'Frame integrity check failed')
+   assert(raw.length===len,'Frame integrity check failed')
+   const verifiedDigest=await sha(raw)
+   assert(eq(verifiedDigest,header.subarray(16)),'Frame integrity check failed')
    if(kind===FOOTER){
     checkComplete(stats,manifest)
     assert(sameFooter(json(raw),footerValue(stats,transcript)),'Footer transcript, counts or sizes differ')
@@ -309,7 +352,7 @@ export async function importSdesk(archive:Blob,stage:Stage,opts:Options={}):Prom
     if(remaining===0){await stage.endAsset();active=null}
    }else{
     remaining-=len;stats.mediaBytes+=len;statsBounds(stats,opts)
-    await stage.writeAsset(raw)
+    await stage.writeAsset(raw,verifiedDigest)
     if(remaining===0){await stage.endAsset();active=null}
    }
    reportProgress(stats,opts)
@@ -326,55 +369,124 @@ export interface StagedLookup {
   rows(table:Table): AsyncIterable<Row>|Iterable<Row>
   get(table:Table,id:string):Promise<Row|undefined>
   hasAsset(id:string):Promise<boolean>
+  hasAssets?(ids:readonly string[]):Promise<Set<string>>
   assetSummary():Promise<{count:number;bytes:number}>
   clearMarks():Promise<void>
   isMarked(id:string):Promise<boolean>
+  markedMany?(ids:readonly string[]):Promise<Set<string>>
   markMany(ids:string[]):Promise<void>
   htmlRefs(html:string):Promise<Iterable<string>>|Iterable<string>
 }
 export async function validateStagedWorkspace(manifest:Manifest,store:StagedLookup,signal?:AbortSignal):Promise<void>{
  const counts=countsEmpty();await store.clearMarks()
  const check=()=>signal?.throwIfAborted()
+ // Metadata-only bounded caches avoid repeating parent, mark and asset-key
+ // transactions for large siblings/decks. No note bodies or Blobs are cached.
+ const CACHE=8192,LINK_BATCH=128,KEY_BATCH=256,MARK_BATCH=1024
+ type Link={id:string;type:string;parentId:string}
+ const links=new Map<string,Link>(),verified=new Map<string,true>(),assetCache=new Map<string,true>()
+ const pendingMarks=new Set<string>(),pendingRefs=new Set<string>()
+ function remember<T>(map:Map<string,T>,id:string,value:T){
+  map.delete(id);map.set(id,value)
+  if(map.size>CACHE)map.delete(map.keys().next().value!)
+ }
+ function lookup<T>(map:Map<string,T>,id:string):T|undefined{
+  const value=map.get(id);if(value!==undefined)remember(map,id,value);return value
+ }
+ function cacheLink(row:Row):Link{
+  const link={id:row.id,type:String(row.type),parentId:String(row.parentId)},old=links.get(row.id)
+  assert(!old||(old.type===link.type&&old.parentId===link.parentId),'Staged parent metadata changed during validation')
+  remember(links,row.id,link);return link
+ }
+ async function getLink(id:string):Promise<Link|undefined>{
+  const cached=lookup(links,id);if(cached)return cached
+  const row=await store.get('entries',id);if(!row)return undefined
+  assert(row.id===id,'Staged record lookup returned an unexpected identifier')
+  return cacheLink(validateRow('entries',row))
+ }
+ async function flushMarks(){
+  if(!pendingMarks.size)return
+  check();const ids=[...pendingMarks]
+  await store.markMany(ids);pendingMarks.clear()
+  for(const id of ids)remember(verified,id,true)
+ }
+ async function flushRefs(){
+  if(!pendingRefs.size)return
+  check();const ids=[...pendingRefs]
+  if(store.hasAssets){const found=await store.hasAssets(ids);for(const id of ids)assert(found.has(id),'Broken attachment relationship')}
+  else for(const id of ids){check();assert(await store.hasAsset(id),'Broken attachment relationship')}
+  pendingRefs.clear();for(const id of ids)remember(assetCache,id,true)
+ }
+ async function queueRef(id:string){
+  assert(validID(id),'Broken attachment relationship')
+  if(lookup(assetCache,id)||pendingRefs.has(id))return
+  pendingRefs.add(id);if(pendingRefs.size>=KEY_BATCH)await flushRefs()
+ }
+ async function validateLinks(batch:Link[]){
+  if(!batch.length)return
+  check()
+  // Bulk-read temporary marks in one read transaction when supported.
+  // Pending marks and current-batch positives take precedence over the
+  // prefetched negative results, even if a long chain evicts an LRU entry.
+  const toCheck=batch.map(x=>x.id).filter(id=>!pendingMarks.has(id)&&!lookup(verified,id))
+  const prefetched=new Set(toCheck),batchPositive=new Set<string>()
+  if(store.markedMany){
+   const found=await store.markedMany(toCheck)
+   for(const id of found){batchPositive.add(id);remember(verified,id,true)}
+  }else for(const id of toCheck){check();if(await store.isMarked(id)){batchPositive.add(id);remember(verified,id,true)}}
+  const batchIDs=new Set(batch.map(x=>x.id))
+  async function marked(id:string){
+   if(pendingMarks.has(id)||batchPositive.has(id)||lookup(verified,id))return true
+   if(prefetched.has(id))return false
+   const result=await store.isMarked(id);if(result)remember(verified,id,true);return result
+  }
+  for(const start of batch){
+   check()
+   const path:string[]=[];const seen=new Set<string>();let current:Link|undefined=start
+   while(current&&!await marked(current.id)){
+    check();assert(!seen.has(current.id),'Circular folder relationship')
+    seen.add(current.id);path.push(current.id)
+    if(current.parentId===''){assert(current.type!=='card','A card must belong to a flashcard file');break}
+    assert(validID(current.parentId),'Invalid parent reference')
+    const parent=await getLink(current.parentId)
+    assert(parent&&(current.type==='card'?parent.type==='deck':parent.type==='folder'),'Broken parent relationship')
+    current=parent
+   }
+   // Only a fully resolved ancestor chain may be marked. Strict insert IDs
+   // are accumulated and committed in bounded batches instead of one durable
+   // transaction per row. Every cycle/missing parent still fails before seal.
+   for(const id of path){
+    pendingMarks.add(id)
+    if(batchIDs.has(id))batchPositive.add(id)
+    if(pendingMarks.size>=MARK_BATCH)await flushMarks()
+   }
+  }
+ }
  try{
   const assets=await store.assetSummary();counts.assets=assets.count
   assert(assets.bytes===manifest.mediaBytes,'Stored media size does not match manifest')
   for(const table of TABLES){
-   let last=''
+   let last='',batch:Link[]=[]
    for await(const value of store.rows(table)){
     check();const row=validateRow(table,value)
     assert(row.id>last,'Staged identifiers must be unique and sorted');last=row.id
     counts[table]++
     if(table==='entries'){
-     if(typeof row.html==='string'){
-      for(const ref of await store.htmlRefs(row.html))assert(validID(ref)&&await store.hasAsset(ref),'Broken attachment relationship')
-     }
-     // Each complete ancestor chain is marked once in staging storage. Only
-     // the current unvalidated path is in memory, not an entire 10M-node map.
-     const path:string[]=[];const seen=new Set<string>();let current:Row|undefined=row
-     while(current&&!await store.isMarked(current.id)){
-      check();assert(!seen.has(current.id),'Circular folder relationship')
-      seen.add(current.id);path.push(current.id)
-      if(current.parentId===''){
-       assert(current.type!=='card','A card must belong to a flashcard file');break
-      }
-      assert(validID(current.parentId),'Invalid parent reference')
-      const parent=await store.get('entries',String(current.parentId))
-      assert(parent&&(current.type==='card'?parent.type==='deck':parent.type==='folder'),'Broken parent relationship')
-      current=parent
-     }
-     // A missing parent fails above. Marks are added only after all ancestors
-     // resolve to a genuine root or an already validated chain.
-     for(let i=0;i<path.length;i+=1024)await store.markMany(path.slice(i,i+1024))
+     if(typeof row.html==='string')for(const ref of await store.htmlRefs(row.html))await queueRef(ref)
+     batch.push(cacheLink(row))
+     if(batch.length>=LINK_BATCH){await validateLinks(batch);batch=[]}
     }else if(table==='progress'){
-     assert((await store.get('entries',row.id))?.type==='card','Broken progress relationship')
+     assert((await getLink(row.id))?.type==='card','Broken progress relationship')
     }else if(table==='history'){
-     assert((await store.get('entries',String(row.card)))?.type==='card','Broken review relationship')
+     assert((await getLink(String(row.card)))?.type==='card','Broken review relationship')
     }else if(table==='positions'){
-     assert(row.id==='desktop'||await store.get('entries',row.id),'Broken position relationship')
+     assert(row.id==='desktop'||await getLink(row.id),'Broken position relationship')
     }else if(table==='preferences'&&row.custom){
-     assert(await store.hasAsset(String(row.custom)),'Broken wallpaper attachment relationship')
+     await queueRef(String(row.custom))
     }
    }
+   if(batch.length)await validateLinks(batch)
+   await flushRefs();await flushMarks()
   }
   assert(countEqual(counts,manifest.counts),'Staged record counts differ')
  }finally{await store.clearMarks()}

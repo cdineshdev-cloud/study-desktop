@@ -28,8 +28,10 @@ export async function sourceFromFrozenIdb(db:IDBDatabase,assertFrozen:()=>void):
   assertFrozen();counts[table]=await read<number>(db,table,s=>s.count())
  }
  let mediaBytes=0,assetCount=0
- // Inspect Blob sizes one asset at a time. Never materialize bytes here.
- for await(const a of pageRows<Asset>(db,'assets',1,assertFrozen)){
+ // IndexedDB yields bounded pages of Blob handles; the bytes stay file-backed.
+ // Only the codec materializes one chunk at a time, never the page's media.
+ const assetPage=32
+ for await(const a of pageRows<Asset>(db,'assets',assetPage,assertFrozen)){
   if(!(a.blob instanceof Blob))throw Error('Stored asset is not a Blob')
   mediaBytes+=a.blob.size;assetCount++
   if(!Number.isSafeInteger(mediaBytes))throw Error('Media bytes exceed supported size')
@@ -39,6 +41,6 @@ export async function sourceFromFrozenIdb(db:IDBDatabase,assertFrozen:()=>void):
  return{
   manifest:{schema:'study-desktop-v2',counts,mediaBytes},
   records(table:Table){return pageRows<Row>(db,table,16,assertFrozen)},
-  assets(){return pageRows<Asset>(db,'assets',1,assertFrozen)}
+  assets(){return pageRows<Asset>(db,'assets',assetPage,assertFrozen)}
  }
 }

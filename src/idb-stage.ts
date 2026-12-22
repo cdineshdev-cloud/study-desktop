@@ -4,6 +4,12 @@
 import {TABLES, validateStagedWorkspace, type Table,type Row,type Manifest,type AssetHeader,type Report,type Stage,type StagedLookup} from './sdesk'
 import {LIBRARY_PREFIX,PORTABLE_SCHEMA,isPortableName,currentSelection,type LibraryRef} from './library-pointer'
 const PREFIX=LIBRARY_PREFIX
+// A transaction contains at most a small bounded media batch. A single
+// larger attachment (existing 50 MiB cap) gets its own transaction.
+const ASSET_BATCH_BYTES=8*1024*1024,ASSET_BATCH_COUNT=16,READBACK_PARALLEL=4
+type CheckedChunk={blob:Blob;digest:Uint8Array<ArrayBuffer>}
+type PendingAsset={meta:AssetHeader;blob:Blob;chunks:CheckedChunk[]}
+const sameBytes=(a:Uint8Array,b:Uint8Array)=>a.length===b.length&&a.every((v,i)=>v===b[i])
 const assert=(ok:unknown,msg:string)=>{if(!ok)throw Error(msg)}
 const idbRequest=<T>(r:IDBRequest<T>):Promise<T>=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error??Error('IndexedDB request failed'))})
 const completion=(tx:IDBTransaction):Promise<void>=>new Promise((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error??Error('IndexedDB transaction aborted'));tx.onerror=()=>{/* onabort supplies final error */}})
@@ -46,7 +52,9 @@ export class IdbSdeskStage implements Stage,StagedLookup {
  private created=false
  private retained=false
  private transcript:string|null=null
- private active:{meta:AssetHeader;parts:Blob[];received:number}|null=null
+ private active:{meta:AssetHeader;chunks:CheckedChunk[];received:number}|null=null
+ private pendingAssets:PendingAsset[]=[]
+ private pendingBytes=0
  private state:'new'|'receiving'|'sealed'|'aborted'='new'
  private mediaCount=0
  private mediaBytes=0
@@ -78,37 +86,78 @@ export class IdbSdeskStage implements Stage,StagedLookup {
  async beginAsset(meta:AssetHeader){
   assert(this.state==='receiving'&&!this.active,'Stage is not ready for asset')
   assert(meta.size<=(this.options.maxAssetBytes??50*1024*1024),'Single attachment exceeds this IndexedDB staging adapter limit')
-  this.active={meta,parts:[],received:0}
+  this.active={meta,chunks:[],received:0}
  }
- async writeAsset(chunk:Uint8Array<ArrayBuffer>){
+ async writeAsset(chunk:Uint8Array<ArrayBuffer>,verifiedDigest?:Uint8Array<ArrayBuffer>){
   const a=this.active;if(!a)throw Error('No staged attachment')
   assert(a.received+chunk.length<=a.meta.size,'Attachment exceeds declared size')
-  // Retain at most one asset's Blob parts (default 50 MiB matching current UI).
-  // BLOB parts are not a base64 or full-library array.
-  a.parts.push(new Blob([chunk]));a.received+=chunk.length
+  // The archive codec already verified this exact immutable frame digest
+  // before passing the chunk. Other adapter callers must compute it here.
+  const digest=verifiedDigest?new Uint8Array(verifiedDigest):new Uint8Array(await crypto.subtle.digest('SHA-256',chunk))
+  assert(digest.length===32,'Invalid stored attachment verification digest')
+  a.chunks.push({blob:new Blob([chunk]),digest});a.received+=chunk.length
  }
  async endAsset(){
   const a=this.active;if(!a)throw Error('No staged attachment')
   assert(a.received===a.meta.size,'Staged attachment incomplete')
-  const blob=new Blob(a.parts,{type:a.meta.mime})
-  await this.options.validateAsset?.(a.meta,blob)
+  const blob=new Blob(a.chunks.map(c=>c.blob),{type:a.meta.mime})
+  this.options.signal?.throwIfAborted()
+  if(this.pendingAssets.length&&(this.pendingAssets.length>=ASSET_BATCH_COUNT||this.pendingBytes+blob.size>ASSET_BATCH_BYTES))await this.flushAssets()
+  this.pendingAssets.push({meta:a.meta,blob,chunks:a.chunks});this.pendingBytes+=blob.size;this.active=null
+  if(this.pendingBytes>=ASSET_BATCH_BYTES||this.pendingAssets.length>=ASSET_BATCH_COUNT)await this.flushAssets()
+ }
+ private async flushAssets(){
+  if(!this.pendingAssets.length)return
+  this.options.signal?.throwIfAborted()
+  const batch=this.pendingAssets
+  for(let i=0;i<batch.length;i+=READBACK_PARALLEL){
+   this.options.signal?.throwIfAborted()
+   const settled=await Promise.allSettled(batch.slice(i,i+READBACK_PARALLEL).map(a=>this.options.validateAsset?.(a.meta,a.blob)))
+   for(const check of settled)if(check.status==='rejected')throw check.reason
+  }
   const tx=this.durable(['assets','assetMeta']),done=completion(tx)
   try{
-   tx.objectStore('assets').add({id:a.meta.id,name:a.meta.name,blob});
-   tx.objectStore('assetMeta').add(a.meta);await done
+   const assets=tx.objectStore('assets'),meta=tx.objectStore('assetMeta')
+   for(const a of batch){assets.add({id:a.meta.id,name:a.meta.name,blob:a.blob});meta.add(a.meta)}
+   await done
   }catch(error){try{tx.abort()}catch{}await done.catch(()=>{});throw error}
-  const stored=await this.getAsset(a.meta.id)
-  assert(stored&&stored.name===a.meta.name&&stored.blob.type===a.meta.mime&&stored.blob.size===a.meta.size,'Stored asset metadata differs')
-  let offset=0
-  for(const part of a.parts){
-   this.options.signal?.throwIfAborted()
-   const [expected,actual]=await Promise.all([crypto.subtle.digest('SHA-256',await part.arrayBuffer()),crypto.subtle.digest('SHA-256',await stored!.blob.slice(offset,offset+part.size).arrayBuffer())])
-   assert(new Uint8Array(expected).every((v,i)=>v===new Uint8Array(actual)[i]),'Stored asset readback hash differs');offset+=part.size
+  this.options.signal?.throwIfAborted()
+  // Read back durable Blob handles and metadata in one indexed transaction.
+  // File bytes are still materialized one bounded chunk per reader, not the
+  // entire batch. Every persisted chunk SHA must match its verified input SHA.
+  const range=IDBKeyRange.bound(batch[0].meta.id,batch[batch.length-1].meta.id)
+  const reading=this.database().transaction(['assets','assetMeta'],'readonly'),readDone=completion(reading)
+  let saved:{id:string;name:string;blob:Blob}[],metadata:AssetHeader[]
+  try{
+   [saved,metadata]=await Promise.all([
+    idbRequest(reading.objectStore('assets').getAll(range,batch.length+1)),
+    idbRequest(reading.objectStore('assetMeta').getAll(range,batch.length+1))
+   ]) as [{id:string;name:string;blob:Blob}[],AssetHeader[]]
+   await readDone
+  }catch(e){await readDone.catch(()=>{});throw e}
+  assert(saved.length===batch.length&&metadata.length===batch.length,'Stored asset batch count differs')
+  async function verify(a:PendingAsset,stored:{id:string;name:string;blob:Blob},meta:AssetHeader,signal?:AbortSignal){
+   assert(JSON.stringify(meta)===JSON.stringify(a.meta)&&stored.id===a.meta.id&&stored.name===a.meta.name&&stored.blob.type===a.meta.mime&&stored.blob.size===a.meta.size,'Stored asset metadata differs')
+   let offset=0
+   for(const part of a.chunks){
+    signal?.throwIfAborted()
+    const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',await stored.blob.slice(offset,offset+part.blob.size).arrayBuffer()))
+    assert(sameBytes(digest,part.digest),'Stored asset readback hash differs');offset+=part.blob.size
+   }
+   assert(offset===a.meta.size,'Stored asset chunk count differs')
   }
-  this.mediaCount++;this.mediaBytes+=blob.size;this.active=null
+  for(let i=0;i<batch.length;i+=READBACK_PARALLEL){
+   this.options.signal?.throwIfAborted()
+   // Await all sibling checks so failure cleanup cannot race in-flight reads.
+   const settled=await Promise.allSettled(batch.slice(i,i+READBACK_PARALLEL).map((a,j)=>verify(a,saved[i+j],metadata[i+j],this.options.signal)))
+   for(const check of settled)if(check.status==='rejected')throw check.reason
+  }
+  this.mediaCount+=batch.length;this.mediaBytes+=this.pendingBytes
+  this.pendingAssets=[];this.pendingBytes=0
  }
  async validate(manifest:Manifest){
   assert(this.state==='receiving'&&!this.active,'Stage not ready to validate')
+  await this.flushAssets()
   this.options.onPhase?.('validating');await validateStagedWorkspace(manifest,this,this.options.signal)
   const prefs=await this.get('preferences','prefs')
   if(prefs?.custom){const asset=await this.getAsset(String(prefs.custom));assert(asset&&/^image\/(png|jpeg|webp|gif|avif|bmp)$/.test(asset.blob.type),'Wallpapers must reference a supported raster image')}
@@ -131,7 +180,7 @@ export class IdbSdeskStage implements Stage,StagedLookup {
  verifiedRef():LibraryRef{assert(this.state==='sealed'&&this.transcript,'Only a sealed stage can be activated');return {name:this.name,transcript:this.transcript}}
  async abort(_reason:unknown){
   if(this.retained||this.state==='aborted')return
-  this.db?.close();this.db=null;this.active=null
+  this.db?.close();this.db=null;this.active=null;this.pendingAssets=[];this.pendingBytes=0
   if(this.created){const selection=currentSelection();if(selection.active.name===this.name||selection.retained.some(r=>r.name===this.name))throw Error('Staging is referenced by a library selection; kept for recovery.');await drop(this.name);this.created=false}
   this.state='aborted'
  }
@@ -147,6 +196,18 @@ export class IdbSdeskStage implements Stage,StagedLookup {
  }
  async get(table:Table,id:string){return this.read<Row|undefined>(table,s=>s.get(id))}
  async getAsset(id:string){return this.read<{id:string;name:string;blob:Blob}|undefined>('assets',s=>s.get(id))}
+ private async presentKeys(table:string,ids:readonly string[]):Promise<Set<string>>{
+  if(!ids.length)return new Set()
+  assert(ids.length<=1024,'Validation key lookup batch exceeds safety limit')
+  const tx=this.database().transaction(table,'readonly'),done=completion(tx)
+  try{
+   const object=tx.objectStore(table)
+   const found=await Promise.all(ids.map(id=>idbRequest(object.getKey(id))))
+   await done;return new Set(ids.filter((_,i)=>found[i]!==undefined))
+  }catch(e){await done.catch(()=>{});throw e}
+ }
+ async hasAssets(ids:readonly string[]){return this.presentKeys('assetMeta',ids)}
+ async markedMany(ids:readonly string[]){return this.presentKeys('marks',ids)}
  async hasAsset(id:string){return (await this.read<IDBValidKey|undefined>('assetMeta',s=>s.getKey(id)))!==undefined}
  async assetSummary(){
   // Count and byte totals come from successful writes; check stored key count

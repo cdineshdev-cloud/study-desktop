@@ -54,6 +54,7 @@ export async function exportPortable(destination:Destination,signal:AbortSignal,
  const frozen=await freezePortableSnapshot()
  let session:Awaited<ReturnType<typeof createBackupCodec>>|undefined,opfs:OpfsOutput|null=null
  try{
+  notify({phase:'Reading frozen library'})
   const source=await sourceFromFrozenIdb(frozen.connection,frozen.check);signal.throwIfAborted()
   const totalRecords=recordCount(source.manifest.counts),totalMediaBytes=source.manifest.mediaBytes
   notify({phase:'Preparing offline compression',totalRecords,totalMediaBytes})
@@ -82,10 +83,11 @@ export async function exportPortable(destination:Destination,signal:AbortSignal,
   finally{signal.removeEventListener('abort',cancel)}
   let downloadOffered=false,offerError:string|undefined
   if(opfs){
+   notify({phase:'Finishing temporary backup',totalRecords,totalMediaBytes})
    const temp=await opfs.finish(report)
    // The completed marker now owns the retained copy; even a failed/cancelled
    // browser download does not remove it. The user can retry without re-export.
-   try{if(!signal.aborted){await offerTemporaryDownload(temp.id);downloadOffered=true}}catch(e){offerError=e instanceof Error?e.message:'Browser could not open the download.'}
+   try{if(!signal.aborted){notify({phase:'Offering file-backed download',totalRecords,totalMediaBytes});await offerTemporaryDownload(temp.id);downloadOffered=true}}catch(e){offerError=e instanceof Error?e.message:'Browser could not open the download.'}
   }else if(memory){signal.throwIfAborted();download(memory.blob(),destination.name);downloadOffered=true}
   const last=recordPreparation({name:destination.name,bytes:report.archiveBytes,mode,downloadOffered})
   return {report,name:destination.name,direct:mode==='direct',mode,downloadOffered,offerError,last}

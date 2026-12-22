@@ -19,7 +19,8 @@ const pngSizeEstimate=1_005_000,estimatedMedia=count*pngSizeEstimate
 const memory=()=>({processRss:process.memoryUsage().rss,totalRam:totalmem(),freeRam:freemem()})
 const disk=async()=>{const s=await statfs(scratch);return s.bavail*s.bsize}
 const required=estimatedMedia*7+3*1024**3 // source+stage+OPFS+download+temporary copies and 3GiB free reserve.
-const report={status:'started',environment:{platform:process.platform,arch:process.arch,node:process.version,cpu:cpus()[0]?.model,logicalCPUs:cpus().length,runner:process.env.RUNNER_OS||'local',memory:memory()},fixture:{requestedImages:count,cardsPerImage:perImage,dataset:'Deterministic pseudo-random RGB PNGs ~1MB each, Tamil/English structured notes; hard-to-compress synthetic stress, not representative photographic imagery'},requiredFreeDiskBytes:required,availableFreeDiskBytes:await disk(),measurements:{},limitations:['Disposable desktop Chromium profile, not a physical Android/iOS device','Seed bypasses CRUD to isolate bulk backup timing; actual production build UI/worker used for timed backup and restore','Timing excludes fixture generation and independent verification; stage + activation includes app verification and reload, not human typing delay','Single sample, not p50/p95 or guaranteed 10s/30s performance']}
+const traceEnabled=process.env.STUDY_BENCH_PHASE_TRACE!=='0'
+const report={schemaVersion:2,status:'started',phaseTraceEnabled:traceEnabled,environment:{platform:process.platform,arch:process.arch,node:process.version,cpu:cpus()[0]?.model,logicalCPUs:cpus().length,runner:process.env.RUNNER_OS||'local',memory:memory()},fixture:{requestedImages:count,cardsPerImage:perImage,dataset:'Deterministic pseudo-random RGB PNGs ~1MB each, Tamil/English structured notes; hard-to-compress synthetic stress, not representative photographic imagery'},requiredFreeDiskBytes:required,availableFreeDiskBytes:await disk(),measurements:{},limitations:['Disposable desktop Chromium profile, not a physical Android/iOS device','Seed bypasses CRUD to isolate bulk backup timing; actual production build UI/worker used for timed backup and restore','Timing excludes fixture generation and independent verification; stage + activation includes app verification and reload, not human typing delay','Single sample, not p50/p95 or guaranteed 10s/30s performance']}
 let server,context,page
 const ms=t=>Math.round((performance.now()-t)*100)/100,hashFile=async path=>{const h=createHash('sha256');for await(const c of createReadStream(path))h.update(c);return h.digest('hex')}
 const button=(scope,name)=>scope.getByRole('button',{name,exact:true})
@@ -115,23 +116,95 @@ try{
  await page.reload({waitUntil:'domcontentloaded'});await button(page,'Create or manage desktop').waitFor()
  await context.setOffline(true)
  report.storageAfterSeed=await snapshotStorage()
- await page.evaluate(()=>{
-  Object.defineProperty(window,'showSaveFilePicker',{value:undefined,configurable:true})
-  window.__benchFallback=[]
-  const check=()=>{for(const el of document.querySelectorAll('[role=status]')){const text=el.textContent||'';if(/Compatibility (compression|decompression)|Writing backup \(compatibility mode\)|Verifying and staging \(compatibility mode\)/.test(text))window.__benchFallback.push(text)}}
-  new MutationObserver(check).observe(document.body,{subtree:true,childList:true,characterData:true})
+ // Canonical logical baseline, not browser quota/indexedDB disk estimate. Read
+ // all small record tables from actual isolated active library (no media blobs).
+ const rawTables=await page.evaluate(async()=>{
+  const dbName=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null')?.active.name||'study-desktop'
+  const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(dbName);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Unexpected schema creation'))}})
+  try{
+   const tables=['entries','progress','history','positions','preferences']
+   const data=await Promise.all(tables.map(table=>new Promise((resolve,reject)=>{const t=db.transaction(table,'readonly'),r=t.objectStore(table).getAll();r.onsuccess=()=>resolve(r.result.sort((a,b)=>a.id.localeCompare(b.id)));r.onerror=()=>reject(r.error)})))
+   return Object.fromEntries(tables.map((t,i)=>[t,data[i]]))
+  }finally{db.close()}
  })
+ assert.deepEqual(rawTables.entries,expected.entries,'Seeded record fields changed before export')
+ const rawAssetMeta=expected.assets.map(({id,name,mime,size})=>({id,name,mime,size}))
+ const structured=Buffer.byteLength(JSON.stringify({schema:'study-desktop-v2',tables:rawTables,assets:rawAssetMeta}),'utf8')
+ report.rawBaseline={definition:'Raw original media bytes plus canonical UTF-8 JSON of record tables and asset metadata; logical payload, not IDB disk usage',structuredBytes:structured,mediaBytes:expected.mediaBytes,totalBytes:structured+expected.mediaBytes,tableCounts:Object.fromEntries(Object.entries(rawTables).map(([k,v])=>[k,v.length])),assetMetadataCount:rawAssetMeta.length}
+
+ await page.evaluate(({enabled})=>{
+  Object.defineProperty(window,'showSaveFilePicker',{value:undefined,configurable:true})
+  let active='',last=''
+  const clock=()=>Math.round(performance.now()*100)/100
+  const state={traceEnabled:enabled,operations:{},fallbacks:[],markerObservationIntervalMs:200}
+  window.__studyBenchTrace=state
+  window.__benchFallback=state.fallbacks
+  const stamp=(event,more={})=>{
+   const trace=state.operations[active];if(!trace||!enabled)return
+   if(trace.events.length<80)trace.events.push({event,elapsedMs:Math.round((clock()-trace.start)*100)/100,...more})
+  }
+  let markerStopped=false
+  async function pollMarker(){
+   // Read directory metadata only, not archive contents, every 200ms. Completion
+   // observation is bounded by polling/scheduling delay, not authoritative close time.
+   while(!markerStopped&&active==='export'){
+    try{
+     const root=await navigator.storage.getDirectory(),dir=await root.getDirectoryHandle('study-desktop-portable-downloads-v1')
+     for await(const [name,handle] of dir.entries())if(name.endsWith('.ready.json')){
+      let marker
+      try{marker=JSON.parse(await (await handle.getFile()).text())}catch{continue}
+      if(marker.status!=='complete'||!/^backup-[0-9a-f-]{36}$/.test(marker.id)||name!==marker.id+'.ready.json')continue
+      const file=await (await dir.getFileHandle(marker.id+'.sdesk')).getFile()
+      if(file.size!==marker.bytes)continue
+      stamp('opfs-ready-marker-observed',{bytes:file.size,appMarkerCreatedAtEpochMs:marker.createdAt,appMarkerCreatedAtFromClickMs:marker.createdAt-state.operations.export.clickEpochMs})
+      return
+     }
+    }catch{/* Directory does not exist until export starts; no write or cleanup. */}
+    await new Promise(resolve=>setTimeout(resolve,state.markerObservationIntervalMs))
+   }
+  }
+  document.addEventListener('click',event=>{
+   const button=event.target instanceof Element?event.target.closest('button[aria-label]'):null
+   const label=button?.getAttribute('aria-label')
+   const operation={'Export Study Desktop backup':'export','Import Study Desktop backup':'import','Replace with verified backup':'activate'}[label]
+   if(!operation)return
+   active=operation;last='';state.operations[operation]={start:clock(),clickEpochMs:Date.now(),events:[]}
+   stamp('trusted-ui-click',{trusted:event.isTrusted})
+   if(operation==='export'&&enabled){markerStopped=false;void pollMarker()}
+   else markerStopped=true
+  },true)
+  const check=()=>{
+   for(const el of document.querySelectorAll('dialog[open] [role=status]')){
+    const text=el.querySelector('p')?.textContent||el.textContent||''
+    if(/Compatibility (compression|decompression)|Writing backup.*compatibility compression|Writing backup \(compatibility mode\)|Verifying and staging \(compatibility mode\)/i.test(text)&&state.fallbacks.length<20&&!state.fallbacks.includes(text))state.fallbacks.push(text)
+    if(enabled&&/^(Preparing|Reading|Checking|Writing|Verifying|Sealing|Activating|Finalizing|Finishing|Offering|Temporary backup prepared|Backup prepared)/.test(text)&&text!==last){last=text;stamp('app-visible-phase',{phase:text.slice(0,300)})}
+   }
+   if(active==='import'&&enabled&&!state.operations.import.events.some(e=>e.event==='backup-verified-visible')&&[...document.querySelectorAll('dialog[open] strong')].some(el=>el.textContent==='Backup verified.'))stamp('backup-verified-visible')
+  }
+  new MutationObserver(check).observe(document.body,{subtree:true,childList:true,characterData:true})
+  window.__studyBenchStopMarker=()=>{markerStopped=true}
+ },{enabled:traceEnabled})
  const dlg=await openBackup()
- const workerStart=workers.length,exportStart=performance.now(),downloadWait=page.waitForEvent('download',{timeout:15*60_000})
+ const workerStart=workers.length,exportStart=performance.now(),downloadWait=page.waitForEvent('download',{timeout:15*60_000}).then(download=>{report.measurements.downloadEventMs=ms(exportStart);return download})
  await click(dlg,'Export Study Desktop backup')
  const download=await downloadWait;assert.equal(await download.failure(),null)
+ report.measurements.downloadCompletedMs=ms(exportStart)
  const downloadPath=await download.path()
+ report.measurements.downloadPathAvailableMs=ms(exportStart)
  await dlg.getByText(/Temporary backup prepared\. Download offered/).waitFor({state:'visible',timeout:15*60_000})
- report.measurements.exportMs=ms(exportStart)
+ report.measurements.exportMs=ms(exportStart) // unchanged click-to-completed download + success UI gate
+ report.measurements.downloadTransferAfterEventMs=Math.round((report.measurements.downloadCompletedMs-report.measurements.downloadEventMs)*100)/100
  const archive=await stat(downloadPath);report.archive={bytes:archive.size,sha256:await hashFile(downloadPath)}
+ report.archive.rawBaselineSavingsBytes=report.rawBaseline.totalBytes-archive.size
+ report.archive.rawBaselineSavingsPercent=Math.round((1-archive.size/report.rawBaseline.totalBytes)*1e6)/1e4
+
  assert.ok(workers.slice(workerStart).some(u=>u.endsWith('/backup-worker.js')),'No browser backup worker observed during export')
- const opfs=await page.evaluate(async()=>{const root=await navigator.storage.getDirectory(),dir=await root.getDirectoryHandle('study-desktop-portable-downloads-v1'),matches=[];for await(const [n,h]of dir.entries())if(n.endsWith('.ready.json')){const marker=JSON.parse(await(await h.getFile()).text());if(!/^backup-[0-9a-f-]{36}$/.test(marker.id)||n!==marker.id+'.ready.json')throw Error('Unexpected OPFS marker identity');const f=await(await dir.getFileHandle(marker.id+'.sdesk')).getFile();matches.push({marker,bytes:f.size})}return matches})
+ const opfs=await page.evaluate(async()=>{const root=await navigator.storage.getDirectory(),dir=await root.getDirectoryHandle('study-desktop-portable-downloads-v1'),matches=[];for await(const [n,h]of dir.entries())if(n.endsWith('.ready.json')){const marker=JSON.parse(await(await h.getFile()).text());if(!/^backup-[0-9a-f-]{36}$/.test(marker.id)||n!==marker.id+'.ready.json')throw Error('Unexpected OPFS marker identity');const f=await(await dir.getFileHandle(marker.id+'.sdesk')).getFile();matches.push({marker,bytes:f.size,observedFromExportClickMs:Math.round((performance.now()-window.__studyBenchTrace.operations.export.start)*100)/100})}return matches})
  assert.equal(opfs.length,1);assert.equal(opfs[0].marker.status,'complete');assert.equal(opfs[0].bytes,archive.size)
+ report.phases=await page.evaluate(()=>window.__studyBenchTrace)
+ assert.ok(report.phases.operations.export,'Export trusted click instrumentation missing')
+ report.phases.exportMarker={appCreatedAtEpochMs:opfs[0].marker.createdAt,appCreatedAtFromClickMs:opfs[0].marker.createdAt-report.phases.operations.export.clickEpochMs,markerBytes:opfs[0].bytes,postGateReadElapsedMs:opfs[0].observedFromExportClickMs,firstPolledObservation:report.phases.operations.export.events.find(e=>e.event==='opfs-ready-marker-observed')||null,observation:'Marker timestamp is taken before final marker write/close; poll observes complete marker later, not exact application completion; post-gate read is always recorded and may occur after download/checksum verification.'}
+ await page.evaluate(()=>window.__studyBenchStopMarker())
  report.storageAfterExport=await snapshotStorage()
  if(await disk()<estimatedMedia*3+2*1024**3)throw Error('Disk guard before import: insufficient capacity for named download copy and staged library')
  const namedPath=join(scratch,'benchmark.sdesk'),copyStart=performance.now()
@@ -139,20 +212,26 @@ try{
  assert.equal((await stat(namedPath)).size,archive.size)
  if(await disk()<estimatedMedia*2+2*1024**3)throw Error('Disk guard after named download copy')
  // Actual file picker, worker decode, staged verification, explicit user confirmation and activation.
- const importStart=performance.now(),importWorkerStart=workers.length,picker=page.waitForEvent('filechooser')
+ const importStart=performance.now(),importWorkerStart=workers.length,picker=page.waitForEvent('filechooser').then(chooser=>{report.measurements.importFileChooserEventMs=ms(importStart);return chooser})
  await click(dlg,'Import Study Desktop backup');await(await picker).setFiles(namedPath)
+ report.measurements.importFileSelectedMs=ms(importStart)
  await dlg.getByText('Backup verified.',{exact:true}).waitFor({state:'visible',timeout:15*60_000})
  report.measurements.importVerifyMs=ms(importStart)
+ const importTrace=await page.evaluate(()=>window.__studyBenchTrace)
+ assert.ok(importTrace.operations.import,'Import trusted click instrumentation missing')
+ report.phases.operations.import=importTrace.operations.import;report.phases.fallbacks=importTrace.fallbacks
  assert.ok(workers.slice(importWorkerStart).some(u=>u.endsWith('/backup-worker.js')),'No browser backup worker observed during import')
  assert.deepEqual(await page.evaluate(()=>window.__benchFallback),[],'Backup worker switched to compatibility compression')
  const confirmation=dlg.getByRole('textbox',{name:'Confirm verified backup replacement',exact:true})
  assert.equal(await button(dlg,'Replace with verified backup').isEnabled(),false);await confirmation.fill('REPLACE')
- const activationStart=performance.now(),navigation=page.waitForEvent('framenavigated',{predicate:f=>f===page.mainFrame(),timeout:15*60_000})
+ const activationStart=performance.now(),navigation=page.waitForEvent('framenavigated',{predicate:f=>f===page.mainFrame(),timeout:15*60_000}).then(frame=>{report.measurements.activationNavigationCommitMs=ms(activationStart);return frame})
  await click(dlg,'Replace with verified backup');await navigation;await button(page,'Create or manage desktop').waitFor()
  report.measurements.activateAndReloadMs=ms(activationStart)
+ report.phases.activation={navigationCommitMs:report.measurements.activationNavigationCommitMs,firstDesktopVisibleMs:report.measurements.activateAndReloadMs,clock:'Node monotonic elapsed from verified activation click'}
  report.measurements.importVerifyPlusReloadMs=Math.round((report.measurements.importVerifyMs+report.measurements.activateAndReloadMs)*100)/100
  await usableNote()
  report.measurements.firstRestoredNoteUsableMs=ms(activationStart)
+ report.phases.activation.firstRestoredNoteAndImageUsableMs=report.measurements.firstRestoredNoteUsableMs
  report.measurements.importVerifyPlusFirstUsableMs=Math.round((report.measurements.importVerifyMs+report.measurements.firstRestoredNoteUsableMs)*100)/100
  report.storageAfterImport=await snapshotStorage()
  const integrityStart=performance.now()
@@ -180,7 +259,7 @@ try{
  report.measurements.importMBps=Math.round(expected.mediaBytes/(report.measurements.importVerifyPlusFirstUsableMs/1000)/1e6*100)/100
  report.status='completed';console.log('PRACTICAL_BENCH_RESULT '+JSON.stringify(report))
  if(count===1000&&(!report.budget.export10s||!report.budget.import30s))console.log('USER TARGET NOT MET in this run; do not claim pass')
-}catch(e){report.status='failed';report.error=e.stack||String(e);console.error(report.error);process.exitCode=1}
+}catch(e){if(page&&!page.isClosed())try{const trace=await page.evaluate(()=>window.__studyBenchTrace);if(trace)report.partialPhaseTrace=trace}catch{};report.status='failed';report.error=e.stack||String(e);console.error(report.error);process.exitCode=1}
 finally{
  report.diskBeforeCleanup=await disk().catch(()=>null);report.memoryEnd=memory()
  if(context)await context.close().catch(()=>{})
