@@ -35,7 +35,7 @@ const visible=(scope,selector)=>scope.locator(selector+':visible')
 const active=p=>p.locator('.window.active:not([hidden])')
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const wait=async l=>{await l.waitFor({state:'visible',timeout:30000});return l}
-async function click(scope,name){await (await wait(btn(scope,name))).click()}
+async function click(scope,name){const control=await wait(btn(scope,name));if(name==='Create or manage desktop')await control.focus();await control.click()}
 async function tapOrClick(locator,phone){await wait(locator);if(phone)await locator.tap();else await locator.click()}
 async function openTile(scope,name,phone){
  const tile=await wait(btn(scope,name))

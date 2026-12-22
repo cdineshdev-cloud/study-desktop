@@ -40,6 +40,15 @@ const target=join(bundleDir,'app.mjs')
 const sleep=ms=>new Promise(r=>setTimeout(r,ms))
 const until=async(fn,label='',ms=60000)=>{const start=Date.now();while(Date.now()-start<ms){const result=fn();if(result)return result;await sleep(25)}throw Error('Timed out waiting for '+label+'; visible: '+document.body.textContent.slice(-650))}
 
+// Hold the actual uploaded synthetic PNG optimizer request, allowing the UI
+// operation phase to be asserted deterministically. No fabricated percentage:
+// the real application starts/ends its own indeterminate operation.
+let finishImage
+class HeldImageWorker {
+ postMessage({id,blob,mime}){assert.equal(mime,'image/png');assert.ok(blob.size>0);finishImage=()=>{finishImage=undefined;this.onmessage?.({data:{id,result:{kind:'keep',reason:'not-smaller'}}})}}
+ terminate(){}
+}
+set('Worker',HeldImageWorker)
 let module
 const results=[]
 async function test(name,fn){console.log('RUN',name);try{await fn();results.push({name,status:'PASS'});console.log('PASS',name)}catch(e){results.push({name,status:'FAIL',error:e.stack||String(e)});console.log('FAIL',name,e.message)}}
@@ -50,9 +59,9 @@ function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window
 const fill=(label,value)=>setValue(dialog().querySelector('[aria-label="'+label+'"]'),value)
 async function formAction(text){const d=await until(dialog,'term modal');const b=await until(()=>[...d.querySelectorAll('button')].find(x=>x.textContent.trim()===text&&!x.disabled),text);b.click();await sleep(60)}
 async function showAdd(){await click('Add term');await until(dialog,'Add term');await until(()=>dialog()?.querySelector('.editor.tiptap')?.editor,'editor ready')}
-async function attach(){await click('Insert image',dialog());const pick=await until(()=>document.querySelector('input[type=file]'),'file picker');const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6D6YAAAAASUVORK5CYII=','base64');Object.defineProperty(pick,'files',{value:[new File([png],'qa-original.png',{type:'image/png'})],configurable:true});pick.dispatchEvent(new Event('change',{bubbles:true}));await until(()=>dialog()?.querySelector('.editor.tiptap figure[data-asset],.editor.tiptap figure.embed'),'staged figure');await until(()=>![...dialog().querySelectorAll('button')].some(b=>b.textContent.includes('Preparing attachment')),'attachment idle');return png}
+async function attach(){await click('Insert image',dialog());const pick=await until(()=>document.querySelector('input[type=file]'),'file picker');const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6D6YAAAAASUVORK5CYII=','base64');Object.defineProperty(pick,'files',{value:[new File([png],'qa-original.png',{type:'image/png'})],configurable:true});pick.dispatchEvent(new Event('change',{bubbles:true}));await until(()=>finishImage,'optimizer request');assert.ok(dialog().hasAttribute('data-operation-dialog'));const phase=await until(()=>dialog()?.querySelector('.dialog-operation-island'),'modal compression phase');assert.match(phase.textContent,/Compress.*Checking \/ compressing image/);assert.match(phase.textContent,/Working…/);assert.ok(!phase.querySelector('progress').hasAttribute('value'));assert.equal(await module.db.assets.count(),0);finishImage();await until(()=>dialog()&&!dialog().querySelector('.dialog-operation-island'),'modal compression finished');await until(()=>dialog()?.querySelector('.editor.tiptap figure[data-asset],.editor.tiptap figure.embed'),'staged figure');await until(()=>![...dialog().querySelectorAll('button')].some(b=>b.textContent.includes('Preparing attachment')),'attachment idle');return png}
 try{
- const source="import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import Deck from './src/deck';export * from './src/store';export * from './src/collection-routing';const root=createRoot(document.getElementById('root'));let activeSetter;export function setActive(value){activeSetter(value)}function Harness({id,initial}){const [child,setChild]=useState(initial),[active,setActive]=useState(true);activeSetter=setActive;return <Deck id={id} childId={child} onOpenChild={setChild} active={active}/>;}export function mount(id,initial){root.render(<Harness key={id+':'+(initial||'')} id={id} initial={initial}/>)}"
+ const source="import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import Deck from './src/features/terms/deck';export * from './src/storage/store';export * from './src/desktop/collection-routing';const root=createRoot(document.getElementById('root'));let activeSetter;export function setActive(value){activeSetter(value)}function Harness({id,initial}){const [child,setChild]=useState(initial),[active,setActive]=useState(true);activeSetter=setActive;return <Deck id={id} childId={child} onOpenChild={setChild} active={active}/>;}export function mount(id,initial){root.render(<Harness key={id+':'+(initial||'')} id={id} initial={initial}/>)}"
  await build({stdin:{contents:source,resolveDir:checkout,loader:'tsx',sourcefile:'terms-qa-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href);await module.init()
  const a=module.fresh('deck','','A terms'),b=module.fresh('deck','','B terms')

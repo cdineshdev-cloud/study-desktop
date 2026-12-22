@@ -17,7 +17,7 @@ set('FileReader',class{async readAsDataURL(blob){try{this.result='data:'+blob.ty
 const temp=await mkdtemp(join(tmpdir(),'study-dedup-')),bundle=join(temp,'bundle.mjs')
 let m,reopened
 try{
- await build({stdin:{contents:"export * from './src/store';export * from './src/sdesk';export * from './src/idb-stage';export * from './src/idb-source';export * from './src/asset-dedup';export {storeFile} from './src/common';",resolveDir:process.cwd(),loader:'tsx'},platform:'node',bundle:true,format:'esm',outfile:bundle,jsx:'automatic',logLevel:'error'})
+ await build({stdin:{contents:"export * from './src/storage/store';export * from './src/backup/sdesk';export * from './src/backup/idb-stage';export * from './src/backup/idb-source';export * from './src/storage/asset-dedup';export {storeFile} from './src/shared/common';",resolveDir:process.cwd(),loader:'tsx'},platform:'node',bundle:true,format:'esm',outfile:bundle,jsx:'automatic',logLevel:'error'})
  m=await import(pathToFileURL(bundle).href);await m.init()
  // Real upload entry; no Worker in synthetic DOM means original retained.
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6D6YAAAAASUVORK5CYII=','base64')

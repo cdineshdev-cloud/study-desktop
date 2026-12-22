@@ -6,7 +6,7 @@ import {pathToFileURL} from 'node:url'
 import {resolve} from 'node:path'
 globalThis.ImageData??=class {constructor(data,width,height){this.data=data;this.width=width;this.height=height}}
 const out=resolve('.codec-test-'+process.pid+'.mjs')
-await build({stdin:{contents:'export * from "./src/image-codecs.ts"; export * from "./src/image-optimization.ts"; export * from "./src/raster-inspect.ts"',resolveDir:process.cwd(),loader:'ts'},bundle:true,platform:'node',format:'esm',packages:'external',outfile:out})
+await build({stdin:{contents:'export * from "./src/features/media/image-codecs.ts"; export * from "./src/features/media/image-optimization.ts"; export * from "./src/features/media/raster-inspect.ts"',resolveDir:process.cwd(),loader:'ts'},bundle:true,platform:'node',format:'esm',packages:'external',outfile:out})
 try {
 const {createImageCodecs,optimizeRasterBlob,inspectRaster,pixelsEqual}=await import(pathToFileURL(out))
 const paths={'image-webp_enc.wasm':'@jsquash/webp/codec/enc/webp_enc.wasm','image-webp_enc_simd.wasm':'@jsquash/webp/codec/enc/webp_enc_simd.wasm','image-webp_dec.wasm':'@jsquash/webp/codec/dec/webp_dec.wasm','image-squoosh_png_bg.wasm':'@jsquash/png/codec/pkg/squoosh_png_bg.wasm'}

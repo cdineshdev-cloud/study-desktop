@@ -6,7 +6,7 @@ import {resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
 globalThis.ImageData??=class{constructor(data,width,height){Object.assign(this,{data,width,height})}}
 const out=resolve('.adaptive-wasm-'+process.pid+'.mjs')
-await build({stdin:{contents:"export * from './src/image-codecs';export * from './src/image-adaptive';export * from './src/image-optimization';export * from './src/image-optimizer-client';export * from './src/raster-inspect';",resolveDir:process.cwd(),loader:'ts'},bundle:true,platform:'node',format:'esm',packages:'external',outfile:out})
+await build({stdin:{contents:"export * from './src/features/media/image-codecs';export * from './src/features/media/image-adaptive';export * from './src/features/media/image-optimization';export * from './src/features/media/image-optimizer-client';export * from './src/features/media/raster-inspect';",resolveDir:process.cwd(),loader:'ts'},bundle:true,platform:'node',format:'esm',packages:'external',outfile:out})
 try{
  const m=await import(pathToFileURL(out)),paths={'image-webp_enc.wasm':'@jsquash/webp/codec/enc/webp_enc.wasm','image-webp_enc_simd.wasm':'@jsquash/webp/codec/enc/webp_enc_simd.wasm','image-webp_dec.wasm':'@jsquash/webp/codec/dec/webp_dec.wasm','image-squoosh_png_bg.wasm':'@jsquash/png/codec/pkg/squoosh_png_bg.wasm'}
  const codecs=m.createImageCodecs(async key=>WebAssembly.compile(await readFile(resolve('node_modules',paths[key]))))

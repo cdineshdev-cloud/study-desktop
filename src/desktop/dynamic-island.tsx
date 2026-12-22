@@ -1,0 +1,106 @@
+import React,{memo,useEffect,useLayoutEffect,useId,useRef,useState,useSyncExternalStore} from 'react'
+import {Clock,Pause,Play,RotateCcw,Save,ChevronDown,Download,Upload,Image,ChevronRight} from 'lucide-react'
+import {subscribeOperationProgress,getOperationProgress,getServerOperationProgress} from '../shared/operation-progress'
+import {subscribeCollectionDraftActions,getCollectionDraftActionsSnapshot,saveCollectionDraft} from './collection-routing'
+import {draft,draftStatus,saveDraft} from '../shared/editor/drafts'
+import {get,title,trashed} from '../storage/store'
+import {FOCUS_TIMER_KEY,duration,normalizeTimer,resetTimer,startTimer,pauseTimer,remainingTimer,timerLabel,type FocusTimer,type TimerMode} from '../features/focus/focus-timer'
+
+type LegacyDraft={id:string,name:string,saving:boolean}
+const EMPTY_LEGACY:readonly LegacyDraft[]=[]
+let legacyCache:readonly LegacyDraft[]=EMPTY_LEGACY
+function getLegacy(){
+ const next:Array<LegacyDraft>=[]
+ for(const [id,fields] of draft){const x=get(id);if(x&&!trashed(id))next.push({id,name:fields.name?.trim()||title(x),saving:draftStatus(id)==='saving'})}
+ if(legacyCache.length!==next.length||next.some((x,i)=>{const old=legacyCache[i];return !old||x.id!==old.id||x.name!==old.name||x.saving!==old.saving}))legacyCache=next
+ return legacyCache
+}
+function subscribeLegacy(notify:()=>void){window.addEventListener('study-draft-change',notify);window.addEventListener('study-change',notify);return()=>{window.removeEventListener('study-draft-change',notify);window.removeEventListener('study-change',notify)}}
+function loadTimer():FocusTimer{try{return normalizeTimer(JSON.parse(localStorage.getItem(FOCUS_TIMER_KEY)||'null'))}catch{return resetTimer()}}
+const focusOwner=(ownerId:string)=>window.dispatchEvent(new CustomEvent('study-focus-collection-draft',{detail:{ownerId}}))
+type Row={key:string,ownerId:string,name:string,childName?:string,saving:boolean,manual:boolean}
+export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boolean}={}){
+ const progress=useSyncExternalStore(subscribeOperationProgress,getOperationProgress,getServerOperationProgress)
+ const manual=useSyncExternalStore(subscribeCollectionDraftActions,getCollectionDraftActionsSnapshot,getCollectionDraftActionsSnapshot)
+ const legacy=useSyncExternalStore(subscribeLegacy,getLegacy,()=>EMPTY_LEGACY)
+ const [timer,setTimer]=useState(loadTimer),[now,setNow]=useState(Date.now),[expanded,setExpanded]=useState(false),[selected,setSelected]=useState(''),[saving,setSaving]=useState(false),[feedback,setFeedback]=useState('')
+ const saveLock=useRef(false),live=useRef(true),host=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null),panelId=useId()
+ useEffect(()=>{live.current=true;return()=>{live.current=false}},[])
+ // Measure just the visible Dock's real height, before paint and on its
+ // actual resize. The CSS safe-area/bottom offset then stays correct even
+ // when only inset values change. This never changes workspace geometry.
+ useLayoutEffect(()=>{
+  const island=host.current,dock=document.getElementById('dock')
+  if(!island)return
+  if(!dockVisible||!dock||dock.hidden){island.style.removeProperty('--island-dock-height');return}
+  const measure=()=>{
+   const height=Math.ceil(dock.getBoundingClientRect().height)
+   if(height<=0)return
+   island.style.setProperty('--island-dock-height',height+'px')
+   const css=getComputedStyle(document.documentElement),safeTop=parseFloat(css.getPropertyValue('--safe-top'))||0,safeBottom=parseFloat(css.getPropertyValue('--safe-bottom'))||0
+   const visibleHeight=Math.min(innerHeight,window.visualViewport?.height??innerHeight)
+   if(expanded&&visibleHeight-safeTop-safeBottom-height-16-52<76){
+    if(island.contains(document.activeElement))trigger.current?.focus({preventScroll:true})
+    setExpanded(false)
+   }
+  }
+  measure()
+  const observer=typeof ResizeObserver==='function'?new ResizeObserver(measure):null;observer?.observe(dock)
+  window.addEventListener('resize',measure);window.visualViewport?.addEventListener('resize',measure)
+  return()=>{observer?.disconnect();window.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('resize',measure);island.style.removeProperty('--island-dock-height')}
+ },[dockVisible,expanded])
+ 
+ const left=remainingTimer(timer,now),running=timer.deadline!==null&&left>0,complete=timer.deadline===null&&timer.remainingMs===0
+ useEffect(()=>{try{localStorage.setItem(FOCUS_TIMER_KEY,JSON.stringify(timer))}catch{}},[timer])
+ useEffect(()=>{if(timer.deadline===null)return
+  const tick=()=>{const current=Date.now();setNow(current);if(remainingTimer(timer,current)===0)setTimer(value=>value.deadline===timer.deadline?pauseTimer(value,current):value)}
+  tick();const id=window.setInterval(tick,500);document.addEventListener('visibilitychange',tick);return()=>{window.clearInterval(id);document.removeEventListener('visibilitychange',tick)}
+ },[timer.deadline,timer.mode])
+ useEffect(()=>{if(!expanded)return
+  const pointer=(event:PointerEvent)=>{if(event.target instanceof Node&&!host.current?.contains(event.target))setExpanded(false)}
+  const key=(event:KeyboardEvent)=>{if(event.key==='Escape'&&host.current?.contains(document.activeElement)){event.preventDefault();event.stopPropagation();setExpanded(false);trigger.current?.focus({preventScroll:true})}}
+  window.addEventListener('pointerdown',pointer);window.addEventListener('keydown',key,true);return()=>{window.removeEventListener('pointerdown',pointer);window.removeEventListener('keydown',key,true)}
+ },[expanded])
+ const rows:Row[]=[...manual.map(r=>({key:'manual:'+r.ownerId,ownerId:r.ownerId,name:r.name,childName:r.childName,saving:r.saving,manual:true})),...legacy.filter(r=>!manual.some(m=>m.ownerId===r.id)).map(r=>({key:'legacy:'+r.id,ownerId:r.id,name:r.name,saving:r.saving,manual:false}))]
+ const current=rows.find(r=>r.key===selected)??rows[0]
+ const timerActive=running||complete||timer.remainingMs<duration(timer.mode)
+ function toggleTimer(){const current=Date.now();setNow(current);setTimer(t=>t.deadline!==null?pauseTimer(t,current):startTimer(t,current))}
+ function switchMode(mode:TimerMode){setNow(Date.now());setTimer(resetTimer(mode))}
+ async function saveSelected(row:Row){
+  if(saveLock.current||row.saving)return
+  saveLock.current=true;setSaving(true);setFeedback('')
+  try{
+   // Raise the owning file WITHOUT altering its child route. Modal editor
+   // may mount/reopen in the next animation frame before explicit Save.
+   focusOwner(row.ownerId)
+   await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()))
+   const ok=row.manual?await saveCollectionDraft(row.ownerId):(await saveDraft(row.ownerId),draftStatus(row.ownerId)==='saved')
+   if(live.current)setFeedback(ok?'Saved locally.':'Not saved. Open the file to resolve validation or attachment status, then retry.')
+  }catch(error){if(live.current)setFeedback(error instanceof Error?error.message:'Could not save. Your changes are still pending.')}
+  finally{saveLock.current=false;if(live.current)setSaving(false)}
+ }
+ const operationLabel=progress?progress.kind==='import'?'Import':progress.kind==='export'?'Export':'Compressing':null
+ const measurableLabel=progress?.phase==='Exporting media'?'Media':progress?.phase==='Preparing backup records'?'Records':progress?.phase==='Reading and staging backup file'?'Reading':operationLabel
+ const operationText=progress?(progress.percent===null?operationLabel+'…':measurableLabel+' '+Math.round(progress.percent)+'%'):''
+ const compactText=progress?operationText:rows.length?rows.length+' unsaved':timerActive?(complete?'Done':timerLabel(left)):'Focus'
+ const tinyText=progress?(progress.percent===null?'…':Math.round(progress.percent)+'%'):rows.length?String(rows.length):timerActive?(complete?'Done':timerLabel(left)):''
+ const CompactIcon=progress?progress.kind==='import'?Upload:progress.kind==='export'?Download:Image:rows.length?Save:Clock
+ return <div ref={host} className={'dynamic-island'+(expanded?' expanded':'')+(!progress&&!rows.length&&!timerActive?' idle':'')}>
+  <button ref={trigger} type="button" className="island-pill" aria-label={'Dynamic Island: '+compactText} aria-expanded={expanded} aria-controls={panelId} title="Focus timer and activity" onClick={()=>setExpanded(v=>!v)}>
+   <CompactIcon size={15} aria-hidden="true"/><span className="island-summary">{compactText}</span>{tinyText&&<span className="island-tiny-summary" aria-hidden="true">{tinyText}</span>}{progress&&rows.length>0&&<span className="island-badge" aria-label={rows.length+' unsaved files'}>{rows.length}</span>}<ChevronDown className="island-chevron" size={13} aria-hidden="true"/>
+  </button>
+  {expanded&&<section id={panelId} className="island-panel" aria-label="Activity and focus timer">
+   {progress&&<div className="island-operation" role="status"><div className="row"><strong>{operationLabel}</strong><span>{progress.percent===null?'Working…':Math.round(progress.percent)+'%'}</span></div>
+    <p>{progress.phase}</p><progress aria-label={progress.phase} max={100} value={progress.percent===null?undefined:progress.percent}/></div>}
+   <div className="island-timer"><div className="row island-section-heading"><strong>Pomodoro</strong><div className="island-modes" role="group" aria-label="Timer mode"><button type="button" aria-pressed={timer.mode==='focus'} disabled={running} onClick={()=>{if(timer.mode!=='focus')switchMode('focus')}}>Focus 25m</button><button type="button" aria-pressed={timer.mode==='break'} disabled={running} onClick={()=>{if(timer.mode!=='break')switchMode('break')}}>Break 5m</button></div></div>
+    <div className="row island-timer-row"><span className="island-time" aria-label="Time remaining">{timerLabel(left)}</span><div className="row"><button type="button" aria-label={running?'Pause timer':'Start timer'} className="island-action primary" onClick={toggleTimer}>{running?<Pause/>:<Play/>}{running?'Pause':timerActive&&!complete?'Resume':'Start'}</button><button type="button" aria-label="Reset timer" onClick={()=>switchMode(timer.mode)}><RotateCcw/></button></div></div>
+    {complete&&<p role="status">{timer.mode==='focus'?'Focus session finished.':'Break finished.'}</p>}
+   </div>
+   <section className="island-unsaved" aria-label="Unsaved files"><div className="row island-section-heading"><strong>Unsaved files</strong><span className="island-count">{rows.length}</span></div>
+    {current?<><label className="island-select-label">Choose file<select value={current.key} aria-label="Choose unsaved file" onChange={e=>{setSelected(e.target.value);setFeedback('')}}>{rows.map(row=><option key={row.key} value={row.key}>{row.name}{row.childName?' · '+row.childName:''}{row.saving?' · Saving…':''}</option>)}</select></label>
+     <div className="row island-save-row"><button type="button" aria-label="Open selected unsaved file" onClick={()=>{focusOwner(current.ownerId);setExpanded(false)}}><ChevronRight/>Open</button><button type="button" className="primary island-action" disabled={saving||current.saving} aria-label="Save selected file" onClick={()=>void saveSelected(current)}><Save/>{saving||current.saving?'Saving…':'Save'}</button></div></>:<p>No unsaved files.</p>}
+    {feedback&&<p role="status">{feedback}</p>}
+   </section>
+  </section>}
+ </div>
+})

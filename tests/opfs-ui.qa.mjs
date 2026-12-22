@@ -76,7 +76,7 @@ const SELECTION='study.desktop.active-library.v1'
 let archive,temporaryId
 const imageBytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHmQAAAAASUVORK5CYII=','base64')
 try{
- await build({stdin:{contents:"import './src/main';export * from './src/store';export * from './src/drafts';export * from './src/portable-backup';export * from './src/sdesk';export * from './src/opfs-download';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-opfs-ui-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
+ await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';export * from './src/backup/portable-backup';export * from './src/backup/sdesk';export * from './src/backup/opfs-download';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-opfs-ui-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href)
  await test('Actual Backup dialog selects OPFS when save picker absent; exact archive and ready marker retained',async()=>{
   await until(()=>button('Create or manage desktop'),'desktop ready')

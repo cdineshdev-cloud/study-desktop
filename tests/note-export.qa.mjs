@@ -66,7 +66,7 @@ async function selectFile(file){
 async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
 async function backupPanel(){await click('Create or manage desktop');await menu('Backup & Restore');await until(dialog,'backup panel')}
 try{
- await build({stdin:{contents:"export * from './src/note-export';export * from './src/store';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-note-export.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
+ await build({stdin:{contents:"export * from './src/features/notes/note-export';export * from './src/storage/store';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-note-export.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href);await module.init()
  await test('Prepared local visual note preserves Unicode/rich structure and safe raster while stripping remote CSS/script',async()=>{
   const owner=module.fresh('notes','','QA export');await module.put(owner)

@@ -23,10 +23,10 @@ const imageLicenses=[
 fs.writeFileSync('dist/image-codec-licenses.txt',imageLicenses)
 
 console.log('Compiling styles...');
-execFileSync('node_modules/.bin/tailwindcss',['-i','src/style.css','-o','dist/style.css','--content','./src/*.tsx','--minify'],{stdio:'inherit'})
+execFileSync('node_modules/.bin/tailwindcss',['-i','src/styles/style.css','-o','dist/style.css','--content','./src/**/*.tsx','--minify'],{stdio:'inherit'})
 for(const name of fs.readdirSync('dist'))if(/^part-.*\.js$/.test(name))fs.unlinkSync('dist/'+name)
 console.log('Bundling application...');
-const bundled=await build({metafile:true,entryPoints:{app:'src/main.tsx','flow-worker':'src/flow-worker.ts','backup-worker':'src/backup-worker.ts','opfs-writer-worker':'src/opfs-writer-worker.ts','image-optimizer-worker':'src/image-optimizer-worker.ts'},outdir:'dist',minify:true,jsx:'automatic',bundle:true,format:'esm',splitting:true,chunkNames:'part-[hash]',target:'es2022',legalComments:'none'})
+const bundled=await build({metafile:true,entryPoints:{app:'src/app/main.tsx','flow-worker':'src/workers/flow-worker.ts','backup-worker':'src/workers/backup-worker.ts','opfs-writer-worker':'src/workers/opfs-writer-worker.ts','image-optimizer-worker':'src/workers/image-optimizer-worker.ts'},outdir:'dist',minify:true,jsx:'automatic',bundle:true,format:'esm',splitting:true,chunkNames:'part-[hash]',target:'es2022',legalComments:'none'})
 // Measure app's eager JS graph separately from lazy editor, Mermaid and backup assets.
 const eager=new Set()
 const visit=(file)=>{if(eager.has(file))return;eager.add(file);for(const imp of bundled.metafile.outputs[file]?.imports??[])if(!imp.external&&imp.kind==='import-statement'&&bundled.metafile.outputs[imp.path])visit(imp.path)}
@@ -47,6 +47,6 @@ const shell=walk('dist').map(file=>path.relative('dist',file).split(path.sep).jo
  return {path:'./'+file,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')}
 })
 if(!shell.some(entry=>entry.path==='./index.html'))throw Error('Missing offline index.html')
-const template=fs.readFileSync('src/service.txt','utf8')
+const template=fs.readFileSync('src/pwa/service.txt','utf8')
 const revision=createHash('sha256').update(template).update('\0').update(JSON.stringify(shell)).digest('hex').slice(0,24)
 fs.writeFileSync('dist/sw.js',template.replace("ASSETS.map",JSON.stringify(shell)+".map").replace('REVISION',revision))

@@ -43,7 +43,7 @@ const until=async(fn,label='',ms=60000)=>{const start=Date.now();while(Date.now(
 
 let module
 try{
- const source="import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import Deck from './src/deck';export * from './src/store';const root=createRoot(document.getElementById('root'));let toggle;export function setActive(v){toggle(v)}function Harness({id}){const [child,setChild]=useState(),[active,setActive]=useState(true);toggle=setActive;return <Deck id={id} childId={child} onOpenChild={setChild} active={active}/>;}export function mount(id){root.render(<Harness id={id}/>)}"
+ const source="import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import Deck from './src/features/terms/deck';export * from './src/storage/store';const root=createRoot(document.getElementById('root'));let toggle;export function setActive(v){toggle(v)}function Harness({id}){const [child,setChild]=useState(),[active,setActive]=useState(true);toggle=setActive;return <Deck id={id} childId={child} onOpenChild={setChild} active={active}/>;}export function mount(id){root.render(<Harness id={id}/>)}"
  await build({stdin:{contents:source,resolveDir:checkout,loader:'tsx',sourcefile:'terms-owner-qa-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href);await module.init()
  const a=module.fresh('deck','','QA Terms');await module.put(a);module.mount(a.id)

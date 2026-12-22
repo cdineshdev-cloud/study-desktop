@@ -19,7 +19,7 @@ for(const k of ['indexedDB','IDBKeyRange','IDBCursor','IDBDatabase','IDBIndex','
 Object.defineProperty(globalThis,'navigator',{value:{},configurable:true})
 Object.defineProperty(globalThis,'localStorage',{value:{getItem(){return null}},configurable:true})
 const checkout=resolve(dirname(fileURLToPath(import.meta.url)),'..'),temp=await mkdtemp(join(tmpdir(),'study-portable-perf-')),bundle=join(temp,'bundle.mjs')
-await build({stdin:{contents:"export * from './src/sdesk';export * from './src/idb-stage';export * from './src/idb-source';",resolveDir:checkout,loader:'ts',sourcefile:'qa-perf-entry.ts'},platform:'node',format:'esm',bundle:true,outfile:bundle,logLevel:'error'})
+await build({stdin:{contents:"export * from './src/backup/sdesk';export * from './src/backup/idb-stage';export * from './src/backup/idb-source';",resolveDir:checkout,loader:'ts',sourcefile:'qa-perf-entry.ts'},platform:'node',format:'esm',bundle:true,outfile:bundle,logLevel:'error'})
 const m=await import(pathToFileURL(bundle).href),zstd=await Zstd.load(),original=fixture()
 const baseline={archiveHash:'173fd7e77c206b5add2a5b054c8949c3f0a911baa8ebf460a936e88c8d3f43dc',bytes:4234994,transcript:'213bc6b6ab623e147755cdbedf0eab5751a7d5005c47783571f39aca936f5976',writes:155,zstd:'1.5.7'}
 const writer=()=>({chunks:[],closed:false,aborted:false,write(c){this.chunks.push(new Uint8Array(c))},close(){this.closed=true},abort(){this.aborted=true;this.chunks=[]},blob(){return new Blob(this.chunks)}})

@@ -17,7 +17,7 @@ try{
  await page.goto(url);await btn(page,'Create or manage desktop').waitFor()
  await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000})
  await context.setOffline(true)
- await btn(page,'Create or manage desktop').click();await page.getByRole('menuitem',{name:'New Notes File (.notes)',exact:true}).click()
+ await btn(page,'Create or manage desktop').focus();await btn(page,'Create or manage desktop').click();await page.getByRole('menuitem',{name:'New Notes File (.notes)',exact:true}).click()
  const d=page.locator('dialog[open]');await d.locator('input[name=name]').fill('Export fixture');await d.getByRole('button',{name:'Create',exact:true}).click();await d.waitFor({state:'hidden'})
  await btn(page,'New note').click();await page.getByRole('textbox',{name:'Note title',exact:true}).fill('தமிழ் Study')
  const editor=page.locator('.editor.tiptap');await editor.waitFor();await editor.evaluate(el=>el.editor.commands.setContent('<h2>தமிழ் heading</h2><p><strong>Bold</strong> <em>italic</em></p><table><tbody><tr><th><p>Term</p></th><td><p>தமிழ்</p></td></tr></tbody></table><p><a href="https://example.invalid/private">External reference</a></p>',{emitUpdate:true}))

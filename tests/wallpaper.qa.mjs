@@ -77,7 +77,7 @@ let archive,initialNote,oldSecond,previous,restoredName,latest
 const allModules=[]
 let reloadBundle
 async function freshStore(label){
- if(!reloadBundle){reloadBundle=join(bundleDir,'reload.mjs');await build({stdin:{contents:"export * from './src/store';export * from './src/library-pointer';export {wallpaper} from './src/common';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-portable-reload-entry.tsx'},bundle:true,platform:'node',format:'esm',outfile:reloadBundle,logLevel:'error'})}
+ if(!reloadBundle){reloadBundle=join(bundleDir,'reload.mjs');await build({stdin:{contents:"export * from './src/storage/store';export * from './src/storage/library-pointer';export {wallpaper} from './src/shared/common';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-portable-reload-entry.tsx'},bundle:true,platform:'node',format:'esm',outfile:reloadBundle,logLevel:'error'})}
  const m=await import(pathToFileURL(reloadBundle).href+'?'+label);allModules.push(m);return m
 }
 const currentPointer=()=>JSON.parse(localStorage.getItem(SELECTION))
@@ -94,13 +94,22 @@ async function typeReplace(value){
  setValue(input,value);await sleep(50)
 }
 try{
- await build({stdin:{contents:"import './src/main';export * from './src/store';export * from './src/drafts';export * from './src/library-pointer';export * from './src/portable-backup';export * from './src/sdesk';export {wallpaper} from './src/common';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-portable-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
+ await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';export * from './src/storage/library-pointer';export * from './src/backup/portable-backup';export * from './src/backup/sdesk';export {wallpaper} from './src/shared/common';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-portable-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href);allModules.push(module)
  const openAppearance=async()=>{await click('Create or manage desktop');await menu('Change Wallpaper / Appearance');return until(()=>dialog()?.getAttribute('aria-label')==='Appearance'&&dialog(),'appearance dialog')}
  const select=(input,value)=>{input.value=value;input.dispatchEvent(new Event('change',{bubbles:true}))}
- const applyAppearance=async({wall,theme}={})=>{const d=await openAppearance();if(wall)select(d.querySelector('select[name=wall]'),wall);if(theme)select(d.querySelector('select[name=theme]'),theme);await submit('Apply');await until(()=>!d.isConnected,'appearance saved')}
+ const applyAppearance=async({wall,theme}={})=>{const d=await openAppearance();if(wall)d.querySelector('input[name=wall][value='+JSON.stringify(wall)+']').click();if(theme)select(d.querySelector('select[name=theme]'),theme);await submit('Apply');await until(()=>!d.isConnected,'appearance saved')}
  const currentUrl=()=>[...blobs.keys()].find(url=>document.body.style.backgroundImage.includes(url))
  let wallpaperId,wallpaperBlob
+ await test('Gallery shows preset radio previews; selecting and Cancel leaves persisted and visible wallpaper unchanged',async()=>{
+  await until(()=>button('Create or manage desktop'),'desktop ready')
+  const before=document.body.style.backgroundImage,persisted=(await module.db.preferences.get('prefs'))?.wall
+  const d=await openAppearance(),radios=[...d.querySelectorAll('input[type=radio][name=wall]')]
+  assert.deepEqual(radios.map(x=>x.value),['Lake','Midnight','Ocean','Sand','Paper']);assert.equal(radios.filter(x=>x.checked).length,1);assert.equal(d.querySelectorAll('.wallpaper-thumb').length,5)
+  d.querySelector('input[name=wall][value=Ocean]').click();assert.equal(radios.filter(x=>x.checked).length,1);assert.equal(radios.find(x=>x.value==='Ocean').checked,true)
+  assert.equal(document.body.style.backgroundImage,before);assert.equal((await module.db.preferences.get('prefs'))?.wall,persisted)
+  await click('Cancel',d);await until(()=>!d.isConnected,'cancelled');assert.equal(document.body.style.backgroundImage,before);assert.equal((await module.db.preferences.get('prefs'))?.wall,persisted)
+ })
  await test('Actual wallpaper upload keeps one binary asset, holds ingestion until prefs commit, reuses active URL',async()=>{
   await until(()=>button('Create or manage desktop'),'desktop ready');const d=await openAppearance();let release,blocked=false;const gate=new Promise(r=>release=r),original=module.db.preferences.put
   module.db.preferences.put=function(...args){if(!blocked){blocked=true;return gate.then(()=>original.apply(this,args))}return original.apply(this,args)}
@@ -115,10 +124,12 @@ try{
  })
  await test('Overlapping custom wallpaper reads cannot replace latest background or leak generated URLs',async()=>{
   const old=currentUrl();await applyAppearance({wall:'Midnight'});assert.ok(revoked.includes(old));assert.equal(currentUrl(),undefined)
+  const previewDialog=await openAppearance();const thumb=await until(()=>previewDialog.querySelector('[data-preview=ready]'),'custom preview ready');const previewUrl=[...blobs.keys()].find(u=>thumb.style.backgroundImage.includes(u));assert.ok(previewUrl);assert.equal(await module.db.assets.count(),1);await click('Cancel',previewDialog);await until(()=>revoked.includes(previewUrl),'preview URL revoked');assert.equal(currentUrl(),undefined)
+  const first=await openAppearance();await until(()=>first.querySelector('[data-preview=ready]'),'preview ready before delay')
   let release,blocked=false;const gate=new Promise(r=>release=r),original=module.db.assets.get
   module.db.assets.get=function(...args){if(args[0]===wallpaperId&&!blocked){blocked=true;return gate.then(()=>original.apply(this,args))}return original.apply(this,args)}
   try{
-   await applyAppearance({wall:'Custom'});await until(()=>blocked,'first wallpaper display query delayed');assert.equal(currentUrl(),undefined)
+   first.querySelector('input[name=wall][value=Custom]').click();await submit('Apply');await until(()=>!first.isConnected,'appearance saved');await until(()=>blocked,'first wallpaper display query delayed');assert.equal(currentUrl(),undefined)
    await applyAppearance({theme:'Retro'});const latestUrl=await until(currentUrl,'latest display query completed');const count=blobs.size;release();await until(()=>blobs.size>count,'stale URL created for same asset');await until(()=>[...blobs.keys()].slice(count).some(u=>revoked.includes(u)),'stale display URL revoked');assert.equal(currentUrl(),latestUrl);assert.equal(revoked.includes(latestUrl),false)
    await applyAppearance({theme:'Light'});assert.equal(currentUrl(),latestUrl);assert.equal(await module.db.assets.count(),1)
   }finally{release();module.db.assets.get=original}

@@ -20,7 +20,7 @@ const root=await mkdtemp(join(tmpdir(),'study-engine-matrix-')),results=[]
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const active=page=>page.locator('.window.active:not([hidden])')
 async function wait(l){await l.waitFor({state:'visible',timeout:45000});return l}
-async function click(scope,name){await (await wait(btn(scope,name))).click()}
+async function click(scope,name){const control=await wait(btn(scope,name));if(name==='Create or manage desktop')await control.focus();await control.click()}
 // Old standalone notes are no longer exposed by New File. Seed one explicit
 // historical fixture in this disposable synthetic profile, then reload through
 // normal startup. All subsequent editor/media interactions use real UI.

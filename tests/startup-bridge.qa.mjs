@@ -67,7 +67,7 @@ async function closeActive(){const a=await until(active,'active window');await c
 async function backupPanel(){await click('Create or manage desktop');await menu('Backup & Restore');await until(dialog,'backup panel')}
 try{
  console.log('Bundling actual React application and store')
- await build({stdin:{contents:"export * from './src/store';export * from './src/drafts';export const startApp=()=>import('./src/main');",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
+ await build({stdin:{contents:"export * from './src/storage/store';export * from './src/shared/editor/drafts';export const startApp=()=>import('./src/app/main');",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href)
 
  const root={id:'index-root',parentId:'',name:'Index Root',type:'folder',order:0,updated:0}

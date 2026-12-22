@@ -10,7 +10,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms))
 const until=async fn=>{for(let i=0;i<80;i++){if(fn())return;await wait(10)}throw Error('Offline readiness status did not update')}
 try {
  const output=join(temp,'pwa.mjs')
- await build({entryPoints:['src/pwa.ts'],outfile:output,platform:'node',format:'esm',bundle:true,logLevel:'error'})
+ await build({entryPoints:['src/pwa/pwa.ts'],outfile:output,platform:'node',format:'esm',bundle:true,logLevel:'error'})
  const doc=new EventTarget();doc.documentElement={dataset:{}};doc.baseURI='https://study.example.invalid/study/index.html';doc.visibilityState='visible'
  const win=new EventTarget();win.setTimeout=setTimeout;win.clearTimeout=clearTimeout
  let readyResolve,reply={type:'study-shell-status',version:'test',ready:true,expected:12,cached:12},registerArgs,updates=0

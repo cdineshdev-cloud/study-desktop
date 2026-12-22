@@ -18,7 +18,7 @@ const dir=await mkdtemp(join(tmpdir(),'study-parquet-qa-'))
 let mod
 try{
  const entry=join(dir,'entry.ts')
- await build({stdin:{contents:"export * from './src/store';export * from './src/parquet';",resolveDir:process.cwd(),sourcefile:"parquet-test.ts",loader:"ts"},bundle:true,platform:'node',format:'esm',outfile:join(dir,'test.mjs')})
+ await build({stdin:{contents:"export * from './src/storage/store';export * from './src/backup/parquet';",resolveDir:process.cwd(),sourcefile:"parquet-test.ts",loader:"ts"},bundle:true,platform:'node',format:'esm',outfile:join(dir,'test.mjs')})
  mod=await import(pathToFileURL(join(dir,'test.mjs')).href)
  await mod.init()
  const folder=mod.fresh('folder','','தமிழ் folder'),deck=mod.fresh('deck',folder.id,'QA deck'),card={...mod.fresh('card',deck.id,'தமிழ் question'),answer:'<answer>',trick:'memory 📝',html:'<p>Unicode தமிழ் 😀</p><figure data-asset="asset-qa" data-media="file"></figure>'}

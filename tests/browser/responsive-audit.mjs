@@ -44,7 +44,7 @@ async function reach(locator,label=String(locator)){
  assert.ok(info.visible,label+' invisible')
  return info
 }
-async function click(scope,name){const l=btn(scope,name);await reach(l,name);await l.click()}
+async function click(scope,name){const l=btn(scope,name);if(name==='Create or manage desktop')await l.focus();await reach(l,name);await l.click()}
 async function layout(page,phase){
  const result=await page.evaluate(()=>{
   const rect=el=>{if(!el)return null;const r=el.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height}}
@@ -71,7 +71,7 @@ async function create(page,kind,name,root=false){
  }
  if(kind==='Flashcard File')kind='Terms File (.terms)'
  const launch=btn(root?page:active(page),root?'Create or manage desktop':'Create item')
- await reach(launch,'create control');await launch.click()
+ if(root)await launch.focus();await reach(launch,'create control');await launch.click()
  const item=page.getByRole('menuitem',{name:'New '+kind,exact:true})
  await reach(item,'New '+kind);await item.click()
  const dialog=page.locator('dialog[open]')
