@@ -13,6 +13,19 @@ const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const bounds=async locator=>{await locator.waitFor();const r=await locator.boundingBox();assert.ok(r);return r}
 const intersect=(a,b)=>a.x<b.x+b.width&&a.x+a.width>b.x&&a.y<b.y+b.height&&a.y+a.height>b.y
 async function assertReachable(control,phase){await control.scrollIntoViewIfNeeded();const hit=await control.evaluate(el=>{const r=el.getBoundingClientRect(),point=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {ok:!!point&&(point===el||el.contains(point)),label:el.getAttribute('aria-label')||el.textContent,hit:point?.className}});assert.ok(hit.ok,phase+' control intercepted '+JSON.stringify(hit))}
+async function assertDockClear(page,phase){
+ const actual=await page.evaluate(()=>{
+  const island=document.querySelector('.dynamic-island'),pill=island?.querySelector('.island-pill'),dock=document.querySelector('#dock:not([hidden])')
+  const rect=el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}}
+  const hit=el=>{const r=rect(el),target=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {rect:r,label:el.getAttribute('aria-label'),hit:target?.getAttribute('aria-label')||target?.className,ok:!!target&&(el===target||el.contains(target))}}
+  return {pill:hit(pill),dock:rect(dock),measured:parseFloat(getComputedStyle(island).getPropertyValue('--island-dock-height')),bottom:getComputedStyle(island).bottom,controls:[...dock.querySelectorAll('button')].filter(b=>{const r=rect(b),d=rect(dock);return r.width>0&&r.height>0&&r.x+r.width/2>=d.x&&r.x+r.width/2<=d.x+d.width}).map(hit),viewport:{width:innerWidth,height:innerHeight}}
+ })
+ assert.ok(!intersect(actual.pill.rect,actual.dock),phase+' visible Dock overlaps Island '+JSON.stringify(actual))
+ assert.ok(actual.pill.rect.y+actual.pill.rect.height<=actual.dock.y-6,phase+' insufficient Dock gap '+JSON.stringify(actual))
+ assert.ok(actual.measured>=actual.dock.height-1,phase+' Dock height measurement not applied '+JSON.stringify(actual))
+ assert.ok(actual.pill.ok&&actual.controls.every(x=>x.ok),phase+' control interception '+JSON.stringify(actual))
+ return actual
+}
 async function assertHeaderClear(win,pill,phase){
  const titlebar=win.locator(':scope > header')
  const header=await bounds(titlebar),island=await bounds(pill)
@@ -38,7 +51,12 @@ try{
  await page.waitForFunction(()=>document.querySelector('.island-pill')?.textContent.includes('1 unsaved'))
  await assertHeaderClear(win,pill,'mobile dirty');await assertReachable(btn(win,'Save note'),'Notes Save');await assertReachable(btn(win,'Cancel note editing'),'Notes Cancel')
  const dockHandle=btn(page,'Show open windows');await assertReachable(dockHandle,'center Dock handle');assert.ok(!intersect(await bounds(pill),await bounds(dockHandle)))
- await dockHandle.click();const dock=page.locator('#dock');await dock.waitFor();assert.ok(!intersect(await bounds(pill),await bounds(dock)),'visible Dock overlaps Island');await btn(dock,'Hide open windows').click()
+ await dockHandle.click();const dock=page.locator('#dock');await dock.waitFor();await assertDockClear(page,'portrait open Dock')
+ await page.setViewportSize({width:568,height:320});await page.evaluate(()=>{for(const [side,value] of Object.entries({left:110,right:8,top:12,bottom:22}))document.documentElement.style.setProperty('--safe-'+side,value+'px')})
+ await page.waitForFunction(()=>innerWidth===568);await assertDockClear(page,'asymmetric landscape open Dock');await assertHeaderClear(win,pill,'landscape Dock open')
+ await btn(dock,'Hide open windows').click()
+ await page.setViewportSize({width:320,height:780});await page.evaluate(()=>{for(const side of ['left','right','top','bottom'])document.documentElement.style.setProperty('--safe-'+side,'0px')})
+ await page.waitForFunction(()=>innerWidth===320);await assertReachable(btn(win,'Save note'),'Notes Save after rotation')
  await pill.click();const panel=page.getByRole('region',{name:'Activity and focus timer'});const panelRect=await bounds(panel);assert.ok(panelRect.x>=0&&panelRect.x+panelRect.width<=320+1);assert.deepEqual(await bounds(win),windowBefore)
  await btn(panel,'Save selected file').click();await win.getByRole('button',{name:'Edit note',exact:true}).waitFor();assert.match(await win.locator('.notes-reading').innerText(),/தமிழ் local draft/)
  await page.waitForFunction(()=>document.querySelector('.island-unsaved')?.textContent.includes('No unsaved files'))

@@ -313,10 +313,14 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
   const destination=desktopDropAt(e.clientX,e.clientY,g.entry)
   setDropTarget(destination&&'folder' in destination?destination.folder:destination?'$background':null)
  }
+ function activateTile(entry:Entry,e:{shiftKey:boolean;metaKey:boolean;ctrlKey:boolean},touchOrKeyboard:boolean){
+  if(selecting||e.metaKey||e.ctrlKey||e.shiftKey){select(entry,e.shiftKey,e.metaKey||e.ctrlKey);return}
+  if(touchOrKeyboard)open(entry);else select(entry)
+ }
  function touchEnd(e:React.PointerEvent<HTMLButtonElement>,cancelled=false){
   const g=touchDrag.current;if(!g||g.pointer!==e.pointerId){clearHold();return}
   touchDrag.current=null;window.clearTimeout(g.timer);setTouchGhost(null);setDropTarget(null)
-  if(g.moving||g.scrolling||g.armed)armTrailingClick()
+  if(g.moving||g.scrolling||g.armed)armTrailingClick();else trailingClick.arm(performance.now())
   if(cancelled||g.scrolling)return
   if(g.moving){
    const destination=desktopDropAt(e.clientX,e.clientY,g.entry);if(!destination)return
@@ -324,7 +328,14 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
    else asyncAction(()=>positionDesktopIcon(g.entry,destination.slot))
    return
   }
-  if(g.armed){const x=get(g.entry);if(x&&!trashed(x.id))itemMenu(undefined,x,e.clientX,e.clientY)}
+  if(g.armed){const x=get(g.entry);if(x&&!trashed(x.id))itemMenu(undefined,x,e.clientX,e.clientY);return}
+  // Chromium may omit the compatibility click on a new touch immediately
+  // after a drag. A completed, stationary touch on its original tile is
+  // already an activation. Do not double-activate if a click does follow.
+  const hit=document.elementFromPoint(e.clientX,e.clientY)
+  if(Math.hypot(e.clientX-g.x,e.clientY-g.y)<=10&&hit&&e.currentTarget.contains(hit)){
+   const x=get(g.entry);if(x&&!trashed(x.id))activateTile(x,e,true)
+  }
  }
  function dragStart(e:React.DragEvent,entry:Entry){
   if(touchDrag.current){e.preventDefault();return}
@@ -433,8 +444,7 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
    {visible.map(entry=><div key={entry.id} data-file-id={entry.id} style={slotMode&&slots.has(entry.id)?{gridColumnStart:slots.get(entry.id)!%columns+1,gridRowStart:Math.floor(slots.get(entry.id)!/columns)+1}:undefined} className={'item finder-item'+(visibleSelection.has(entry.id)?' selected':'')+(cutIds.has(entry.id)?' finder-cut':'')+(dropTarget===entry.id?' finder-drop-target':'')} onContextMenu={e=>{if(touchDrag.current||performance.now()<contextSuppressUntil.current){e.preventDefault();e.stopPropagation()}else itemMenu(e,entry)}} onDragOver={e=>dragOver(e,entry.id)} onDrop={e=>asyncAction(()=>drop(e,entry))}>
     <button type="button" className="tile file-tile" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} aria-label={displayFileName(entry)+' — '+(isSticky(entry)?'Sticky Note':displayKindName(entry.type))} aria-pressed={visibleSelection.has(entry.id)} draggable onDragStart={e=>dragStart(e,entry)} onDragEnd={()=>{dragged=[];setDropTarget(null)}} onPointerDown={e=>touchStart(e,entry)} onPointerMove={touchMove} onPointerUp={e=>touchEnd(e)} onPointerCancel={e=>touchEnd(e,true)} onLostPointerCapture={e=>{if(touchDrag.current?.pointer===e.pointerId)touchEnd(e,true)}} onClick={e=>{
      e.stopPropagation();if(trailingClick.consume(e.detail,performance.now()))return
-     if(selecting||e.metaKey||e.ctrlKey||e.shiftKey){select(entry,e.shiftKey,e.metaKey||e.ctrlKey);return}
-     if(mobile()||e.detail===0){open(entry)}else select(entry)
+     activateTile(entry,e,mobile()||e.detail===0)
     }} onDoubleClick={e=>{e.preventDefault();if(!selecting&&!mobile())open(entry)}}><Icon x={entry}/><span className="file-name">{displayFileName(entry)}</span>{view==='list'&&<small>{isSticky(entry)?'Sticky Note':entry.type==='concept'?names.concept+(entry.label?' · '+entry.label:''):entry.label||displayKindName(entry.type)}</small>}{selecting&&visibleSelection.has(entry.id)&&<span className="finder-check"><Check/></span>}</button>
     <button type="button" className="more file-actions" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} title={'Actions for '+displayFileName(entry)} aria-label={'Actions for '+displayFileName(entry)} onClick={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();itemMenu(undefined,entry,r.left,r.bottom)}}><MoreHorizontal/></button>
    </div>)}

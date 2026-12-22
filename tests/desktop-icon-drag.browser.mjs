@@ -35,10 +35,28 @@ export async function verifyMobileDesktopIconDrag(page,folderId){
   // be swallowed by the previous gesture's trailing-click token.
   const tap=await tile.locator('.file-tile').boundingBox()
   assert.ok(tap,'Moved icon has a tap target')
+  const trace=await page.evaluate(({id,x,y})=>{
+   const expected=document.querySelector('[data-file-id='+JSON.stringify(id)+'] .file-tile'),hit=document.elementFromPoint(x,y)
+   const identify=node=>node instanceof Element?{tag:node.tagName,aria:node.closest('button')?.getAttribute('aria-label'),id:node.closest('[data-file-id]')?.getAttribute('data-file-id'),className:String(node.className?.baseVal??node.className??'')}:null
+   const rows=[]
+   const handler=e=>{if(rows.length<40)rows.push({type:e.type,trusted:e.isTrusted,pointerType:e.pointerType,pointerId:e.pointerId,detail:e.detail,time:e.timeStamp,button:e.button,target:identify(e.target),x:e.clientX,y:e.clientY})}
+   const events=['pointerdown','gotpointercapture','pointermove','pointerup','pointercancel','lostpointercapture','touchstart','touchend','click','contextmenu']
+   for(const type of events)document.addEventListener(type,handler,true)
+   window.__studyFreshTouchTrace={rows,stop:()=>{for(const type of events)document.removeEventListener(type,handler,true)}}
+   return {hitsExpected:!!hit&&!!expected&&expected.contains(hit),hit:identify(hit),focus:identify(document.activeElement)}
+  },{id:folderId,x:tap.x+tap.width/2,y:tap.y+tap.height/2})
+  assert.ok(trace.hitsExpected,'Fresh touch must hit moved file tile '+JSON.stringify(trace))
+  console.log('DESKTOP_FRESH_TAP_HIT '+JSON.stringify(trace))
   assert.ok(Date.now()-released<1000,'Regression needs a new tap inside the old one-second suppression interval')
   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:tap.x+tap.width/2,y:tap.y+tap.height/2}]})
   await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
-  await page.locator('.window.active[data-entry-id='+JSON.stringify(folderId)+']').waitFor({state:'visible'})
+  try{await page.locator('.window.active[data-entry-id='+JSON.stringify(folderId)+']').waitFor({state:'visible'})}
+  finally{
+   const actual=await page.evaluate(()=>{const t=window.__studyFreshTouchTrace;t?.stop();delete window.__studyFreshTouchTrace;return {events:t?.rows,windows:[...document.querySelectorAll('.window')].map(w=>({id:w.getAttribute('data-entry-id'),active:w.classList.contains('active')})),toast:document.querySelector('#toast')?.textContent}})
+   console.log('DESKTOP_FRESH_TAP_TRACE '+JSON.stringify(actual))
+   assert.ok(actual.events?.some(e=>e.type==='pointerdown'&&e.trusted&&e.pointerType==='touch'&&e.target?.id===folderId),'Fresh trusted pointerdown reaches moved tile')
+   assert.ok(actual.events?.some(e=>e.type==='pointerup'&&e.trusted&&e.pointerType==='touch'&&e.target?.id===folderId),'Fresh trusted pointerup completes moved tile gesture')
+  }
   await page.reload();await tile.waitFor({state:'visible'})
   await page.waitForFunction(({id,row})=>document.querySelector('[data-file-id='+JSON.stringify(id)+']')?.style.gridRowStart===String(row),{id:folderId,row:geometry.expectedRow})
   console.log('PASS trusted touch drag to blank cell, immediate fresh tap opens folder, and position survives reload')

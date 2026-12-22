@@ -468,7 +468,7 @@ function App(){
 
  </div>}
  {dockMenu&&menuWin&&dockShown&&<DockContextMenu request={dockMenu} label={menuLabel} actions={menuActions} onClose={closeDockMenu}/>}
- <DynamicIsland/>
+ <DynamicIsland dockVisible={dockShown&&wins.length>0}/>
  </>
 }
 createRoot(document.getElementById('root')!).render(<App/>)

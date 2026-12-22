@@ -1338,7 +1338,12 @@ dialog[data-operation-dialog] .operation-dialog-header:has(.dialog-operation-isl
 }
 @media(max-width:650px),(max-height:480px) and (pointer:coarse){
  #root:has(.window.active:not([hidden])) .dynamic-island{--island-bottom:calc(54px + var(--safe-bottom))}
- #root:has(.window.active:not([hidden])):has(#dock:not([hidden])) .dynamic-island{--island-bottom:calc(88px + var(--safe-bottom))}
+}
+/* A visible Dock may include its heading, labels, row and safe-area padding;
+   clear its actual measured height, not a fixed estimate. The 8px gap is
+   additional to the Dock's own 8px safe-bottom anchor. */
+#root:has(.window.active:not([hidden])):has(#dock:not([hidden])) .dynamic-island{
+ --island-bottom:calc(var(--island-dock-height,140px) + var(--safe-bottom) + 16px)
 }
 /* Inline Concept/Flowchart/Sticky editors place Save and Cancel on the right.
    In these forms use the opposite safe corner and a bounded compact pill;

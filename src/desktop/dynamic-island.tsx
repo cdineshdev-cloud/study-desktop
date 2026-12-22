@@ -1,4 +1,4 @@
-import React,{memo,useEffect,useId,useRef,useState,useSyncExternalStore} from 'react'
+import React,{memo,useEffect,useLayoutEffect,useId,useRef,useState,useSyncExternalStore} from 'react'
 import {Clock,Pause,Play,RotateCcw,Save,ChevronDown,Download,Upload,Image,ChevronRight} from 'lucide-react'
 import {subscribeOperationProgress,getOperationProgress,getServerOperationProgress} from '../shared/operation-progress'
 import {subscribeCollectionDraftActions,getCollectionDraftActionsSnapshot,saveCollectionDraft} from './collection-routing'
@@ -19,13 +19,37 @@ function subscribeLegacy(notify:()=>void){window.addEventListener('study-draft-c
 function loadTimer():FocusTimer{try{return normalizeTimer(JSON.parse(localStorage.getItem(FOCUS_TIMER_KEY)||'null'))}catch{return resetTimer()}}
 const focusOwner=(ownerId:string)=>window.dispatchEvent(new CustomEvent('study-focus-collection-draft',{detail:{ownerId}}))
 type Row={key:string,ownerId:string,name:string,childName?:string,saving:boolean,manual:boolean}
-export default memo(function DynamicIsland(){
+export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boolean}={}){
  const progress=useSyncExternalStore(subscribeOperationProgress,getOperationProgress,getServerOperationProgress)
  const manual=useSyncExternalStore(subscribeCollectionDraftActions,getCollectionDraftActionsSnapshot,getCollectionDraftActionsSnapshot)
  const legacy=useSyncExternalStore(subscribeLegacy,getLegacy,()=>EMPTY_LEGACY)
  const [timer,setTimer]=useState(loadTimer),[now,setNow]=useState(Date.now),[expanded,setExpanded]=useState(false),[selected,setSelected]=useState(''),[saving,setSaving]=useState(false),[feedback,setFeedback]=useState('')
  const saveLock=useRef(false),live=useRef(true),host=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null),panelId=useId()
  useEffect(()=>{live.current=true;return()=>{live.current=false}},[])
+ // Measure just the visible Dock's real height, before paint and on its
+ // actual resize. The CSS safe-area/bottom offset then stays correct even
+ // when only inset values change. This never changes workspace geometry.
+ useLayoutEffect(()=>{
+  const island=host.current,dock=document.getElementById('dock')
+  if(!island)return
+  if(!dockVisible||!dock||dock.hidden){island.style.removeProperty('--island-dock-height');return}
+  const measure=()=>{
+   const height=Math.ceil(dock.getBoundingClientRect().height)
+   if(height<=0)return
+   island.style.setProperty('--island-dock-height',height+'px')
+   const css=getComputedStyle(document.documentElement),safeTop=parseFloat(css.getPropertyValue('--safe-top'))||0,safeBottom=parseFloat(css.getPropertyValue('--safe-bottom'))||0
+   const visibleHeight=Math.min(innerHeight,window.visualViewport?.height??innerHeight)
+   if(expanded&&visibleHeight-safeTop-safeBottom-height-16-52<76){
+    if(island.contains(document.activeElement))trigger.current?.focus({preventScroll:true})
+    setExpanded(false)
+   }
+  }
+  measure()
+  const observer=typeof ResizeObserver==='function'?new ResizeObserver(measure):null;observer?.observe(dock)
+  window.addEventListener('resize',measure);window.visualViewport?.addEventListener('resize',measure)
+  return()=>{observer?.disconnect();window.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('resize',measure);island.style.removeProperty('--island-dock-height')}
+ },[dockVisible,expanded])
+ 
  const left=remainingTimer(timer,now),running=timer.deadline!==null&&left>0,complete=timer.deadline===null&&timer.remainingMs===0
  useEffect(()=>{try{localStorage.setItem(FOCUS_TIMER_KEY,JSON.stringify(timer))}catch{}},[timer])
  useEffect(()=>{if(timer.deadline===null)return
