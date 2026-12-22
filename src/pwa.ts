@@ -1,0 +1,60 @@
+export type OfflinePreparation='preparing'|'ready'|'not-ready'|'update-waiting'|'unsupported'
+let current:OfflinePreparation='preparing'
+export const offlinePreparation=()=>current
+export const offlinePreparationLabel=(state:OfflinePreparation)=>({
+ preparing:'Preparing offline app files. Keep this page open and online until ready.',
+ ready:'Offline app files ready on this device. Keep separate backups of your saved data.',
+ 'not-ready':'Offline app files not verified yet. Reconnect and open Study Desktop again. Saved data is unchanged.',
+ 'update-waiting':'Offline update prepared. Save changes first, then close other Study Desktop tabs and reopen online.',
+ unsupported:'Offline app installation is unavailable in this browser. Local data is separate.'
+}[state])
+const publish=(state:OfflinePreparation)=>{
+ if(current===state)return
+ current=state;document.documentElement.dataset.studyOffline=state;window.dispatchEvent(new Event('study-offline-status'))
+}
+export function prepareOffline(){
+ document.documentElement.dataset.studyOffline=current
+ let sw:ServiceWorkerContainer|undefined
+ try{sw=navigator.serviceWorker}catch{}
+ if(!sw){publish('unsupported');return()=>{}}
+ const serviceWorker=sw
+ let disposed=false,registration:ServiceWorkerRegistration|undefined,sequence=0,deadline:number|undefined,port:MessagePort|undefined
+ const observed=new Set<ServiceWorker>()
+ const clean=()=>{clearTimeout(deadline);port?.close();port=undefined}
+ const inspect=()=>{
+  const seq=++sequence;clean()
+  if(disposed)return
+  if(registration?.waiting){publish('update-waiting');return}
+  const controller=serviceWorker.controller
+  if(!controller){publish('preparing');deadline=window.setTimeout(()=>{if(!disposed&&seq===sequence)publish('not-ready')},20000);return}
+  if(typeof MessageChannel==='undefined'){publish('not-ready');return}
+  const channel=new MessageChannel();port=channel.port1
+  deadline=window.setTimeout(()=>{if(disposed||seq!==sequence)return;clean();publish('not-ready')},4000)
+  channel.port1.onmessage=(event:MessageEvent)=>{
+   if(disposed||seq!==sequence||event.data?.type!=='study-shell-status')return
+   clean();publish(event.data.ready===true&&Number.isSafeInteger(event.data.expected)&&event.data.expected>0&&event.data.cached===event.data.expected?'ready':'not-ready')
+  }
+  try{controller.postMessage({type:'study-shell-status'},[channel.port2])}catch{clean();publish('not-ready')}
+ }
+ const workerState=()=>inspect()
+ const observe=()=>{
+  if(!registration)return
+  for(const worker of [registration.installing,registration.waiting,registration.active])if(worker&&!observed.has(worker)){observed.add(worker);worker.addEventListener('statechange',workerState)}
+  inspect()
+ }
+ const register=()=>{void Promise.resolve().then(()=>serviceWorker.register(new URL('sw.js',document.baseURI).href,{scope:new URL('./',document.baseURI).href,updateViaCache:'none'})).then(reg=>{
+  if(disposed)return
+  registration=reg;registration.addEventListener('updatefound',observe);observe()
+ }).catch(()=>{if(!disposed){if(serviceWorker.controller)inspect();else publish('not-ready')}})}
+ const online=()=>{if(!registration)register();else{void registration.update().catch(()=>{});inspect()}}
+ const visible=()=>{if(document.visibilityState==='visible')inspect()}
+ serviceWorker.addEventListener('controllerchange',inspect)
+ window.addEventListener('online',online);document.addEventListener('visibilitychange',visible)
+ inspect();register()
+ void serviceWorker.ready.then(()=>{if(!disposed)observe()}).catch(()=>{})
+ return()=>{
+  disposed=true;++sequence;clean();registration?.removeEventListener('updatefound',observe)
+  for(const worker of observed)worker.removeEventListener('statechange',workerState)
+  serviceWorker.removeEventListener('controllerchange',inspect);window.removeEventListener('online',online);document.removeEventListener('visibilitychange',visible)
+ }
+}

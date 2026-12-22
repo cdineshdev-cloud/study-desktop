@@ -12,6 +12,8 @@ on:
       - 'package-lock.json'
       - 'build.mjs'
       - 'tsconfig.json'
+      - 'vercel.json'
+      - '.github/workflows/pages.yml'
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -26,7 +28,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -44,6 +46,21 @@ jobs:
         run: npm run build
       - name: Regression tests
         run: npm test
+      - name: Check production dependencies
+        run: npm audit --omit=dev --audit-level=high
+      - name: Install pinned Chromium browser test tooling
+        run: |
+          npm ci --prefix qa/browser
+          qa/browser/node_modules/.bin/playwright install --with-deps chromium
+      - name: Real browser offline regression
+        timeout-minutes: 15
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/pages-browser.mjs dist
+      - name: Asymmetric landscape safe-area regression
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/safe-area-landscape.mjs dist
+      - name: Actual PWA update safety regression
+        timeout-minutes: 8
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/pwa-update-safety.mjs dist
       - name: Verify GitHub Pages asset paths
         run: node scripts/verify-pages.mjs
       - name: Upload verified Pages artifact
@@ -60,6 +77,8 @@ jobs:
       contents: read
       pages: write
       id-token: write
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -69,3 +88,36 @@ jobs:
       - name: Deploy verified artifact
         id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+
+  live-verify:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact deploying commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Rebuild exact verified release
+        run: |
+          npm ci
+          npm run build
+          node scripts/verify-pages.mjs
+      - name: Install pinned browser QA
+        run: |
+          npm ci --prefix qa/browser
+          qa/browser/node_modules/.bin/playwright install --with-deps chromium
+      - name: Public live exact-byte and offline cold restart gate
+        env:
+          STUDY_LIVE_BASE_URL: ${{ needs.deploy.outputs.page_url }}
+          STUDY_EXPECTED_SHA: ${{ github.sha }}
+          STUDY_PLAYWRIGHT_MODULE: ${{ github.workspace }}/qa/browser/node_modules/playwright
+        run: node tests/browser/live-pages-smoke.mjs dist

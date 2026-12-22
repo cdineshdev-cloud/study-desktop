@@ -1,0 +1,11 @@
+node_modules/
+dist/
+qa/node_modules/
+*.log
+.env
+.env.*
+!.env.example
+.vercel/
+.openai/
+*.orig
+*.patch

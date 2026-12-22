@@ -1,0 +1,297 @@
+/** Actual Chromium A -> interrupted B -> valid B service-worker update safety.
+ * Only localhost, synthetic learning content, disposable persistent profile.
+ * B uses the exact same built app bytes plus one harmless hashed marker.
+ * Never use a real production site, browser profile, or existing library. */
+import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+import {createServer} from 'node:http'
+import {readFile,lstat,mkdtemp,rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {resolve,join,extname} from 'node:path'
+import {createRequire} from 'node:module'
+const sha=b=>createHash('sha256').update(b).digest('hex')
+const makeRevision=(template,assets)=>createHash('sha256').update(template).update('\0').update(JSON.stringify(assets)).digest('hex').slice(0,24)
+const markerPath='./update-qa-revision.txt',marker=Buffer.from('Study Desktop synthetic worker revision B\n')
+const entry={path:markerPath,bytes:marker.length,sha256:sha(marker)}
+const prefix='/study-desktop/'
+const dist=resolve(process.argv[2]||'dist'),template=await readFile(resolve('src/service.txt'),'utf8')
+const swA=await readFile(join(dist,'sw.js'),'utf8')
+const start=swA.indexOf('const assets='),end=swA.indexOf('.map(entry',start)
+assert.ok(start>=0&&end>start,'Built worker manifest not found')
+const assetsA=JSON.parse(swA.slice(start+'const assets='.length,end))
+const revA=makeRevision(template,assetsA),versionA='study-desktop-shell-'+revA
+assert.ok(swA.includes("const version='"+versionA+"'"),'Expected worker A revision differs from built manifest')
+assert.equal(swA,template.replace('ASSETS.map',JSON.stringify(assetsA)+'.map').replace('REVISION',revA),'Worker A differs from exact current template')
+assert.ok(!assetsA.some(x=>x.path===markerPath),'Test marker unexpectedly present in real build')
+const assetsB=[...assetsA,entry].sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0)
+const revB=makeRevision(template,assetsB),versionB='study-desktop-shell-'+revB
+assert.notEqual(versionA,versionB)
+const swB=template.replace('ASSETS.map',JSON.stringify(assetsB)+'.map').replace('REVISION',revB)
+const bytes=new Map()
+for(const item of assetsA){
+ assert.match(item.path,/^\.\/[A-Za-z0-9][A-Za-z0-9._/-]*$/);assert.ok(!item.path.split('/').slice(1).some(p=>p==='.'||p==='..'||!p),'Unsafe manifest path')
+ const leaf=item.path.slice(2),st=await lstat(join(dist,leaf));assert.ok(st.isFile()&&!st.isSymbolicLink());const b=await readFile(join(dist,leaf))
+ assert.equal(b.length,item.bytes);assert.equal(sha(b),item.sha256);assert.ok(!bytes.has(leaf));bytes.set(leaf,b)
+}
+for(const f of ['index.html','app.js','flow-worker.js','manifest.webmanifest'])assert.ok(bytes.has(f),'Worker A missing '+f)
+console.log('PWA_UPDATE_EXPECTED '+JSON.stringify({versionA,versionB,countA:assetsA.length,countB:assetsB.length,markerSha:entry.sha256}))
+if(process.env.STUDY_UPDATE_MANIFEST_ONLY==='1'){console.log('PASS exact A/B synthetic worker manifest construction; no browser used');process.exit(0)}
+const require=createRequire(import.meta.url),{chromium}=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
+const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.wasm':'application/wasm','.woff2':'font/woff2','.txt':'text/plain; charset=utf-8'}
+let release='A'
+const served=[],requests=[],errors=[],blocked=[]
+const server=createServer((req,res)=>{
+ const u=new URL(req.url,'http://localhost'),leaf=decodeURIComponent(u.pathname.slice(prefix.length))||'index.html'
+ if(req.method!=='GET'||!u.pathname.startsWith(prefix)||u.search||!['sw.js',markerPath.slice(2),...bytes.keys()].includes(leaf)){blocked.push({method:req.method,path:u.pathname});res.writeHead(404);return res.end('Not found')}
+ let data=leaf==='sw.js'?Buffer.from(release==='A'?swA:swB):leaf===markerPath.slice(2)?(release==='broken-B'?Buffer.from('wrong synthetic marker bytes\n'):release==='B'?marker:null):bytes.get(leaf)
+ if(!data){res.writeHead(404);return res.end('Not found')}
+ served.push({release,leaf,bytes:data.length,sha:sha(data)})
+ res.writeHead(200,{'Content-Type':mime[extname(leaf)]||'application/octet-stream','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
+ res.end(data)
+})
+async function listen(port){await new Promise((resolve,reject)=>{const failed=e=>reject(e);server.once('error',failed);server.listen(port,'127.0.0.1',()=>{server.off('error',failed);resolve()})})}
+async function stopServer(){if(server.listening)await new Promise((resolve,reject)=>{server.close(e=>e?reject(e):resolve());server.closeAllConnections?.()})}
+await listen(0)
+const port=server.address().port,url='http://127.0.0.1:'+port+prefix,origin=new URL(url).origin
+const profile=await mkdtemp(join(tmpdir(),'study-pwa-update-')),contexts=new Set()
+const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
+const active=p=>p.locator('.window.active:not([hidden])')
+const wait=async l=>{await l.waitFor({state:'visible',timeout:45000});return l}
+const click=async(scope,name)=>{await (await wait(btn(scope,name))).click()}
+let phase='initial launch',primary
+function watch(p,label){p.setDefaultTimeout(45000);p.on('pageerror',e=>errors.push({label,error:e.message}));p.on('request',r=>{const u=new URL(r.url());if(/^https?:$/.test(u.protocol)){requests.push(r.url());if(u.origin!==origin||!u.pathname.startsWith(prefix)||r.method()!=='GET')blocked.push({label,url:r.url(),method:r.method()})}})}
+async function launch(){const context=await chromium.launchPersistentContext(profile,{headless:true,viewport:{width:1280,height:800},serviceWorkers:'allow',acceptDownloads:true});contexts.add(context);const page=context.pages()[0]||await context.newPage();watch(page,'primary');primary=page;return {context,page}}
+async function closeContext(context){await context.close();contexts.delete(context)}
+async function navigate(page,offline=false){const r=await page.goto(url,{waitUntil:'domcontentloaded',timeout:90000});assert.equal(r?.status(),200);if(offline)assert.equal(r.fromServiceWorker(),true);await wait(btn(page,'Create or manage desktop'))}
+// Await actual browser evaluation results in Node. A Promise returned by
+// an async waitForFunction predicate can otherwise be treated as truthy before
+// its resolved boolean is true (e.g. waiting worker still installing).
+async function pollAwaited(label,probe,accept,timeout=180000){
+ const deadline=Date.now()+timeout;let last
+ do{last=await probe();if(accept(last))return last;await new Promise(r=>setTimeout(r,500))}while(Date.now()<deadline)
+ throw Error(label+' timed out; last='+JSON.stringify(last).slice(0,5000))
+}
+async function shell(page){
+ return page.evaluate(async()=>{
+  const registration=await navigator.serviceWorker.ready,controller=navigator.serviceWorker.controller
+  if(!controller)throw Error('No service worker controller')
+  const channel=new MessageChannel()
+  let timer
+  try{
+   const status=await new Promise((resolve,reject)=>{timer=setTimeout(()=>reject(Error('Worker status timeout')),12000);channel.port1.onmessage=e=>{clearTimeout(timer);resolve(e.data)};controller.postMessage({type:'study-shell-status'},[channel.port2])})
+   return {status,scope:registration.scope,worker:controller.scriptURL,waiting:registration.waiting?.state||null,installing:registration.installing?.state||null,active:registration.active?.state||null,offlineUI:document.documentElement.dataset.studyOffline,waitingIdentity:!!window.__studyUpdateAttempt&&registration.waiting===window.__studyUpdateAttempt.worker,unchangedController:!!window.__studyUpdateAttempt&&controller===window.__studyUpdateAttempt.controller,caches:await caches.keys()}
+  }finally{clearTimeout(timer);channel.port1.close()}
+ })
+}
+async function assertShell(page,version,count,{waiting=false,readyUI=true}={}){
+ const s=await shell(page);console.log('PWA_SHELL '+JSON.stringify(s))
+ assert.equal(s.scope,url);assert.equal(s.worker,url+'sw.js');assert.equal(s.status.version,version)
+ assert.equal(s.status.ready,true);assert.equal(s.status.expected,count);assert.equal(s.status.cached,count)
+ assert.equal(s.waiting,waiting?'installed':null);if(waiting){assert.equal(s.waitingIdentity,true,'Waiting worker identity changed');assert.equal(s.unchangedController,true,'Old A controller changed while B waits')}if(readyUI)assert.equal(s.offlineUI,waiting?'update-waiting':'ready')
+ return s
+}
+async function ready(page,version,count){
+ await pollAwaited('exact ready revision '+version,async()=>{
+  if(!await page.evaluate(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker?.controller))return null
+  return shell(page)
+ },s=>s?.status.version===version&&s.status.ready===true&&s.status.expected===count&&s.status.cached===count&&s.offlineUI==='ready')
+ return assertShell(page,version,count)
+}
+async function named(page,name){await page.waitForFunction(n=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')===n,name);return active(page)}
+async function createRoot(page,kind,name){
+ await click(page,'Create or manage desktop');await page.getByRole('menuitem',{name:'New '+kind,exact:true}).click()
+ const dlg=page.locator('dialog[open]');await dlg.locator('input[name=name]').fill(name);await click(dlg,'Create');await dlg.waitFor({state:'hidden'});return named(page,name)
+}
+async function openRoot(page,name,kind){await (await wait(btn(page,name+' — '+kind))).dblclick();return named(page,name)}
+async function closeWin(win){const key=await win.getAttribute('data-win'),p=win.page();await win.locator('button[aria-label="Close window"]:visible').click();await p.locator('[data-win='+JSON.stringify(key)+']').waitFor({state:'detached'})}
+async function save(win){await win.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:45000})}
+async function startUpdate(page){
+ await page.evaluate(async()=>{
+  const reg=await navigator.serviceWorker.ready
+  window.__studyUpdateWatcherCleanup?.()
+  const previous=window.__studyUpdateAttempt,states=[],seen=new Set(),listeners=[]
+  const attempt={controller:navigator.serviceWorker.controller,previousWorker:previous?.worker,worker:null,states}
+  window.__studyUpdateAttempt=attempt;window.__studyUpdateStates=states
+  const watch=worker=>{
+   if(!worker||seen.has(worker)||worker===attempt.previousWorker)return
+   seen.add(worker);attempt.worker=worker
+   const log=()=>states.push(worker.state);log();worker.addEventListener('statechange',log);listeners.push([worker,log])
+  }
+  const found=()=>watch(reg.installing||reg.waiting)
+  reg.addEventListener('updatefound',found);watch(reg.installing||reg.waiting)
+  window.__studyUpdateWatcherCleanup=()=>{reg.removeEventListener('updatefound',found);for(const [worker,log] of listeners)worker.removeEventListener('statechange',log)}
+  try{await reg.update()}catch(e){states.push('update-rejected:'+String(e.message||e))}
+  watch(reg.installing||reg.waiting)
+ })
+}
+async function exactWaitingB(page){
+ // A single awaited page evaluation checks the actual newly observed worker,
+ // the old controller, UI status, complete B cache and every expected digest.
+ // It rechecks identity AFTER asynchronous hashing and A worker status.
+ const snapshot=await pollAwaited('valid B actually installed and waiting',()=>page.evaluate(async({versionB,versionA,countA,expected})=>{
+  const reg=await navigator.serviceWorker.ready,attempt=window.__studyUpdateAttempt,controller=navigator.serviceWorker.controller,waiting=reg.waiting
+  const identity=()=>!!attempt&&window.__studyUpdateAttempt===attempt&&!!attempt.worker&&attempt.worker!==attempt.previousWorker&&reg.waiting===attempt.worker&&reg.waiting===waiting&&waiting?.state==='installed'&&navigator.serviceWorker.controller===controller&&controller===attempt.controller
+  const details=()=>({states:attempt?.states||[],waiting:reg.waiting?.state||null,installing:reg.installing?.state||null,ui:document.documentElement.dataset.studyOffline,waitingIdentity:identity(),newWorker:!!attempt?.worker&&attempt.worker!==attempt.previousWorker})
+  if(!identity()||!attempt.states.includes('installed')||document.documentElement.dataset.studyOffline!=='update-waiting')return {ready:false,...details()}
+  const cacheNames=await caches.keys()
+  if(!cacheNames.includes(versionA)||!cacheNames.includes(versionB))return {ready:true,...details(),cacheNames,invalid:'completed worker caches absent'}
+  const cache=await caches.open(versionB),urls=(await cache.keys()).map(r=>r.url).sort(),mismatches=[]
+  const hex=b=>Array.from(new Uint8Array(b),v=>v.toString(16).padStart(2,'0')).join('')
+  for(const asset of expected){
+   const response=await cache.match(asset.url);if(!response){mismatches.push({path:asset.path,error:'missing'});continue}
+   const data=await response.arrayBuffer(),digest=hex(await crypto.subtle.digest('SHA-256',data))
+   if(data.byteLength!==asset.bytes||digest!==asset.sha256)mismatches.push({path:asset.path,bytes:data.byteLength,digest})
+  }
+  const channel=new MessageChannel();let timer,status
+  try{status=await new Promise(resolve=>{timer=setTimeout(()=>resolve(null),10000);channel.port1.onmessage=e=>{clearTimeout(timer);resolve(e.data)};controller.postMessage({type:'study-shell-status'},[channel.port2])})}
+  finally{clearTimeout(timer);channel.port1.close()}
+  const stable=identity()&&document.documentElement.dataset.studyOffline==='update-waiting'
+  return {ready:true,...details(),stable,cacheNames,urls,mismatches,status,expectedCountA:countA}
+ },{versionB,versionA,countA:assetsA.length,expected:assetsB.map(a=>({...a,url:new URL(a.path,url).href}))}),s=>s?.ready===true,180000)
+ console.log('PWA_VALID_B_ATOMIC '+JSON.stringify({states:snapshot.states,waiting:snapshot.waiting,installing:snapshot.installing,ui:snapshot.ui,stable:snapshot.stable,waitingIdentity:snapshot.waitingIdentity,newWorker:snapshot.newWorker,cacheNames:snapshot.cacheNames,cachedB:snapshot.urls?.length,mismatches:snapshot.mismatches,status:snapshot.status,invalid:snapshot.invalid}))
+ assert.equal(snapshot.invalid,undefined)
+ assert.equal(snapshot.stable,true,'A controller/B waiting/UI changed during atomic proof')
+ assert.equal(snapshot.waitingIdentity,true);assert.equal(snapshot.newWorker,true);assert.equal(snapshot.waiting,'installed')
+ assert.deepEqual(snapshot.urls,assetsB.map(a=>new URL(a.path,url).href).sort(),'B cache exact URL set differs')
+ assert.deepEqual(snapshot.mismatches,[],'B cache contains incorrect bytes/hash')
+ assert.equal(snapshot.status?.version,versionA);assert.equal(snapshot.status?.ready,true);assert.equal(snapshot.status?.expected,assetsA.length);assert.equal(snapshot.status?.cached,assetsA.length)
+ return snapshot
+}
+// Mermaid v13 wraps a long label into multiple SVG tspans, so raw XML
+// substring matching is not a semantic label check. Verify the actual user
+// preview and SVG download, then parse XML and join rendered text lines.
+// This avoids fetch(blob:) under offline browser emulation entirely.
+async function verifyFlowchartPreviewAndExport(page,chart,source,expectedLabels,phase){
+ assert.equal(await chart.getByRole('textbox',{name:'Flowchart code',exact:true}).inputValue(),source,'Flowchart source changed')
+ const diagram=await wait(chart.locator('.flowchart-diagram'))
+ await diagram.scrollIntoViewIfNeeded()
+ const preview=await diagram.evaluate(async img=>{
+  let timer
+  try{await Promise.race([img.decode(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Flowchart preview decode timeout')),20000)})])}
+  finally{clearTimeout(timer)}
+  const r=img.getBoundingClientRect()
+  return {naturalWidth:img.naturalWidth,naturalHeight:img.naturalHeight,complete:img.complete,srcScheme:img.src.split(':')[0],width:r.width,height:r.height,visibleInViewport:r.right>0&&r.left<innerWidth&&r.bottom>0&&r.top<innerHeight,alt:img.alt}
+ })
+ assert.ok(preview.complete&&preview.naturalWidth>0&&preview.naturalHeight>0&&preview.width>0&&preview.height>0&&preview.visibleInViewport,'Actual flowchart image not decoded/visible: '+JSON.stringify(preview))
+ assert.equal(preview.srcScheme,'blob','Preview is not a local SVG blob')
+ const [file]=await Promise.all([page.waitForEvent('download',{timeout:45000}),click(chart,'Export diagram SVG')])
+ assert.match(file.suggestedFilename(),/\.svg$/);assert.equal(await file.failure(),null)
+ const data=await readFile(await file.path());assert.ok(data.length>0&&data.length<=2*1024*1024,'Invalid exported SVG size')
+ const semantic=await page.evaluate(svg=>{
+  const doc=new DOMParser().parseFromString(svg,'image/svg+xml'),root=doc.documentElement,ns='http://www.w3.org/2000/svg'
+  if(doc.querySelector('parsererror')||root.namespaceURI!==ns||root.localName!=='svg')throw Error('Exported diagram is not valid SVG XML')
+  const normalize=s=>s.normalize('NFC').replace(/\s+/gu,' ').trim()
+  const labels=[...root.getElementsByTagNameNS(ns,'text')].map(t=>{
+   const spans=[...t.getElementsByTagNameNS(ns,'tspan')]
+   return normalize(spans.length?spans.map(s=>s.textContent||'').join(' '):t.textContent||'')
+  }).filter(Boolean)
+  return {labels,width:Number(root.getAttribute('width')),height:Number(root.getAttribute('height')),mermaidVersion:root.getAttribute('data-mermaid-version')}
+ },data.toString('utf8'))
+ console.log('PWA_FLOWCHART_EXPORT_PROOF '+JSON.stringify({phase,preview,semantic,bytes:data.length,sha256:sha(data)}))
+ assert.ok(semantic.width>0&&semantic.height>0&&Math.abs(semantic.width-preview.naturalWidth)<=1&&Math.abs(semantic.height-preview.naturalHeight)<=1,'Visible preview and exported SVG intrinsic dimensions differ')
+ for(const label of expectedLabels)assert.ok(semantic.labels.includes(label.normalize('NFC')),'Semantic SVG label missing: '+label+'; labels='+JSON.stringify(semantic.labels))
+ assert.equal(await chart.getByRole('textbox',{name:'Flowchart code',exact:true}).inputValue(),source,'Flowchart source changed after export')
+ return semantic
+}
+async function recordDirtyDuringWaiting(page,win,editor,text){
+ await page.evaluate(async()=>{
+  const reg=await navigator.serviceWorker.ready,controller=navigator.serviceWorker.controller
+  window.__studyDirtyObserver?.disconnect();window.__studyDirtyStates=[]
+  const inspect=()=>{const status=document.querySelector('.window.active [role=status][aria-live=polite]')?.textContent||'';if(/Unsaved changes|Saving locally/.test(status))window.__studyDirtyStates.push({status,waiting:reg.waiting?.state,unchangedController:navigator.serviceWorker.controller===controller,ui:document.documentElement.dataset.studyOffline})}
+  const observer=new MutationObserver(inspect);observer.observe(document.body,{subtree:true,childList:true,characterData:true})
+  window.__studyDirtyObserver=observer
+ })
+ await editor.fill(text)
+ await page.waitForFunction(()=>window.__studyDirtyStates?.some(x=>x.waiting==='installed'&&x.unchangedController&&x.ui==='update-waiting'),undefined,{timeout:10000})
+ const proof=await page.evaluate(()=>{window.__studyDirtyObserver?.disconnect();return window.__studyDirtyStates})
+ assert.ok(proof.some(x=>/Unsaved changes|Saving locally/.test(x.status)&&x.waiting==='installed'&&x.unchangedController),'Could not observe a dirty editor under waiting B and unchanged A')
+ console.log('PWA_DIRTY_DURING_WAITING '+JSON.stringify(proof))
+ assert.equal((await editor.innerText()).trim(),text)
+ await save(win)
+}
+try{
+ let {context,page}=await launch();await navigate(page);await ready(page,versionA,assetsA.length)
+ assert.equal(await page.locator('#files .finder-item').count(),0,'Disposable test profile not empty')
+ // Unrelated cache sentinel proves this app's update cleanup is namespace scoped.
+ await page.evaluate(async()=>{const c=await caches.open('qa-unrelated-synthetic-cache');await c.put(new URL('qa-unrelated.txt',location.href),new Response('preserve unrelated synthetic cache'))})
+ const note='QA update safety note',initial='தமிழ் A initial note',interrupted='தமிழ் A draft before interrupted B',valid='தமிழ் A draft before valid B',finalText='தமிழ் A dirty while B waiting · saved'
+ let win=await createRoot(page,'Note',note),editor=await wait(win.locator('.editor.tiptap[contenteditable=true]'))
+ await editor.fill(initial);await editor.blur();await save(win)
+
+ phase='interrupted B install while A editor remains open'
+ await editor.fill(interrupted)
+ release='broken-B';await startUpdate(page)
+ await page.waitForFunction(()=>window.__studyUpdateStates?.includes('redundant'),undefined,{timeout:180000})
+ assert.ok(served.some(r=>r.release==='broken-B'&&r.leaf===markerPath.slice(2)&&r.sha!==entry.sha256),'Corrupt marker was never actually served')
+ await pollAwaited('interrupted B cache deletion',()=>page.evaluate(async version=>!(await caches.keys()).includes(version),versionB),Boolean,30000)
+ await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready')
+ const failed=await assertShell(page,versionA,assetsA.length)
+ assert.ok(!failed.caches.includes(versionB),'Interrupted B cache survived')
+ assert.ok(failed.caches.includes('qa-unrelated-synthetic-cache'))
+ assert.equal((await editor.innerText()).trim(),interrupted);await save(win)
+ console.log('PASS_INTERRUPTED_B '+JSON.stringify({states:await page.evaluate(()=>window.__studyUpdateStates),active:versionA,corruptMarkerFetched:true}))
+
+ phase='valid B waiting with old A editor open'
+ await editor.fill(valid)
+ release='B';await startUpdate(page)
+ const waiting=await exactWaitingB(page)
+ assert.ok(waiting.cacheNames.includes(versionA)&&waiting.cacheNames.includes(versionB),'Both complete versions must coexist while B waits')
+ assert.equal(await page.evaluate(async({version,path})=>(await(await caches.open(version)).match(new URL(path,location.href))).text(),{version:versionB,path:markerPath}),marker.toString())
+ assert.equal((await editor.innerText()).trim(),valid)
+ await recordDirtyDuringWaiting(page,win,editor,finalText)
+
+ phase='second tab lock safe refusal while A remains open'
+ const blockedTab=await context.newPage();watch(blockedTab,'second-tab');await blockedTab.goto(url,{waitUntil:'domcontentloaded'})
+ await blockedTab.getByText('Study Desktop is open in another tab. Close that tab, then reload.',{exact:true}).waitFor({timeout:45000})
+ await blockedTab.getByText('No local database was cleared during this startup failure.',{exact:true}).waitFor()
+ assert.equal(await btn(blockedTab,'Create or manage desktop').count(),0)
+ await blockedTab.close();await page.bringToFront()
+ assert.equal((await editor.innerText()).trim(),finalText);await assertShell(page,versionA,assetsA.length,{waiting:true})
+ console.log('PASS_SECOND_TAB_REFUSAL')
+
+ phase='old A lazy Flowchart worker remains functional with B waiting and network disabled'
+ const workers=[];page.on('worker',worker=>workers.push(worker.url()))
+ // Minimize, not close, the saved A note window. The old document/client
+ // remains open so B must not activate during this offline lazy workflow.
+ await click(page.locator('#dock'),'Show desktop')
+ await page.waitForFunction(()=>!document.querySelector('.window.active:not([hidden])'))
+ // Chromium's browser-level worker update check is not always affected by
+  // Playwright context.setOffline. Stop the actual HTTP origin as well, so
+  // neither app assets nor the browser update machinery can fetch bytes.
+  await stopServer();assert.equal(server.listening,false)
+  await context.setOffline(true);const requestsBeforeOffline=served.length
+ const chartName='QA A offline lazy Flowchart',source='flowchart LR\n A[QA A old shell] --> B[தமிழ் offline update]'
+ let chart=await createRoot(page,'Flowchart',chartName)
+ await chart.getByRole('textbox',{name:'Flowchart code',exact:true}).fill(source);await chart.getByRole('textbox',{name:'Flowchart code',exact:true}).blur()
+ await verifyFlowchartPreviewAndExport(page,chart,source,['QA A old shell','தமிழ் offline update'],'A offline while B waits')
+ assert.ok(workers.some(u=>u.endsWith('/flow-worker.js'))||page.workers().some(w=>w.url().endsWith('/flow-worker.js')),'Actual lazy Flowchart worker absent')
+ await save(chart);await assertShell(page,versionA,assetsA.length,{waiting:true})
+ await closeWin(chart);await click(page.locator('#dock'),'Show '+note);win=await named(page,note);editor=win.locator('.editor.tiptap')
+ assert.equal((await editor.innerText()).trim(),finalText);await save(win);await closeWin(win)
+ assert.equal(served.length,requestsBeforeOffline,'Unexpected HTTP network access during old A lazy offline workflow')
+ console.log('PASS_OLD_LAZY_FLOWCHART_OFFLINE')
+
+ phase='close all old clients, then valid B cold reopen online'
+ await context.setOffline(false)
+ await assertShell(page,versionA,assetsA.length,{waiting:true})
+ await closeContext(context)
+ ;({context,page}=await launch());await navigate(page);const after=await ready(page,versionB,assetsB.length)
+ assert.ok(!after.caches.includes(versionA),'Obsolete A cache not cleaned after successful activation')
+ assert.ok(after.caches.includes(versionB)&&after.caches.includes('qa-unrelated-synthetic-cache'),'B or unrelated synthetic cache missing')
+ const markerProof=await page.evaluate(async({version,path})=>{const r=await(await caches.open(version)).match(new URL(path,location.href));return r?.text()},{version:versionB,path:markerPath})
+ assert.equal(markerProof,marker.toString())
+ const unrelated=await page.evaluate(async()=>{const r=await(await caches.open('qa-unrelated-synthetic-cache')).match(new URL('qa-unrelated.txt',location.href));return r?.text()});assert.equal(unrelated,'preserve unrelated synthetic cache')
+ win=await openRoot(page,note,'Note');editor=await wait(win.locator('.editor.tiptap[contenteditable=true]'));assert.equal((await editor.innerText()).trim(),finalText);await closeWin(win)
+ chart=await openRoot(page,chartName,'Flowchart');assert.equal(await chart.getByRole('textbox',{name:'Flowchart code',exact:true}).inputValue(),source)
+ await verifyFlowchartPreviewAndExport(page,chart,source,['QA A old shell','தமிழ் offline update'],'B reopened saved Flowchart')
+ await closeWin(chart);await closeContext(context)
+ assert.deepEqual(errors,[],'Browser page errors');assert.deepEqual(blocked,[],'Unexpected requests')
+ console.log('PWA_UPDATE_SAFETY_PASS '+JSON.stringify({versionA,versionB,interruptedBRetainedA:true,dirtyWhileWaiting:true,oldLazyFlowchartOffline:true,secondTabRefused:true,exactDataAfterB:true,unrelatedCachePreserved:true,serverRequests:served.length}))
+}catch(e){
+ const diagnostics=primary&&!primary.isClosed()?await primary.evaluate(async()=>({text:document.body.innerText.slice(0,1800),ui:document.documentElement.dataset.studyOffline,updateStates:window.__studyUpdateStates,dirtyStates:window.__studyDirtyStates,caches:await caches.keys(),waiting:(await navigator.serviceWorker.getRegistration())?.waiting?.state})).catch(()=>null):null
+ console.error('PWA_UPDATE_SAFETY_FAIL '+JSON.stringify({phase,error:String(e?.stack||e),diagnostics,errors,blocked,lastServerRequests:served.slice(-12)}));process.exitCode=1
+}finally{
+ await Promise.allSettled([...contexts].map(c=>c.close()))
+ await stopServer()
+ await rm(profile,{recursive:true,force:true})
+}

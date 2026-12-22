@@ -1,0 +1,86 @@
+// Content-addressed, versioned offline shell. ASSETS is generated at build time;
+// it never includes user records, external links, or the worker itself.
+const version='study-desktop-shell-REVISION', root=new URL('./',self.location.href);
+const assets=ASSETS.map(entry=>({...entry,url:new URL(entry.path,root).href}));
+const index=new URL('./index.html',root).href;
+const assetByPath=new Map(assets.map(asset=>[new URL(asset.url).pathname,asset]));
+const offlineError=()=>new Response('<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Study Desktop · Offline setup</title><h1>Study Desktop</h1><p>Offline app files are incomplete. Reconnect and open Study Desktop again until offline preparation finishes. Do not clear browser data; your saved files have not been changed.</p></html>',{status:503,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; base-uri 'none'"}});
+function hex(bytes){return [...new Uint8Array(bytes)].map(b=>b.toString(16).padStart(2,'0')).join('')}
+async function verifiedFetch(asset){
+  if(self.navigator?.onLine===false)throw Error('Offline app files unavailable');
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
+  try{
+    const request=new Request(asset.url,{cache:'reload',credentials:'same-origin',signal:controller.signal});
+    const response=await fetch(request);
+    if(!response.ok||response.redirected||response.type==='opaque')throw Error('Offline asset unavailable');
+    const bytes=await response.clone().arrayBuffer();
+    if(bytes.byteLength!==asset.bytes||hex(await crypto.subtle.digest('SHA-256',bytes))!==asset.sha256)throw Error('Offline asset changed; wait for the current app update.');
+    return response;
+  }finally{clearTimeout(timer)}
+}
+async function missing(cache){
+  const matches=await Promise.all(assets.map(asset=>cache.match(asset.url)));
+  return assets.filter((asset,i)=>!matches[i]);
+}
+async function fill(cache,list){
+  // Bounded concurrency: even a future worker/WASM bundle is not all buffered simultaneously.
+  for(let i=0;i<list.length;i+=3){
+    const results=await Promise.allSettled(list.slice(i,i+3).map(async asset=>cache.put(asset.url,await verifiedFetch(asset))));
+    const fail=results.find(result=>result.status==='rejected');
+    if(fail)throw fail.reason;
+  }
+}
+async function shellStatus(){
+  const cache=await caches.open(version), left=await missing(cache);
+  return {type:'study-shell-status',version,ready:left.length===0,expected:assets.length,cached:assets.length-left.length};
+}
+self.addEventListener('install',event=>event.waitUntil((async()=>{
+  try{
+    if(!assets.some(asset=>asset.url===index))throw Error('Offline index missing from build');
+    const cache=await caches.open(version);
+    // Always verify the release bytes, not stale HTTP-cache copies.
+    await fill(cache,assets);
+  }catch(error){
+    // This version never becomes active on an incomplete install.
+    await caches.delete(version).catch(()=>{});
+    throw error;
+  }
+  // No skipWaiting: existing editors keep their coherent older release until closed.
+})()));
+self.addEventListener('activate',event=>event.waitUntil((async()=>{
+  // Retain older active shell caches until the new release is complete. Never
+  // delete user-data or unrelated CacheStorage entries.
+  if((await shellStatus()).ready){
+    for(const key of await caches.keys())if(key.startsWith('study-desktop-shell-')&&key!==version)await caches.delete(key);
+  }
+  await self.clients.claim();
+})()));
+self.addEventListener('message',event=>{
+  if(event.data?.type!=='study-shell-status'||!event.ports?.[0])return;
+  const port=event.ports[0];
+  event.waitUntil(shellStatus().then(status=>port.postMessage(status)).catch(()=>port.postMessage({type:'study-shell-status',version,ready:false,expected:assets.length,cached:0})));
+});
+self.addEventListener('fetch',event=>{
+  const request=event.request,url=new URL(request.url);
+  if(request.method!=='GET'||url.origin!==root.origin||request.headers.has('range'))return;
+  const home=request.mode==='navigate'&&(url.pathname===root.pathname||url.pathname===new URL(index).pathname);
+  const asset=assetByPath.get(url.pathname);
+  if(!home&&!asset)return;
+  event.respondWith((async()=>{
+    try{
+      const cache=await caches.open(version);
+      if(home){
+        // Verify presence before returning HTML; a partial shell must not launch
+        // into a blank page. Online repair checks exact release hashes.
+        const left=await missing(cache);
+        if(left.length)await fill(cache,left);
+        return (await cache.match(index))||offlineError();
+      }
+      const cached=await cache.match(asset.url);
+      if(cached)return cached;
+      const response=await verifiedFetch(asset);
+      await cache.put(asset.url,response.clone()).catch(()=>{});
+      return response;
+    }catch{return home?offlineError():Response.error()}
+  })());
+});
