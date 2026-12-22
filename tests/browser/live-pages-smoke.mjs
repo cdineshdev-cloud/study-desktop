@@ -106,7 +106,7 @@ let phase='launch',page
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const active=p=>p.locator('.window.active:not([hidden])')
 async function wait(l){await l.waitFor({state:'visible',timeout:45000});return l}
-async function click(scope,name){await (await wait(btn(scope,name))).click()}
+async function click(scope,name){const control=await wait(btn(scope,name));if(name==='Create or manage desktop')await control.focus();await control.click()}
 async function launch(offline){
  const context=await chromium.launchPersistentContext(profile,{headless:true,viewport:{width:1280,height:800},serviceWorkers:'allow',acceptDownloads:false})
  contexts.add(context)

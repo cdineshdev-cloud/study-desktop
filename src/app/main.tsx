@@ -1,0 +1,474 @@
+import {beginOperationProgress} from '../shared/operation-progress'
+import React,{useEffect,useState,useRef,useMemo,useCallback,lazy,Suspense} from 'react'
+import {createRoot} from 'react-dom/client'
+import {ArrowLeft,ChevronLeft,ChevronRight,Search,Settings,Trash2,FileText,Layers3,Folder,Plus,X,Maximize2,Minus,Copy,Download,Upload,Monitor,ChevronUp} from 'lucide-react'
+import {type Entry,type Position,type StudyChange,isCollection,items,groups,positions,prefs,db,init,get,kids,title,path,chain,searchCommittedPage,norm,type SearchCursor,put,fresh,pos,unsaved,toast,warning,changed,trashed,backup,readBackup,exportBackupReceipt,verifyBackupReceipt,clearWorkspace,type BackupReceipt,patch,setPrefs,beginAttachmentIngestion,purge,topIds,tree,link,restoreLocation,restoreNameTaken,restoreTrash,restoreSuggestedName} from '../storage/store'
+import {B,Icon,modal,field,pick,storeFile,wallpaper} from '../shared/common'
+import Finder from '../desktop/finder'
+import {useEntrySnapshot} from '../storage/entry-subscription'
+import {displayFileName,displayPath,resolveWindowTarget,availableCollectionRoute,canLeaveCollection,handleCollectionBack,type CollectionViewProps} from '../desktop/collection-routing'
+import Deck from '../features/terms/deck'
+import DynamicIsland from '../desktop/dynamic-island'
+import {ConceptDocument,FlowchartDocument} from '../features/legacy/study-files'
+import {draft,schedule,saveDraft,flushAll} from '../shared/editor/drafts'
+import SaveStatus from '../shared/editor/save-status'
+import LazyOutletBoundary from '../shared/lazy-outlet-boundary'
+import {prepareOffline} from '../pwa/pwa'
+import OfflinePreparationStatus from '../pwa/offline-status'
+import {fitPosition,transformPosition,displayPosition,snapTarget,snappedPosition,floatingPosition,resizeEdges,type ResizeEdge,type SnapTarget} from '../desktop/window-geometry'
+import {DockWindowButton,DockDesktopButton,DockContextMenu,type DockMenuRequest,type DockAction} from '../desktop/dock-menu'
+const Editor=React.memo(lazy(()=>import('../shared/editor/editor')))
+const NotesCollection=lazy(()=>import('../features/notes/notes-collection'))
+const ConceptsCollection=lazy(()=>import('../features/concepts/concepts-collection'))
+const FlowchartsCollection=lazy(()=>import('../features/flowcharts/flowcharts-collection'))
+const StickyCollection=lazy(()=>import('../features/sticky/sticky-collection'))
+const PortableBackupPanel=lazy(()=>import('../backup/portable-backup-panel').then(m=>({default:m.PortableBackupPanel})))
+const StartupLibraryRecovery=lazy(()=>import('../backup/portable-backup-panel').then(m=>({default:m.LibraryRecovery})))
+const mobile=()=>matchMedia('(max-width:650px), (max-height:480px) and (pointer:coarse)').matches
+type Win={key:string,id:string,childId?:string,back:string[],forward:string[],min:boolean,p:Position,z:number}
+let serial=10
+function initialPos(key:string,i:number):Position{
+ const old=positions.get(key),w=Math.min(innerWidth-24,Math.max(340,Math.min(880,innerWidth*.72))),h=Math.min(innerHeight-90,Math.max(310,innerHeight*.76))
+ return old?{...old}:{id:key,x:Math.max(8,(innerWidth-w)/2+(i%5)*18),y:Math.max(8,(innerHeight-h)/2-20+(i%5)*12),w,h,max:false}
+}
+const availableFolder=(id:string)=>id===''||(get(id)?.type==='folder'&&!trashed(id))
+function historyIndex(ids:string[]){for(let i=ids.length-1;i>=0;i--)if(availableFolder(ids[i]))return i;return -1}
+function historyTarget(ids:string[]){const index=historyIndex(ids);return index<0?undefined:ids[index]}
+const WALLPAPER_PRESETS={Lake:'url("lake.svg")',Midnight:'linear-gradient(145deg,#111a38,#30365d 50%,#151825)',Ocean:'linear-gradient(155deg,#0b3460,#237aab 60%,#40c7bf)',Sand:'linear-gradient(155deg,#9a7862,#b8997e 45%,#d5c1a0)',Paper:'linear-gradient(155deg,#bcc2ca,#e9edf2)'} as const
+let wallpaperUrl='',wallpaperAssetId='',wallpaperGeneration=0,wallpaperUploadInProgress=false
+function appearance(){
+ const root=document.documentElement,theme=prefs.theme
+ root.dataset.theme=theme;root.classList.toggle('dark',theme==='Dark'||theme==='Focus'||(theme==='System'&&matchMedia('(prefers-color-scheme:dark)').matches));root.classList.toggle('reduce-motion',prefs.reduce)
+ root.style.setProperty('--icon-size',prefs.size+'px');root.style.setProperty('--grid-gap',prefs.gap+'px');root.style.setProperty('--window-opacity',String(prefs.opacity/100))
+ const custom=prefs.wall==='Custom'?prefs.custom:'',generation=++wallpaperGeneration
+ // Theme/spacing changes and resize do not manufacture another URL for the
+ // same rendered asset. Only the latest asynchronous read may set the screen.
+ if(custom&&wallpaperUrl&&wallpaperAssetId===custom){document.body.style.backgroundImage='url("'+wallpaperUrl+'")';return}
+ document.body.style.backgroundImage=WALLPAPER_PRESETS[prefs.wall as keyof typeof WALLPAPER_PRESETS]??WALLPAPER_PRESETS.Lake
+ if(wallpaperUrl)URL.revokeObjectURL(wallpaperUrl)
+ wallpaperUrl='';wallpaperAssetId=''
+ if(custom)void wallpaper(custom).then(url=>{
+  if(generation!==wallpaperGeneration||prefs.wall!=='Custom'||prefs.custom!==custom){if(url)URL.revokeObjectURL(url);return}
+  if(url){wallpaperUrl=url;wallpaperAssetId=custom;document.body.style.backgroundImage='url("'+url+'")'}
+ })
+}
+async function uploadWallpaper(file:File,close:()=>void){
+ if(wallpaperUploadInProgress)throw Error('Wait for the current wallpaper to finish saving.')
+ const end=beginAttachmentIngestion();wallpaperUploadInProgress=true
+ try{
+  // Keep the entire asset+preference operation busy (storeFile uses its own
+  // nested guard). Backup/restore and the unload guard cannot overtake it.
+  const id=await storeFile(file,true),previous={wall:prefs.wall,custom:prefs.custom}
+  Object.assign(prefs,{wall:'Custom',custom:id})
+  try{await setPrefs()}catch(error){
+   Object.assign(prefs,previous)
+   // If storage recovers, clear the dirty preference flag by restoring the
+   // previous settings before reporting the original failure. Never delete an
+   // uploaded binary, which might also be referenced by a note.
+   await Promise.resolve().then(setPrefs).catch(()=>{});throw error
+  }
+  appearance();changed();close();toast('Custom wallpaper saved')
+ }finally{wallpaperUploadInProgress=false;end()}
+}
+function WallpaperUploadButton({close}:{close:()=>void}){
+ const [busy,setBusy]=useState(false),alive=useRef(true)
+ useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
+ return <B label="Upload wallpaper" disabled={busy} on={()=>{
+  if(wallpaperUploadInProgress){toast('Wait for the current wallpaper to finish saving.');return}
+  pick('image/*',async f=>{if(alive.current)setBusy(true);try{await uploadWallpaper(f,close)}finally{if(alive.current)setBusy(false)}})
+ }}>{busy?'Saving wallpaper…':'Upload & apply image'}</B>
+}
+/** The gallery is a transient form, never a preference write until Apply.
+ * Preview reuses the live custom URL if possible; otherwise owns exactly its
+ * own short-lived URL to the existing stored BLOB. */
+function WallpaperGallery(){
+ const custom=prefs.custom
+ const [preview,setPreview]=useState(()=>custom&&wallpaperAssetId===custom&&wallpaperUrl?wallpaperUrl:'')
+ const [loading,setLoading]=useState(()=>!!custom&&!(wallpaperAssetId===custom&&wallpaperUrl))
+ useEffect(()=>{
+  if(!custom||wallpaperAssetId===custom&&wallpaperUrl)return
+  let live=true,owned=''
+  void wallpaper(custom).then(url=>{
+   if(!live){if(url)URL.revokeObjectURL(url);return}
+   owned=url;setPreview(url);setLoading(false)
+  })
+  return()=>{live=false;if(owned)URL.revokeObjectURL(owned)}
+ },[custom])
+ const choices=[...Object.keys(WALLPAPER_PRESETS),...(custom?['Custom']:[])]
+ const chosen=choices.includes(prefs.wall)?prefs.wall:'Lake'
+ return <fieldset className="wallpaper-gallery"><legend>Change background</legend>
+  <div className="wallpaper-tiles">{choices.map(name=><label key={name} className="wallpaper-choice">
+   <input type="radio" name="wall" value={name} aria-label={name==='Custom'?'Custom wallpaper':name+' wallpaper'} defaultChecked={chosen===name}/>
+   <span className="wallpaper-thumb" aria-hidden="true" data-preview={name==='Custom'?(loading?'loading':preview?'ready':'unavailable'):undefined} style={{backgroundImage:name==='Custom'?(preview?'url("'+preview+'")':WALLPAPER_PRESETS.Lake):WALLPAPER_PRESETS[name as keyof typeof WALLPAPER_PRESETS]}}/>
+   <span className="wallpaper-name">{name==='Custom'?'Custom image':name}<span className="wallpaper-tick" aria-hidden="true">✓</span></span>
+  </label>)}</div>
+  {custom&&!loading&&!preview&&<small role="status">Custom image unavailable; the Lake background is used until a supported image is selected.</small>}
+ </fieldset>
+}
+function preferences(){
+ if(wallpaperUploadInProgress){toast('Wait for the current wallpaper to finish saving.');return}
+ modal('Appearance',close=><><WallpaperGallery/><WallpaperUploadButton close={close}/>
+ <label>Theme<select name="theme" defaultValue={prefs.theme}>{['System','Light','Dark','Focus','Retro','Sketch','Notebook'].map(x=><option key={x}>{x}</option>)}</select></label>
+ <label>Icon size<input type="range" name="size" min="45" max="100" defaultValue={prefs.size}/></label>
+ <label>Grid spacing<input type="range" name="gap" min="4" max="28" defaultValue={prefs.gap}/></label>
+ <label>Window opacity<input type="range" name="opacity" min="85" max="100" defaultValue={prefs.opacity}/></label>
+ <label className="row"><input type="checkbox" name="reduce" defaultChecked={prefs.reduce}/> Reduce motion</label><OfflinePreparationStatus/></>,'Apply',async f=>{if(wallpaperUploadInProgress)throw Error('Wait for the wallpaper to finish saving.');Object.assign(prefs,{theme:field(f,'theme'),wall:field(f,'wall'),size:Number(f.get('size')),gap:Number(f.get('gap')),opacity:Number(f.get('opacity')),reduce:f.has('reduce')});await setPrefs();appearance();changed()},false,'wallpaper-dialog')
+}
+let lastBackup:BackupReceipt|undefined
+function BackupPanel({close}:{close:()=>void}){
+ const [receipt,setReceipt]=useState(lastBackup),[busy,setBusy]=useState(false),[portableBusy,setPortableBusy]=useState(false)
+ const blocked=busy||portableBusy
+ const exportNow=async(format:'json'|'parquet')=>{
+  if(blocked)return
+  if(document.querySelector('[data-attachment-busy]')){toast('Wait for attachments to finish before exporting.');return}
+  setBusy(true);const island=beginOperationProgress('export','Preparing '+format.toUpperCase()+' backup');try{await flushAll().catch(()=>{});if(document.querySelector('[data-attachment-busy]'))throw Error('Wait for attachments to finish before exporting.');const r=await exportBackupReceipt(format);lastBackup=r;setReceipt(r);toast('Backup prepared. Save the downloaded file.')}catch(e){toast((e as Error).message)}finally{island.end();setBusy(false)}
+ }
+ const restore=(accept:string,reader:(file:File)=>Promise<{count:number,restore:()=>Promise<void>}>)=>pick(accept,async file=>{
+  if(document.querySelector('[data-attachment-busy]'))throw Error('Wait for attachments to finish before importing.')
+  const inspecting=beginOperationProgress('import','Reading legacy backup');let candidate:Awaited<ReturnType<typeof reader>>;try{candidate=await reader(file)}finally{inspecting.end()}close();modal('Replace this desktop?',<><p>This backup contains {candidate.count} items. Import replaces the current local workspace, including Trash and study progress.</p><B label="Export current data" on={()=>void (async()=>{const saving=beginOperationProgress('export','Preparing JSON backup');try{await flushAll().catch(()=>{});if(document.querySelector('[data-attachment-busy]'))throw Error('Wait for attachments to finish before exporting.');await backup()}catch(e){toast(e instanceof Error?e.message:String(e))}finally{saving.end()}})()}>Export current backup</B></>,'Replace',async()=>{if(document.querySelector('[data-attachment-busy]'))throw Error('Wait for attachments to finish before importing.');await flushAll();if(document.querySelector('[data-attachment-busy]'))throw Error('Wait for attachments to finish before importing.');const applying=beginOperationProgress('import','Restoring legacy backup');try{await candidate.restore()}finally{applying.end()}},true)
+ })
+ const clear=()=>{if(!receipt)return;pick('.'+receipt.format,async file=>{
+  await flushAll();const verified=await verifyBackupReceipt(file,receipt);close()
+  modal('Clear local Study Desktop data?',<><p>Backup verified. This removes all {verified.count} items, attachments, progress and preferences from the current local library. Other retained libraries and your downloaded backup are not removed. Keep it safe: import it later to recover.</p><label>Type CLEAR to confirm<input name="confirmation" required autoComplete="off" placeholder="CLEAR"/></label></>,'Clear local data',async f=>{
+   if(field(f,'confirmation')!=='CLEAR')throw Error('Type CLEAR exactly to confirm.')
+   if(document.querySelector('[data-attachment-busy]'))throw Error('Wait for attachments to finish.')
+   await flushAll();await clearWorkspace(verified)
+  },true)
+ })}
+ return <><p>Your folders, notes, cards and attachments stay in this browser. Keep a backup before clearing browser data or switching devices.</p><LazyOutletBoundary label="Portable backup tools"><Suspense fallback={<p role="status">Opening portable backup tools…</p>}><PortableBackupPanel disabled={busy} onBlockLegacy={setPortableBusy}/></Suspense></LazyOutletBoundary><h3>Legacy backup formats</h3><div className="row flex-wrap"><B label="Export Parquet backup" disabled={blocked} cls="primary" on={()=>void exportNow('parquet')}><Download/> Export Parquet</B>
+ <B label="Import Parquet backup" disabled={blocked} on={()=>restore('.parquet',async file=>(await import('../backup/parquet')).readParquet(file))}><Upload/> Import Parquet</B>
+ <B label="Export JSON backup" disabled={blocked} on={()=>void exportNow('json')}><Download/> Export JSON</B>
+ <B label="Import JSON backup" disabled={blocked} on={()=>restore('.json,application/json',readBackup)}><Upload/> Import JSON</B></div>
+ <p className="muted">{busy?'Preparing backup…':'Parquet is compressed. JSON is readable and compatible with older Study Desktop exports. Both include images and attachments.'}</p>
+ {receipt&&<section className="backup-receipt"><p><strong>Last export</strong><br/>{receipt.filename}<br/><small>{(receipt.bytes/1024).toFixed(1)} KB · reselect the saved file to verify before clearing.</small></p><B label="Verify backup and clear local data" disabled={blocked} cls="danger" on={clear}><Trash2/> Verify backup & clear local data</B></section>}</>
+}
+function backups(){
+ if(document.querySelector('[data-attachment-busy]')){toast('Wait for the attachment to finish.');return}
+ modal('Backups & storage',close=><BackupPanel close={close}/>)
+}
+function TrashDialog(){
+ const [v,setV]=useState(0);useEffect(()=>{const f=()=>setV(n=>n+1);window.addEventListener('study-change',f);return()=>window.removeEventListener('study-change',f)},[])
+ const rows=[...items.values()].filter(x=>x.trash&&!chain(x.parentId).some(p=>p.trash)).sort((a,b)=>(b.trash??0)-(a.trash??0))
+ async function restore(id:string){
+  await flushAll();const x=get(id);if(!x?.trash)throw Error('This item is no longer in Trash.')
+  const status=restoreLocation(x)
+  if(status==='trashed')throw Error('Restore the original parent folder or flashcard file from Trash first.')
+  const complete=async(choice:{name?:string;destination?:string}={})=>{await flushAll();const y=await restoreTrash(id,choice);toast('Restored '+title(y)+' to '+path(y.parentId))}
+  if(status==='missing'){
+   if(x.type==='card'){
+    const decks=[...items.values()].filter(y=>y.type==='deck'&&restoreLocation(x,y.id)==='available').sort((a,b)=>path(a.id).localeCompare(path(b.id)))
+    if(!decks.length)throw Error('The original flashcard file is missing. Create or restore a flashcard file first; this card stays in Trash.')
+    modal('Restore to flashcard file',<><p>The original flashcard file is missing. Choose a destination and name. Existing cards will not be replaced.</p><label>Flashcard file<select name="destination" required defaultValue=""><option value="" disabled>Choose a flashcard file</option>{decks.map(y=><option key={y.id} value={y.id}>{path(y.id)}</option>)}</select></label><label>Card title<input name="name" required maxLength={160} defaultValue={title(x).slice(0,160)}/></label></>,'Restore',f=>complete({destination:field(f,'destination'),name:field(f,'name')}))
+   }else{
+    modal('Restore to Desktop',<><p>The original folder is missing. Restore this item to Desktop under the name below. Existing files will not be replaced.</p><label>Name<input name="name" required maxLength={160} defaultValue={restoreSuggestedName(x,'')}/></label></>,'Restore to Desktop',f=>complete({destination:'',name:field(f,'name')}))
+   }
+   return
+  }
+  if(restoreNameTaken(x)){
+   modal('Keep both items',<><p>An item named “{title(x)}” already exists in {path(x.parentId)}. Restore this item with a different name to keep both. The existing item will not be changed.</p><label>Restore as<input name="name" required maxLength={160} defaultValue={restoreSuggestedName(x)}/></label></>,'Keep both',f=>complete({name:field(f,'name')}))
+   return
+  }
+  await complete()
+ }
+ return <><p className="muted">Trash stays here until you permanently delete it. Restoring a folder restores its contents, except items separately placed in Trash.</p>{!rows.length?<p>No items in Trash.</p>:rows.map(x=><div className="trash-row row" key={x.id}><Icon x={x}/><div className="grow"><strong>{displayFileName(x)}</strong><small>{restoreLocation(x)==='missing'?'Original location unavailable':displayPath(x.parentId)}</small></div><B label={'Restore '+title(x)} on={()=>void restore(x.id).catch(e=>toast(e.message))}>Restore</B><B label={'Permanently delete '+title(x)} on={()=>modal('Permanently delete?',<p>{title(x)} and {tree([x.id]).length-1} nested items will be removed permanently.</p>,'Delete permanently',async()=>{await flushAll();await purge(x.id)},true)}>Delete</B></div>)}</>
+}
+function spotlight(open:(id:string)=>void){
+ function Results({close}:{close:()=>void}){
+  const [q,setQ]=useState(''),[revision,setRevision]=useState(0),[cursor,setCursor]=useState<SearchCursor|null>(null),[result,setResult]=useState<{query:string,revision:number,cursor:SearchCursor|null,rows:Entry[],next:SearchCursor|null,error:string}|null>(null)
+  const query=norm(q)
+  useEffect(()=>{const change=(event:Event)=>{if((event as CustomEvent).detail?.kind==='progress')return;setRevision(n=>n+1);setCursor(null)};window.addEventListener('study-change',change);return()=>window.removeEventListener('study-change',change)},[])
+  useEffect(()=>{
+   if(!query){setResult(null);return}
+   const controller=new AbortController(),rows:Entry[]=[]
+   const timer=window.setTimeout(async()=>{
+    let next=cursor;try{
+     do{const page=await searchCommittedPage(query,next,100-rows.length,96,controller.signal);rows.push(...page.rows);next=page.next
+      if(controller.signal.aborted)return
+      if(next&&rows.length<100)await new Promise(r=>setTimeout(r,0))
+     }while(next&&rows.length<100)
+     if(!controller.signal.aborted)setResult({query,revision,cursor,rows,next,error:''})
+    }catch(e){if(!controller.signal.aborted)setResult({query,revision,cursor,rows:[],next:null,error:e instanceof Error?e.message:'Search unavailable'})}
+   },110)
+   return()=>{window.clearTimeout(timer);controller.abort()}
+  },[query,revision,cursor])
+  const shown=result?.query===query&&result.revision===revision&&result.cursor===cursor?result:null
+  return <><input type="search" autoFocus value={q} placeholder="Search folders and study files" aria-label="Search Study Desktop" onChange={e=>{setQ(e.target.value);setCursor(null)}}/><div id="results" aria-busy={!!query&&!shown}>{shown?.rows.map(x=><B key={x.id} cls="match" label={'Open '+displayFileName(x)} on={()=>{if(!get(x.id)||trashed(x.id)){toast('This item is no longer available.');return}close();open(x.id)}}><Icon x={x}/><span><strong>{displayFileName(x)}</strong><small>{displayPath(x.parentId)}</small></span></B>)}
+   {query&&!shown&&<p className="muted" role="status">Searching…</p>}{shown?.error&&<p role="alert">{shown.error} <button type="button" onClick={()=>setRevision(n=>n+1)}>Retry</button></p>}
+   {shown&&!shown.error&&!shown.rows.length&&<p className="muted">{cursor?'No further matching items.':'No matching items.'}</p>}
+   {shown?.next&&<B label="More search results" on={()=>setCursor(shown.next)}>More results</B>}{cursor&&shown&&<B label="First search results" on={()=>setCursor(null)}>First results</B>}
+  </div></>
+ }
+
+ modal('Spotlight',close=><Results close={close}/>,undefined,undefined,false,'spotlight')
+}
+function Document({id}:{id:string}){
+ const x=get(id)!,isCard=x.type==='card',existing=draft.get(id),[name,setName]=useState(existing?.name??x.name),[answer,setAnswer]=useState(existing?.answer??x.answer??''),[trick,setTrick]=useState(existing?.trick??x.trick??'')
+ const updateHtml=useCallback((html:string)=>schedule(id,{html}),[id])
+ useEffect(()=>{if(!draft.has(id)&&!(document.activeElement?.closest('[aria-label="Note title"],[aria-label="Card title"]')))setName(x.name)},[x.name,id])
+ return <article className="scroll document" key={id}>
+ <label className="doc-title-label">{isCard?'Title (required for study)':'Note title'}<input className="document-title" aria-label={isCard?'Card title':'Note title'} placeholder={isCard?'Enter question or term':'Untitled note'} value={name} onChange={e=>{setName(e.target.value);schedule(id,{name:e.target.value})}} onBlur={()=>void saveDraft(id).catch(()=>{})}/></label>
+ {isCard&&<div className="doc-fields"><label>Meaning / Answer<textarea rows={3} value={answer} onChange={e=>{setAnswer(e.target.value);schedule(id,{answer:e.target.value})}} onBlur={()=>void saveDraft(id).catch(()=>{})}/></label><label>Memory Trick<textarea rows={2} value={trick} onChange={e=>{setTrick(e.target.value);schedule(id,{trick:e.target.value})}} onBlur={()=>void saveDraft(id).catch(()=>{})}/></label><h3>Extra</h3></div>}
+ <LazyOutletBoundary label="Editor"><Suspense fallback={<p className="muted">Opening editor…</p>}><Editor initial={existing?.html??x.html??''} onChange={updateHtml}/></Suspense></LazyOutletBoundary>
+ <SaveStatus id={id} detail={isCard&&!name.trim()?'Untitled draft (not included in study)':'This browser only'}/></article>
+}
+type NavKind='direct'|'back'|'forward'
+type WindowContentProps={id:string,childId?:string,windowKey:string,flowActive:boolean,collectionActive:boolean,back:string|undefined,forward:string|undefined,onOpen:(id:string)=>void,onNav:(key:string,to:string,kind?:NavKind)=>void,onChild:(key:string,childId?:string)=>void,onMinimize:(key:string)=>void,onTrash:()=>void,onAppearance:()=>void,onBackup:()=>void,onSpotlight:()=>void}
+const WindowContent=React.memo(function WindowContent({id,childId,windowKey,flowActive,collectionActive,back,forward,onOpen,onNav,onChild,onMinimize,onTrash,onAppearance,onBackup,onSpotlight}:WindowContentProps){
+ const x=useEntrySnapshot(id)
+ const navigate=useCallback((to:string)=>onNav(windowKey,to),[windowKey,onNav])
+ const goBack=useCallback(()=>{if(back!==undefined)onNav(windowKey,back,'back')},[windowKey,onNav,back])
+ const goForward=useCallback(()=>{if(forward!==undefined)onNav(windowKey,forward,'forward')},[windowKey,onNav,forward])
+ const onOpenChild=useCallback((target?:string)=>onChild(windowKey,target),[windowKey,onChild])
+ const minimizeOwner=useCallback(()=>onMinimize(windowKey),[windowKey,onMinimize])
+ if(id&&!x)return null
+ if(!x||x.type==='folder')return <Finder key={id} id={id} onOpen={onOpen} onNavigate={navigate} onBack={goBack} onForward={goForward} canBack={back!==undefined} canForward={forward!==undefined} onTrash={onTrash} onAppearance={onAppearance} onBackup={onBackup} onSpotlight={onSpotlight}/>
+ if(isCollection(x.type)){
+  const props:CollectionViewProps={id,childId,onOpenChild,active:collectionActive,onMinimize:minimizeOwner}
+  if(x.type==='deck')return <Deck key={id} {...props}/>
+  const Collection=x.type==='notes'?NotesCollection:x.type==='concepts'?ConceptsCollection:x.type==='flowcharts'?FlowchartsCollection:StickyCollection
+  return <LazyOutletBoundary label={displayFileName(x)}><Suspense fallback={<p className="muted" role="status">Opening file…</p>}><Collection key={id} {...props}/></Suspense></LazyOutletBoundary>
+ }
+ if(x.type==='concept')return <ConceptDocument key={id} id={id}/>
+ if(x.type==='flowchart')return <FlowchartDocument key={id} id={id} active={flowActive}/>
+ return <Document key={id} id={id}/>
+})
+// Only fields consumed by shell labels/icons/navigation/availability are part
+// of shell identity. Body, answer, session and progress are not.
+function iconVersion(x:Entry|undefined){return x?JSON.stringify([x.type,x.color,x.symbol,x.type==='note'&&x.label==='Study Desktop Sticky Note v1',!!x.star]):''}
+function shellSignature(wins:Win[],menuOpen:boolean){
+ return JSON.stringify(wins.map(w=>{const x=get(w.id);return [w.key,w.id,!!x,x?displayFileName(x):'',iconVersion(x),!!w.id&&trashed(w.id),w.childId!==undefined?availableCollectionRoute(w.id,w.childId):null,historyTarget(w.back),historyTarget(w.forward),menuOpen?displayPath(w.id):'',menuOpen?x?.parentId:undefined]}))
+}
+const DockHome=React.memo(function DockHome({mobile,onShow}:{mobile:boolean,onShow:()=>void}){
+ return <DockDesktopButton mobile={mobile} onShow={onShow}><span className="dock-system-icon"><Monitor/></span><span className="dock-label">Desktop</span></DockDesktopButton>
+})
+const DockItem=React.memo(function DockItem({windowKey,entryId,label,iconKey:_,active,minimized,expanded,mobile,onRaise,onFocus,onMenu}:{windowKey:string,entryId:string,label:string,iconKey:string,active:boolean,minimized:boolean,expanded:boolean,mobile:boolean,onRaise:(key:string)=>void,onFocus:()=>void,onMenu:(request:DockMenuRequest)=>void}){
+ const x=get(entryId)
+ return <DockWindowButton windowKey={windowKey} label={label} active={active} minimized={minimized} expanded={expanded} mobile={mobile} onShow={keyboard=>{onRaise(windowKey);if(keyboard)onFocus()}} onMenu={onMenu}>{x?<Icon x={x}/>:<span className="dock-system-icon"><Folder/></span>}<span className="dock-label">{label}</span><span className="dock-state" aria-hidden="true">{active?'Active':minimized?'Minimized':'Open'}</span></DockWindowButton>
+})
+
+function App(){
+ const [wins,setWins]=useState<Win[]>([]),[tick,setTick]=useState(0),[phone,setPhone]=useState(mobile),[error,setError]=useState(''),[ready,setReady]=useState(false),[dockOpen,setDockOpen]=useState(false),[viewport,setViewport]=useState(()=>({width:innerWidth,height:innerHeight}))
+ const [dockMenu,setDockMenu]=useState<DockMenuRequest|null>(null)
+ const dockGesture=useRef<{id:number,x:number,y:number}|null>(null),suppressDockPointerClick=useRef(false)
+ // Consume exactly the trailing pointer click, not a wall-clock period.
+ const dockHandleRef=useCallback((element:HTMLButtonElement|null)=>{if(!element){dockGesture.current=null;suppressDockPointerClick.current=false}},[])
+ const latest=useRef(wins);latest.current=wins
+ const shellRef=useRef(''),menuOpenRef=useRef(false);menuOpenRef.current=!!dockMenu;shellRef.current=shellSignature(wins,menuOpenRef.current)
+ useEffect(()=>{const cleanupOffline=prepareOffline(),refresh=(event:Event)=>{const detail=(event as CustomEvent<StudyChange>).detail;if(detail?.kind==='progress')return;const signature=shellSignature(latest.current,menuOpenRef.current);if(!detail||signature!==shellRef.current){shellRef.current=signature;setTick(n=>n+1)}},resize=()=>{setPhone(mobile());setViewport(v=>v.width===innerWidth&&v.height===innerHeight?v:{width:innerWidth,height:innerHeight})};window.addEventListener('study-change',refresh);window.addEventListener('resize',resize);const dark=matchMedia('(prefers-color-scheme:dark)');dark.addEventListener('change',appearance)
+  init().then(()=>{appearance();setReady(true)}).catch(e=>setError(e.message||'Unable to open local workspace'))
+  return()=>{cleanupOffline();window.removeEventListener('study-change',refresh);window.removeEventListener('resize',resize);dark.removeEventListener('change',appearance)}
+ },[])
+ const raise=useCallback((key:string)=>{setDockOpen(false);setWins(a=>a.map(w=>w.key===key?{...w,min:false,z:++serial}:w))},[])
+ const showDesktop=useCallback(()=>{void flushAll().catch(()=>{});setDockOpen(phone);setWins(a=>a.map(w=>w.min?w:{...w,min:true}))},[phone])
+ const focusActiveWindow=useCallback(()=>requestAnimationFrame(()=>document.querySelector<HTMLElement>('.window.active:not([hidden])>header')?.focus({preventScroll:true})),[])
+ // Activity pill raises the existing owner without navigating away from its
+ // selected child or invoking a draft-discard guard.
+ useEffect(()=>{const focus=(event:Event)=>{const id=(event as CustomEvent<{ownerId?:string}>).detail?.ownerId;if(typeof id!=='string')return;const win=latest.current.find(w=>w.id===id);if(win){raise(win.key);focusActiveWindow()}}
+  window.addEventListener('study-focus-collection-draft',focus);return()=>window.removeEventListener('study-focus-collection-draft',focus)
+ },[raise,focusActiveWindow])
+ 
+ // A manual form belongs to one owning file. Routes never create a
+ // child window, and changing a child cannot discard an unsaved manual form.
+ const routeLocks=useRef(new Set<string>())
+ const sameWindow=(w:Win)=>latest.current.find(x=>x.key===w.key&&x.id===w.id&&x.childId===w.childId)
+ const flushWindow=async(w:Win)=>{
+  if(isCollection(get(w.id)?.type)){if(!await canLeaveCollection(w.id))return false}
+  // Do not block closing a clean window because another collection holds a
+  // manual unsaved form. Legacy autosave fields in this window still drain.
+  for(const id of [w.id,w.childId])if(id&&get(id)){
+   do{await saveDraft(id)}while(draft.has(id))
+  }
+  return true
+ }
+ const onChild=useCallback((key:string,childId?:string)=>{
+  const w=latest.current.find(x=>x.key===key)
+  if(!w||w.childId===childId||routeLocks.current.has(key))return
+  if(!availableCollectionRoute(w.id,childId)){toast('This item is no longer available.');return}
+  routeLocks.current.add(key)
+  void (async()=>{
+   try{
+    if(!await flushWindow(w)||!sameWindow(w))return
+    if(!availableCollectionRoute(w.id,childId)){toast('This item is no longer available.');return}
+    setWins(a=>a.map(x=>x.key===key&&x.id===w.id&&x.childId===w.childId?{...x,childId}:x))
+   }catch(e){toast(e instanceof Error?e.message:'Keep the draft open and retry.')}
+   finally{routeLocks.current.delete(key)}
+  })()
+ },[])
+ const open=useCallback((id:string)=>{
+  const target=resolveWindowTarget(id);if(!target){toast('This item is no longer available.');return}
+  const owner=target.ownerId,childId=target.childId
+  setDockOpen(false)
+  const existing=latest.current.find(w=>w.id===owner)
+  if(existing){
+   raise(existing.key)
+   if(childId!==undefined&&existing.childId!==childId)onChild(existing.key,childId)
+   return
+  }
+  void flushAll().catch(()=>{})
+  setWins(a=>{
+   const found=a.find(w=>w.id===owner)
+   if(found)return a.map(w=>w.key===found.key?{...w,min:false,z:++serial}:w)
+   return [...a,{key:crypto.randomUUID(),id:owner,childId,back:[],forward:[],min:false,z:++serial,p:initialPos(owner||'desktop',a.length)}]
+  })
+ },[raise,onChild])
+ const nav=useCallback((key:string,to:string,kind:NavKind='direct')=>{
+  if(document.querySelector('[data-win="'+key+'"] [data-attachment-busy]')){toast('Wait for the attachment to finish.');return}
+  const current=latest.current.find(w=>w.key===key)
+  if(!current)return
+  const destination=kind==='back'?historyTarget(current.back):kind==='forward'?historyTarget(current.forward):to
+  if(destination===undefined){if(kind==='back'&&phone)showDesktop();return}
+  if(!availableFolder(destination)){toast('This folder is no longer available.');return}
+  void flushWindow(current).then(allowed=>{if(!allowed||!sameWindow(current))return;setDockOpen(false)
+  setWins(a=>{
+   const existing=a.find(w=>w.id===destination&&w.key!==key)
+   // One document/folder per open window: a history destination already
+   // open elsewhere must raise that window rather than silently doing nothing.
+   if(existing)return a.map(w=>w.key===existing.key?{...w,min:false,z:++serial}:w)
+   return a.map(w=>{
+    if(w.key!==key||w.id===destination)return w
+    const backIndex=historyIndex(w.back),forwardIndex=historyIndex(w.forward)
+    return {...w,id:destination,childId:undefined,back:kind==='back'?w.back.slice(0,backIndex):[...w.back,w.id],forward:kind==='forward'?w.forward.slice(0,forwardIndex):kind==='back'?[...w.forward,w.id]:[]}
+   })
+  })}).catch(()=>toast('Save failed. Retry before changing files.'))
+ },[phone,showDesktop])
+ const close=(key:string)=>{
+  if(document.querySelector('[data-win="'+key+'"] [data-attachment-busy]')){toast('Wait for the attachment to finish.');return}
+  const w=latest.current.find(x=>x.key===key);if(!w||routeLocks.current.has(key))return
+  routeLocks.current.add(key)
+  void flushWindow(w).then(allowed=>{if(allowed&&sameWindow(w))setWins(a=>a.filter(x=>x.key!==key))}).catch(()=>toast('Save failed. Keep the window open and retry.')).finally(()=>routeLocks.current.delete(key))
+ }
+ const backFromWindow=(w:Win,back:string|undefined)=>{
+  if(isCollection(get(w.id)?.type)){
+   void handleCollectionBack(w.id).then(handled=>{if(handled||!sameWindow(w))return;if(w.childId!==undefined)onChild(w.key,undefined);else if(back!==undefined)nav(w.key,back,'back');else showDesktop()}).catch(e=>toast(e instanceof Error?e.message:'Keep the draft open and retry.'))
+   return
+  }
+  if(back!==undefined)nav(w.key,back,'back');else showDesktop()
+ }
+ const toggleMax=(key:string)=>{setDockOpen(false);setWins(a=>a.map(w=>{if(w.key!==key)return w;const p=w.p.max||w.p.snap?floatingPosition(w.p):snappedPosition(w.p,'max');pos({...p,id:w.id||'desktop'});return {...w,p}}))}
+ const minimize=useCallback((key:string)=>{void flushAll().catch(()=>{});if(phone)setDockOpen(true);setWins(a=>a.map(w=>w.key===key?{...w,min:true}:w))},[phone])
+ const pointerGesture=useRef<(()=>void)|null>(null)
+ useEffect(()=>()=>pointerGesture.current?.(),[])
+ const applyGeometry=(win:Win,p:Position)=>{
+  const current=latest.current.find(w=>w.key===win.key)
+  if(!current||current.id!==win.id||current.p.max!==win.p.max||current.p.snap!==win.p.snap||current.min||mobile())return
+  const next={...p,id:win.id||'desktop'};pos(next);setWins(a=>a.map(w=>w.key===win.key?{...w,p:next}:w))
+ }
+ const drag=(e:React.PointerEvent,win:Win,edge:ResizeEdge|'move'='move')=>{
+  if(phone||e.button!==0||e.isPrimary===false||(edge!=='move'&&(win.p.max||win.p.snap)))return
+  if(edge==='move'&&e.target instanceof Element&&e.target.closest('button,input,textarea,select,a,[role=button],[contenteditable=true]'))return
+  const node=e.currentTarget as HTMLElement,el=node.closest<HTMLElement>('.window')
+  if(!el||el.querySelector('.deck-full')||pointerGesture.current)return
+  e.preventDefault();e.stopPropagation();raise(win.key)
+  const started=displayPosition(win.p,innerWidth,innerHeight),p=fitPosition(floatingPosition(win.p),innerWidth,innerHeight),sx=e.clientX,sy=e.clientY,id=e.pointerId,wasSnapped=!!(win.p.max||win.p.snap)
+  const ratio=Math.max(.08,Math.min(.92,(sx-started.x)/started.w)),anchorY=Math.max(6,Math.min(40,sy-started.y))
+  let next=p,moved=false,finished=false,target:SnapTarget|undefined,preview:HTMLDivElement|undefined
+  const paint=(g:Position)=>Object.assign(el.style,{left:g.x+'px',top:g.y+'px',width:g.w+'px',height:g.h+'px'})
+  const showPreview=(snap:SnapTarget|undefined)=>{
+   if(!snap){preview?.remove();preview=undefined;return}
+   if(!preview){preview=document.createElement('div');preview.className='window-snap-preview';preview.setAttribute('aria-hidden','true');document.body.append(preview)}
+   const g=displayPosition(snappedPosition(win.p,snap),innerWidth,innerHeight);Object.assign(preview.style,{left:g.x+'px',top:g.y+'px',width:g.w+'px',height:g.h+'px'});preview.dataset.snapTarget=snap
+  }
+  const valid=(current:Win|undefined)=>current&&current.id===win.id&&current.p.max===win.p.max&&current.p.snap===win.p.snap&&!current.min&&el.isConnected&&!mobile()&&!el.querySelector('.deck-full')
+  const move=(ev:PointerEvent)=>{
+   if(ev.pointerId!==id)return
+   if(!valid(latest.current.find(w=>w.key===win.key))){finish(false);return}
+   ev.preventDefault()
+   const dx=ev.clientX-sx,dy=ev.clientY-sy
+   if(edge==='move'&&!moved&&Math.hypot(dx,dy)<5)return
+   next=edge==='move'&&wasSnapped?fitPosition({...p,x:ev.clientX-p.w*ratio,y:ev.clientY-anchorY},innerWidth,innerHeight):transformPosition(p,edge,dx,dy,innerWidth,innerHeight)
+   moved=edge==='move'?moved||Math.hypot(dx,dy)>=5:next.x!==p.x||next.y!==p.y||next.w!==p.w||next.h!==p.h
+   if(edge==='move'){if(wasSnapped)el.dataset.windowDragFloated='true';target=snapTarget(ev.clientX,ev.clientY,innerWidth,innerHeight);showPreview(target)}
+   paint(next)
+  }
+  const finish=(commit:boolean)=>{
+   if(finished)return;finished=true;pointerGesture.current=null;preview?.remove()
+   window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',cancel);window.removeEventListener('blur',abort);window.removeEventListener('resize',abort);window.removeEventListener('keydown',escape)
+   node.removeEventListener('lostpointercapture',cancel)
+   try{if(node.hasPointerCapture?.(id))node.releasePointerCapture(id)}catch{}
+   delete el.dataset.windowGesture;delete el.dataset.windowDragFloated
+   const current=latest.current.find(w=>w.key===win.key)
+   if(commit&&moved&&valid(current)){
+    const committed=target?snappedPosition(win.p,target):next
+    // Pointer dragging paints inline geometry for responsiveness. React may
+    // retain an equal virtual width/height when changing between snapped halves;
+    // explicitly restore committed geometry so stale preview styles cannot win.
+    if(committed.max)Object.assign(el.style,{left:'0px',top:'0px',width:'100%',height:'100%'})
+    else paint(displayPosition(committed,innerWidth,innerHeight))
+    applyGeometry(win,committed)
+   }
+   else if(current?.id===win.id&&el.isConnected){if(current.p.max)Object.assign(el.style,{left:'0px',top:'0px',width:'100%',height:'100%'});else paint(displayPosition(current.p,innerWidth,innerHeight))}
+  }
+  const up=(ev:PointerEvent)=>{if(ev.pointerId===id){move(ev);finish(true)}}
+  const cancel=(ev:PointerEvent)=>{if(ev.pointerId===id)finish(false)}
+  const abort=()=>finish(false),escape=(ev:KeyboardEvent)=>{if(ev.key==='Escape'){ev.preventDefault();finish(false)}}
+  pointerGesture.current=abort;el.dataset.windowGesture=edge
+  window.addEventListener('pointermove',move,{passive:false});window.addEventListener('pointerup',up);window.addEventListener('pointercancel',cancel);window.addEventListener('blur',abort);window.addEventListener('resize',abort);window.addEventListener('keydown',escape)
+  node.addEventListener('lostpointercapture',cancel)
+  try{node.setPointerCapture(id)}catch{/* window listeners support older mouse implementations */}
+ }
+ const titlebarDoubleClick=(e:React.MouseEvent,win:Win)=>{
+  if(phone||e.button!==0||pointerGesture.current||e.currentTarget.closest('.window')?.querySelector('.deck-full')||e.target instanceof Element&&e.target.closest('button,input,textarea,select,a,[role=button],[contenteditable=true]'))return
+  e.preventDefault();e.stopPropagation();raise(win.key);toggleMax(win.key)
+ }
+ const resizeWithKeyboard=(e:React.KeyboardEvent,win:Win)=>{
+  if(phone||win.p.max||win.p.snap||pointerGesture.current||e.currentTarget.closest('.window')?.querySelector('.deck-full'))return
+  const step=e.shiftKey?1:16,delta=({ArrowLeft:[-step,0],ArrowRight:[step,0],ArrowUp:[0,-step],ArrowDown:[0,step]} as Record<string,number[]>)[e.key]
+  if(!delta)return;e.preventDefault();e.stopPropagation();raise(win.key);applyGeometry(win,transformPosition(win.p,'se',delta[0],delta[1],innerWidth,innerHeight))
+ }
+ const search=useCallback(()=>{void flushAll().catch(()=>{});spotlight(open)},[open]),trash=useCallback(()=>{void flushAll().catch(()=>{});modal('Trash',<TrashDialog/>)},[])
+ useEffect(()=>{const key=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&(e.key.toLowerCase()==='k'||e.code==='Space')){e.preventDefault();search()}};window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key)},[open])
+ useEffect(()=>{if(!ready)return;setWins(a=>{const b=a.filter(w=>!w.id||(get(w.id)&&!trashed(w.id)));return a.length===b.length?a:b})},[tick,ready])
+ const top=wins.filter(w=>!w.min).sort((a,b)=>b.z-a.z)[0]
+ const startDockGesture=(e:React.PointerEvent<HTMLButtonElement>)=>{if(e.button!==0)return;/* A fresh pointer sequence is a new intentional gesture. */suppressDockPointerClick.current=false;dockGesture.current={id:e.pointerId,x:e.clientX,y:e.clientY};try{e.currentTarget.setPointerCapture(e.pointerId)}catch{}}
+ const finishDockGesture=(e:React.PointerEvent<HTMLButtonElement>)=>{const g=dockGesture.current;dockGesture.current=null;if(!g||g.id!==e.pointerId)return;const dx=e.clientX-g.x,dy=g.y-e.clientY;if(Math.hypot(dx,dy)<25)return
+  suppressDockPointerClick.current=true;e.preventDefault()
+  if(dy>=25&&dy>Math.abs(dx)*1.2){setDockOpen(true);return}
+  if(Math.abs(dx)>=28&&Math.abs(dx)>Math.abs(dy)*1.2&&wins.length){const current=top||[...wins].sort((a,b)=>b.z-a.z)[0],index=wins.findIndex(w=>w.key===current?.key),next=wins[(index+(dx>0?1:-1)+wins.length)%wins.length];if(next)raise(next.key)}
+ }
+ const dockCollapsible=phone||!!top?.p.max,dockShown=!dockCollapsible||dockOpen
+ const closeDockMenu=(restoreFocus:boolean)=>{const anchor=dockMenu?.anchor;setDockMenu(null);if(restoreFocus&&anchor?.isConnected&&!anchor.closest('[hidden]'))anchor.focus({preventScroll:true})}
+ const showDockMenu=useCallback((request:DockMenuRequest)=>{setDockOpen(true);setDockMenu(request)},[])
+ const menuWin=dockMenu?wins.find(w=>w.key===dockMenu.key):undefined
+ const menuEntry=menuWin?get(menuWin.id):undefined
+ const menuLabel=menuEntry?displayFileName(menuEntry):'Desktop folder'
+ const menuActions:DockAction[]=menuWin?[
+  {label:menuWin.min?'Restore window':'Show window',icon:<Copy/>,run:()=>{raise(menuWin.key);focusActiveWindow()}},
+  ...(!menuWin.min?[{label:'Minimize window',icon:<Minus/>,run:()=>{minimize(menuWin.key);focusActiveWindow()}}]:[]),
+  ...(!phone?[{label:menuWin.p.max||menuWin.p.snap?'Restore window size':'Maximize window',icon:<Maximize2/>,run:()=>{raise(menuWin.key);toggleMax(menuWin.key);focusActiveWindow()}}]:[]),
+  ...(menuEntry&&(!menuEntry.parentId||!!get(menuEntry.parentId)&&!trashed(menuEntry.parentId))?[{label:menuEntry.type==='card'?'Open containing flashcard file':'Open containing folder',icon:<Folder/>,run:()=>{open(menuEntry.parentId);focusActiveWindow()}}]:[]),
+  ...wins.filter(w=>w.key!==menuWin.key&&get(w.id)?.type===menuEntry?.type&&!!get(w.id)).map(w=>({label:'Show '+displayPath(w.id),icon:<FileText/>,run:()=>{raise(w.key);focusActiveWindow()}})),
+  {label:'Close window',icon:<X/>,run:()=>close(menuWin.key)}
+ ]:[]
+ useEffect(()=>{if(dockMenu&&(!dockShown||!menuWin))setDockMenu(null)},[dockMenu,dockShown,menuWin])
+ useEffect(()=>{if(!dockOpen)return;const pointer=(e:PointerEvent)=>{if(!(e.target instanceof Element)||!e.target.closest('#dock-shell,.dock-context-menu'))setDockOpen(false)};const escape=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!dockMenu&&!document.querySelector('dialog[open]')){setDockOpen(false);requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock-trigger')?.focus({preventScroll:true}));e.preventDefault()}};window.addEventListener('pointerdown',pointer);window.addEventListener('keydown',escape);return()=>{window.removeEventListener('pointerdown',pointer);window.removeEventListener('keydown',escape)}},[dockOpen,phone,dockMenu])
+ if(error)return <div className="startup"><h2>Study Desktop</h2><p>{error}</p><B label="Retry" cls="primary" on={()=>location.reload()}>Retry</B><p>No local database was cleared during this startup failure.</p><LazyOutletBoundary label="Retained library recovery"><Suspense fallback={<p role="status">Opening recovery options…</p>}><StartupLibraryRecovery startup/></Suspense></LazyOutletBoundary></div>
+ if(!ready)return <div className="startup" role="status">Opening Study Desktop…</div>
+ const callbacks={onTrash:trash,onAppearance:preferences,onBackup:backups,onSpotlight:search}
+ return <>
+ <div id="desktop" inert={!!top&&(phone||top.p.max)}><Finder id="" desktop onOpen={open} onNavigate={open} {...callbacks}/></div>
+ <div id="windows">{wins.map(w=>{const x=get(w.id),active=top?.key===w.key,fitted=displayPosition(w.p,viewport.width,viewport.height),back=historyTarget(w.back),forward=historyTarget(w.forward)
+  return <section key={w.key} data-win={w.key} data-entry-id={w.id} data-child-id={w.childId} className={'window '+(active?'active':'')+(w.p.max?' maximized':'')+(w.p.snap?' snapped snapped-'+w.p.snap:'')} aria-label={x?displayFileName(x):'Desktop folder'} hidden={w.min||(phone&&!active)} style={{zIndex:w.z,left:w.p.max?0:fitted.x,top:w.p.max?0:fitted.y,width:w.p.max?'100%':fitted.w,height:w.p.max?'100%':fitted.h}} onPointerDown={()=>{if(!active)raise(w.key)}} onFocusCapture={()=>{if(!active&&!phone&&!w.min)raise(w.key)}}>
+ <header tabIndex={-1} onPointerDown={e=>drag(e,w)} onDoubleClick={e=>titlebarDoubleClick(e,w)}><div className="lights"><B label="Close window" on={()=>close(w.key)}><b>×</b></B><B label="Minimize window" on={()=>minimize(w.key)}><b>−</b></B><B label="Maximize / restore window" on={()=>toggleMax(w.key)}><b>+</b></B></div>
+ <B cls="phone" label="Back" on={()=>backFromWindow(w,back)}><ChevronLeft/></B>
+ <strong className="truncate">{x?displayFileName(x):'Desktop'}</strong><B cls="phone phone-minimize" label="Minimize window" on={showDesktop}><Minus/></B><B cls="phone" label="Close window" on={()=>close(w.key)}><X/></B></header>
+ <div className="panel">
+ {<WindowContent key={w.id} id={w.id} childId={w.childId} windowKey={w.key} flowActive={x?.type==='flowchart'&&active} collectionActive={isCollection(x?.type)&&active} back={back} forward={forward} onOpen={open} onNav={nav} onChild={onChild} onMinimize={minimize} {...callbacks}/>}</div>
+ {!phone&&!w.p.max&&!w.p.snap&&resizeEdges.map(edge=>edge==='se'?<button key={edge} type="button" className="resize-handle resize-se" data-resize-edge={edge} aria-label="Resize window with arrow keys" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown" title="Resize window; arrow keys, Shift for fine adjustment" onPointerDown={e=>drag(e,w,edge)} onKeyDown={e=>resizeWithKeyboard(e,w)}/>:<div key={edge} className={'resize-handle resize-'+edge} data-resize-edge={edge} aria-hidden="true" onPointerDown={e=>drag(e,w,edge)}/>)}</section>
+ })}</div>
+
+ {wins.length>0&&<div id="dock-shell" className={(dockCollapsible?'collapsible ':'')+(phone?'mobile-dock':'')} onPointerEnter={e=>{if(dockCollapsible&&!phone&&e.pointerType==='mouse')setDockOpen(true)}} onPointerLeave={e=>{if(dockCollapsible&&!phone&&!dockMenu&&e.pointerType==='mouse'&&!e.currentTarget.contains(document.activeElement))setDockOpen(false)}}>
+ <nav id="dock" aria-label="Open windows" hidden={!dockShown}>
+ <div className="dock-heading"><strong>Open windows</strong><span>{wins.length}</span><button type="button" className="dock-dismiss" aria-label="Hide open windows" title="Hide open windows" onClick={()=>{setDockOpen(false);requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock-trigger')?.focus({preventScroll:true}))}}><X/></button></div>
+ <div className="dock-items">
+ <DockHome mobile={phone} onShow={showDesktop}/>
+ {wins.map(w=>{const x=get(w.id),label=x?displayFileName(x):'Desktop folder',active=top?.key===w.key;return <DockItem key={w.key} windowKey={w.key} entryId={w.id} label={label} iconKey={iconVersion(x)} active={active} minimized={w.min} expanded={dockMenu?.key===w.key} mobile={phone} onRaise={raise} onFocus={focusActiveWindow} onMenu={showDockMenu}/>})}
+ </div></nav>
+ {phone&&!dockShown&&<button ref={dockHandleRef} id="dock-trigger" type="button" aria-label="Show open windows" aria-description="Swipe up to open the Dock; swipe left or right to switch windows" title="Show open windows" aria-expanded={false} aria-controls="dock" onPointerDown={startDockGesture} onPointerUp={finishDockGesture} onPointerCancel={()=>{dockGesture.current=null;suppressDockPointerClick.current=false}} onClick={e=>{const suppress=suppressDockPointerClick.current;suppressDockPointerClick.current=false;if(e.detail!==0&&suppress)return;setDockOpen(true);if(e.detail===0)requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock .dock-items button')?.focus({preventScroll:true}))}}><span className="dock-handle-dash" aria-hidden="true"/></button>}
+ {dockCollapsible&&!phone&&<button id="dock-trigger" type="button" aria-label="Show open windows" title="Show open windows" aria-expanded={dockShown} aria-controls="dock" onClick={e=>{if(e.detail===0)setDockOpen(v=>!v);else setDockOpen(true)}}><ChevronUp/><span>{wins.length}</span></button>}
+
+ </div>}
+ {dockMenu&&menuWin&&dockShown&&<DockContextMenu request={dockMenu} label={menuLabel} actions={menuActions} onClose={closeDockMenu}/>}
+ <DynamicIsland/>
+ </>
+}
+createRoot(document.getElementById('root')!).render(<App/>)

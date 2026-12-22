@@ -14,7 +14,7 @@ const makeRevision=(template,assets)=>createHash('sha256').update(template).upda
 const markerPath='./update-qa-revision.txt',marker=Buffer.from('Study Desktop synthetic worker revision B\n')
 const entry={path:markerPath,bytes:marker.length,sha256:sha(marker)}
 const prefix='/study-desktop/'
-const dist=resolve(process.argv[2]||'dist'),template=await readFile(resolve('src/service.txt'),'utf8')
+const dist=resolve(process.argv[2]||'dist'),template=await readFile(resolve('src/pwa/service.txt'),'utf8')
 const swA=await readFile(join(dist,'sw.js'),'utf8')
 const start=swA.indexOf('const assets='),end=swA.indexOf('.map(entry',start)
 assert.ok(start>=0&&end>start,'Built worker manifest not found')
@@ -57,7 +57,7 @@ const profile=await mkdtemp(join(tmpdir(),'study-pwa-update-')),contexts=new Set
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const active=p=>p.locator('.window.active:not([hidden])')
 const wait=async l=>{await l.waitFor({state:'visible',timeout:45000});return l}
-const click=async(scope,name)=>{await (await wait(btn(scope,name))).click()}
+const click=async(scope,name)=>{const control=await wait(btn(scope,name));if(name==='Create or manage desktop')await control.focus();await control.click()}
 let phase='initial launch',primary
 function watch(p,label){p.setDefaultTimeout(45000);p.on('pageerror',e=>errors.push({label,error:e.message}));p.on('request',r=>{const u=new URL(r.url());if(/^https?:$/.test(u.protocol)){requests.push(r.url());if(u.origin!==origin||!u.pathname.startsWith(prefix)||r.method()!=='GET')blocked.push({label,url:r.url(),method:r.method()})}})}
 async function launch(){const context=await chromium.launchPersistentContext(profile,{headless:true,viewport:{width:1280,height:800},serviceWorkers:'allow',acceptDownloads:true});contexts.add(context);const page=context.pages()[0]||await context.newPage();watch(page,'primary');primary=page;return {context,page}}

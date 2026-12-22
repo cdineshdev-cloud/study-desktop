@@ -73,6 +73,16 @@ jobs:
       - name: Real browser local note PNG and print export
         timeout-minutes: 5
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/notes-export.mjs dist
+      - name: Compact mobile Home and Finder icons, wallpaper shortcuts and trusted drag
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/mobile-icons.mjs dist
+      - name: Sparse desktop slot model regression
+        run: node --test tests/desktop-grid.test.mjs
+      - name: Dynamic Island actual browser manual-save, timer, progress and safe-area geometry
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/dynamic-island.mjs dist
+      - name: Local Pomodoro clock model regression
+        run: node --test tests/focus-timer.test.mjs
       - name: Verify GitHub Pages asset paths
         run: node scripts/verify-pages.mjs
       - name: Upload verified Pages artifact

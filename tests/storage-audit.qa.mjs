@@ -62,7 +62,7 @@ async function test(name,fn){
 const wait=ms=>new Promise(res=>setTimeout(res,ms))
 async function reject(fn){await assert.rejects(async()=>{await fn()})}
 try{
- console.log('Bundling store');await build({stdin:{contents:"export * from './src/store';export * from './src/drafts';",resolveDir:checkout,loader:'tsx'},bundle:true,platform:'node',format:'esm',outfile:bundled,logLevel:'error'})
+ console.log('Bundling store');await build({stdin:{contents:"export * from './src/storage/store';export * from './src/shared/editor/drafts';",resolveDir:checkout,loader:'tsx'},bundle:true,platform:'node',format:'esm',outfile:bundled,logLevel:'error'})
  console.log('Importing bundled store');store=await import(pathToFileURL(bundled).href)
  const {db,items,progress,get,kids,chain,path,tree,topIds,fresh,put,transfer,find,rate,purge,readBackup,makeBackup,clean,link}=store
  const getBackup=async()=>{const data=await makeBackup();return typeof data==='string'?JSON.parse(data):data}

@@ -40,7 +40,7 @@ class NodeFileReader {
 set('FileReader',NodeFileReader)
 const d=await mkdtemp(join(tmpdir(),'study-trash-restore-')),checkout=resolve(dirname(fileURLToPath(import.meta.url)),'..'),bundle=join(d,'store.mjs')
 try{
- await build({stdin:{contents:"export * from './src/store'",resolveDir:checkout,loader:'tsx'},bundle:true,platform:'node',format:'esm',outfile:bundle,logLevel:'error'})
+ await build({stdin:{contents:"export * from './src/storage/store'",resolveDir:checkout,loader:'tsx'},bundle:true,platform:'node',format:'esm',outfile:bundle,logLevel:'error'})
  const s=await import(pathToFileURL(bundle).href)
  const {db,items,groups,get,kids,fresh,put,patch,saveAsset,restoreLocation,restoreNameTaken,restoreSuggestedName,restoreTrash,rate,progress}=s
  await s.init()

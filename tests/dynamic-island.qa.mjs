@@ -1,0 +1,124 @@
+/** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
+import assert from 'node:assert/strict'
+import {createRequire} from 'node:module'
+import {mkdtemp,rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {resolve,join,dirname} from 'node:path'
+import {fileURLToPath,pathToFileURL} from 'node:url'
+import {build} from 'esbuild'
+const qaDeps=process.argv[2];if(!qaDeps)throw Error('Pass absolute test-only node_modules')
+const req=createRequire(join(resolve(qaDeps),'..','package.json'))
+const {JSDOM,VirtualConsole}=req('jsdom')
+const fake=req('fake-indexeddb')
+const dom=new JSDOM('<!doctype html><html><body><div id="root"></div><div id="warning" hidden></div><div id="toast" hidden></div></body></html>',{url:'https://qa-study-desktop.invalid/',pretendToBeVisual:true,virtualConsole:new VirtualConsole()})
+const set=(k,v)=>Object.defineProperty(globalThis,k,{value:v,writable:true,configurable:true})
+set('window',dom.window);set('document',dom.window.document);set('navigator',dom.window.navigator);set('localStorage',dom.window.localStorage);set('location',dom.window.location)
+for(const k of ['HTMLElement','HTMLInputElement','HTMLSelectElement','Element','Text','Node','DOMParser','MutationObserver','CustomEvent','Event','MouseEvent','KeyboardEvent','Range','Selection','FormData','DOMRect','HTMLDialogElement'])set(k,dom.window[k])
+for(const k of ['getSelection','getComputedStyle','requestAnimationFrame','cancelAnimationFrame'])set(k,dom.window[k].bind(dom.window))
+for(const k of ['indexedDB','IDBKeyRange','IDBCursor','IDBDatabase','IDBIndex','IDBObjectStore','IDBRequest','IDBTransaction','IDBOpenDBRequest'])set(k,fake[k])
+Object.defineProperty(navigator,'locks',{value:{request:(_name,_opts,fn)=>Promise.resolve(fn({name:_name}))}})
+dom.window.HTMLElement.prototype.scrollIntoView=function(){}
+if(!dom.window.Range.prototype.getClientRects)dom.window.Range.prototype.getClientRects=function(){return []}
+if(!dom.window.Range.prototype.getBoundingClientRect)dom.window.Range.prototype.getBoundingClientRect=function(){return new DOMRect()}
+if(!dom.window.document.elementFromPoint)dom.window.document.elementFromPoint=()=>document.body
+if(!dom.window.HTMLDialogElement.prototype.showModal)dom.window.HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','')}
+if(!dom.window.HTMLDialogElement.prototype.close)dom.window.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');this.dispatchEvent(new Event('close'))}
+set('FileReader',class{ async readAsDataURL(blob){try{this.result='data:'+blob.type+';base64,'+Buffer.from(await blob.arrayBuffer()).toString('base64');this.onload?.()}catch(e){this.error=e;this.onerror?.()}}})
+set('innerWidth',1280);set('innerHeight',800)
+const media=()=>({matches:false,addEventListener(){},removeEventListener(){},addListener(){},removeListener(){}})
+set('matchMedia',media);dom.window.matchMedia=media
+set('CSS',{escape:s=>String(s).replace(/[^a-zA-Z0-9_-]/g,'\\$&')})
+dom.window.HTMLElement.prototype.scrollTo=function(){}
+const blobs=new Map();let downloaded
+const createUrl=URL.createObjectURL.bind(URL);URL.createObjectURL=blob=>{const url=createUrl(blob);blobs.set(url,blob);return url}
+dom.window.HTMLAnchorElement.prototype.click=function(){if(this.download)downloaded={blob:blobs.get(this.href),filename:this.download}}
+const originalClick=dom.window.HTMLInputElement.prototype.click
+dom.window.HTMLInputElement.prototype.click=function(){if(this.type!=='file')originalClick.call(this)}
+const bundleDir=await mkdtemp(join(tmpdir(),'study-app-qa-'))
+const checkout=resolve(dirname(fileURLToPath(import.meta.url)),'..')
+const target=join(bundleDir,'app.mjs')
+const sleep=ms=>new Promise(r=>setTimeout(r,ms))
+const until=async(fn,label='',ms=60000)=>{const start=Date.now();while(Date.now()-start<ms){const result=fn();if(result)return result;await sleep(25)}throw Error('Timed out waiting for '+label+'; visible: '+document.body.textContent.slice(-650))}
+let module
+const results=[]
+async function test(name,fn){console.log('RUN',name);try{await fn();results.push({name,status:'PASS'});console.log('PASS',name)}catch(e){results.push({name,status:'FAIL',error:e.stack||String(e)});console.log('FAIL',name,e.message)}}
+const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+label+'"]')
+const active=()=>document.querySelector('.window.active:not([hidden])')
+const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
+async function click(label,scope=document){const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
+async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
+const dialog=()=>document.querySelector('dialog[open]')
+function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))}
+async function submit(text){const d=await until(dialog,'dialog');const b=await until(()=>[...d.querySelectorAll('button')].find(x=>x.textContent===text&&!x.disabled),text);b.click();await sleep(60)}
+async function create(kind,name,root=false){
+ await sleep(250)
+ const parent=root?document:await until(active,'active folder')
+ await click(root?'Create or manage desktop':'Create item',parent)
+ await menu('New '+kind)
+ const input=await until(()=>dialog()?.querySelector('input[name=name]'),'name input')
+ setValue(input,name);await submit('Create');await until(()=>!dialog(),'dialog saved')
+}
+async function selectFile(file){
+ const pick=await until(()=>document.querySelector('input[type=file]'),'file picker')
+ Object.defineProperty(pick,'files',{value:[file],configurable:true})
+ pick.dispatchEvent(new Event('change',{bubbles:true}));await sleep(60)
+}
+async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
+async function backupPanel(){await click('Create or manage desktop');await menu('Backup & Restore');await until(dialog,'backup panel')}
+try{
+ await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';export * from './src/shared/operation-progress';export * from './src/desktop/collection-routing';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-island-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
+ module=await import(pathToFileURL(target).href)
+ const pill=()=>document.querySelector('.island-pill'),icon=(name)=>document.querySelector('button[aria-label="'+name+'"]')
+ let owner
+ await test('Real measured progress updates own pill, unknown stage stays indeterminate',async()=>{
+  await until(pill,'island ready')
+  const op=module.beginOperationProgress('export','Exporting media');await until(()=>pill().textContent.includes('Export…'),'indeterminate export')
+  pill().click();await until(()=>document.querySelector('.island-operation progress'),'expanded progress')
+  assert.equal(document.querySelector('.island-operation progress').hasAttribute('value'),false)
+  op.update('Exporting media',1,4);await until(()=>pill().textContent.includes('Media 25%'),'true byte progress')
+  assert.equal(document.querySelector('.island-operation progress').value,25)
+  op.update('Finalizing archive');await until(()=>!document.querySelector('.island-operation progress').hasAttribute('value'),'indeterminate seal')
+  op.end();await until(()=>!document.querySelector('.island-operation'),'operation ended')
+  pill().click()
+ })
+ await test('Native backup dialog receives same measured and indeterminate operation snapshot',async()=>{
+  await click('Create or manage desktop');await menu('Backup & Restore')
+  const d=await until(()=>dialog()?.getAttribute('aria-label')==='Backups & storage'&&dialog(),'backup dialog')
+  assert.ok(d.hasAttribute('data-operation-dialog'))
+  const op=module.beginOperationProgress('import','Reading and staging backup file')
+  try{const badge=await until(()=>d.querySelector('.dialog-operation-island'),'dialog operation pill');assert.equal(badge.querySelector('progress').hasAttribute('value'),false);assert.match(badge.textContent,/Import/)
+   op.update('Reading and staging backup file',3,4);await until(()=>badge.textContent.includes('75%'),'visible dialog measured progress');assert.equal(badge.querySelector('progress').value,75)
+   op.update('Verifying manifest');await until(()=>!badge.querySelector('progress').hasAttribute('value'),'dialog no invented percentage')
+  }finally{op.end()}
+  await until(()=>!d.querySelector('.dialog-operation-island'),'dialog progress cleanup');await click('Close dialog',d);await until(()=>!d.isConnected,'backup dialog closed')
+ })
+ await test('Pomodoro timer Start/Pause, offline session persistence, mode and Reset',async()=>{
+  pill().click();await until(()=>icon('Start timer'),'timer control')
+  assert.equal(document.querySelector('.island-time').textContent,'25:00')
+  await click('Start timer');await until(()=>icon('Pause timer'),'running timer')
+  const key='study.desktop.focus-timer.v1';await until(()=>JSON.parse(localStorage.getItem(key))?.deadline,'deadline stored')
+  await click('Pause timer');await until(()=>JSON.parse(localStorage.getItem(key)).deadline===null,'pause stored')
+  const mode=[...document.querySelectorAll('.island-modes button')].find(b=>b.textContent==='Break 5m');mode.click();await until(()=>document.querySelector('.island-time').textContent==='05:00','break mode')
+  await click('Start timer');await click('Reset timer');await until(()=>document.querySelector('.island-time').textContent==='05:00'&&JSON.parse(localStorage.getItem(key)).deadline===null,'reset')
+  pill().click()
+ })
+ await test('Actual manual Notes draft appears and invalid Save retains it; selected Save commits exactly without auto-save',async()=>{
+  await click('Create or manage desktop');await menu('New Notes File (.notes)')
+  const input=await until(()=>dialog()?.querySelector('input[name=name]'),'new notes filename');setValue(input,'QA Island');await submit('Create')
+  owner=await until(()=>[...module.items.values()].find(e=>e.type==='notes'&&e.name==='QA Island'),'owner')
+  await click('New note',await until(active,'notes owner'))
+  const ed=await until(editor,'editor');ed.commands.setContent('<p>தமிழ் unsaved</p>',{emitUpdate:true})
+  await until(()=>pill().textContent.includes('1 unsaved'),'draft count');assert.equal(module.kids(owner.id).length,0)
+  pill().click();await until(()=>icon('Save selected file'),'island Save')
+  await click('Save selected file');await until(()=>document.querySelector('.island-unsaved')?.textContent.includes('Not saved'),'invalid save refused')
+  assert.equal(module.kids(owner.id).length,0);assert.equal(module.getCollectionDraftActionsSnapshot().length,1)
+  setValue(active().querySelector('[aria-label="Note title"]'),'QA Tamil')
+  await until(()=>module.getCollectionDraftActionsSnapshot()[0]?.childName==='QA Tamil','draft renamed')
+  // Changing title by typing outside panel does not necessarily dispatch pointerdown in JSDOM.
+  if(!document.querySelector('.island-panel'))pill().click()
+  await click('Save selected file');await until(()=>module.kids(owner.id).some(x=>x.name==='QA Tamil'),'saved via island')
+  await until(()=>module.getCollectionDraftActionsSnapshot().length===0,'draft cleared')
+  assert.match((await module.db.entries.get(module.kids(owner.id)[0].id)).html,/தமிழ் unsaved/)
+  assert.equal(module.unsaved(),false)
+ })
+}finally{console.log(JSON.stringify(results,null,2));dom.window.close();await rm(bundleDir,{recursive:true,force:true});process.exit(results.some(r=>r.status==='FAIL')?1:0)}

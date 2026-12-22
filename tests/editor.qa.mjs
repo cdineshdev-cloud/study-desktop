@@ -34,7 +34,7 @@ const results=[]
 async function test(name,fn){console.log('RUN',name);try{await fn();results.push({name,status:'PASS'})}catch(e){results.push({name,status:'FAIL',error:e.stack||String(e)})}}
 try{
  console.log('Bundling shared editor')
- await build({stdin:{contents:"export {default as RichEditor} from './src/editor';export {Rich} from './src/common';export * from './src/store';export {createRoot} from 'react-dom/client';export {createElement} from 'react';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
+ await build({stdin:{contents:"export {default as RichEditor} from './src/shared/editor/editor';export {Rich} from './src/shared/common';export * from './src/storage/store';export {createRoot} from 'react-dom/client';export {createElement} from 'react';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href)
  const {createRoot,createElement,RichEditor,Rich,put,fresh,db,patch,flushWrites,get,saveAsset,makeBackup}=module
  await module.init()

@@ -88,9 +88,9 @@ async function closeActive(){const a=await until(active,'active window');await c
 async function backupPanel(){await click('Create or manage desktop');await menu('Backup & Restore');await until(dialog,'backup panel')}
 try{
  await symlink(join(checkout,'node_modules'),join(bundleDir,'node_modules'),'dir')
- await build({entryPoints:[join(checkout,'src/flow-worker.ts')],platform:'node',format:'esm',bundle:true,external:['mermaid'],outfile:workerBundle,logLevel:'error'})
+ await build({entryPoints:[join(checkout,'src/workers/flow-worker.ts')],platform:'node',format:'esm',bundle:true,external:['mermaid'],outfile:workerBundle,logLevel:'error'})
  await writeFile(workerBridge,"import{parentPort}from'node:worker_threads';globalThis.postMessage=x=>parentPort.postMessage(x);let ready=false;const queued=[];parentPort.on('message',data=>ready?globalThis.onmessage({data}):queued.push(data));await import('./flow-worker.mjs');ready=true;for(const data of queued)globalThis.onmessage({data});")
- await build({stdin:{contents:"import './src/main';export * from './src/store';export * from './src/drafts';export * from './src/parquet';export * from './src/flowchart';export * from './src/mermaid-policy';export * from './src/mermaid-svg';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-studyfiles-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
+ await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';export * from './src/backup/parquet';export * from './src/features/flowcharts/flowchart';export * from './src/features/flowcharts/mermaid-policy';export * from './src/features/flowcharts/mermaid-svg';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-studyfiles-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href)
  let outer,inner,concept,flow,snapshot,parquet
  await test('Nested folder creation and concept UI autosave',async()=>{

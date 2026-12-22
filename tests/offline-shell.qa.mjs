@@ -7,7 +7,7 @@ import {test} from 'node:test'
 
 const dist=process.env.STUDY_TEST_DIST||'dist'
 const worker=await fs.readFile(path.join(dist,'sw.js'),'utf8')
-const template=await fs.readFile('src/service.txt','utf8')
+const template=await fs.readFile('src/pwa/service.txt','utf8')
 const manifest=JSON.parse(await fs.readFile(path.join(dist,'manifest.webmanifest'),'utf8'))
 const assets=JSON.parse(worker.match(/const assets=(\[.*?\])\.map\(entry/s)[1])
 const version=worker.match(/const version='([^']+)'/)[1]

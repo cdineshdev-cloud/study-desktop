@@ -76,7 +76,7 @@ let archive,initialNote,oldSecond,previous,restoredName,latest
 const allModules=[]
 let reloadBundle
 async function freshStore(label){
- if(!reloadBundle){reloadBundle=join(bundleDir,'reload.mjs');await build({stdin:{contents:"export * from './src/store';export * from './src/library-pointer';export {wallpaper} from './src/common';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-portable-reload-entry.tsx'},bundle:true,platform:'node',format:'esm',outfile:reloadBundle,logLevel:'error'})}
+ if(!reloadBundle){reloadBundle=join(bundleDir,'reload.mjs');await build({stdin:{contents:"export * from './src/storage/store';export * from './src/storage/library-pointer';export {wallpaper} from './src/shared/common';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-portable-reload-entry.tsx'},bundle:true,platform:'node',format:'esm',outfile:reloadBundle,logLevel:'error'})}
  const m=await import(pathToFileURL(reloadBundle).href+'?'+label);allModules.push(m);return m
 }
 const currentPointer=()=>JSON.parse(localStorage.getItem(SELECTION))
@@ -93,7 +93,7 @@ async function typeReplace(value){
  setValue(input,value);await sleep(50)
 }
 try{
- await build({stdin:{contents:"import './src/main';export * from './src/store';export * from './src/drafts';export * from './src/library-pointer';export * from './src/portable-backup';export * from './src/sdesk';export {wallpaper} from './src/common';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-portable-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
+ await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';export * from './src/storage/library-pointer';export * from './src/backup/portable-backup';export * from './src/backup/sdesk';export {wallpaper} from './src/shared/common';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-portable-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href);allModules.push(module)
  await test('Previously accepted legacy SVG and mislabeled raster bytes round-trip portable archive without inline active content',async()=>{
   await until(()=>button('Create or manage desktop'),'desktop ready')

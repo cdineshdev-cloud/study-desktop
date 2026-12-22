@@ -90,9 +90,9 @@ async function backupPanel(){await click('Create or manage desktop');await menu(
 
 try{
  await symlink(join(checkout,'node_modules'),join(bundleDir,'node_modules'),'dir')
- await build({entryPoints:[join(checkout,'src/flow-worker.ts')],platform:'node',format:'esm',bundle:true,external:['mermaid'],outfile:workerBundle,logLevel:'error'})
+ await build({entryPoints:[join(checkout,'src/workers/flow-worker.ts')],platform:'node',format:'esm',bundle:true,external:['mermaid'],outfile:workerBundle,logLevel:'error'})
  await writeFile(workerBridge,"import{parentPort}from'node:worker_threads';globalThis.postMessage=x=>parentPort.postMessage(x);let ready=false;const queued=[];parentPort.on('message',data=>ready?globalThis.onmessage({data}):queued.push(data));await import('./flow-worker.mjs');ready=true;for(const data of queued)globalThis.onmessage({data});")
- const harness=`import React,{useState} from 'react';import{createRoot}from'react-dom/client';import{ConceptsCollection}from'./src/concepts-collection';import{FlowchartsCollection}from'./src/flowcharts-collection';import{canLeaveCollection,handleCollectionBack}from'./src/collection-routing';import{init,fresh,put}from'./src/store';export * from './src/store';export * from './src/collection-routing';export * from './src/parquet';
+ const harness=`import React,{useState} from 'react';import{createRoot}from'react-dom/client';import{ConceptsCollection}from'./src/features/concepts/concepts-collection';import{FlowchartsCollection}from'./src/features/flowcharts/flowcharts-collection';import{canLeaveCollection,handleCollectionBack}from'./src/desktop/collection-routing';import{init,fresh,put}from'./src/storage/store';export * from './src/storage/store';export * from './src/desktop/collection-routing';export * from './src/backup/parquet';
  export async function start(){
   await init();const c=fresh('concepts','','QA Concepts'),f=fresh('flowcharts','','QA Flowcharts'),lc={...fresh('concept','','Legacy concept'),label:'legacy topic',html:'<p><strong>Legacy exact</strong></p>',trick:'legacy trick'},lf={...fresh('flowchart','','Legacy flowchart'),answer:'flowchart LR\\n A-->B'};await put(c,f,lc,lf)
   function Harness(){const [owner,setOwner]=useState(c.id),[childId,setChild]=useState<string|undefined>(),[active,setActive]=useState(true)
@@ -109,16 +109,18 @@ try{
  const field=async(label,value)=>setValue(await until(()=>control(label),label),value)
  const saveButton=()=>active()?.querySelector('button[type=submit]')
  const save=async()=>{const b=await until(()=>{const x=saveButton();return x&&!x.disabled&&x},'manual Save enabled');b.click()}
+ const draftRow=owner=>module.getCollectionDraftActionsSnapshot().find(x=>x.ownerId===owner)
+ const saveFromIsland=owner=>module.saveCollectionDraft(owner)
  const savedCounts=()=>({concepts:module.kids(c.id).length,flows:module.kids(f.id).length})
  let concept,flow,asset,html
  await test('Concept Add creates no entry or attachment until explicit atomic Save; rich Extra preserved',async()=>{
   await click('Add concept',active());await until(()=>control('Concept text'),'new concept editor')
-  await field('Concept text','தமிழ் concept');await field('Concept topic','இணையம்');await field('Concept memory trick','Memory phrase')
+  assert.equal(draftRow(c.id),undefined);await field('Concept text','Temporary name');await until(()=>draftRow(c.id)?.childName==='Temporary name','island draft name');await field('Concept text','தமிழ் concept');assert.equal(draftRow(c.id)?.name,'QA Concepts.concept');assert.equal(draftRow(c.id)?.childName,'தமிழ் concept');await field('Concept topic','இணையம்');await field('Concept memory trick','Memory phrase')
   const ed=await until(editor,'rich concept extra');ed.commands.setContent('<p><strong>தமிழ்</strong> Extra</p>',{emitUpdate:true})
   await click('More formatting',active());await click('Attach file',active());await selectFile(new File(['exact attachment bytes'],'example.txt',{type:'text/plain'}))
   await until(()=>/figure data-asset/.test(editor().getHTML()),'staged attachment visible')
   assert.deepEqual(savedCounts(),{concepts:0,flows:0});assert.equal(await module.db.assets.count(),0);await assert.rejects(module.makeBackup(),/Save or cancel|unsaved/i)
-  await save();await until(()=>module.kids(c.id).length===1,'concept committed');await until(()=>button('Add concept',active()),'concept list')
+  await click('Toggle active');await sleep(100);assert.equal(draftRow(c.id)?.childName,'தமிழ் concept');assert.equal(module.kids(c.id).length,0);const firstSave=saveFromIsland(c.id),secondSave=saveFromIsland(c.id);assert.equal(firstSave,secondSave);assert.equal(await firstSave,true);assert.equal(draftRow(c.id),undefined);await click('Toggle active');await until(()=>module.kids(c.id).length===1,'concept committed');await until(()=>button('Add concept',active()),'concept list')
   concept=module.kids(c.id)[0];assert.equal(concept.name,'தமிழ் concept');assert.equal(concept.label,'இணையம்');assert.equal(concept.trick,'Memory phrase');assert.match(concept.html,/<strong>தமிழ்<\/strong>/)
   asset=(await module.db.assets.toArray())[0];assert.ok(asset);assert.equal(await asset.blob.text(),'exact attachment bytes');assert.ok(concept.html.includes(asset.id));html=concept.html
  })
@@ -133,7 +135,7 @@ try{
  await test('Stale concept draft cannot overwrite a newly committed entry',async()=>{
   await click('Edit தமிழ் concept',active());await field('Concept memory trick','Unsaved stale memory')
   await module.patch(concept.id,{name:'Externally committed concept'})
-  await sleep(120);await save();await until(()=>active().textContent.includes('This item changed'),'stale guard error')
+  await sleep(120);assert.equal(await saveFromIsland(c.id),false);assert.ok(draftRow(c.id));await until(()=>active().textContent.includes('This item changed'),'stale guard error')
   assert.equal(module.get(concept.id).name,'Externally committed concept');assert.equal(module.get(concept.id).trick,'Memory phrase')
   assert.equal(control('Concept memory trick').value,'Unsaved stale memory')
   allowDiscard=true;await click('Cancel concept edit',active());await until(()=>button('Add concept',active()),'stale draft discarded')
@@ -143,18 +145,18 @@ try{
   allowDiscard=false;await click('Shell Back');await sleep(80);assert.equal(control('Concept text').value,'Do not persist')
   await click('Toggle active');await sleep(70);assert.equal(control('Concept text').value,'Do not persist');await click('Toggle active')
   await click('Open flowcharts');await sleep(80);assert.equal(control('Concept text').value,'Do not persist')
-  assert.deepEqual(savedCounts(),{concepts:1,flows:0});allowDiscard=true;await click('Cancel concept edit',active());await until(()=>button('Add concept',active()),'discard returned list')
-  assert.deepEqual(savedCounts(),{concepts:1,flows:0});assert.equal(await module.db.assets.count(),1)
+  assert.deepEqual(savedCounts(),{concepts:1,flows:0});await field('Concept text','');assert.equal(await saveFromIsland(c.id),false);assert.ok(draftRow(c.id));await until(()=>active().textContent.includes('Enter a concept title'),'invalid concept title error');allowDiscard=true;await click('Cancel concept edit',active());await until(()=>button('Add concept',active()),'discard returned list')
+  assert.deepEqual(savedCounts(),{concepts:1,flows:0});assert.equal(draftRow(c.id),undefined);assert.equal(await module.db.assets.count(),1)
   await click('Open flowcharts');await until(()=>button('Create flowchart',active()),'flowchart list')
  })
  await test('Flowchart valid local Mermaid preview required, manual Save creates only one diagram and Copy source works',async()=>{
   await click('Create flowchart',active());await field('Flowchart title','QA chart')
   await field('Flowchart code','%%{init:{}}%%\nflowchart LR\n A-->B')
-  await until(()=>active().textContent.includes('disabled'),'unsafe source rejected');assert.equal(saveButton().disabled,true);assert.equal(module.kids(f.id).length,0)
+  await until(()=>active().textContent.includes('disabled'),'unsafe source rejected');assert.equal(saveButton().disabled,true);assert.equal(module.kids(f.id).length,0);assert.equal(await saveFromIsland(f.id),false);assert.ok(draftRow(f.id));await until(()=>active().textContent.includes('Valid preview required'),'invalid flowchart error')
   const code='flowchart LR\n A[தமிழ் concept] --> B[Review]'
   await field('Flowchart code',code);await until(()=>active().querySelector('.flowchart-diagram')&&!saveButton()?.disabled,'actual Mermaid preview')
   const svg=await blobs.get(active().querySelector('.flowchart-diagram').src).text();const xml=new DOMParser().parseFromString(svg,'image/svg+xml');const labels=[...xml.getElementsByTagNameNS('http://www.w3.org/2000/svg','text')].map(t=>{const spans=[...t.getElementsByTagNameNS('http://www.w3.org/2000/svg','tspan')];return (spans.length?spans.map(x=>x.textContent).join(' '):t.textContent).replace(/\s+/g,' ').trim()});assert.ok(labels.includes('தமிழ் concept'));assert.equal(module.kids(f.id).length,0)
-  await save();await until(()=>module.kids(f.id).length===1,'flowchart committed');flow=module.kids(f.id)[0];assert.equal(flow.answer,code)
+  assert.equal(draftRow(f.id)?.childName,'QA chart');assert.equal(await saveFromIsland(f.id),true);assert.equal(draftRow(f.id),undefined);await until(()=>module.kids(f.id).length===1,'flowchart committed');flow=module.kids(f.id)[0];assert.equal(flow.answer,code)
   await click('Copy Mermaid code',active());assert.equal(clipboard,code);await click('All flowcharts',active());await until(()=>button('Create flowchart',active()),'flowchart list')
   await until(()=>active().querySelector('.flowchart-diagram'),'automatic first list card preview');await click('Preview QA chart',active());await until(()=>!active().querySelector('.flowchart-diagram'),'hide list preview');await click('Preview QA chart',active());await until(()=>active().querySelector('.flowchart-diagram'),'list preview on demand')
  })
@@ -171,7 +173,7 @@ try{
   allowDiscard=false;await click('Shell Back');await sleep(70);assert.match(control('Flowchart code').value,/Discard draft/);assert.equal(module.get(flow.id).answer,flow.answer)
   await click('Toggle active');await sleep(80);assert.match(control('Flowchart code').value,/Discard draft/);await click('Toggle active')
   await until(()=>active().querySelector('.flowchart-diagram'),'preview resumes')
-  allowDiscard=true;await click('Cancel flowchart edit',active());await until(()=>button('Edit flowchart',active()),'detail after cancel');assert.equal(module.get(flow.id).answer,flow.answer)
+  allowDiscard=true;await click('Cancel flowchart edit',active());await until(()=>button('Edit flowchart',active()),'detail after cancel');assert.equal(module.get(flow.id).answer,flow.answer);assert.equal(draftRow(f.id),undefined)
   assert.deepEqual(module.get(lc.id),lc);assert.deepEqual(module.get(lf.id),lf)
   await click('Delete flowchart',active());await until(()=>module.get(flow.id).trash,'explicit Trash');assert.equal(module.kids(f.id).length,0)
  })

@@ -7,7 +7,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url'
 import {build} from 'esbuild'
 import {mockStorage} from './opfs-mock.mjs'
 const checkout=resolve(dirname(fileURLToPath(import.meta.url)),'..'),temp=await mkdtemp(join(tmpdir(),'study-opfs-qa-')),bundle=join(temp,'opfs.mjs')
-await build({stdin:{contents:"export * from './src/opfs-download';export * from './src/sdesk';",resolveDir:checkout,loader:'ts',sourcefile:'qa-opfs-entry.ts'},bundle:true,platform:'node',format:'esm',outfile:bundle,logLevel:'error'})
+await build({stdin:{contents:"export * from './src/backup/opfs-download';export * from './src/backup/sdesk';",resolveDir:checkout,loader:'ts',sourcefile:'qa-opfs-entry.ts'},bundle:true,platform:'node',format:'esm',outfile:bundle,logLevel:'error'})
 const m=await import(pathToFileURL(bundle).href)
 const urls=new Map(),downloads=[],revoked=[]
 const create=URL.createObjectURL,revoke=URL.revokeObjectURL
@@ -119,7 +119,7 @@ test('portable positions.snap optional field passes exact archive roundtrip; inv
 })
 test('dedicated OPFS sync worker handler loops short writes, flushes and closes exact file',async()=>{
  const workerBundle=join(temp,'writer-worker.mjs')
- await build({entryPoints:[join(checkout,'src/opfs-writer-worker.ts')],bundle:true,platform:'node',format:'esm',outfile:workerBundle,logLevel:'error'})
+ await build({entryPoints:[join(checkout,'src/workers/opfs-writer-worker.ts')],bundle:true,platform:'node',format:'esm',outfile:workerBundle,logLevel:'error'})
  const replies=[];Object.defineProperty(globalThis,'postMessage',{configurable:true,value:r=>replies.push(r)})
  await import(pathToFileURL(workerBundle).href)
  const mock=mockStorage({noWriter:true,syncWriter:true,shortWrite:2}),dir=await mock.directory(),handle=await dir.getFileHandle('worker-test.sdesk',{create:true})

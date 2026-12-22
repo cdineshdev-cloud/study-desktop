@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {beginOperationProgress,getOperationProgress,getServerOperationProgress,subscribeOperationProgress,reportPortableProgress} from '../src/shared/operation-progress.ts'
+
+test('phase-specific measured progress, no invented denominator or completion',()=>{
+ assert.equal(getOperationProgress(),null);assert.equal(getServerOperationProgress(),null)
+ const out=beginOperationProgress('export','Preparing backup')
+ try{
+  assert.equal(getOperationProgress().percent,null)
+  const counts={entries:3,assets:1},stats={archiveBytes:999,mediaBytes:0,counts}
+  reportPortableProgress(out,'export',{phase:'Writing',stats,totalRecords:10,totalMediaBytes:200})
+  assert.deepEqual(getOperationProgress(),{kind:'export',phase:'Preparing backup records',percent:40,processed:4,total:10})
+  reportPortableProgress(out,'export',{phase:'Writing',stats:{...stats,mediaBytes:75},totalRecords:10,totalMediaBytes:200})
+  assert.equal(getOperationProgress().phase,'Exporting media');assert.equal(getOperationProgress().percent,37)
+  reportPortableProgress(out,'export',{phase:'Finishing temporary backup',totalRecords:10,totalMediaBytes:200})
+  assert.equal(getOperationProgress().percent,null)
+  reportPortableProgress(out,'export',{phase:'Offering file-backed download'})
+  assert.equal(getOperationProgress().percent,null)
+ }finally{out.end()}
+ assert.equal(getOperationProgress(),null)
+})
+test('import bytes are named phase, verification and seal remain indeterminate',()=>{
+ const job=beginOperationProgress('import','Inspecting archive')
+ try{
+  const stats={archiveBytes:100,mediaBytes:55,counts:{entries:3}}
+  reportPortableProgress(job,'import',{phase:'Verifying and staging backup',stats,totalBytes:200})
+  assert.deepEqual(getOperationProgress(),{kind:'import',phase:'Reading and staging backup file',percent:50,processed:100,total:200})
+  reportPortableProgress(job,'import',{phase:'Checking stored relationships',totalBytes:200})
+  assert.equal(getOperationProgress().percent,null)
+  reportPortableProgress(job,'import',{phase:'Sealing verified local library',totalBytes:200})
+  assert.equal(getOperationProgress().phase,'Sealing verified local library')
+  assert.equal(getOperationProgress().percent,null)
+ }finally{job.end()}
+})
+test('overlapping compression and backup are scoped; late updates and failures never erase active operation',()=>{
+ let notifications=0;const off=subscribeOperationProgress(()=>notifications++)
+ const bad=subscribeOperationProgress(()=>{throw Error('broken listener')})
+ const a=beginOperationProgress('compress','Checking / compressing image')
+ const b=beginOperationProgress('compress','Checking / compressing image')
+ const backup=beginOperationProgress('export','Preparing archive')
+ try{
+  assert.equal(getOperationProgress().kind,'export');assert.equal(getOperationProgress().percent,null)
+  a.end();a.update('Late stale callback',100,100)
+  assert.equal(getOperationProgress().kind,'export')
+  backup.update('Exporting media',1,4);assert.equal(getOperationProgress().percent,25)
+  const count=notifications,stable=getOperationProgress()
+  backup.update('Exporting media',1.01,4)
+  assert.equal(notifications,count);assert.equal(getOperationProgress(),stable)
+  backup.end();assert.equal(getOperationProgress().kind,'compress');assert.equal(getOperationProgress().percent,null)
+  const other=beginOperationProgress('import','Validating next import')
+  try{backup.end();assert.equal(getOperationProgress().kind,'import');other.update('Unknown denominator',NaN,2);assert.equal(getOperationProgress().percent,null)}
+  finally{other.end()}
+ }finally{a.end();b.end();backup.end();off();bad()}
+ assert.equal(getOperationProgress(),null);assert.ok(notifications>=5)
+})

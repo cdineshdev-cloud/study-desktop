@@ -41,7 +41,7 @@ class NodeFileReader {
 set('FileReader',NodeFileReader)
 const d=await mkdtemp(join(tmpdir(),'study-collection-storage-')),checkout=resolve(dirname(fileURLToPath(import.meta.url)),'..'),bundle=join(d,'store.mjs')
 try{
- await build({stdin:{contents:"export * from './src/store';export * from './src/sdesk';export {IdbSdeskStage} from './src/idb-stage';export {sourceFromFrozenIdb} from './src/idb-source';export {encodeParquet,decodeParquet} from './src/parquet'",resolveDir:checkout,loader:'tsx'},bundle:true,platform:'node',format:'esm',outfile:bundle,logLevel:'error'})
+ await build({stdin:{contents:"export * from './src/storage/store';export * from './src/backup/sdesk';export {IdbSdeskStage} from './src/backup/idb-stage';export {sourceFromFrozenIdb} from './src/backup/idb-source';export {encodeParquet,decodeParquet} from './src/backup/parquet'",resolveDir:checkout,loader:'tsx'},bundle:true,platform:'node',format:'esm',outfile:bundle,logLevel:'error'})
  const s=await import(pathToFileURL(bundle).href)
 
  const {db,get,kids,fresh,put,patch,saveCollectionItemManual:save,markDraftPending,markDraftSaved,makeBackup,readBackup,restoreTrash,transfer,STICKY_LABEL}=s
