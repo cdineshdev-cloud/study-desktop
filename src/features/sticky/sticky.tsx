@@ -1,7 +1,8 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react'
 import {GripHorizontal,ExternalLink,Trash2,StickyNote} from 'lucide-react'
-import {type Entry,patch,fresh,put,kids,uniqueName,toast,trashed,title,get} from '../../storage/store'
-import {draft,schedule,saveDraft,flushAll} from '../../shared/editor/drafts'
+import {type Entry,patch,fresh,put,kids,uniqueName,toast,trashed,title,get,saveLegacyItemManual,markManualDraftPending,markDraftSaved} from '../../storage/store'
+import {flushAll} from '../../shared/editor/drafts'
+import {registerCollectionGuard,registerCollectionDraftActions,notifyCollectionDraftActions} from '../../desktop/collection-routing'
 import {B} from '../../shared/common'
 
 /** A sticky note is an ordinary note, with metadata in fields already supported by
@@ -39,48 +40,109 @@ export async function createSticky(parent=''):Promise<Entry>{
  await put(x)
  return x
 }
-function StickyCard({entry,at,space,onPoint,onOpen,autofocus,fullOpen}:{entry:Entry,at:Point,space:number,onPoint:(p:Point)=>void,onOpen:(id:string)=>void,autofocus:boolean,fullOpen:boolean}){
- const [value,setValue]=useState(()=>plainText(draft.get(entry.id)?.html??entry.html??'').text)
- const [name,setName]=useState(draft.get(entry.id)?.name??entry.name)
- const [moving,setMoving]=useState<Point|null>(null)
- const [front,setFront]=useState(false)
+// A dirty board item is not a full note window. The shell can reveal this
+// existing editor or block opening a second editor for the same immutable ID.
+const inlineDraftOwners=new Set<string>()
+export const isInlineStickyDraftOwner=(id:string)=>inlineDraftOwners.has(id)
+type InlineDraft={base:Entry;name:string;text:string}
+const sameInlineContent=(base:Entry,current:Entry)=>current.id===base.id&&current.type===base.type&&current.parentId===base.parentId&&current.label===base.label&&current.name===base.name&&current.html===base.html&&current.trash===base.trash
+function StickyCard({entry,at,space,onOpen,autofocus,fullOpen}:{entry:Entry;at:Point;space:number;onOpen:(id:string)=>void;autofocus:boolean;fullOpen:boolean}){
+ const [editing,setEditing]=useState<InlineDraft|null>(null),editRef=useRef<InlineDraft|null>(null)
+ const [busy,setBusy]=useState(false),running=useRef(false),layoutTail=useRef<Promise<unknown>>(Promise.resolve()),fullRef=useRef(fullOpen),saveRef=useRef<()=>Promise<boolean>>(async()=>false)
+ fullRef.current=fullOpen
+ const [moving,setMoving]=useState<Point|null>(null),[front,setFront]=useState(false)
  const drag=useRef<null|{id:number,x:number,y:number,from:Point}>(null)
  const card=useRef<HTMLElement>(null),body=useRef<HTMLTextAreaElement>(null),nameInput=useRef<HTMLInputElement>(null)
- const {rich}=plainText(entry.html??'')
- useEffect(()=>{if(document.activeElement!==body.current&&draft.get(entry.id)?.html===undefined)setValue(plainText(entry.html??'').text)},[entry.html,entry.id])
- useEffect(()=>{if(document.activeElement!==nameInput.current&&draft.get(entry.id)?.name===undefined)setName(entry.name)},[entry.name,entry.id])
- useEffect(()=>{if(autofocus){(body.current||nameInput.current)?.focus()}},[autofocus])
- const shown=moving??at
- const width=Math.max(0,space-Math.min(WIDTH,space))
+ const committedText=useMemo(()=>plainText(entry.html??''),[entry.html]),rich=committedText.rich
+ const name=editing?.name??entry.name,value=editing?.text??committedText.text,dirty=!!editing
+ const focusSave=()=>card.current?.querySelector<HTMLButtonElement>('[aria-label="Save sticky edits"]')?.focus()
+ const blocked=()=>{toast('Save or cancel this sticky first.');focusSave();return false}
+ function clearEdit(){
+  editRef.current=null;inlineDraftOwners.delete(entry.id);markDraftSaved(entry.id);setEditing(null);notifyCollectionDraftActions(entry.id)
+ }
+ function edit(fields:Partial<Pick<InlineDraft,'name'|'text'>>){
+  if(fullRef.current||running.current)return
+  const base=editRef.current?.base??get(entry.id)
+  if(!base||trashed(base.id))return
+  const prior=editRef.current??{base,name:base.name,text:plainText(base.html??'').text},next={...prior,...fields}
+  if(next.name===base.name&&next.text===plainText(base.html??'').text){if(editRef.current)clearEdit();return}
+  editRef.current=next;inlineDraftOwners.add(entry.id);markManualDraftPending(entry.id);setEditing(next);notifyCollectionDraftActions(entry.id)
+ }
+ function cancel(){
+  if(running.current||fullRef.current||!editRef.current)return
+  if(window.confirm('Discard unsaved sticky edits?'))clearEdit()
+ }
+ // Colour and position are explicit appearance/layout actions, not content
+ // drafts. Serialize them before a content Save and preserve committed metadata.
+ function applyLayout(fields:Pick<Partial<Entry>,'color'|'symbol'>){
+  if(running.current||fullRef.current)return
+  const pending=layoutTail.current.catch(()=>{}).then(()=>patch(entry.id,{...fields,updated:Date.now()}))
+  layoutTail.current=pending;void pending.catch(e=>toast(e instanceof Error?e.message:'Could not save sticky appearance.'))
+ }
+ async function saveInline():Promise<boolean>{
+  const currentDraft=editRef.current;if(!currentDraft||running.current||fullRef.current)return false
+  running.current=true;setBusy(true)
+  try{
+   await layoutTail.current
+   const current=get(entry.id)
+   if(!current||trashed(current.id)||!sameInlineContent(currentDraft.base,current))throw Error('This sticky changed elsewhere. Cancel this draft or reopen after reviewing it.')
+   const originalText=plainText(currentDraft.base.html??'')
+   if(originalText.rich&&currentDraft.text!==originalText.text)throw Error('Open the full editor to edit rich sticky text.')
+   // A title-only edit must preserve the exact original rich/legacy HTML,
+   // and a layout change must not be overwritten by a stale full snapshot.
+   const next={...current,name:currentDraft.name,html:currentDraft.text===originalText.text?current.html:stickyHTML(currentDraft.text),updated:Date.now()}
+   await saveLegacyItemManual(next,[],current)
+   clearEdit();toast('Sticky saved.');return true
+  }catch(e){toast(e instanceof Error?e.message:'Could not save sticky. Your draft is still here.');return false}
+  finally{running.current=false;setBusy(false)}
+ }
+ saveRef.current=saveInline
+ useEffect(()=>{
+  if(fullOpen)return
+  const unregisterGuard=registerCollectionGuard(entry.id,{canLeave:()=>editRef.current||running.current?blocked():true,handleBack:()=>false})
+  const unregisterActions=registerCollectionDraftActions(entry.id,{getDraft:()=>{const d=editRef.current;if(!d)return undefined;return {name:d.name.trim()||'Sticky note'}},save:()=>saveRef.current()})
+  return()=>{unregisterGuard();unregisterActions()} // never save or clear dirty content from cleanup
+ },[entry.id,fullOpen])
+ useEffect(()=>{if(autofocus&&!fullOpen){(body.current||nameInput.current)?.focus()}},[autofocus,fullOpen])
+ const shown=moving??at,width=Math.max(0,space-Math.min(WIDTH,space))
  const bound=(p:Point)=>({x:clamp(p.x,0,100),y:clamp(p.y,0,100000)})
- const persist=(p:Point)=>onPoint(bound(p))
+ const persist=(p:Point)=>{const next=bound(p);if(next.x!==at.x||next.y!==at.y)applyLayout({symbol:encodePoint(next)})}
  const moveStart=(e:React.PointerEvent<HTMLButtonElement>)=>{
-  if(e.button!==0||!card.current)return
-  e.preventDefault()
-  e.currentTarget.setPointerCapture(e.pointerId)
+  if(e.button!==0||!card.current||running.current||fullRef.current)return
+  e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId)
   drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,from:at};setMoving(at);setFront(true)
  }
  const move=(e:React.PointerEvent<HTMLButtonElement>)=>{
   const d=drag.current;if(!d||d.id!==e.pointerId)return
   setMoving(bound({x:d.from.x+(width?100*(e.clientX-d.x)/width:0),y:d.from.y+e.clientY-d.y}))
  }
+ const clearMove=()=>{drag.current=null;setMoving(null);setFront(false)}
  const moveEnd=(e:React.PointerEvent<HTMLButtonElement>)=>{
   const d=drag.current;if(!d||d.id!==e.pointerId)return
-  drag.current=null;setMoving(null);setFront(false)
-  const p=bound({x:d.from.x+(width?100*(e.clientX-d.x)/width:0),y:d.from.y+e.clientY-d.y})
+  clearMove();const p=bound({x:d.from.x+(width?100*(e.clientX-d.x)/width:0),y:d.from.y+e.clientY-d.y})
   if(p.x!==d.from.x||p.y!==d.from.y)persist(p)
  }
- const save=()=>safe(()=>saveDraft(entry.id))
- const openFull=()=>safe(async()=>{await saveDraft(entry.id);onOpen(entry.id)})
+ const openFull=()=>safe(async()=>{
+  if(editRef.current||running.current){blocked();return}
+  await layoutTail.current
+  if(editRef.current){blocked();return}
+  onOpen(entry.id)
+ })
+ const trash=()=>safe(async()=>{
+  if(editRef.current||running.current){blocked();return}
+  await layoutTail.current;await flushAll()
+  const current=get(entry.id);if(current&&!trashed(entry.id)&&!editRef.current)await patch(entry.id,{trash:Date.now(),updated:Date.now()})
+ })
  return <article className={'sticky-card'+(front?' sticky-dragging':'')} ref={card} data-sticky={entry.id} data-colour={colour(entry.color)} aria-label={title(entry)+' — Sticky note'} style={{left:width*shown.x/100,top:shown.y}}>
   <div className="sticky-head">
-   <button type="button" className="sticky-grip" aria-label="Move sticky note (arrow keys or drag)" title="Drag to move; arrow keys also move" onPointerDown={moveStart} onPointerMove={move} onPointerUp={moveEnd} onPointerCancel={()=>{drag.current=null;setMoving(null);setFront(false)}} onKeyDown={e=>{const delta=({ArrowLeft:[-8,0],ArrowRight:[8,0],ArrowUp:[0,-16],ArrowDown:[0,16]} as Record<string,number[]>)[e.key];if(delta){e.preventDefault();persist({x:at.x+delta[0],y:at.y+delta[1]})}}}><GripHorizontal/></button>
-   <input ref={nameInput} className="sticky-name" aria-label="Sticky note title" placeholder="Sticky note" value={name} maxLength={160} disabled={fullOpen} onChange={e=>{setName(e.target.value);schedule(entry.id,{name:e.target.value})}} onBlur={save}/>
-   <select className="sticky-colour" aria-label="Sticky note colour" title="Sticky note colour" value={colour(entry.color)} onChange={e=>{const c=colour(e.target.value);safe(()=>patch(entry.id,{color:c,updated:Date.now()}))}}>{colours.map(c=><option key={c} value={c}>{c[0].toUpperCase()+c.slice(1)}</option>)}</select>
-   <B cls="sticky-icon" label="Open full sticky note" on={openFull}><ExternalLink/></B>
-   <B cls="sticky-icon" label="Move sticky note to Trash" on={()=>safe(async()=>{await flushAll();const current=get(entry.id);if(current&&!trashed(entry.id))await patch(entry.id,{trash:Date.now(),updated:Date.now()})})}><Trash2/></B>
+   <button type="button" className="sticky-grip" disabled={fullOpen||busy} aria-label="Move sticky note (arrow keys or drag)" title="Drag to move; arrow keys also move" onPointerDown={moveStart} onPointerMove={move} onPointerUp={moveEnd} onPointerCancel={clearMove} onLostPointerCapture={clearMove} onKeyDown={e=>{const delta=({ArrowLeft:[-8,0],ArrowRight:[8,0],ArrowUp:[0,-16],ArrowDown:[0,16]} as Record<string,number[]>)[e.key];if(delta){e.preventDefault();persist({x:at.x+delta[0],y:at.y+delta[1]})}}}><GripHorizontal/></button>
+   <input ref={nameInput} className="sticky-name" aria-label="Sticky note title" placeholder="Sticky note" value={name} maxLength={160} disabled={fullOpen||busy} onChange={e=>edit({name:e.target.value})}/>
+   <select className="sticky-colour" aria-label="Sticky note colour" title="Sticky note colour" value={colour(entry.color)} disabled={fullOpen||busy} onChange={e=>{const c=colour(e.target.value);if(c!==colour(entry.color))applyLayout({color:c})}}>{colours.map(c=><option key={c} value={c}>{c[0].toUpperCase()+c.slice(1)}</option>)}</select>
+   <B cls="sticky-icon" label="Open full sticky note" disabled={busy} on={openFull}><ExternalLink/></B>
+   <B cls="sticky-icon" label="Move sticky note to Trash" disabled={fullOpen||busy} on={trash}><Trash2/></B>
   </div>
-  {rich||fullOpen?<div className="sticky-rich"><p>{plainText(entry.html??'').text.slice(0,400)}</p><B label="Edit in full note" on={openFull}>{fullOpen?'Editing in a window':'Open rich note'}</B></div>:<textarea ref={body} aria-label="Sticky note content" value={value} placeholder="Write a quick note…" onChange={e=>{setValue(e.target.value);schedule(entry.id,{html:stickyHTML(e.target.value)})}} onBlur={save}/>}
+  {rich||fullOpen?<div className="sticky-rich"><p>{committedText.text.slice(0,400)}</p><B label="Edit in full note" disabled={busy} on={openFull}>{fullOpen?'Editing in a window':'Open rich note'}</B></div>:<textarea ref={body} aria-label="Sticky note content" value={value} disabled={busy} placeholder="Write a quick note…" onChange={e=>edit({text:e.target.value})}/>}
+  {dirty&&<div className="sticky-inline-actions"><small role="status">{busy?'Saving…':'Unsaved'}</small><B label="Cancel sticky edits" disabled={busy||fullOpen} on={cancel}>Cancel</B><B label="Save sticky edits" disabled={busy||fullOpen} on={()=>void saveInline()}>Save</B></div>}
  </article>
 }
 export default function StickyBoard({entries,onOpen,focusId}:{entries:Entry[],onOpen:(id:string)=>void,focusId:string}){
@@ -101,13 +163,20 @@ export default function StickyBoard({entries,onOpen,focusId}:{entries:Entry[],on
   }
   ob.observe(windows,{childList:true});sync();return()=>ob.disconnect()
  },[entries.length>0])
+ useEffect(()=>{
+  const focusInline=(event:Event)=>{const id=(event as CustomEvent<{ownerId?:string}>).detail?.ownerId;if(!id||!isInlineStickyDraftOwner(id))return
+   requestAnimationFrame(()=>{const el=Array.from(canvas.current?.querySelectorAll<HTMLElement>('[data-sticky]')??[]).find(card=>card.dataset.sticky===id)
+    if(!el)return;el.scrollIntoView({block:'nearest',inline:'nearest'});const field=el.querySelector<HTMLElement>('textarea:not([disabled])')??el.querySelector<HTMLElement>('input:not([disabled])');field?.focus({preventScroll:true})})
+  }
+  window.addEventListener('study-focus-inline-sticky',focusInline);return()=>window.removeEventListener('study-focus-inline-sticky',focusInline)
+ },[])
  const positions=useMemo(()=>entries.map((e,i)=>({entry:e,at:point(e,i)})),[entries])
  const height=Math.max(HEIGHT,...positions.map(x=>x.at.y+HEIGHT))
  if(!entries.length)return null
  return <section className="sticky-board" aria-label="Desktop sticky notes" onKeyDown={e=>e.stopPropagation()}>
   <div className="sticky-board-label"><StickyNote/><span>Sticky notes</span><small>{entries.length}</small></div>
   <div ref={canvas} className="sticky-canvas" style={{minHeight:height}}>
-   {positions.map(({entry,at})=><StickyCard key={entry.id} entry={entry} at={at} space={space} onOpen={onOpen} autofocus={focusId===entry.id} fullOpen={openIds.has(entry.id)} onPoint={p=>safe(()=>patch(entry.id,{symbol:encodePoint(p),updated:Date.now()}))}/>)}
+   {positions.map(({entry,at})=><StickyCard key={entry.id} entry={entry} at={at} space={space} onOpen={onOpen} autofocus={focusId===entry.id} fullOpen={openIds.has(entry.id)}/>)}
   </div>
  </section>
 }

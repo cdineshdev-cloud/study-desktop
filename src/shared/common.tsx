@@ -89,7 +89,7 @@ export function modal(name:string,body:Body,submit?:string,action?:(data:FormDat
  function Form(){
   const [msg,error]=useState(''),[busy,set]=useState(false)
   const running=React.useRef(false)
-  useEffect(()=>{el.showModal();el.querySelector<HTMLInputElement>('input:not([type=hidden]),textarea')?.focus()},[])
+  useEffect(()=>{el.showModal();const initial=el.querySelector<HTMLInputElement>('.wallpaper-gallery input[type=radio][name=wall]:checked')??el.querySelector<HTMLInputElement>('input:not([type=hidden]),textarea');initial?.focus()},[])
   useEffect(()=>{const cancel=(e:Event)=>{if(running.current)e.preventDefault()};el.addEventListener('cancel',cancel);return ()=>el.removeEventListener('cancel',cancel)},[])
   return <form onSubmit={async e=>{e.preventDefault();if(running.current||!submit)return;running.current=true;set(true);try{await action?.(new FormData(e.currentTarget));close()}catch(e){if(!closed){error((e as Error).message||'Unable to complete this action.');set(false)}running.current=false}}}>
   <div className={'row justify-between mb-3'+(operationDialog?' operation-dialog-header':'')}><h2>{name}</h2><B label="Close dialog" disabled={busy} on={close}><X/></B>{operationDialog&&<DialogOperationPill/>}</div>
@@ -121,18 +121,25 @@ export async function rasterMime(blob:Blob):Promise<string>{
  }
  return ''
 }
-async function prepareAttachmentBytes(f:File,image=false){
+async function prepareAttachmentBytes(f:File){
  if(f.size===0)throw Error('This file is empty.')
  if(f.size>50*1024*1024)throw Error('Choose an attachment smaller than 50 MB.')
-  // Always sniff raster content, even through a generic attachment action.
+  // New binary uploads are raster images only; do not trust names or supplied MIME.
   const mime=await rasterMime(f)
-  if(image&&!mime)throw Error('Choose a PNG, JPEG, WebP, GIF, AVIF or BMP image.')
-  let blob=f.slice(0,f.size,mime||'application/octet-stream')
+  if(!mime)throw Error('Only PNG, JPEG, WebP, GIF, AVIF or BMP images can be uploaded.')
+  // A signature-only PNG/JPEG cannot contain a complete raster, even if
+  // Worker/WASM is unavailable. Keep uncertain/unsupported valid inputs.
+  if((mime==='image/png'&&f.size<45)||(mime==='image/jpeg'&&f.size<8))throw Error('Invalid or damaged image. Choose an intact image.')
+  let blob=f.slice(0,f.size,mime)
   let message=''
   if(mime){
    toast('Preparing image locally…')
    const island=beginOperationProgress('compress','Checking / compressing image')
    try{const result=await optimizeUploadedRaster(blob,mime)
+   // The production preflight distinguishes structural invalidity from
+   // unsupported codecs/metadata/resource limits. Only the former is fatal
+   // to a NEW upload; existing historical assets are never revalidated here.
+   if(result.kind==='keep'&&result.reason==='invalid')throw Error('Invalid or damaged image. Choose an intact image.')
    if(result.kind==='optimized'){
     const candidate=new Blob([result.bytes],{type:'image/webp'})
     if(candidate.size<blob.size&&await rasterMime(candidate)==='image/webp'){
@@ -147,19 +154,19 @@ async function prepareAttachmentBytes(f:File,image=false){
  return {blob,mime,message}
 }
 /** In-memory only; caller owns staged lifetime and atomic collection Save. */
-export async function prepareStagedAttachment(f:File,image=false):Promise<Asset>{
+export async function prepareStagedAttachment(f:File,_image=false):Promise<Asset>{
  assertWrite()
- const {blob,message}=await prepareAttachmentBytes(f,image)
+ const {blob,message}=await prepareAttachmentBytes(f)
  if(message)toast(message)
  return {id:uid(),name:f.name,blob}
 }
-export async function storeFile(f:File,image=false){
+export async function storeFile(f:File,_image=false){
  assertWrite()
  if(f.size===0)throw Error('This file is empty.')
  if(f.size>50*1024*1024)throw Error('Choose an attachment smaller than 50 MB.')
  const end=beginAttachmentIngestion()
  try{
-  const {blob,mime,message}=await prepareAttachmentBytes(f,image)
+  const {blob,mime,message}=await prepareAttachmentBytes(f)
   // Legacy autosaving docs preserve the existing upload/asset path.
   const id=await saveUploadedAsset(f.name,blob,!!mime);if(message)toast(message);return id
  }finally{end()}
@@ -271,7 +278,8 @@ export function Rich({html}:{html:string}){
  const ref=React.useRef<HTMLDivElement>(null)
  useEffect(()=>{const root=ref.current!;root.innerHTML=clean(html)
  let alive=true
- const dispose=Array.from(root.querySelectorAll('figure'),el=>mountMedia(el,{...el.dataset}))
+ // Match the editor's media-node selector; ordinary imported figures may contain real rich text.
+ const dispose=Array.from(root.querySelectorAll<HTMLElement>('figure[data-asset],figure[data-src]'),el=>mountMedia(el,{...el.dataset}))
  if(root.querySelector('pre'))import('./editor/syntax').then(m=>{if(alive)root.querySelectorAll('pre').forEach(el=>{if((el.textContent?.length||0)<50000)m.paint(el)})}).catch(()=>{})
  return ()=>{alive=false;dispose.forEach(fn=>fn())}},[html])
  return <div className="rich" ref={ref}/>

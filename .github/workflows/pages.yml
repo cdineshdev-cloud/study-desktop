@@ -95,6 +95,18 @@ jobs:
       - name: Local Pomodoro clock model regression
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         run: node --test tests/focus-timer.test.mjs
+      - name: Actual Chromium app reduced-motion accessibility regression
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/reduce-motion.mjs dist
+      - name: Actual mobile theme control-state contrast
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 8
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/theme-contrast.mjs dist
+      - name: Actual Chromium legacy manual Save Cancel and offline recovery
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 8
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/legacy-manual.mjs dist
       - name: Verify GitHub Pages asset paths
         run: node scripts/verify-pages.mjs
       - name: Upload verified Pages artifact

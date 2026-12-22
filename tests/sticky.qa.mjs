@@ -71,7 +71,7 @@ try{
  module=await import(pathToFileURL(target).href)
 
  let sid
- await test('Existing legacy desktop sticky renders and autosaves bilingual plain text offline to IndexedDB',async()=>{
+ await test('Existing legacy desktop sticky explicitly saves/cancels bilingual plain text offline in IndexedDB',async()=>{
   await until(()=>button('Create or manage desktop'),'desktop ready')
   // Legacy standalone entries predate the new .sticky file creation flow.
   // Seed a synthetic compatible record, then exercise the real desktop board.
@@ -84,8 +84,19 @@ try{
   setValue(body,value)
   const name=card.querySelector('[aria-label="Sticky note title"]')
   setValue(name,'Study prompt')
-  await sleep(500);await module.flushAll()
+  body.blur();name.blur();await sleep(550)
+  // Old debounce or blur must not commit manual inline content.
+  assert.deepEqual(await module.db.entries.get(sid),legacy)
+  const savedConfirm=window.confirm;window.confirm=()=>true
+  try{await click('Cancel sticky edits',card)}finally{window.confirm=savedConfirm}
+  await until(()=>!button('Save sticky edits',card),'cancel clears inline draft')
+  assert.equal(body.value,'');assert.equal(name.value,legacy.name);assert.deepEqual(await module.db.entries.get(sid),legacy)
+  setValue(body,value);setValue(name,'Study prompt')
+  await click('Save sticky edits',card)
+  await until(()=>module.get(sid)?.name==='Study prompt'&&!module.unsaved(),'manual sticky committed')
+  await module.flushAll()
   const entry=await module.db.entries.get(sid)
+  assert.equal(entry.id,sid)
   assert.equal(entry.name,'Study prompt')
   assert.ok(entry.html.includes('தமிழ் note &amp; &lt;safe&gt;'))
   assert.equal(entry.label,'Study Desktop Sticky Note v1')

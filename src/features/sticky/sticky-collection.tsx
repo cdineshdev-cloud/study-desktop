@@ -13,6 +13,14 @@ const pageSize=48
 type Props={id:string;childId?:string;onOpenChild:(id?:string)=>void;active?:boolean}
 type Form={original?:Entry;entry:Entry}
 function textOf(html:string){const t=document.createElement('template');t.innerHTML=html;return Array.from(t.content.childNodes,n=>n.textContent||'').join('\n')}
+const derivedTitle=(html:string)=>textOf(html).trim().split('\n')[0].slice(0,100)||'Sticky note'
+/** Auto-named stickies already display this line in the paper body. Keep the
+ * persisted name and accessible card label, but don't repeat the same text. */
+function showPaperTitle(entry:Entry){
+ const html=entry.html||''
+ return !textOf(html).trim()||entry.name.trim()!==derivedTitle(html)
+}
+
 function simpleHTML(html:string){
  const t=document.createElement('template');t.innerHTML=html
  return Array.from(t.content.querySelectorAll('*')).every(el=>['P','BR','B','STRONG','I','EM','U','MARK'].includes(el.tagName)&&
@@ -61,7 +69,7 @@ export default function StickyCollection({id,childId,onOpenChild}:Props){
   const html=clean(current.entry.html||'');if(!textOf(html).trim()&&simpleHTML(html)){setError('Enter sticky text.');return false}
   running.current=true;setBusy(true);setError('')
   try{
-   const entry={...current.entry,html,name:current.entry.name.trim()||textOf(html).trim().split('\n')[0].slice(0,100)||'Sticky note',updated:Date.now()}
+   const entry={...current.entry,html,name:current.entry.name.trim()||derivedTitle(html),updated:Date.now()}
    const committed=await saveCollectionItemManual(entry,[],current.original)
    // If an editor transaction arrives between click and disabled render,
    // preserve that newer draft rather than closing over the saved snapshot.
@@ -101,7 +109,7 @@ export default function StickyCollection({id,childId,onOpenChild}:Props){
  <div className="row sticky-collection-search"><Search/><input type="search" aria-label="Search sticky notes" placeholder="Search sticky notes…" value={query} onChange={e=>{setQuery(e.target.value);setPage(0)}}/></div>
  <div className="scroll sticky-collection-scroll">{error&&<p role="alert">{error}<B label="Return to sticky list" on={finish}>Back</B></p>}
  {!filtered.length?<div className="empty"><StickyNote/><p>{query?'No matching sticky notes.':'No sticky notes yet.'}</p></div>:<div className="sticky-collection-grid">{filtered.slice(p*pageSize,(p+1)*pageSize).map(x=><article key={x.id} data-sticky-id={x.id} className="sticky-collection-paper" data-colour={colour(x.color)}>
-  <button type="button" className="sticky-collection-hit" aria-label={'Edit sticky: '+title(x)} onClick={()=>open(x)}><strong>{title(x)}</strong><div dangerouslySetInnerHTML={{__html:clean(x.html||'')}}/></button>
+  <button type="button" className="sticky-collection-hit" aria-label={'Edit sticky: '+title(x)} onClick={()=>open(x)}>{showPaperTitle(x)&&<strong>{title(x)}</strong>}<div dangerouslySetInnerHTML={{__html:clean(x.html||'')}}/></button>
   <div className="row sticky-collection-card-actions"><B label={'Duplicate '+title(x)} on={()=>duplicate(x)}><Copy/></B><B label={'Move '+title(x)+' to Trash'} on={()=>trash(x)}><Trash2/></B></div></article>)}</div>}
  </div>{last>0&&<div className="row sticky-collection-pages"><B label="Previous sticky page" disabled={p===0} on={()=>setPage(p-1)}><ChevronLeft/></B><span>Page {p+1} of {last+1}</span><B label="Next sticky page" disabled={p===last} on={()=>setPage(p+1)}><ChevronRight/></B></div>}</section>
 }

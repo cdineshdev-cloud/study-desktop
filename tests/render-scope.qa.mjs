@@ -44,7 +44,7 @@ const results=[],metrics={}
 const counters=new Map();globalThis.__renderHit=(name,key='')=>{const label=name+':'+key;counters.set(label,(counters.get(label)||0)+1)}
 function snapshot(){return new Map(counters)}
 function delta(before){const out={};for(const [key,value] of counters){const n=value-(before.get(key)||0);if(n)out[key]=n}return out}
-const tells={ 'main.tsx':[['function App()', 'App',''],['function Document(', 'Document','id'],['function Results(', 'Spotlight','']], 'finder.tsx':[['function Finder(', 'Finder','id']], 'editor.tsx':[['function RichEditor(', 'Editor','']], 'study-files.tsx':[['function ConceptDocument(', 'Concept','id'],['function FlowchartDocument(', 'Flowchart','id']], 'deck.tsx':[['function Deck(', 'Deck','id']], 'dock-menu.tsx':[['function DockWindowButton(', 'Dock','label'],['function DockDesktopButton(', 'DockHome','']], 'save-status.tsx':[['function SaveStatus(', 'SaveStatus','id']] }
+const tells={ 'main.tsx':[['function App()', 'App',''],['function Results(', 'Spotlight','']], 'manual-document.tsx':[['function LegacyDocument(', 'Document','id']], 'finder.tsx':[['function Finder(', 'Finder','id']], 'editor.tsx':[['function RichEditor(', 'Editor','']], 'study-files.tsx':[['function ConceptDocument(', 'Concept','id'],['function FlowchartDocument(', 'Flowchart','id']], 'deck.tsx':[['function Deck(', 'Deck','id']], 'dock-menu.tsx':[['function DockWindowButton(', 'Dock','label'],['function DockDesktopButton(', 'DockHome','']], 'save-status.tsx':[['function SaveStatus(', 'SaveStatus','id']] }
 const profilePlugin={name:'test-only-render-counters',setup(build){build.onLoad({filter:/\.tsx$/},async args=>{
  const filename=args.path.split('/').at(-1),targets=tells[filename];if(!targets||!args.path.startsWith(checkout+'/src/'))return null
  let contents=await readFile(args.path,'utf8')
@@ -79,7 +79,7 @@ async function closeActive(){const a=await until(active,'active window');await c
 async function backupPanel(){await click('Create or manage desktop');await menu('Backup & Restore');await until(dialog,'backup panel')}
 try{
  console.log('Bundling actual React application and store')
- await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error',plugins:[profilePlugin]})
+ await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';export * from './src/desktop/collection-routing';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error',plugins:[profilePlugin]})
  module=await import(pathToFileURL(target).href)
 
  const base={order:1,updated:1}
@@ -96,7 +96,7 @@ try{
  const inWindow=(id,label)=>button(label,win(id))
  const activeId=()=>active()?.getAttribute('data-entry-id')
  const show=async label=>{await click('Show '+label,document.querySelector('#dock'));await sleep(80)}
- const saved=async id=>{await until(()=>!module.draft.has(id),'draft saved '+id);await sleep(80)}
+ const saved=async id=>{await until(()=>!module.getCollectionDraftActionsSnapshot().some(row=>row.ownerId===id),'draft saved '+id);await sleep(80)}
  await test('Fixture opens two folders, two note editors, concept and deck through actual entry',async()=>{
   await until(()=>button('Create or manage desktop'),'desktop ready');await module.put(...fixtures)
   const desktop=document.querySelector('#desktop')
@@ -108,10 +108,10 @@ try{
   await click('Deck A.terms — Terms File',desktop);await until(()=>win('deck-a'),'deck opened')
   await show('Note A');await until(()=>activeId()==='note-a','active A');await sleep(250)
  })
- await test('Actual editor body autosave x3 preserves live content and isolates render work',async()=>{
+ await test('Actual editor body manual Save x3 preserves live content and isolates render work',async()=>{
   const e=win('note-a')?.querySelector('.editor.tiptap')?.editor;assert.ok(e)
-  await measured('body-autosave-3',async()=>{
-   for(let i=0;i<3;i++){e.commands.setContent('<p>தமிழ் body revision '+i+'</p>',{emitUpdate:true});await until(()=>module.draft.has('note-a'),'live draft');await module.saveDraft('note-a');await saved('note-a')}
+  await measured('body-manual-save-3',async()=>{
+   for(let i=0;i<3;i++){e.commands.setContent('<p>தமிழ் body revision '+i+'</p>',{emitUpdate:true});await until(()=>module.getCollectionDraftActionsSnapshot().some(row=>row.ownerId==='note-a'),'live draft');assert.equal(await module.saveCollectionDraft('note-a'),true);await saved('note-a')}
   })
   assert.match(module.get('note-a').html,/body revision 2/);assert.equal(win('note-b').querySelector('.editor.tiptap').editor.getText(),'Initial B')
   assert.equal(win('note-a').querySelector('.editor.tiptap').editor,e)

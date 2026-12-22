@@ -6,7 +6,7 @@ import {get,fresh,markDraftPending,markDraftSaved,saveCollectionItemManual,toast
 import {COLLECTION_NEW_ITEM,registerCollectionGuard,registerCollectionDraftActions,notifyCollectionDraftActions,displayFileName} from '../../desktop/collection-routing'
 
 const RichEditor=lazy(()=>import('../../shared/editor/editor'))
-type Lookup={definition:string,examples:string[],synonyms:string[],antonyms:string[]}
+type Lookup={query:string,definition:string,examples:string[],synonyms:string[],antonyms:string[]}
 export function TermEditor({ownerId,childId,onClose,active=true,onMinimize}:{ownerId:string,childId:string,onClose:()=>void,active?:boolean,onMinimize?:()=>void}){
  const base=useRef<Entry|undefined>(childId===COLLECTION_NEW_ITEM?undefined:get(childId)).current
  const draft=useRef(base??fresh('card',ownerId,'')).current
@@ -52,9 +52,10 @@ export function TermEditor({ownerId,childId,onClose,active=true,onMinimize}:{own
  const resolveAttachment=async(id:string)=>staged.current.get(id)
  function snippet(label:string){extra.current?.querySelector('.editor-surface')?.dispatchEvent(new CustomEvent('insert-study-snippet',{detail:label}))}
  async function lookUp(){
-  const q=text.trim();if(!q||q.length>80||looking)return
+  const q=draftName.current.trim();if(!q||q.length>80||lookupAbort.current)return
   setLooking(true);setLookup(null);setLookupStatus('Looking up online…')
-  const controller=new AbortController();lookupAbort.current?.abort();lookupAbort.current=controller
+  const controller=new AbortController();lookupAbort.current=controller
+  const current=()=>mounted.current&&lookupAbort.current===controller&&draftName.current.trim()===q
   const timer=window.setTimeout(()=>controller.abort(),8000)
   try{
    const r=await fetch('https://api.dictionaryapi.dev/api/v2/entries/en/'+encodeURIComponent(q),{signal:controller.signal,credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store'})
@@ -62,11 +63,16 @@ export function TermEditor({ownerId,childId,onClose,active=true,onMinimize}:{own
    const data=await r.json();if(!Array.isArray(data))throw Error('No result.')
    const definitions=data.flatMap((x:any)=>Array.isArray(x?.meanings)?x.meanings:[]).flatMap((m:any)=>Array.isArray(m?.definitions)?m.definitions:[])
    const strings=(values:unknown[])=>[...new Set(values.filter((s):s is string=>typeof s==='string'&&s.trim().length>0).map(s=>s.slice(0,500)))].slice(0,5)
-   const value={definition:strings(definitions.map((d:any)=>d?.definition))[0]??'',examples:strings(definitions.map((d:any)=>d?.example)),synonyms:strings(definitions.flatMap((d:any)=>Array.isArray(d?.synonyms)?d.synonyms:[])),antonyms:strings(definitions.flatMap((d:any)=>Array.isArray(d?.antonyms)?d.antonyms:[]))}
+   const value={query:q,definition:strings(definitions.map((d:any)=>d?.definition))[0]??'',examples:strings(definitions.map((d:any)=>d?.example)),synonyms:strings(definitions.flatMap((d:any)=>Array.isArray(d?.synonyms)?d.synonyms:[])),antonyms:strings(definitions.flatMap((d:any)=>Array.isArray(d?.antonyms)?d.antonyms:[]))}
    if(!value.definition)throw Error('No definition found.')
-   if(mounted.current){setLookup(value);setLookupStatus('Dictionary suggestion (English). Copy what you need into your fields. Nothing is saved yet.')}
-  }catch(e){if(mounted.current)setLookupStatus(controller.signal.aborted?'Dictionary request cancelled or timed out.':'Dictionary unavailable offline or for this text. You can keep editing.')}
-  finally{clearTimeout(timer);if(mounted.current)setLooking(false)}
+   if(current()){setLookup(value);setLookupStatus('Dictionary suggestion (English). Copy what you need into your fields. Nothing is saved yet.')}
+  }catch(e){if(current())setLookupStatus(controller.signal.aborted?'Dictionary request cancelled or timed out.':'Dictionary unavailable offline or for this text. You can keep editing.')}
+  finally{clearTimeout(timer);if(lookupAbort.current===controller){lookupAbort.current=null;if(mounted.current)setLooking(false)}}
+ }
+ function changeTermText(value:string){
+  const changed=draftName.current.trim()!==value.trim()
+  draftName.current=value;setText(value);touch()
+  if(changed){const old=lookupAbort.current;lookupAbort.current=null;old?.abort();setLooking(false);setLookup(null);setLookupStatus('');setCopyStatus('')}
  }
  async function copyPrompt(){
   const prompt='Explain "'+text.trim()+'" in this format:\n- Meaning (Tamil and simple English)\n- Memory Trick (short, memorable)\n- Two examples\n- Synonyms and antonyms where applicable\nKeep factual, concise and beginner-friendly.'
@@ -77,11 +83,11 @@ export function TermEditor({ownerId,childId,onClose,active=true,onMinimize}:{own
  <form ref={liveForm} onSubmit={e=>{e.preventDefault();void save()}} className="term-editor-form">
   <header className="term-editor-header"><h2>{base?'Edit term':'Add term'}</h2><div className="row">{onMinimize&&<button type="button" aria-label="Minimize Terms window" title="Minimize Terms window" onClick={onMinimize} disabled={saving||attachmentBusy}><Minus/></button>}<button type="button" aria-label="Close term editor" onClick={requestClose} disabled={saving||attachmentBusy}><X/></button></div><DialogOperationPill/></header>
   <div className="term-editor-scroll scroll" inert={saving}>
-   <label className="term-input-label">Text <span aria-hidden="true">*</span><input ref={input} aria-label="Text" name="termText" required placeholder="Word, concept or phrase" value={text} onChange={e=>{draftName.current=e.target.value;setText(e.target.value);touch()}}/></label>
+   <label className="term-input-label">Text <span aria-hidden="true">*</span><input ref={input} aria-label="Text" name="termText" required placeholder="Word, concept or phrase" value={text} onChange={e=>changeTermText(e.target.value)}/></label>
    <div className="term-lookup row"><button type="button" onClick={()=>void lookUp()} disabled={!text.trim()||text.trim().length>80||looking||saving}><BookOpen/> {looking?'Looking up…':'Look up (online)'}</button><button type="button" onClick={()=>void copyPrompt()} disabled={!text.trim()||saving}><Copy/> AI Prompt</button></div>
    <small className="muted">Look up sends only the Text to the English dictionary service. AI Prompt copies locally.</small>
    {lookupStatus&&<small role="status">{lookupStatus}</small>}
-   {lookup&&<div className="term-lookup-result"><strong>{lookup.definition}</strong>{lookup.examples.length>0&&<p>Examples: {lookup.examples.join(' • ')}</p>}{lookup.synonyms.length>0&&<p>Synonyms: {lookup.synonyms.join(', ')}</p>}{lookup.antonyms.length>0&&<p>Antonyms: {lookup.antonyms.join(', ')}</p>}<button type="button" onClick={()=>{setMeaning(lookup.definition);touch()}}>Use definition in Meaning</button></div>}
+   {lookup&&lookup.query===text.trim()&&<div className="term-lookup-result"><strong>{lookup.definition}</strong>{lookup.examples.length>0&&<p>Examples: {lookup.examples.join(' • ')}</p>}{lookup.synonyms.length>0&&<p>Synonyms: {lookup.synonyms.join(', ')}</p>}{lookup.antonyms.length>0&&<p>Antonyms: {lookup.antonyms.join(', ')}</p>}<button type="button" onClick={()=>{if(lookup.query!==draftName.current.trim())return;setMeaning(lookup.definition);touch()}}>Use definition in Meaning</button></div>}
    {copyStatus&&<small role="status" className="term-copy-status">{copyStatus}</small>}
    <label className="term-input-label">Meaning<textarea aria-label="Meaning" name="termMeaning" placeholder="தமிழ் / meaning in your own words" rows={2} value={meaning} onChange={e=>{setMeaning(e.target.value);touch()}}/></label>
    <div className="term-required"><label className="term-input-label">Memory Trick <span aria-hidden="true">*</span><textarea aria-label="Memory Trick" name="termTrick" required rows={3} placeholder="A short memory hook" value={trick} onChange={e=>{setTrick(e.target.value);touch()}}/></label><small>This is the only answer on the flashcard.</small></div>

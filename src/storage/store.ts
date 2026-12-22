@@ -3,7 +3,7 @@ import Dexie,{type Table} from 'dexie'
 import DOMPurify from 'dompurify'
 import {DEFAULT_LIBRARY,CONTENT_SCHEMA,PORTABLE_SCHEMA,parseSelection,selectionRaw,switchSelection,inspectExistingLibrary,hasVerifiedPortableLibrary,discoverRetainedLibraries} from './library-pointer'
 import type {IdbSdeskStage} from '../backup/idb-stage'
-import {types,names,allowedParent,isCollection,collectionFilename,type Kind} from './entry-model'
+import {types,names,allowedParent,isCollection,collectionFilename,collectionExtensions,type Kind} from './entry-model'
 export * from './entry-model'
 export type Entry={id:string,parentId:string,type:Kind,name:string,updated:number,order:number,slot?:number,trash?:number,star?:boolean,color?:string,symbol?:string,label?:string,html?:string,answer?:string,trick?:string,session?:string,mode?:string,sort?:string,view?:string}
 export const states=['New','Learning','Difficult','Remembered','Mastered'] as const
@@ -48,9 +48,11 @@ export function beginAttachmentIngestion(){
  assertWrite();attachmentIngestions++;document.body?.setAttribute('data-attachment-busy','');let ended=false
  return ()=>{if(ended)return;ended=true;attachmentIngestions--;if(!attachmentIngestions)document.body?.removeAttribute('data-attachment-busy')}
 }
-const dirtyPositions=new Set<string>(),pendingDraftIds=new Set<string>()
+const dirtyPositions=new Set<string>(),pendingDraftIds=new Set<string>(),manualLegacyDraftIds=new Set<string>()
 export function markDraftPending(id:string){pendingDraftIds.add(id)}
-export function markDraftSaved(id:string){pendingDraftIds.delete(id);if(!unsaved()){const w=document.getElementById('warning');if(w)w.hidden=true}}
+/** Existing standalone editors use this marker for explicit, memory-only drafts. */
+export function markManualDraftPending(id:string){manualLegacyDraftIds.add(id);markDraftPending(id)}
+export function markDraftSaved(id:string){pendingDraftIds.delete(id);manualLegacyDraftIds.delete(id);if(!unsaved()){const w=document.getElementById('warning');if(w)w.hidden=true}}
 const recoverableEntries=new Map<string,Entry>(),recoverablePatches=new Map<string,Partial<Entry>>()
 let queue:Promise<void>=Promise.resolve()
 /** Surface persistence errors; callers may await or independently catch their operation. */
@@ -58,7 +60,7 @@ export const safe=(p:PromiseLike<unknown>)=>{pending++;return Promise.resolve(p)
 function enqueue<T>(op:()=>Promise<T>):Promise<T>{
  queued++;const result=queue.then(op).finally(()=>{queued--;if(!unsaved()){const w=document.getElementById('warning');if(w)w.hidden=true}});queue=result.then(()=>{},()=>{});return result
 }
-function assertNoFailedWrites(){if(attachmentIngestions)throw Error('Wait for attachments to finish saving.');if(recoverableEntries.size||recoverablePatches.size||prefsDirty||dirtyPositions.size||pendingDraftIds.size)throw Error('A local edit is unsaved. Retry saving it or export a backup before changing files.')}
+function assertNoFailedWrites(){if(attachmentIngestions)throw Error('Wait for attachments to finish saving.');if(pendingDraftIds.size)throw Error('A local edit is unsaved. Save or discard your changes before changing files.');if(recoverableEntries.size||recoverablePatches.size||prefsDirty||dirtyPositions.size)throw Error('A local edit is unsaved. Retry saving it before changing files.')}
 export async function flushWrites(){await queue;assertNoFailedWrites()}
 export function unsaved(){return attachmentIngestions>0||pending>0||queued>0||prefsDirty||dirtyPositions.size>0||recoverableEntries.size>0||recoverablePatches.size>0||pendingDraftIds.size>0}
 let locked=false,restoring=false
@@ -306,6 +308,15 @@ export function put(...a:Entry[]){
  * The caller must retain its draft on errors and clear draft state only on save
  * success or deliberate cancel. Existing assets are never overwritten. */
 export function saveCollectionItemManual(entry:Entry,assets:readonly Asset[]=[],expected?:Entry):Promise<Entry>{
+ return saveManualItem(entry,assets,expected,false)
+}
+/** Legacy standalone notes/concepts/flowcharts remain in place. Existing
+ * immutable snapshots required; never create new legacy rows or migrate them. */
+export function saveLegacyItemManual(entry:Entry,assets:readonly Asset[],expected:Entry):Promise<Entry>{
+ if(!expected||expected.id!==entry.id)throw Error('An existing standalone item is required.')
+ return saveManualItem(entry,assets,expected,true)
+}
+function saveManualItem(entry:Entry,assets:readonly Asset[],expected:Entry|undefined,legacy:boolean):Promise<Entry>{
  assertWrite()
  const snapshot=sanitizeEntry(entry)
  const staged=new Map<string,Asset>()
@@ -316,9 +327,13 @@ export function saveCollectionItemManual(entry:Entry,assets:readonly Asset[]=[],
  return enqueue(async()=>{
   assertWrite()
   if(get(snapshot.id)!==expected)throw Error('This item changed while editing. Reopen it before saving.')
-  if(expected&&(expected.parentId!==snapshot.parentId||expected.type!==snapshot.type||snapshot.trash!==expected.trash))throw Error('A collection edit cannot move or delete an item.')
+  if(expected&&(expected.parentId!==snapshot.parentId||expected.type!==snapshot.type||snapshot.trash!==expected.trash))throw Error('A manual edit cannot move or delete an item.')
   const parent=get(snapshot.parentId)
-  if(!parent||!isCollection(parent.type)||trashed(parent.id)||snapshot.trash||!allowedParent(snapshot,parent,false))throw Error('The original collection is unavailable or incompatible.')
+  if(legacy){
+   if(!expected||!['note','concept','flowchart'].includes(snapshot.type)||snapshot.trash||trashed(snapshot.id)||
+      snapshot.parentId!==''&&(!parent||parent.type!=='folder')||!allowedParent(snapshot,parent,snapshot.parentId===''))
+    throw Error('The original standalone item is unavailable or incompatible.')
+  }else if(!parent||!isCollection(parent.type)||trashed(parent.id)||snapshot.trash||!allowedParent(snapshot,parent,false))throw Error('The original collection is unavailable or incompatible.')
   // Disallow unknown persistent fields rather than creating an unreadable backup.
   const supported=new Set(['id','parentId','type','name','updated','order','slot','trash','star',...stringFields])
   if(Object.keys(snapshot).some(k=>!supported.has(k)))throw Error('Unsupported collection item field.')
@@ -360,9 +375,18 @@ export function pos(p:Position){assertWrite();if(p.id!=='desktop'&&!get(p.id))re
 export function fresh(type:Kind,parentId:string,name:string):Entry{return {id:uid(),name,type,parentId,order:Date.now(),updated:Date.now()}}
 /** Only two distinct explicit collection extensions can share the same raw
  * base name. All legacy/noncollection naming behavior remains conservative. */
+// Compare the same trimmed name Finder actually displays, without rewriting
+// any stored imported title or treating distinct collection extensions alike.
+const filenameKey=(name:string,kind?:Kind)=>norm(collectionFilename(name.trim(),kind))
+function automaticSuffixBase(name:string,kind?:Kind){
+ if(!isCollection(kind))return name
+ const nameWithoutSpace=name.trim(),extension=collectionExtensions[kind]
+ if(!nameWithoutSpace.toLowerCase().endsWith(extension))return nameWithoutSpace
+ return nameWithoutSpace.slice(0,-extension.length).trim()||('Untitled '+names[kind].toLowerCase())
+}
 function collectionNamesConflict(a:{name:string;type?:Kind},b:{name:string;type?:Kind}){
- if(isCollection(a.type)&&isCollection(b.type))return a.type===b.type&&norm(collectionFilename(a.name,a.type))===norm(collectionFilename(b.name,b.type))
- return norm(a.name)===norm(b.name)||norm(collectionFilename(a.name,a.type))===norm(collectionFilename(b.name,b.type))
+ if(isCollection(a.type)&&isCollection(b.type))return a.type===b.type&&filenameKey(a.name,a.type)===filenameKey(b.name,b.type)
+ return norm(a.name)===norm(b.name)||filenameKey(a.name,a.type)===filenameKey(b.name,b.type)
 }
 export function nameTaken(name:string,parent:string,skip='',kind?:Kind){
  return kids(parent).some(x=>x.id!==skip&&collectionNamesConflict({name,type:kind},x))
@@ -370,20 +394,20 @@ export function nameTaken(name:string,parent:string,skip='',kind?:Kind){
 function indexedNames(rows:readonly Entry[]){
  const allRaw=new Set<string>(),legacyRaw=new Set<string>(),legacyDisplay=new Set<string>(),allDisplay=new Set<string>(),collectionDisplays=new Map<Kind,Set<string>>()
  const add=(name:string,kind:Kind)=>{
-  const raw=norm(name),display=norm(collectionFilename(name,kind))
+  const raw=norm(name),display=filenameKey(name,kind)
   allRaw.add(raw);allDisplay.add(display)
   if(isCollection(kind)){let names=collectionDisplays.get(kind);if(!names){names=new Set();collectionDisplays.set(kind,names)}names.add(display)}
   else{legacyRaw.add(raw);legacyDisplay.add(display)}
  }
  rows.forEach(x=>add(x.name,x.type))
  return {add,taken(name:string,kind?:Kind){
-  const raw=norm(name),display=norm(collectionFilename(name,kind))
+  const raw=norm(name),display=filenameKey(name,kind)
   return isCollection(kind)?legacyRaw.has(raw)||legacyDisplay.has(display)||!!collectionDisplays.get(kind)?.has(display):allRaw.has(raw)||allDisplay.has(display)
  }}
 }
 export function uniqueName(name:string,parent:string,skip='',kind?:Kind){
  const siblings=indexedNames(kids(parent).filter(x=>x.id!==skip))
- let n=name,i=2;while(siblings.taken(n,kind))n=name+' '+i++;return n
+ const base=automaticSuffixBase(name,kind);let n=name,i=2;while(siblings.taken(n,kind))n=base+' '+i++;return n
 }
 export function validParent(x:Entry,id:string){return allowedParent(x,get(id),id==='')&&!trashed(id)&&!chain(id).some(y=>y.id===x.id)}
 /** Inspect the entire destination ancestry, not just its immediate parent.
@@ -403,7 +427,8 @@ export function restoreNameTaken(x:Entry,parent=x.parentId,name=x.name){
  return kids(parent).some(y=>y.id!==x.id&&collectionNamesConflict({name:name.trim()||title({...x,name}),type:x.type},{...y,name:title(y)}))
 }
 export function restoreSuggestedName(x:Entry,parent=x.parentId){
- const base=title(x).slice(0,145);let name=base,i=2
+ const raw=title(x),base=automaticSuffixBase(raw,x.type).slice(0,145)
+ let name=isCollection(x.type)&&raw.length<=160?raw:base,i=2
  while(restoreNameTaken(x,parent,name))name=base+' '+i++
  return name
 }
@@ -444,7 +469,9 @@ export async function transfer(ids:string[],to:string,copy=false){
    if(copy)y.session=undefined
    map.set(k,y.id)
    if(k===id){y.updated=Date.now();y.order=y.updated+out.length/1000;if(y.type!=='card'||copy){
-    const base=title(x)+(copy&&to===x.parentId?' copy':'');let n=base,i=2;while(used.taken(n,y.type))n=base+' '+i++;used.add(n,y.type);y.name=n}}
+    const raw=isCollection(x.type)&&x.name.trim()?x.name:title(x),sameFolderCopy=copy&&to===x.parentId
+    const base=automaticSuffixBase(raw,y.type)+(sameFolderCopy?' copy':'')
+    let n=sameFolderCopy?base:raw,i=2;while(used.taken(n,y.type))n=base+' '+i++;used.add(n,y.type);y.name=n}}
    out.push(y)
   }
  }
@@ -472,7 +499,7 @@ export async function purge(id:string){assertWrite();return enqueue(async()=>{
   assertNoFailedWrites();await db.entries.bulkDelete(ids);await db.progress.bulkDelete(ids);await db.positions.bulkDelete(ids);await db.history.where('card').anyOf(ids).delete();await db.assets.bulkDelete([...dead])
  }))
  const parents=[...new Set(ids.map(k=>get(k)?.parentId).filter((x):x is string=>x!==undefined))];
- for(const k of ids){pendingDraftIds.delete(k);const x=get(k);if(!x)continue;index(x,true);groups.get(x.parentId)?.delete(k);items.delete(k);groups.delete(k);progress.delete(k);positions.delete(k);recoverableEntries.delete(k);recoverablePatches.delete(k);dirtyPositions.delete(k)}changed({kind:'entries',parents,ids,structure:true})
+ for(const k of ids){pendingDraftIds.delete(k);manualLegacyDraftIds.delete(k);const x=get(k);if(!x)continue;index(x,true);groups.get(x.parentId)?.delete(k);items.delete(k);groups.delete(k);progress.delete(k);positions.delete(k);recoverableEntries.delete(k);recoverablePatches.delete(k);dirtyPositions.delete(k)}changed({kind:'entries',parents,ids,structure:true})
  })}
 type LegacyAsset={id:string,name:string,mime:string,data:string}
 /** V1 notes may contain embedded raster data URLs. Convert supported image
@@ -558,6 +585,7 @@ async function encodeSnapshot(snapshot:Awaited<ReturnType<typeof snapshotRecords
  return data
 }
 function assertNoManualCollectionDrafts(){
+ if(manualLegacyDraftIds.size)throw Error('Save or cancel the open standalone item before exporting a backup.')
  for(const id of pendingDraftIds)if(isCollection(get(id)?.type)||isCollection(get(get(id)?.parentId||'')?.type))throw Error('Save or cancel the open collection item before exporting a backup.')
 }
 export async function makeBackup(){if(attachmentIngestions)throw Error('Wait for attachments to finish saving.');assertNoManualCollectionDrafts();return encodeSnapshot(await enqueue(()=>{if(attachmentIngestions)throw Error('Wait for attachments to finish saving.');assertNoManualCollectionDrafts();return snapshotRecords()}))}
@@ -609,7 +637,7 @@ export async function clearWorkspace(verified:VerifiedBackupReceipt){
     await db.preferences.put({...defaults,migrated:true})
    })
    items.clear();groups.clear();progress.clear();positions.clear();textCache.clear();textUnits=0
-   recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();prefsDirty=false;Object.assign(prefs,defaults)
+   recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();manualLegacyDraftIds.clear();prefsDirty=false;Object.assign(prefs,defaults)
    receipts.delete(receipt)
   })
  }catch(e){restoring=false;throw e}
@@ -640,5 +668,5 @@ export async function readBackup(file:File){
  const positionIds=new Set<string>(),progressIds=new Set<string>(),historyIds=new Set<string>();for(const p of d.positions){if(!p||positionIds.has(p.id)||(!map.has(p.id)&&p.id!=='desktop')||![p.x,p.y,p.w,p.h].every(Number.isFinite)||p.w<=0||p.h<=0||typeof p.max!=='boolean'||(p.snap!==undefined&&(p.max||!['left','right'].includes(p.snap))))bad();positionIds.add(p.id)}
  for(const p of d.progress){if(!p||progressIds.has(p.id)||map.get(p.id)?.type!=='card'||!states.includes(p.level)||!Number.isFinite(p.due)||typeof p.wrong!=='boolean')bad();progressIds.add(p.id)}
  for(const h of d.history){if(!h||!ok(h.id)||historyIds.has(h.id)||map.get(h.card)?.type!=='card'||!states.includes(h.level)||!Number.isFinite(h.time)||typeof h.wrong!=='boolean')bad();historyIds.add(h.id)}
- return {count:map.size,restore:async()=>{assertWrite();restoring=true;try{await enqueue(()=>{assertNoFailedWrites();return db.transaction('rw',contentTables(),async()=>{for(const t of contentTables())await t.clear();await db.entries.bulkAdd(cleanEntries);await db.assets.bulkAdd(assets);await db.positions.bulkAdd(d.positions);await db.preferences.put(allowedPrefs(d.prefs));await db.progress.bulkAdd(d.progress);await db.history.bulkAdd(d.history)})})}catch(e){restoring=false;throw e}recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();prefsDirty=false;location.reload()}}
+ return {count:map.size,restore:async()=>{assertWrite();restoring=true;try{await enqueue(()=>{assertNoFailedWrites();return db.transaction('rw',contentTables(),async()=>{for(const t of contentTables())await t.clear();await db.entries.bulkAdd(cleanEntries);await db.assets.bulkAdd(assets);await db.positions.bulkAdd(d.positions);await db.preferences.put(allowedPrefs(d.prefs));await db.progress.bulkAdd(d.progress);await db.history.bulkAdd(d.history)})})}catch(e){restoring=false;throw e}recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();manualLegacyDraftIds.clear();prefsDirty=false;location.reload()}}
 }
