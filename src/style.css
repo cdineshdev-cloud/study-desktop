@@ -963,7 +963,7 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
  @container (min-width:620px){
   /* Wide Finder: three existing controls share one toolbar; empty optional
      rows collapse to zero. Narrow resized windows retain the flex stack. */
-  .finder-window{display:grid;grid-template-columns:minmax(110px,1fr) max-content minmax(140px,220px);grid-template-rows:auto auto auto minmax(0,1fr) auto auto;align-items:start}
+  .window .finder-window.panel{display:grid;grid-template-columns:minmax(110px,1fr) max-content minmax(140px,220px);grid-template-rows:auto auto auto minmax(0,1fr) auto auto;align-items:start}
   .finder-window>.finder-breadcrumb{grid-column:1;grid-row:1;align-self:center;border-bottom:0;min-height:35px}
   .finder-window>.finder-toolbar{grid-column:2;grid-row:1;align-self:center;border-bottom:0;min-height:35px;padding-inline:4px}
   .finder-window>.finder-search.row{grid-column:3;grid-row:1;align-self:center;margin:3px 8px 3px 4px}
