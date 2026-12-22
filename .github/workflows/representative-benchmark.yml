@@ -1,5 +1,7 @@
 name: Manual representative smart-WebP browser benchmark
 on:
+  push:
+    branches: ['benchmark/representative-diagnostics-1000']
   workflow_dispatch:
     inputs:
       fixture:
@@ -8,6 +10,12 @@ on:
         default: representative-smoke
         type: choice
         options: [representative-smoke, representative-1000]
+      session_mode:
+        description: "Continuous same-process stress or explicit cold process restart after ingestion"
+        required: true
+        default: continuous
+        type: choice
+        options: [continuous, restart-after-ingest]
 permissions:
   contents: read
 concurrency:
@@ -15,6 +23,10 @@ concurrency:
   cancel-in-progress: false
 jobs:
   benchmark:
+    strategy:
+      fail-fast: false
+      matrix:
+        session_mode: [continuous, restart-after-ingest]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -34,9 +46,10 @@ jobs:
         timeout-minutes: 35
         env:
           STUDY_PLAYWRIGHT_MODULE: ${{ github.workspace }}/qa/browser/node_modules/playwright
-          STUDY_BENCH_IMAGES: ${{ inputs.fixture == 'representative-1000' && '1000' || '12' }}
-          STUDY_BENCH_ALLOW_LARGE: ${{ inputs.fixture == 'representative-1000' && 'YES' || 'NO' }}
+          STUDY_BENCH_IMAGES: ${{ (github.event_name == 'push' || inputs.fixture == 'representative-1000') && '1000' || '12' }}
+          STUDY_BENCH_ALLOW_LARGE: ${{ (github.event_name == 'push' || inputs.fixture == 'representative-1000') && 'YES' || 'NO' }}
           STUDY_BENCH_REPORT: ${{ runner.temp }}/representative-webp-report.json
+          STUDY_BENCH_RESTART_AFTER_INGEST: ${{ matrix.session_mode == 'restart-after-ingest' && 'YES' || 'NO' }}
         run: node tests/benchmark/representative-browser.mjs dist
       - name: Show synthetic report only
         if: always()
