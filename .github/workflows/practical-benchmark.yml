@@ -1,5 +1,7 @@
 name: Manual practical browser backup benchmark
 on:
+  push:
+    branches: ['benchmark/final-acceptance-v1']
   workflow_dispatch:
     inputs:
       fixture:
@@ -34,8 +36,8 @@ jobs:
         timeout-minutes: 35
         env:
           STUDY_PLAYWRIGHT_MODULE: ${{ github.workspace }}/qa/browser/node_modules/playwright
-          STUDY_BENCH_IMAGES: ${{ inputs.fixture == 'practical-1000' && '1000' || '8' }}
-          STUDY_BENCH_ALLOW_LARGE: ${{ inputs.fixture == 'practical-1000' && 'YES' || 'NO' }}
+          STUDY_BENCH_IMAGES: ${{ (github.event_name == 'push' || inputs.fixture == 'practical-1000') && '1000' || '8' }}
+          STUDY_BENCH_ALLOW_LARGE: ${{ (github.event_name == 'push' || inputs.fixture == 'practical-1000') && 'YES' || 'NO' }}
           STUDY_BENCH_REPORT: ${{ runner.temp }}/practical-browser-report.json
         run: node tests/benchmark/practical-browser.mjs dist
       # Only publish a report if the owner authorizes public repository artifacts.
