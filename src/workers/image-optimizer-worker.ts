@@ -1,8 +1,8 @@
 import {optimizeAdaptiveRaster} from '../features/media/image-adaptive'
 import {createImageCodecs,type Pixels} from '../features/media/image-codecs'
-import {type NativeDecoder,type OptimizedImage} from '../features/media/image-optimization'
+import {optimizeRasterBlob,type NativeDecoder,type OptimizedImage} from '../features/media/image-optimization'
 import {OPTIMIZE_MAX_BYTES} from '../features/media/raster-inspect'
-type Job={id:number;blob:Blob;mime:string}
+type Job={id:number;blob:Blob;mime:string;quality?:'compressed'|'hd'}
 type Reply={id:number;result:OptimizedImage}
 const scope=globalThis as typeof globalThis&{onmessage:((e:MessageEvent<Job>)=>void)|null;postMessage:(r:Reply,transfer?:Transferable[])=>void}
 const codecs=createImageCodecs(async name=>{
@@ -13,8 +13,8 @@ const codecs=createImageCodecs(async name=>{
  return WebAssembly.compile(await response.arrayBuffer())
 })
 const native:NativeDecoder|undefined=typeof createImageBitmap==='function'&&typeof OffscreenCanvas==='function'?
- async(blob,w,h)=>{
-  const bitmap=await createImageBitmap(blob,{imageOrientation:'none',premultiplyAlpha:'none',colorSpaceConversion:'none'})
+ async(blob,w,h,colorSpaceConversion='none')=>{
+  const bitmap=await createImageBitmap(blob,{imageOrientation:'none',premultiplyAlpha:'none',colorSpaceConversion})
   try{
    if(bitmap.width!==w||bitmap.height!==h)throw Error('Image dimensions differ')
    const canvas=new OffscreenCanvas(w,h),ctx=canvas.getContext('2d',{willReadFrequently:true,colorSpace:'srgb'})
@@ -37,7 +37,7 @@ let queue=Promise.resolve()
 scope.onmessage=e=>{
  const job=e.data;if(!job||!Number.isSafeInteger(job.id)||!(job.blob instanceof Blob)||typeof job.mime!=='string')return
  queue=queue.then(async()=>{
-  const result:OptimizedImage=job.blob.size>OPTIMIZE_MAX_BYTES?{kind:'keep',reason:'resource-limit'}:await optimizeAdaptiveRaster(job.blob,job.mime,codecs,native,resize,true)
+  const result:OptimizedImage=job.blob.size>OPTIMIZE_MAX_BYTES?{kind:'keep',reason:'resource-limit'}:job.quality==='hd'?await optimizeRasterBlob(job.blob,job.mime,codecs,native,true):await optimizeAdaptiveRaster(job.blob,job.mime,codecs,native,resize,true)
   if(result.kind==='optimized')scope.postMessage({id:job.id,result},[result.bytes])
   else scope.postMessage({id:job.id,result})
  })

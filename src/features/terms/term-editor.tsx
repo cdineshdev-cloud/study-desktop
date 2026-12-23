@@ -1,3 +1,5 @@
+import {createStudyRecoveryJournal,releaseRecoveryReservation} from '../../recovery/notes-recovery'
+import type {RestoredCollectionDraft} from '../../recovery/collection-recovery'
 import {saveCollectionItemWithProgress} from '../../shared/manual-save-progress'
 import React,{lazy,Suspense,useEffect,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
@@ -8,24 +10,47 @@ import {COLLECTION_NEW_ITEM,registerCollectionGuard,registerCollectionDraftActio
 
 const RichEditor=lazy(()=>import('../../shared/editor/editor'))
 type Lookup={query:string,definition:string,examples:string[],synonyms:string[],antonyms:string[]}
-export function TermEditor({ownerId,childId,onClose,active=true,onMinimize,initialText}:{ownerId:string,childId:string,initialText?:string,onClose:()=>void,active?:boolean,onMinimize?:()=>void}){
- const base=useRef<Entry|undefined>(childId===COLLECTION_NEW_ITEM?undefined:get(childId)).current
- const draft=useRef(base??fresh('card',ownerId,initialText??'')).current
+export function TermEditor({ownerId,childId,onClose,active=true,onMinimize,initialText,recovered,onEditorOpened,onEditorClosed}:{ownerId:string,childId:string,initialText?:string,recovered?:RestoredCollectionDraft,onEditorOpened?:()=>void,onEditorClosed?:()=>void,onClose:()=>void,active?:boolean,onMinimize?:()=>void}){
+ const base=useRef<Entry|undefined>(recovered?.edit.base??(childId===COLLECTION_NEW_ITEM?undefined:get(childId))).current
+ const draft=useRef(recovered?.edit.row??base??fresh('card',ownerId,initialText??'')).current
  const [text,setText]=useState(draft.name),[meaning,setMeaning]=useState(draft.answer??''),[trick,setTrick]=useState(draft.trick??'')
  const [ready,setReady]=useState(false),[attachmentBusy,setAttachmentBusy]=useState(false),[saving,setSaving]=useState(false),[error,setError]=useState(''),[discard,setDiscard]=useState(false),[lookup,setLookup]=useState<Lookup|null>(null),[lookupApplied,setLookupApplied]=useState(false),[lookupStatus,setLookupStatus]=useState(''),[looking,setLooking]=useState(false),[copyStatus,setCopyStatus]=useState('')
  // Tiptap emits updates synchronously, but React state may not commit before
  // a same-tick Save event. Keep latest rich HTML and a synchronous editor
  // reader; preserve untouched legacy HTML rather than normalizing on open.
- const htmlRef=useRef(draft.html??''),htmlEdited=useRef(false),readHtml=useRef<(()=>string)|undefined>(undefined),normalizedInitial=useRef<string|undefined>(undefined)
- const staged=useRef(new Map<string,Asset>()),dirty=useRef(false),busy=useRef(false),mounted=useRef(true),dialog=useRef<HTMLDialogElement>(null),input=useRef<HTMLInputElement>(null),extra=useRef<HTMLDivElement>(null)
+ const htmlRef=useRef(recovered?.edit.html??draft.html??''),htmlEdited=useRef(false),readHtml=useRef<(()=>string)|undefined>(undefined),normalizedInitial=useRef<string|undefined>(undefined)
+ const staged=useRef(new Map<string,Asset>(recovered?.edit.assets)),dirty=useRef(!!recovered),busy=useRef(false),mounted=useRef(true),dialog=useRef<HTMLDialogElement>(null),input=useRef<HTMLInputElement>(null),extra=useRef<HTMLDivElement>(null)
  const trickRef=useRef(trick)
  const lookupAbort=useRef<AbortController|null>(null),previous=useRef<HTMLElement|null>(null)
  const liveForm=useRef<HTMLFormElement>(null),draftName=useRef(text),saveAction=useRef<()=>Promise<boolean>>(async()=>false)
+ const journal=useRef<ReturnType<typeof createStudyRecoveryJournal>|null>(null),[recoveryStatus,setRecoveryStatus]=useState(recovered?'Recovery restored into an unsaved draft. Save to commit.':'')
+ const readRecovery=()=>{
+  if(!dirty.current||!liveForm.current)return null
+  const fields=new FormData(liveForm.current),latest=readHtml.current?.(),html=latest!==undefined&&(htmlEdited.current||latest!==normalizedInitial.current)?latest:htmlRef.current
+  return {base,row:{...draft,name:String(fields.get('termText')??draftName.current),answer:String(fields.get('termMeaning')??''),trick:String(fields.get('termTrick')??trickRef.current)},html,assets:staged.current,queued:[]}
+ }
+ useEffect(()=>{
+  onEditorOpened?.();const owner=get(ownerId)
+  if(recovered){markDraftPending(ownerId);notifyCollectionDraftActions(ownerId)}
+  if(owner){try{journal.current=createStudyRecoveryJournal(ownerId,owner,readRecovery,status=>{if(mounted.current)setRecoveryStatus(status)},recovered?.revision,recovered?.edit.reservation);if(recovered)journal.current.schedule()}catch{if(recovered)releaseRecoveryReservation(recovered.edit);setRecoveryStatus('Recovery unavailable. Keep this tab open and Save.')}}
+  const checkpoint=()=>{if(journal.current)void journal.current.checkpoint()},hidden=()=>{if(document.hidden)checkpoint()}
+  window.addEventListener('pagehide',checkpoint);document.addEventListener('visibilitychange',hidden)
+  return()=>{window.removeEventListener('pagehide',checkpoint);document.removeEventListener('visibilitychange',hidden);journal.current?.abandon();markDraftSaved(ownerId);onEditorClosed?.()}
+ },[ownerId,childId])
+ async function finishRecovery(){const current=journal.current;if(!current)return;if(current.hasAttempted())await current.finish();else current.abandon();if(journal.current===current)journal.current=null}
  const cleanDraft=()=>{dirty.current=false;staged.current.clear();markDraftSaved(ownerId);notifyCollectionDraftActions(ownerId)}
- function touch(){if(!dirty.current){dirty.current=true;markDraftPending(ownerId)}notifyCollectionDraftActions(ownerId)}
- function canDiscard(){if(busy.current){toast('Wait for the current operation to finish.');return false}if(!dirty.current){cleanDraft();return true}if(!window.confirm('Discard unsaved changes to this term?'))return false;cleanDraft();return true}
- function closeNow(){cleanDraft();lookupAbort.current?.abort();onClose()}
- function requestClose(){if(busy.current)return;if(dirty.current)setDiscard(true);else closeNow()}
+ function touch(){if(!dirty.current){dirty.current=true;markDraftPending(ownerId)}notifyCollectionDraftActions(ownerId);journal.current?.schedule()}
+ async function canDiscard(){
+  if(busy.current){toast('Wait for the current operation to finish.');return false}
+  if(dirty.current&&!window.confirm('Discard unsaved changes to this term?'))return false
+  busy.current=true;setSaving(true)
+  try{await finishRecovery();cleanDraft();return true}catch{setError('Recovery could not be discarded. Keep editing or retry.');return false}finally{busy.current=false;setSaving(false)}
+ }
+ async function closeNow(){
+  if(busy.current)return;busy.current=true;setSaving(true)
+  try{await finishRecovery();cleanDraft();lookupAbort.current?.abort();onClose()}catch{setError('Recovery could not be discarded. Keep editing or retry.')}finally{busy.current=false;if(mounted.current)setSaving(false)}
+ }
+ function requestClose(){if(busy.current)return;if(dirty.current)setDiscard(true);else void closeNow()}
  useEffect(()=>{
   mounted.current=true;previous.current=document.activeElement instanceof HTMLElement?document.activeElement:null
   return ()=>{mounted.current=false;lookupAbort.current?.abort();if(!dirty.current)staged.current.clear();if(dialog.current?.open)dialog.current.close();if(previous.current?.isConnected)previous.current.focus({preventScroll:true})}
@@ -45,12 +70,13 @@ export function TermEditor({ownerId,childId,onClose,active=true,onMinimize,initi
    const editorHtml=readHtml.current?.()
    const latestHtml=editorHtml!==undefined&&(htmlEdited.current||editorHtml!==normalizedInitial.current)?editorHtml:htmlRef.current
    await saveCollectionItemWithProgress({...draft,name:currentText.trim(),answer:currentMeaning,trick:currentTrick,html:latestHtml,updated:Date.now()},Array.from(staged.current.values()),base)
+   try{await finishRecovery()}catch{journal.current?.abandon();journal.current=null;toast('Term saved. Old recovery cleanup failed; it cannot overwrite saved data.')}
    cleanDraft();onClose();return true
   }catch(e){if(mounted.current)setError(e instanceof Error?e.message:'Could not save. Your changes are still here.');return false}
   finally{busy.current=false;if(mounted.current)setSaving(false)}
  }
  saveAction.current=save
- const storeAttachment=async(f:File,image:boolean)=>{const asset=await prepareStagedAttachment(f,image);if(!mounted.current)throw Error('Editor closed. Attachment was not saved.');staged.current.set(asset.id,asset);touch();return asset.id}
+ const storeAttachment=async(f:File,image:boolean,quality:'compressed'|'hd'='compressed')=>{const asset=await prepareStagedAttachment(f,image,quality);if(!mounted.current)throw Error('Editor closed. Attachment was not saved.');staged.current.set(asset.id,asset);touch();return asset.id}
  const resolveAttachment=async(id:string)=>staged.current.get(id)
  function snippet(label:string){extra.current?.querySelector('.editor-surface')?.dispatchEvent(new CustomEvent('insert-study-snippet',{detail:label}))}
  async function lookUp(){
@@ -114,11 +140,12 @@ export function TermEditor({ownerId,childId,onClose,active=true,onMinimize,initi
    <label className="term-input-label">Meaning<textarea aria-label="Meaning" name="termMeaning" placeholder="தமிழ் / meaning in your own words" rows={2} value={meaning} onChange={e=>{setMeaning(e.target.value);touch()}}/></label>
    <div className="term-required"><label className="term-input-label">Memory Trick <span aria-hidden="true">*</span><textarea aria-label="Memory Trick" name="termTrick" required rows={3} placeholder="A short memory hook" value={trick} onChange={e=>{trickRef.current=e.target.value;setTrick(e.target.value);touch()}}/></label><small>This is the only answer on the flashcard.</small></div>
    <section ref={extra} className="term-extra"><h3>Extra</h3><div className="term-extra-chips row" aria-label="Insert into Extra">{['Meaning','Examples','Synonyms','Antonyms'].map(label=><button key={label} type="button" disabled={!ready||saving} onClick={()=>snippet(label)}>{label}</button>)}</div>
-    <Suspense fallback={<p role="status">Opening editor…</p>}><RichEditor initial={draft.html??''} onChange={value=>{htmlRef.current=value;htmlEdited.current=true;touch()}} onReadHtml={read=>{readHtml.current=read;if(read&&normalizedInitial.current===undefined)normalizedInitial.current=read()}} onPlainTextPaste={pasteMemory} storeAttachment={storeAttachment} resolveAttachment={resolveAttachment} onReady={setReady} onAttachmentBusy={value=>{busy.current=value;setAttachmentBusy(value)}}/></Suspense>
+    <Suspense fallback={<p role="status">Opening editor…</p>}><RichEditor initial={recovered?.edit.html??draft.html??''} onChange={value=>{htmlRef.current=value;htmlEdited.current=true;touch()}} onReadHtml={read=>{readHtml.current=read;if(read&&normalizedInitial.current===undefined)normalizedInitial.current=read()}} onPlainTextPaste={pasteMemory} storeAttachment={storeAttachment} resolveAttachment={resolveAttachment} onReady={setReady} onAttachmentBusy={value=>{busy.current=value;setAttachmentBusy(value)}}/></Suspense>
    </section>
    {error&&<p role="alert" className="delete">{error}</p>}
+   {recoveryStatus&&<small role="status" className="muted">{recoveryStatus}</small>}
   </div>
-  {discard?<div className="term-editor-actions term-discard"><p>Discard unsaved changes?</p><button type="button" onClick={()=>setDiscard(false)}>Keep editing</button><button type="button" className="danger" onClick={closeNow}>Discard</button></div>:<footer className="term-editor-actions"><button type="button" onClick={requestClose} disabled={saving||attachmentBusy}>Cancel</button><button type="submit" className="primary" disabled={!ready||saving||attachmentBusy}>{saving?'Saving…':attachmentBusy?'Preparing attachment…':'Save'}</button></footer>}
+  {discard?<div className="term-editor-actions term-discard"><p>Discard unsaved changes?</p><button type="button" onClick={()=>setDiscard(false)}>Keep editing</button><button type="button" className="danger" onClick={()=>void closeNow()} disabled={saving}>Discard</button></div>:<footer className="term-editor-actions"><button type="button" onClick={requestClose} disabled={saving||attachmentBusy}>Cancel</button><button type="submit" className="primary" disabled={!ready||saving||attachmentBusy}>{saving?'Saving…':attachmentBusy?'Preparing attachment…':'Save'}</button></footer>}
  </form>
  </dialog>,document.body)
 }

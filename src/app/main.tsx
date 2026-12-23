@@ -8,6 +8,7 @@ import Finder from '../desktop/finder'
 import {useEntrySnapshot} from '../storage/entry-subscription'
 import {COLLECTION_NEW_ITEM,displayFileName,displayPath,resolveWindowTarget,availableCollectionRoute,canLeaveCollection,handleCollectionBack,type CollectionViewProps} from '../desktop/collection-routing'
 import Deck from '../features/terms/deck'
+import ClipboardTray from '../desktop/clipboard-tray'
 import DynamicIsland from '../desktop/dynamic-island'
 import SelectionTerms from '../desktop/selection-terms'
 import TermPreview from '../desktop/term-preview'
@@ -117,6 +118,11 @@ function preferences(){
  <label className="row"><input type="checkbox" name="reduce" defaultChecked={prefs.reduce}/> Reduce motion</label><OfflinePreparationStatus/></>,'Apply',async f=>{if(wallpaperUploadInProgress)throw Error('Wait for the wallpaper to finish saving.');Object.assign(prefs,{theme:field(f,'theme'),wall:field(f,'wall'),size:Number(f.get('size')),gap:Number(f.get('gap')),opacity:Number(f.get('opacity')),reduce:f.has('reduce')});await setPrefs();appearance();changed()},false,'wallpaper-dialog')
 }
 let lastBackup:BackupReceipt|undefined
+function RecoveryStartup({onOpen}:{onOpen:(id:string)=>void}){
+ const openRef=useRef(onOpen);openRef.current=onOpen
+ useEffect(()=>{let live=true;void import('../recovery/recovery-review').then(mod=>{if(live)void mod.showRecoveryReview(id=>openRef.current(id),true)}).catch(()=>{});return()=>{live=false}},[])
+ return null
+}
 function BackupPanel({close}:{close:()=>void}){
  const [receipt,setReceipt]=useState(lastBackup),[busy,setBusy]=useState(false),[portableBusy,setPortableBusy]=useState(false)
  const blocked=busy||portableBusy
@@ -137,7 +143,7 @@ function BackupPanel({close}:{close:()=>void}){
    await flushAll();await clearWorkspace(verified)
   },true)
  })}
- return <><p>Your folders, notes, cards and attachments stay in this browser. Keep a backup before clearing browser data or switching devices.</p><LazyOutletBoundary label="Portable backup tools"><Suspense fallback={<p role="status">Opening portable backup tools…</p>}><PortableBackupPanel disabled={busy} onBlockLegacy={setPortableBusy}/></Suspense></LazyOutletBoundary><h3>Legacy backup formats</h3><div className="row flex-wrap"><B label="Export Parquet backup" disabled={blocked} cls="primary" on={()=>void exportNow('parquet')}><Download/> Export Parquet</B>
+ return <><p>Your folders, notes, cards and attachments stay in this browser. Keep a backup before clearing browser data or switching devices.</p><B label="Review recovery drafts" disabled={blocked} on={()=>{close();void import('../recovery/recovery-review').then(mod=>mod.showRecoveryReview()).catch(e=>toast((e as Error).message))}}>Recovery drafts</B><LazyOutletBoundary label="Portable backup tools"><Suspense fallback={<p role="status">Opening portable backup tools…</p>}><PortableBackupPanel disabled={busy} onBlockLegacy={setPortableBusy}/></Suspense></LazyOutletBoundary><h3>Legacy backup formats</h3><div className="row flex-wrap"><B label="Export Parquet backup" disabled={blocked} cls="primary" on={()=>void exportNow('parquet')}><Download/> Export Parquet</B>
  <B label="Import Parquet backup" disabled={blocked} on={()=>restore('.parquet',async file=>(await import('../backup/parquet')).readParquet(file))}><Upload/> Import Parquet</B>
  <B label="Export JSON backup" disabled={blocked} on={()=>void exportNow('json')}><Download/> Export JSON</B>
  <B label="Import JSON backup" disabled={blocked} on={()=>restore('.json,application/json',readBackup)}><Upload/> Import JSON</B></div>
@@ -483,8 +489,10 @@ function App(){
  </div>}
  {dockMenu&&menuWin&&dockShown&&<DockContextMenu request={dockMenu} label={menuLabel} actions={menuActions} onClose={closeDockMenu}/>}
  <DynamicIsland dockVisible={dockShown&&wins.length>0}/>
+ <ClipboardTray activeKey={top?top.key+'|'+top.id+'|'+(top.childId??''):''}/>
  <SelectionTerms onOpen={openSelectedTerm}/>
  <TermPreview onOpen={open}/>
+ <RecoveryStartup onOpen={open}/>
  <OfflineUpdateAnnouncement/>
  </>
 }

@@ -1,3 +1,5 @@
+import {createStudyRecoveryJournal,releaseRecoveryReservation} from '../recovery/notes-recovery'
+import type {RestoredCollectionDraft} from '../recovery/collection-recovery'
 import {saveCollectionItemWithProgress} from './manual-save-progress'
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {get,kids,match,norm,put,markDraftPending,markDraftSaved,toast,type Asset,type Entry,type Kind,type StudyChange} from '../storage/store'
@@ -20,21 +22,36 @@ export function useCollectionPager<T>(rows:T[],query:string,size=48){
 }
 /** Explicit-save only. Owner marker protects a new unsaved ID from backup or
  * collection deletion; item marker protects an existing child from mutation. */
-export function useManualStudyDraft(owner:string,initial:Entry,expected:Entry|undefined,onBack:()=>void){
+export function useManualStudyDraft(owner:string,initial:Entry,expected:Entry|undefined,onBack:()=>void,recovered?:RestoredCollectionDraft,onEditorOpened?:()=>void,onEditorClosed?:()=>void){
  // Capture the immutable expected record once; parent subscriptions can
  // replace the child prop while this draft is open. Never bless stale data.
- const originalExpected=useRef(expected).current
- const [value,setValue]=useState(initial),current=useRef(value),[dirty,setDirty]=useState(false),dirtyRef=useRef(false)
+ const originalExpected=useRef(recovered?.edit.base??expected).current
+ const [value,setValue]=useState(initial),current=useRef(value),[dirty,setDirty]=useState(!!recovered),dirtyRef=useRef(!!recovered)
  const [busy,setBusy]=useState(false),busyRef=useRef(false),[attachmentBusy,setAttachmentBusy]=useState(false),attachmentRef=useRef(false),[error,setError]=useState('')
- const staged=useRef(new Map<string,Asset>()),back=useRef(onBack);back.current=onBack
+ const staged=useRef(new Map<string,Asset>(recovered?.edit.assets)),back=useRef(onBack);back.current=onBack
  const saveAction=useRef<()=>Promise<boolean>>(async()=>false)
+ const journal=useRef<ReturnType<typeof createStudyRecoveryJournal>|null>(null),[recoveryStatus,setRecoveryStatus]=useState(recovered?'Recovery restored into an unsaved draft. Save to commit.':'')
+ const closeRecoveryRef=useRef(onEditorClosed);closeRecoveryRef.current=onEditorClosed
+ useEffect(()=>{
+  onEditorOpened?.();let live=true
+  if(recovered){markDraftPending(owner);markDraftPending(initial.id);notifyCollectionDraftActions(owner)}
+  const file=get(owner)
+  if(file){try{journal.current=createStudyRecoveryJournal(owner,file,()=>dirtyRef.current?{base:originalExpected,row:current.current,html:current.current.html??'',assets:staged.current,queued:[]}:null,status=>{if(live)setRecoveryStatus(status)},recovered?.revision,recovered?.edit.reservation)}catch{if(recovered)releaseRecoveryReservation(recovered.edit);setRecoveryStatus('Recovery unavailable. Keep this tab open and Save.')}}
+  const checkpoint=()=>{if(journal.current)void journal.current.checkpoint()},hidden=()=>{if(document.hidden)checkpoint()}
+  window.addEventListener('pagehide',checkpoint);document.addEventListener('visibilitychange',hidden)
+  return()=>{live=false;window.removeEventListener('pagehide',checkpoint);document.removeEventListener('visibilitychange',hidden);journal.current?.abandon();closeRecoveryRef.current?.()}
+ },[owner,initial.id])
+ async function finishRecovery(){const current=journal.current;if(!current)return;if(current.hasAttempted())await current.finish();else current.abandon();if(journal.current===current)journal.current=null}
  const mark=()=>{if(!dirtyRef.current){dirtyRef.current=true;markDraftPending(owner);markDraftPending(initial.id);setDirty(true)}}
  const clear=()=>{dirtyRef.current=false;markDraftSaved(owner);markDraftSaved(initial.id);staged.current.clear();setDirty(false);notifyCollectionDraftActions(owner)}
- const change=(fields:Partial<Entry>)=>{if(busyRef.current)return;const next={...current.current,...fields};if(Object.entries(fields).every(([k,v])=>Object.is(current.current[k as keyof Entry],v)))return;const publish=!dirtyRef.current||next.name!==current.current.name;current.current=next;mark();setValue(next);setError('');if(publish)notifyCollectionDraftActions(owner)}
- const setAttBusy=(v:boolean)=>{attachmentRef.current=v;setAttachmentBusy(v)}
- const canLeave=()=>{if(busyRef.current||attachmentRef.current){toast('Wait for the current save or attachment to finish.');return false}if(dirtyRef.current&&!window.confirm('Discard unsaved changes to this item?'))return false;clear();return true}
- const cancel=()=>{if(canLeave())back.current()}
- useEffect(()=>{const unregister=registerCollectionGuard(owner,{canLeave,handleBack:()=>{cancel();return true}});const unregisterActions=registerCollectionDraftActions(owner,{getDraft:()=>{const file=get(owner);return dirtyRef.current&&file?{name:displayFileName(file),childId:originalExpected?.id??COLLECTION_NEW_ITEM,childName:current.current.name.trim()||('Untitled '+initial.type)}:undefined},save:()=>saveAction.current()});return()=>{unregisterActions();unregister();markDraftSaved(owner);markDraftSaved(initial.id);staged.current.clear()}},[owner,initial.id])
+ const change=(fields:Partial<Entry>)=>{if(busyRef.current)return;const next={...current.current,...fields};if(Object.entries(fields).every(([k,v])=>Object.is(current.current[k as keyof Entry],v)))return;const publish=!dirtyRef.current||next.name!==current.current.name;current.current=next;mark();setValue(next);setError('');if(publish)notifyCollectionDraftActions(owner);journal.current?.schedule()}
+ const setAttBusy=(v:boolean)=>{attachmentRef.current=v;setAttachmentBusy(v);if(!v&&dirtyRef.current)journal.current?.schedule()}
+ const canLeave=async()=>{if(busyRef.current||attachmentRef.current){toast('Wait for the current save or attachment to finish.');return false}if(dirtyRef.current&&!window.confirm('Discard unsaved changes to this item?'))return false
+  busyRef.current=true;setBusy(true)
+  try{await finishRecovery();clear();return true}catch{setError('Recovery could not be discarded. Keep editing or retry.');return false}finally{busyRef.current=false;setBusy(false)}
+ }
+ const cancel=async()=>{if(await canLeave())back.current()}
+ useEffect(()=>{const unregister=registerCollectionGuard(owner,{canLeave,handleBack:async()=>{await cancel();return true}});const unregisterActions=registerCollectionDraftActions(owner,{getDraft:()=>{const file=get(owner);return dirtyRef.current&&file?{name:displayFileName(file),childId:originalExpected?.id??COLLECTION_NEW_ITEM,childName:current.current.name.trim()||('Untitled '+initial.type)}:undefined},save:()=>saveAction.current()});return()=>{unregisterActions();unregister();markDraftSaved(owner);markDraftSaved(initial.id);staged.current.clear()}},[owner,initial.id])
  const commit=async(fields:Partial<Entry>={},after?:(saved:Entry)=>void)=>{
   if(busyRef.current||attachmentRef.current){setError('Wait for the current save or attachment to finish.');return false}busyRef.current=true;setBusy(true);setError('')
   try{
@@ -42,6 +59,8 @@ export function useManualStudyDraft(owner:string,initial:Entry,expected:Entry|un
    if(!snapshot.name.trim())throw Error('Enter a title.')
    // A clean existing edit is only a close, not a gratuitous rewrite.
    const shouldWrite=!originalExpected||dirtyRef.current;const saved=shouldWrite?await saveCollectionItemWithProgress(snapshot,[...staged.current.values()],originalExpected):originalExpected!
+   if(shouldWrite&&initial.type==='concept')toast('Saved locally.')
+   try{await finishRecovery()}catch{journal.current?.abandon();journal.current=null;toast('Item saved. Old recovery cleanup failed; it cannot overwrite saved data.')}
    clear();busyRef.current=false;setBusy(false);after?.(saved);return shouldWrite
   }catch(e){setError(e instanceof Error?e.message:'Could not save. Your draft is still open.');busyRef.current=false;setBusy(false);return false}
  }
@@ -49,8 +68,8 @@ export function useManualStudyDraft(owner:string,initial:Entry,expected:Entry|un
   if(!originalExpected||dirtyRef.current||busyRef.current||attachmentRef.current)return
   if(!window.confirm('Move this item to Trash?'))return
   busyRef.current=true;setBusy(true);setError('')
-  try{if(get(originalExpected.id)!==originalExpected)throw Error('This item changed. Reopen it before deleting.');await put({...originalExpected,trash:Date.now()});clear();busyRef.current=false;setBusy(false);after()}
+  try{if(get(originalExpected.id)!==originalExpected)throw Error('This item changed. Reopen it before deleting.');await put({...originalExpected,trash:Date.now()});try{await finishRecovery()}catch{journal.current?.abandon();journal.current=null}clear();busyRef.current=false;setBusy(false);after()}
   catch(e){setError(e instanceof Error?e.message:'Could not move this item to Trash.');busyRef.current=false;setBusy(false)}
  }
- return {value,dirty,busy,attachmentBusy,error,staged,change,setAttBusy,cancel,commit,remove,saveAction,currentValue:()=>current.current,showError:setError}
+ return {value,dirty,busy,attachmentBusy,error,recoveryStatus,staged,change,setAttBusy,cancel,commit,remove,saveAction,currentValue:()=>current.current,showError:setError}
 }

@@ -5,6 +5,7 @@ import {initialOverlayStyle,placeFixedOverlay} from './safe-area'
 import {desktopSlotPlan,movedDesktopSlots,desktopGridShape,desktopSlotAt,createTrailingClickGate,sparseDesktopTarget} from './desktop-grid'
 import {ArrowLeft,ArrowRight,ChevronRight,Grid2X2,List,Search,Plus,MoreHorizontal,FolderPlus,FileText,Layers3,Check,Star,Trash2,Palette,Download,Copy,Clipboard,Scissors,Info,Folder,Edit3,Move,Settings,ArrowUpDown,X,StickyNote,Lightbulb,GitBranch} from 'lucide-react'
 import {Icon,B,modal,field} from '../shared/common'
+import {clipboard as sessionClipboard,copyFiles,pasteFiles} from './clipboard'
 import {flushAll} from '../shared/editor/drafts'
 import StickyBoard,{isSticky} from '../features/sticky/sticky'
 import {displayFileName,displayPath,collectionInputName,displayKindName} from './collection-routing'
@@ -12,8 +13,6 @@ import {type Entry,type Kind,type StudyChange,names,isCollection,collectionExten
 
 export type FinderProps={id:string,onOpen:(id:string)=>void,onBack?:()=>void,onForward?:()=>void,canBack?:boolean,canForward?:boolean,onNavigate:(id:string)=>void,desktop?:boolean,onTrash?:()=>void,onAppearance?:()=>void,onBackup?:()=>void,onSpotlight?:()=>void}
 type Action={label:string,run:()=>unknown,icon?:React.ReactNode,disabled?:boolean,danger?:boolean}
-type ClipboardState={ids:string[],cut:boolean}
-let fileClipboard:ClipboardState|undefined
 let dragged:string[]=[]
 let dragCancelled=false
 // Opening on stationary touch pointerup can move a new window underneath
@@ -101,7 +100,7 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
  const touchDrag=useRef<{pointer:number;entry:string;x:number;y:number;lastY:number;timer:number;armed:boolean;moving:boolean;scrolling:boolean}|null>(null),ghostRef=useRef<HTMLDivElement>(null)
  const [touchGhost,setTouchGhost]=useState<{entry:Entry;x:number;y:number}|null>(null)
  const [columns,setColumns]=useState(1)
- const clipboard=fileClipboard,cutIds=useMemo(()=>new Set(clipboard?.cut?clipboard.ids:[]),[clipboard])
+ const clipboard=sessionClipboard.currentFile(),cutIds=useMemo(()=>new Set(clipboard?.cut?clipboard.ids:[]),[clipboard])
  const scrollRef=useRef<HTMLDivElement>(null)
  const stickies=useMemo(()=>desktop?ordered(kids('').filter(x=>isSticky(x)&&!trashed(x.id)),'Manual',true):[],[desktop,rev])
  // Storage still owns the in-memory source. Avoid re-sorting an unchanged folder
@@ -213,14 +212,12 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
   asyncAction(async()=>{await flush();const entries=ids.map(get).filter((x):x is Entry=>!!x&&!trashed(x.id));await put(...entries.map(x=>({...x,star:value})))})
  }
  function copy(ids:string[],cut=false){
-  fileClipboard={ids:topIds(ids),cut};window.dispatchEvent(new Event('study-clipboard'));toast((cut?'Cut ':'Copied ')+fileClipboard.ids.length+' item(s)')
+  if(!copyFiles(ids,cut)){toast('Select up to 128 available files.');return}toast((cut?'Cut ':'Copied ')+sessionClipboard.currentFile()!.ids.length+' item(s)')
  }
  async function paste(to=id){
-  if(!fileClipboard?.ids.length){toast('Nothing to paste.');return}
-  await flush();const c=fileClipboard
-  if(c.ids.some(x=>!get(x)||trashed(x)))throw Error('The clipboard includes an unavailable item. Copy it again.')
-  const moved=await transfer(c.ids,to,!c.cut)
-  if(c.cut){fileClipboard=undefined;window.dispatchEvent(new Event('study-clipboard'))}
+  const c=sessionClipboard.currentFile();if(!c?.ids.length){toast('Nothing to paste.');return}
+  const source=container.current
+  const moved=await pasteFiles(c.id,to,()=>!!source?.isConnected&&source===container.current&&!source.closest('[hidden],[inert]')&&source.dataset.finderId===id)
   if(to===id)setSelection(new Set(moved.filter(x=>x.parentId===id).map(x=>x.id)))
   toast(c.cut?'Moved':'Pasted')
  }
@@ -472,7 +469,7 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
   e.stopPropagation();if(e.key==='Escape'||e.key==='Tab'){e.preventDefault();closeMenu();return}
    if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();const controls=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')),i=controls.indexOf(document.activeElement as HTMLButtonElement),n=controls.length;if(n)controls[e.key==='Home'?0:e.key==='End'?n-1:e.key==='ArrowDown'?(i+1+n)%n:(i+n-1)%n]?.focus()}
  }}>{menu.actions.map((a,i)=><button key={i} type="button" role="menuitem" tabIndex={-1} className={a.danger?'delete':''} disabled={a.disabled} onClick={()=>{closeMenu(false);menuReturn.current?.focus({preventScroll:true});asyncAction(a.run)}}>{a.icon}<span>{a.label}</span></button>)}</div>,document.body)
- return <div ref={container} data-sort={sort} className={'finder '+(desktop?'finder-desktop'+(stickies.length?' has-stickies':''):'finder-window panel')} tabIndex={0} aria-label={desktop?'Desktop':folder?title(folder):'Desktop'} onKeyDown={keydown}>
+ return <div ref={container} data-finder-id={id} data-sort={sort} className={'finder '+(desktop?'finder-desktop'+(stickies.length?' has-stickies':''):'finder-window panel')} tabIndex={0} aria-label={desktop?'Desktop':folder?title(folder):'Desktop'} onKeyDown={keydown}>
   {desktop?<div className="desktop-actions"><B label="Create or manage desktop" on={e=>viaButton(e,backgroundActions())}><Plus/></B><B label="New sticky file" on={()=>newItem('stickies')}><StickyNote/></B>{onAppearance&&<OfflineUpdateCue onOpen={onAppearance}/>} {onSpotlight&&<B label="Spotlight search" on={onSpotlight}><Search/></B>}</div>:<>
    <div className="path finder-breadcrumb">
     {onBack&&<B label="Back" on={onBack} disabled={!canBack}><ArrowLeft/></B>}{onForward&&<B label="Forward" on={onForward} disabled={!canForward}><ArrowRight/></B>}

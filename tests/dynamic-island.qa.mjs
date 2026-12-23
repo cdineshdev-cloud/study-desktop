@@ -81,6 +81,26 @@ try{
   op.end();await until(()=>!document.querySelector('.island-operation'),'operation ended')
   pill().click()
  })
+ await test('Concurrent operations show count and individual actual phase, filename and measured percentage',async()=>{
+  const a=module.beginOperationProgress('compress','Converting WebP','Diagram.png'),b=module.beginOperationProgress('export','Preparing backup','Study.dc'),c=module.beginOperationProgress('prepare','Preparing highlights','Networks.notes')
+  try{
+   b.update('Exporting media',1,4)
+   await until(()=>pill().getAttribute('aria-label').includes('3 active tasks')&&pill().querySelector('.island-task-count')?.textContent==='3','all operation count')
+   pill().click()
+   const list=await until(()=>document.querySelector('[aria-label="Active operations"]'),'active dropdown')
+   assert.equal(list.querySelectorAll('.island-task').length,3)
+   assert.match(list.textContent,/Diagram.png/);assert.match(list.textContent,/Study.dc/);assert.match(list.textContent,/Networks.notes/)
+   const rows=[...list.querySelectorAll('.island-task')]
+   assert.equal(rows[0].querySelector('progress').value,25)
+   assert.equal(rows[1].querySelector('progress').hasAttribute('value'),false)
+   a.end();await until(()=>pill().getAttribute('aria-label').includes('2 active tasks')&&pill().querySelector('.island-task-count')?.textContent==='2','individual completion')
+   assert.doesNotMatch(list.textContent,/Diagram.png/)
+   a.update('stale',1,1);assert.equal(module.getOperationTasks().length,2)
+   c.end();await until(()=>pill().textContent.includes('Media 25%'),'remaining measured task')
+   pill().click();await until(()=>!document.querySelector('.island-panel'),'collapsed');assert.equal(pill().querySelector('.island-task-count'),null)
+  }finally{a.end();b.end();c.end()}
+  await until(()=>!module.getOperationTasks().length,'all finished')
+ })
  await test('Native backup dialog receives same measured and indeterminate operation snapshot',async()=>{
   await click('Create or manage desktop');await menu('Backup & Restore')
   const d=await until(()=>dialog()?.getAttribute('aria-label')==='Backups & storage'&&dialog(),'backup dialog')
@@ -88,6 +108,10 @@ try{
   const op=module.beginOperationProgress('import','Reading and staging backup file')
   try{const badge=await until(()=>d.querySelector('.dialog-operation-island'),'dialog operation pill');assert.equal(badge.querySelector('progress').hasAttribute('value'),false);assert.match(badge.textContent,/Import/)
    op.update('Reading and staging backup file',3,4);await until(()=>badge.textContent.includes('75%'),'visible dialog measured progress');assert.equal(badge.querySelector('progress').value,75)
+   const compress=module.beginOperationProgress('compress','Checking WebP','Dialog image.png')
+   try{const toggle=await until(()=>badge.querySelector('.dialog-task-toggle'),'native multi-task count');assert.equal(toggle.textContent,'2');assert.equal(toggle.getAttribute('aria-label'),'2 active tasks');toggle.click();await until(()=>badge.textContent.includes('Dialog image.png'),'expanded native dialog tasks');assert.equal(badge.querySelectorAll('progress').length,2);assert.equal(badge.querySelectorAll('progress')[1].hasAttribute('value'),false)}
+   finally{compress.end()}
+   await until(()=>badge.querySelectorAll('progress').length===1,'native independent done')
    op.update('Verifying manifest');await until(()=>!badge.querySelector('progress').hasAttribute('value'),'dialog no invented percentage')
   }finally{op.end()}
   await until(()=>!d.querySelector('.dialog-operation-island'),'dialog progress cleanup');await click('Close dialog',d);await until(()=>!d.isConnected,'backup dialog closed')
@@ -97,6 +121,10 @@ try{
   assert.equal(document.querySelector('.island-time').textContent,'25:00')
   await click('Start timer');await until(()=>icon('Pause timer'),'running timer')
   const key='study.desktop.focus-timer.v1';await until(()=>JSON.parse(localStorage.getItem(key))?.deadline,'deadline stored')
+  const alongside=module.beginOperationProgress('compress','Checking WebP','Timer image.png')
+  try{await until(()=>pill().querySelector('.island-task-count')?.textContent==='2','timer and operation count');assert.match(document.querySelector('.island-timer').textContent,/Pomodoro · Running/);assert.match(document.querySelector('[aria-label="Active operations"]').textContent,/Timer image.png/)}
+  finally{alongside.end()}
+  await until(()=>!pill().querySelector('.island-task-count'),'timer alone no count')
   await click('Pause timer');await until(()=>JSON.parse(localStorage.getItem(key)).deadline===null,'pause stored')
   const mode=[...document.querySelectorAll('.island-modes button')].find(b=>b.textContent==='Break 5m');mode.click();await until(()=>document.querySelector('.island-time').textContent==='05:00','break mode')
   await click('Start timer');await click('Reset timer');await until(()=>document.querySelector('.island-time').textContent==='05:00'&&JSON.parse(localStorage.getItem(key)).deadline===null,'reset')
@@ -129,10 +157,14 @@ try{
    second=module.saveCollectionItemWithProgress({...module.fresh('card',other.id,'Concurrent term'),trick:'Hook'})
    await until(()=>module.getOperationProgress()?.savingFiles?.length===2,'two real Save promises pending')
    assert.deepEqual(module.getOperationProgress().savingFiles,['QA Island.notes','Concurrent save.terms'])
-   assert.match(pill().getAttribute('aria-label'),/Saving · 2 files/)
+   assert.match(pill().getAttribute('aria-label'),/2 active tasks/)
    if(!document.querySelector('.island-panel'))pill().click()
-   await until(()=>document.querySelector('[aria-label="Files being saved"]')?.textContent.includes('Concurrent save.terms'),'expanded saving filenames')
+   await until(()=>document.querySelector('[aria-label="Active operations"]')?.textContent.includes('Concurrent save.terms'),'expanded saving filenames')
    assert.equal(document.querySelector('.island-operation progress').hasAttribute('value'),false)
+   const compress=module.beginOperationProgress('compress','Checking WebP','Concurrent image.png')
+   try{await until(()=>pill().getAttribute('aria-label').includes('3 active tasks')&&pill().querySelector('.island-task-count')?.textContent==='3','actual pending saves plus compression status');assert.match(document.querySelector('[aria-label="Active operations"]').textContent,/Concurrent image.png/)}
+   finally{compress.end()}
+   await until(()=>pill().getAttribute('aria-label').includes('2 active tasks')&&pill().querySelector('.island-task-count')?.textContent==='2','compression removed only')
   }finally{release();if(second)await second;module.db.entries.add=add}
   await until(()=>module.kids(owner.id).some(x=>x.name==='QA Tamil'),'saved via island')
   await until(()=>!module.getOperationProgress(),'save progress cleared')

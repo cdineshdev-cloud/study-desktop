@@ -1,6 +1,6 @@
 import React,{memo,useEffect,useLayoutEffect,useId,useRef,useState,useSyncExternalStore} from 'react'
-import {Clock,Pause,Play,RotateCcw,Save,ChevronDown,Download,Upload,Image,ChevronRight} from 'lucide-react'
-import {subscribeOperationProgress,getOperationProgress,getServerOperationProgress} from '../shared/operation-progress'
+import {Clock,Pause,Play,RotateCcw,Save,Download,Upload,Image,ChevronRight} from 'lucide-react'
+import {subscribeOperationProgress,getOperationProgress,getServerOperationProgress,getOperationTasks,getServerOperationTasks} from '../shared/operation-progress'
 import {subscribeCollectionDraftActions,getCollectionDraftActionsSnapshot,saveCollectionDraft} from './collection-routing'
 import {draft,draftStatus,saveDraft} from '../shared/editor/drafts'
 import {get,title,trashed} from '../storage/store'
@@ -21,6 +21,7 @@ const focusOwner=(ownerId:string)=>window.dispatchEvent(new CustomEvent('study-f
 type Row={key:string,ownerId:string,name:string,childName?:string,saving:boolean,manual:boolean}
 export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boolean}={}){
  const progress=useSyncExternalStore(subscribeOperationProgress,getOperationProgress,getServerOperationProgress)
+ const tasks=useSyncExternalStore(subscribeOperationProgress,getOperationTasks,getServerOperationTasks)
  const manual=useSyncExternalStore(subscribeCollectionDraftActions,getCollectionDraftActionsSnapshot,getCollectionDraftActionsSnapshot)
  const legacy=useSyncExternalStore(subscribeLegacy,getLegacy,()=>EMPTY_LEGACY)
  const [timer,setTimer]=useState(loadTimer),[now,setNow]=useState(Date.now),[expanded,setExpanded]=useState(false),[selected,setSelected]=useState(''),[saving,setSaving]=useState(false),[feedback,setFeedback]=useState('')
@@ -81,20 +82,21 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
  }
  const operationLabel=progress?progress.kind==='import'?'Import':progress.kind==='export'?'Export':progress.kind==='save'?'Saving':progress.kind==='prepare'?'Preparing':'Compressing':null
  const measurableLabel=progress?.phase==='Exporting media'?'Media':progress?.phase==='Preparing backup records'?'Records':progress?.phase==='Reading and staging backup file'?'Reading':operationLabel
- const operationText=progress?(progress.kind==='save'?'Saving · '+((progress.savingFiles?.length??0)>1?progress.savingFiles!.length+' files':progress.fileName||'file'):progress.kind==='prepare'?'Preparing · '+(progress.fileName||'highlights'):progress.percent===null?operationLabel+'…':measurableLabel+' '+Math.round(progress.percent)+'%'):''
+ const taskCount=tasks.length+(running?1:0)
+ const operationText=progress?(progress.kind==='save'?(taskCount>1?'Saving…':'Saving · '+(progress.fileName||'file')):progress.kind==='prepare'?'Preparing · '+(progress.fileName||'highlights'):progress.percent===null?operationLabel+'…':measurableLabel+' '+Math.round(progress.percent)+'%'):''
  const compactText=progress?operationText:rows.length?rows.length+' unsaved':timerActive?(complete?'Done':timerLabel(left)):'Focus'
  const tinyText=progress?(progress.kind==='save'?'Save':progress.kind==='prepare'?'Prep':progress.percent===null?'…':Math.round(progress.percent)+'%'):rows.length?String(rows.length):timerActive?(complete?'Done':timerLabel(left)):''
- const activityAnnouncement=progress?.savingFiles?.length?'Saving '+progress.savingFiles.join(', '):progress?.preparingFiles?.length?'Preparing highlights: '+progress.preparingFiles.join(', '):''
+ const activityAnnouncement=taskCount>1?taskCount+' active tasks':progress?.savingFiles?.length?'Saving '+progress.savingFiles.join(', '):progress?.preparingFiles?.length?'Preparing highlights: '+progress.preparingFiles.join(', '):''
  const CompactIcon=progress?progress.kind==='import'?Upload:progress.kind==='export'?Download:progress.kind==='save'?Save:progress.kind==='prepare'?Clock:Image:rows.length?Save:Clock
  return <div ref={host} className={'dynamic-island'+(expanded?' expanded':'')+(!progress&&!rows.length&&!timerActive?' idle':'')}>
   <span className="sr-only" role="status" aria-live="polite">{activityAnnouncement}</span>
-  <button ref={trigger} type="button" className="island-pill" aria-label={'Dynamic Island: '+compactText+((progress?.savingFiles?.length??0)>1?' · '+progress!.savingFiles!.join(', '):'')} aria-expanded={expanded} aria-controls={panelId} title={activityAnnouncement||'Focus timer and activity'} onClick={()=>setExpanded(v=>!v)}>
-   <CompactIcon size={15} aria-hidden="true"/><span className="island-summary">{compactText}</span>{tinyText&&<span className="island-tiny-summary" aria-hidden="true">{tinyText}</span>}{progress&&rows.length>0&&<span className="island-badge" aria-label={rows.length+' unsaved files'}>{rows.length}</span>}<ChevronDown className="island-chevron" size={13} aria-hidden="true"/>
+  <button ref={trigger} type="button" className="island-pill" aria-label={'Dynamic Island: '+compactText+(taskCount>1?' · '+taskCount+' active tasks':'')} aria-expanded={expanded} aria-controls={panelId} title={activityAnnouncement||'Focus timer and activity'} onClick={()=>setExpanded(v=>!v)}>
+   <CompactIcon size={15} aria-hidden="true"/><span className="island-summary">{compactText}</span>{tinyText&&<span className="island-tiny-summary" aria-hidden="true">{tinyText}</span>}{taskCount>1&&<span className="island-task-count" aria-hidden="true">{taskCount}</span>}
   </button>
   {expanded&&<section id={panelId} className="island-panel" aria-label="Activity and focus timer">
-   {progress&&<div className="island-operation" role="status"><div className="row"><strong>{operationLabel}</strong><span>{progress.percent===null?'Working…':Math.round(progress.percent)+'%'}</span></div>
-    <p>{progress.phase}</p>{progress.savingFiles?.length? <div aria-label="Files being saved"><strong>Saving</strong>{progress.savingFiles.map((name,i)=><p key={i}>{name}</p>)}</div>:null}{progress.preparingFiles?.length?<div aria-label="Files being prepared"><strong>Preparing highlights</strong>{progress.preparingFiles.map((name,i)=><p key={i}>{name}</p>)}</div>:null}<progress aria-label={progress.phase} max={100} value={progress.percent===null?undefined:progress.percent}/></div>}
-   <div className="island-timer"><div className="row island-section-heading"><strong>Pomodoro</strong><div className="island-modes" role="group" aria-label="Timer mode"><button type="button" aria-pressed={timer.mode==='focus'} disabled={running} onClick={()=>{if(timer.mode!=='focus')switchMode('focus')}}>Focus 25m</button><button type="button" aria-pressed={timer.mode==='break'} disabled={running} onClick={()=>{if(timer.mode!=='break')switchMode('break')}}>Break 5m</button></div></div>
+   {tasks.length>0&&<section aria-label="Active operations"><strong>Active tasks ({taskCount})</strong>{tasks.map(task=><div key={task.id} className="island-operation island-task" role="status"><div className="row"><strong>{task.kind==='import'?'Import':task.kind==='export'?'Export':task.kind==='save'?'Saving':task.kind==='prepare'?'Preparing':'Compressing'}</strong><span>{task.percent===null?'Working…':task.percent+'%'}</span></div>
+    {task.fileName&&<p>{task.fileName}</p>}<p>{task.phase}</p><progress aria-label={task.phase} max={100} value={task.percent===null?undefined:task.percent}/></div>)}</section>}
+   <div className="island-timer"><div className="row island-section-heading"><strong>Pomodoro{running?' · Running':''}</strong><div className="island-modes" role="group" aria-label="Timer mode"><button type="button" aria-pressed={timer.mode==='focus'} disabled={running} onClick={()=>{if(timer.mode!=='focus')switchMode('focus')}}>Focus 25m</button><button type="button" aria-pressed={timer.mode==='break'} disabled={running} onClick={()=>{if(timer.mode!=='break')switchMode('break')}}>Break 5m</button></div></div>
     <div className="row island-timer-row"><span className="island-time" aria-label="Time remaining">{timerLabel(left)}</span><div className="row"><button type="button" aria-label={running?'Pause timer':'Start timer'} className="island-action primary" onClick={toggleTimer}>{running?<Pause/>:<Play/>}{running?'Pause':timerActive&&!complete?'Resume':'Start'}</button><button type="button" aria-label="Reset timer" onClick={()=>switchMode(timer.mode)}><RotateCcw/></button></div></div>
     {complete&&<p role="status">{timer.mode==='focus'?'Focus session finished.':'Break finished.'}</p>}
    </div>

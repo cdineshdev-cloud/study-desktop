@@ -37,15 +37,16 @@ dom.window.HTMLInputElement.prototype.click=function(){if(this.type!=='file')ori
 const bundleDir=await mkdtemp(join(tmpdir(),'study-sticky-collection-')),checkout=resolve(dirname(fileURLToPath(import.meta.url)),'..'),target=join(bundleDir,'app.mjs')
 const pause=ms=>new Promise(r=>setTimeout(r,ms))
 const until=async(fn,label)=>{let start=Date.now();while(Date.now()-start<30000){const value=fn();if(value)return value;await pause(25)}throw Error('Timeout '+label+' '+document.body.textContent.slice(-600))}
-const click=async(scope,label)=>{const b=await until(()=>scope.querySelector('button[aria-label="'+label+'"]'),label);b.click();await pause(60)}
+const click=async(scope,label)=>{const b=await until(()=>scope.querySelector('button[aria-label="'+label+'"]:enabled'),label+' enabled');b.click();await pause(60)}
 const setInput=async(input,value)=>{Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));await pause(40)}
 dom.window.confirm=()=>true
 let app
 try{
- await build({stdin:{contents:`import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import StickyCollection from './src/features/sticky/sticky-collection';import * as store from './src/storage/store';export {store};export function mount(ids){function File({id}){const [child,setChild]=useState();return React.createElement('div',{'data-collection':id},React.createElement(StickyCollection,{id,childId:child,onOpenChild:setChild}))}const root=createRoot(document.querySelector('#root'));root.render(React.createElement(React.Fragment,null,...ids.map(id=>React.createElement(File,{id,key:id}))));return ()=>root.unmount()}`,resolveDir:checkout,loader:'tsx'},bundle:true,platform:'node',format:'esm',outfile:target,logLevel:'error'})
+ await build({stdin:{contents:`import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {flushSync} from 'react-dom';import StickyCollection from './src/features/sticky/sticky-collection';import * as store from './src/storage/store';export {store};export function mount(ids){function File({id}){const [child,setChild]=useState();return React.createElement('div',{'data-collection':id},React.createElement(StickyCollection,{id,childId:child,onOpenChild:setChild}))}const root=createRoot(document.querySelector('#root'));flushSync(()=>root.render(React.createElement(React.Fragment,null,...ids.map(id=>React.createElement(File,{id,key:id})))));return ()=>root.unmount()}`,resolveDir:checkout,loader:'tsx'},bundle:true,platform:'node',format:'esm',outfile:target,logLevel:'error'})
  app=await import(pathToFileURL(target).href);const s=app.store
  await s.init();const a=s.fresh('stickies','','File A'),b=s.fresh('stickies','','File B');await s.put(a,b)
  const unmount=app.mount([a.id,b.id])
+ assert.equal(document.querySelector('[data-collection="'+a.id+'"] button[aria-label="Add sticky"]').disabled,true,"Add must be blocked while recovery lookup is pending")
  const rootA=await until(()=>document.querySelector('[data-collection="'+a.id+'"]'),'File A'),rootB=await until(()=>document.querySelector('[data-collection="'+b.id+'"]'),'File B')
  await click(rootA,'Add sticky')
  let e=await until(()=>rootA.querySelector('.sticky-collection-editor')?.editor,'TipTap A')

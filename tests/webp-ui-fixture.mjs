@@ -19,6 +19,6 @@ export async function installWebpFixture(checkout){
  const paths={'image-webp_enc.wasm':'@jsquash/webp/codec/enc/webp_enc.wasm','image-webp_enc_simd.wasm':'@jsquash/webp/codec/enc/webp_enc_simd.wasm','image-webp_dec.wasm':'@jsquash/webp/codec/dec/webp_dec.wasm','image-squoosh_png_bg.wasm':'@jsquash/png/codec/pkg/squoosh_png_bg.wasm'}
  const codecs=m.createImageCodecs(async key=>WebAssembly.compile(await readFile(resolve(checkout,'node_modules',paths[key]))))
  const native=async blob=>blob.type==='image/png'?codecs.png(await blob.arrayBuffer()):codecs.webp(await blob.arrayBuffer())
- globalThis.Worker=class{postMessage({id,blob,mime}){void m.optimizeAdaptiveRaster(blob,mime,codecs,native,undefined,true).then(result=>this.onmessage?.({data:{id,result}})).catch(()=>this.onerror?.())}terminate(){}}
- return async (png,blob)=>{assert.equal(blob.type,'image/webp');assert.ok(blob.size<=300000);assert.ok(m.pixelsEqual(await codecs.png(new Uint8Array(png).buffer),await codecs.webp(await blob.arrayBuffer())))}
+ globalThis.Worker=class{postMessage({id,blob,mime,quality}){void (quality==='hd'?m.optimizeRasterBlob(blob,mime,codecs,native,true):m.optimizeAdaptiveRaster(blob,mime,codecs,native,undefined,true)).then(result=>this.onmessage?.({data:{id,result}})).catch(()=>this.onerror?.())}terminate(){}}
+ return async (png,blob,max=300000)=>{assert.equal(blob.type,'image/webp');assert.ok(blob.size<=max);assert.ok(m.pixelsEqual(await codecs.png(new Uint8Array(png).buffer),await codecs.webp(await blob.arrayBuffer())))}
 }

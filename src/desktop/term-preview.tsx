@@ -19,7 +19,7 @@ function caret(x:number,y:number):{node:Node;offset:number}|null{
 export default function TermPreview({onOpen}:{onOpen:(id:string)=>void}){
  const [shown,setShown]=useState<Preview|null>(null),panel=useRef<HTMLDivElement>(null)
  useEffect(()=>{
-  let live=true,sequence=0,index=buildTermIndex([]),cache=new WeakMap<HTMLElement,{projection:ReaderProjection;matches:TermMatch[]}|null>(),frame=0,paintTimer=0,rebuildTimer=0,hideTimer=0
+  let live=true,sequence=0,index=buildTermIndex([]),cache=new WeakMap<HTMLElement,{projection:ReaderProjection;matches:TermMatch[]}|null>(),frame=0,paintTimer=0,rebuildTimer=0,hideTimer=0,indexDirty=true
   const highlights=(globalThis.CSS as any)?.highlights,HighlightClass=(globalThis as any).Highlight
   const getMatches=(block:HTMLElement)=>{if(cache.has(block))return cache.get(block);const projection=projectReaderBlock(block);const value=projection?{projection,matches:matchTerms(projection.text,index,20000)}:null;cache.set(block,value);return value}
   const reader=()=>document.querySelector<HTMLElement>('.window.active:not([hidden]) :is(.notes-reading,.concepts-collection)')
@@ -52,22 +52,32 @@ export default function TermPreview({onOpen}:{onOpen:(id:string)=>void}){
     };next()
    },120)
   }
+  // The committed term index is read-only, but even that work is unnecessary
+  // until a saved reader is visible. Closing/switching invalidates any cursor;
+  // Dexie until() stops it at the next record, not merely its progress badge.
+  const cancelIndex=()=>{++sequence;clearTimeout(rebuildTimer);finishIndex()}
   const rebuild=()=>{
-   const token=++sequence;clearTimeout(rebuildTimer);finishIndex();rebuildTimer=window.setTimeout(async()=>{
-    const root=reader(),task=root?beginDelayedOperationProgress('prepare','Preparing highlights',fileName(root)):undefined;indexProgress=task
+   cancelIndex()
+   const root=reader();if(!root||!indexDirty)return
+   const token=sequence
+   rebuildTimer=window.setTimeout(async()=>{
+    if(!live||token!==sequence||reader()!==root)return
+    const task=beginDelayedOperationProgress('prepare','Preparing highlights',fileName(root));indexProgress=task
     const nextIndex=buildTermIndex([])
-    try{await db.entries.where('type').equals('card').each(row=>{if(!live||token!==sequence)return;const owner=get(row.parentId);if(owner?.type==='deck'&&!row.trash&&!trashed(owner.id)&&row.name.trim())addTerm(nextIndex,{id:row.id,text:row.name,meaning:row.answer??'',trick:row.trick??'',path:displayPath(owner.id)})})
-     if(live&&token===sequence){index=nextIndex;cache=new WeakMap();setShown(null);paint()}
-    }catch{if(live&&token===sequence){index=buildTermIndex([]);cache=new WeakMap();highlights?.delete('study-saved-term');setShown(null)}}finally{task?.end();if(indexProgress===task)indexProgress=undefined}
+    try{await db.entries.where('type').equals('card').until(()=>!live||token!==sequence).each(row=>{if(!live||token!==sequence)return;const owner=get(row.parentId);if(owner?.type==='deck'&&!row.trash&&!trashed(owner.id)&&row.name.trim())addTerm(nextIndex,{id:row.id,text:row.name,meaning:row.answer??'',trick:row.trick??'',path:displayPath(owner.id)})})
+     if(live&&token===sequence&&reader()===root){index=nextIndex;indexDirty=false;cache=new WeakMap();setShown(null);paint()}
+    }catch{if(live&&token===sequence){index=buildTermIndex([]);cache=new WeakMap();highlights?.delete('study-saved-term');setShown(null)}}finally{task.end();if(indexProgress===task)indexProgress=undefined}
    },120)
   }
-  const changed=(e:Event)=>{const d=(e as CustomEvent<StudyChange>).detail;if(!d||d.kind==='entries'&&(d.structure||d.parents.some(id=>get(id)?.type==='deck')||d.ids.some(id=>get(id)?.type==='card'||get(id)?.type==='deck')))rebuild()}
+  const changed=(e:Event)=>{const d=(e as CustomEvent<StudyChange>).detail;if(!d||d.kind==='entries'&&(d.structure||d.parents.some(id=>get(id)?.type==='deck')||d.ids.some(id=>get(id)?.type==='card'||get(id)?.type==='deck'))){
+   indexDirty=true;index=buildTermIndex([]);cache=new WeakMap();highlights?.delete('study-saved-term');setShown(null);rebuild()
+  }}
   const show=(projection:ReaderProjection,match:TermMatch,x:number,y:number)=>{const text=projection.text.slice(match.from,match.to);setShown(old=>old?.text===text&&old.definitions===match.definitions?old:{text,definitions:match.definitions,x,y})}
   const at=(x:number,y:number)=>{if(!reader())return false;const p=caret(x,y);if(!p||!(p.node instanceof Text)||!content(p.node))return false;const block=termReaderBlock(p.node),value=block&&getMatches(block);if(!value)return false;const offset=readerOffset(value.projection,p.node,p.offset);if(offset===undefined)return false;const m=value.matches.find(m=>offset>=m.from&&offset<m.to);if(!m)return false;show(value.projection,m,x,y);return true}
   const move=(e:PointerEvent)=>{if(e.pointerType!=='mouse'||!reader())return;clearTimeout(hideTimer);cancelAnimationFrame(frame);if(panel.current?.contains(e.target as Node)||document.querySelector('dialog[open]'))return;frame=requestAnimationFrame(()=>{if(!at(e.clientX,e.clientY))hideTimer=window.setTimeout(()=>setShown(null),220)})}
   const tap=(e:PointerEvent)=>{if(!reader()||e.pointerType==='mouse'||panel.current?.contains(e.target as Node)||document.querySelector('dialog[open]'))return;if(!at(e.clientX,e.clientY))setShown(null)}
   const key=(e:KeyboardEvent)=>{if(e.key==='Escape'){setShown(null);return}if(!reader()||!(e.altKey&&e.key==='Enter'))return;const s=window.getSelection();if(!s||s.isCollapsed||!(s.anchorNode instanceof Text)||!(s.focusNode instanceof Text)||!content(s.anchorNode)||!content(s.focusNode))return;const block=termReaderBlock(s.anchorNode);if(!block||termReaderBlock(s.focusNode)!==block)return;const value=getMatches(block);if(!value)return;const a=readerOffset(value.projection,s.anchorNode,s.anchorOffset),b=readerOffset(value.projection,s.focusNode,s.focusOffset);if(a===undefined||b===undefined)return;const m=value.matches.find(m=>m.from===Math.min(a,b)&&m.to===Math.max(a,b));if(!m)return;e.preventDefault();const r=s.getRangeAt(0).getBoundingClientRect();show(value.projection,m,r.left,r.bottom);requestAnimationFrame(()=>panel.current?.querySelector<HTMLElement>('button')?.focus({preventScroll:true}))}
-  let lastReader=reader();const observer=new MutationObserver(()=>{const next=reader();if(next!==lastReader)finishIndex();if(next||lastReader){cache=new WeakMap();paint()}lastReader=next});const windows=document.getElementById('windows');if(windows)observer.observe(windows,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['class','hidden']})
+  let lastReader=reader();const observer=new MutationObserver(()=>{const next=reader();if(next!==lastReader){cancelIndex();if(next&&indexDirty)rebuild()}if(next||lastReader){cache=new WeakMap();paint()}lastReader=next});const windows=document.getElementById('windows');if(windows)observer.observe(windows,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['class','hidden']})
   window.addEventListener('study-change',changed);document.addEventListener('scroll',paint,true);window.addEventListener('resize',paint);document.addEventListener('pointermove',move);document.addEventListener('pointerup',tap);document.addEventListener('keydown',key);rebuild()
   return()=>{live=false;++sequence;finishIndex();finishPaint();clearTimeout(rebuildTimer);clearTimeout(paintTimer);clearTimeout(hideTimer);cancelAnimationFrame(frame);observer.disconnect();highlights?.delete('study-saved-term');window.removeEventListener('study-change',changed);document.removeEventListener('scroll',paint,true);window.removeEventListener('resize',paint);document.removeEventListener('pointermove',move);document.removeEventListener('pointerup',tap);document.removeEventListener('keydown',key)}
  },[])

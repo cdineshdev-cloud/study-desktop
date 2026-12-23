@@ -1,8 +1,10 @@
 import {LINKED_FLOWCHART_SELECTOR,mountLinkedFlowchart} from '../features/flowcharts/linked-flowchart'
-import {beginOperationProgress,subscribeOperationProgress,getOperationProgress,getServerOperationProgress} from './operation-progress'
+import {beginOperationProgress,subscribeOperationProgress,getOperationTasks,getServerOperationTasks} from './operation-progress'
 import React,{useEffect,useState} from 'react'
 import {type Entry,type Asset,uid,db,toast,link,clean,assertWrite,saveUploadedAsset,beginAttachmentIngestion} from '../storage/store'
+import {copyImageRef} from '../desktop/clipboard'
 import {optimizeUploadedRaster} from '../features/media/image-optimizer-client'
+import {MAX_NEW_WEBP_BYTES} from '../features/media/raster-inspect'
 import {Star,X} from 'lucide-react'
 import {createRoot} from 'react-dom/client'
 /** Small, original vector artwork, shared by Finder, search results, Trash and Dock. */
@@ -72,13 +74,17 @@ export function B({label,children,on,cls='',disabled=false}:{label:string,childr
 /** Native dialogs occupy the browser top layer. Use the same real operation
  * store for their visible activity pill; never create another progress job. */
 export function DialogOperationPill(){
- const progress=React.useSyncExternalStore(subscribeOperationProgress,getOperationProgress,getServerOperationProgress)
- if(!progress)return null
- const kind=progress.kind==='import'?'Import':progress.kind==='export'?'Export':progress.kind==='save'?'Saving':progress.kind==='prepare'?'Preparing':'Compress'
- return <div className="dialog-operation-island" role="status" aria-label="Operation progress">
-  <span><strong>{kind}</strong><span className="dialog-operation-phase"> · {progress.phase}{progress.fileName?' · '+progress.fileName:''}</span>{progress.savingFiles?.length&&(progress.kind!=='save'||progress.savingFiles.length>1)?<small> Saving {progress.savingFiles.join(', ')}</small>:null}{progress.preparingFiles?.length&&progress.kind!=='prepare'?<small> Preparing highlights {progress.preparingFiles.join(', ')}</small>:null}</span>
-  <span className="dialog-operation-percent">{progress.percent===null?'Working…':Math.round(progress.percent)+'%'}</span>
-  <progress aria-label={progress.phase} max={100} value={progress.percent===null?undefined:progress.percent}/>
+ const tasks=React.useSyncExternalStore(subscribeOperationProgress,getOperationTasks,getServerOperationTasks)
+ const [expanded,setExpanded]=useState(false)
+ if(!tasks.length)return null
+ const rows=tasks.length===1||expanded?tasks:tasks.slice(0,1)
+ return <div className="dialog-operation-island" aria-label="Operation progress">
+  {tasks.length>1&&<button type="button" className="dialog-task-toggle" aria-label={tasks.length+' active tasks'} aria-expanded={expanded} onClick={()=>setExpanded(value=>!value)}>{tasks.length}</button>}
+  {rows.map(task=><div className="dialog-operation-task" role="status" key={task.id}>
+   <span><strong>{task.kind==='import'?'Import':task.kind==='export'?'Export':task.kind==='save'?'Saving':task.kind==='prepare'?'Preparing':'Compress'}</strong><span className="dialog-operation-phase"> · {task.phase}{task.fileName?' · '+task.fileName:''}</span></span>
+   <span className="dialog-operation-percent">{task.percent===null?'Working…':task.percent+'%'}</span>
+   <progress aria-label={task.phase} max={100} value={task.percent===null?undefined:task.percent}/>
+  </div>)}
  </div>
 }
 type Body=React.ReactNode|((close:()=>void)=>React.ReactNode)
@@ -122,36 +128,36 @@ export async function rasterMime(blob:Blob):Promise<string>{
  }
  return ''
 }
-export const MAX_NEW_WEBP_BYTES=300000
+export {MAX_NEW_WEBP_BYTES}
 export function assertNewWebpSize(bytes:number){
  if(bytes>MAX_NEW_WEBP_BYTES)throw Error('This image cannot be converted to WebP within 300 KB without risking readability. Crop or split the image and try again. Nothing was saved.')
 }
-async function prepareAttachmentBytes(f:File,_image=false){
+async function prepareAttachmentBytes(f:File,_image=false,quality:'compressed'|'hd'='compressed'){
  if(!f.size)throw Error('This file is empty.')
  if(f.size>16*1024*1024)throw Error('Choose an image smaller than 16 MB for safe WebP conversion.')
  const mime=await rasterMime(f)
  if(!mime)throw Error('Choose a supported raster image: PNG, JPEG, WebP, GIF or BMP.')
  const source=f.slice(0,f.size,mime)
- toast('Converting image to WebP locally…')
- const island=beginOperationProgress('compress','Converting / checking WebP')
+ toast(quality==='hd'?'Converting HD image to lossless WebP locally…':'Converting image to WebP locally…')
+ const island=beginOperationProgress('compress',quality==='hd'?'Converting / checking HD WebP':'Converting / checking WebP',f.name)
  try{
-  const result=await optimizeUploadedRaster(source,mime)
+  const result=await optimizeUploadedRaster(source,mime,quality)
   if(result.kind==='keep'){
    const reason=result.reason==='animated'?'Animated images are not supported. Choose a still image.':result.reason==='metadata'?'Image contains metadata or high-precision pixels that cannot be converted safely. Export a plain image first.':result.reason==='resource-limit'?'Image is too large for safe conversion. Split long screenshots or reduce dimensions first.':result.reason==='invalid'?'Invalid or damaged image. Choose an intact image.':'Safe WebP conversion was unavailable. Try another supported image or browser.'
    throw Error(reason+' Nothing was saved.')
   }
   const blob=new Blob([result.bytes],{type:'image/webp'})
   if(await rasterMime(blob)!=='image/webp')throw Error('WebP conversion did not produce a valid image. Nothing was saved.')
-  assertNewWebpSize(blob.size)
+  if(quality==='compressed')assertNewWebpSize(blob.size)
   const saving=100*(1-blob.size/source.size)
-  const message=(mime==='image/webp'?'Verified existing WebP':result.mode==='photo'?'Compact WebP photo':'Pixel-exact WebP')+(saving>0?' · '+saving.toFixed(1)+'% smaller':saving<0?' · '+(-saving).toFixed(1)+'% larger to preserve image':' · same size')
+  const message=(mime==='image/webp'?'Verified existing WebP':result.mode==='photo'?'Compact WebP photo':result.mode==='paper'?'Compact WebP scan · paper texture adjusted':'Pixel-exact WebP')+(saving>0?' · '+saving.toFixed(1)+'% smaller':saving<0?' · '+(-saving).toFixed(1)+'% larger to preserve image':' · same size')
   return {blob,mime:'image/webp',message}
  }finally{island.end()}
 }
 /** In-memory only; caller owns staged lifetime and atomic collection Save. */
-export async function prepareStagedAttachment(f:File,image=false):Promise<Asset>{
+export async function prepareStagedAttachment(f:File,image=false,quality:'compressed'|'hd'='compressed'):Promise<Asset>{
  assertWrite()
- const {blob,message}=await prepareAttachmentBytes(f,image)
+ const {blob,message}=await prepareAttachmentBytes(f,image,quality)
  if(message)toast(message)
  return {id:uid(),name:f.name,blob}
 }
@@ -219,7 +225,8 @@ export function mountMedia(el:HTMLElement,a:MediaAttrs,edit?:(data:MediaAttrs)=>
   const ph=document.createElement('div');ph.textContent='Attachment';el.append(ph)
   const load=()=>{
    observer?.disconnect()
-   Promise.resolve(resolveAttachment?.(a.asset!)).then(obj=>obj??db.assets.get(a.asset!)).then(async obj=>{
+   let staged=false
+   Promise.resolve(resolveAttachment?.(a.asset!)).then(obj=>{staged=!!obj;return obj??db.assets.get(a.asset!)}).then(async obj=>{
     if(!live)return
     if(!obj){ph.textContent='Attachment unavailable';return}
     // Older or imported assets may preserve a declared MIME that disagrees
@@ -238,6 +245,7 @@ export function mountMedia(el:HTMLElement,a:MediaAttrs,edit?:(data:MediaAttrs)=>
      ph.style.textAlign=a.align==='left'?'left':a.align==='right'?'right':'center'
      if(cap){const t=document.createElement('figcaption');t.textContent=cap;ph.append(t)}
      const dl=document.createElement('a');dl.href=url;dl.download=imageDownloadName(obj.name,obj.blob.type);dl.rel='noopener noreferrer';dl.textContent='Download image '+dl.download;ph.append(dl)
+     if(!staged)button('Copy image',()=>{void copyImageRef(a.asset!,rasterMime).then(ok=>{if(ok)toast('Image copied to temporary Study Clipboard.')},e=>toast(e instanceof Error?e.message:'Image unavailable.'))},bar)
      img.onload=()=>{stopPreview();img.style.removeProperty('min-height')}
      img.onerror=()=>{stopPreview();open.remove();const status=document.createElement('span');status.textContent='Preview unavailable. Stored image is available to download.';ph.prepend(status)}
      // Install loading policy and listeners before assigning the blob URL.

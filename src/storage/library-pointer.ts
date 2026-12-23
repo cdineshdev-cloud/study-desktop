@@ -48,6 +48,7 @@ export function switchSelection(expectedRaw:string|null,target:LibraryRef,recove
  if(retained.length>1000||previous.generation>=Number.MAX_SAFE_INTEGER)throw Error('Too many retained library selections; export and review them before switching.')
  const next:LibrarySelection={version:1,generation:previous.generation+1,active:targetRef,retained}
  localStorage.setItem(SELECTION_KEY,JSON.stringify(next))
+ if(typeof window!=='undefined')window.dispatchEvent(new Event('study-library-replaced'))
  return next
 }
 const request=<T>(r:IDBRequest<T>)=>new Promise<T>((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error??Error('Local database read failed'))})

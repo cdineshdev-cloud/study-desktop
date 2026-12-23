@@ -99,21 +99,21 @@ export function PortableBackupPanel({disabled,onBlockLegacy}:{disabled:boolean;o
  const last=useRef({time:0,phase:''})
  const notify=(p:BackupProgress)=>{const now=performance.now();if(mounted.current&&(p.phase!==last.current.phase||now-last.current.time>100)){last.current={time:now,phase:p.phase};setStatus(p)}}
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;controller.current?.abort();const prepared=candidateRef.current;candidateRef.current=null;if(prepared)void prepared.stage.dispose().catch(e=>toast(textError(e))) }},[])
- const run=async(kind:Extract<OperationKind,'import'|'export'>|null,action:(signal:AbortSignal,report:(p:BackupProgress)=>void)=>Promise<void>,initial='Preparing backup operation')=>{
+ const run=async(kind:Extract<OperationKind,'import'|'export'>|null,action:(signal:AbortSignal,report:(p:BackupProgress)=>void,name:(value:string)=>void)=>Promise<void>,initial='Preparing backup operation')=>{
   if(controller.current||disabled)return
   const c=new AbortController();controller.current=c;setWorking(true);setError('');setSuccess('');setStatus({phase:initial});block.current(true)
   const island=kind?beginOperationProgress(kind,initial):null
   const report=(p:BackupProgress)=>{notify(p);if(island&&kind)reportPortableProgress(island,kind,p)}
-  try{await action(c.signal,report)}catch(e){if(mounted.current){if(!(e instanceof AggregateError)&&(c.signal.aborted||(e instanceof DOMException&&e.name==='AbortError')))setSuccess('Backup operation cancelled. Existing data was not changed.');else setError(textError(e))}}
+  try{await action(c.signal,report,name=>island?.setFileName(name))}catch(e){if(mounted.current){if(!(e instanceof AggregateError)&&(c.signal.aborted||(e instanceof DOMException&&e.name==='AbortError')))setSuccess('Backup operation cancelled. Existing data was not changed.');else setError(textError(e))}}
   finally{
    island?.end()
    if(controller.current===c)controller.current=null
    if(mounted.current){setWorking(false);setStatus(null);block.current(!!candidateRef.current)}
   }
  }
- const startExport=()=>{if(candidateRef.current||disabled)return;void run('export',async (signal,report)=>{
+ const startExport=()=>{if(candidateRef.current||disabled)return;void run('export',async (signal,report,name)=>{
   // This call begins in the click event before any awaited work.
-  const destination=await choosePortableDestination()
+  const destination=await choosePortableDestination();name(destination.name)
   const result=await exportPortable(destination,signal,report)
   if(mounted.current){
    setLastBackup(result.last);setRefresh(v=>v+1)
@@ -122,7 +122,8 @@ export function PortableBackupPanel({disabled,onBlockLegacy}:{disabled:boolean;o
    if(result.offerError)setError(result.offerError+' The completed temporary file is still available below.')
   }
  })}
- const startImport=()=>{if(candidateRef.current||disabled||working)return;pick(PORTABLE_IMPORT_ACCEPT,file=>run('import',async (signal,report)=>{
+ const startImport=()=>{if(candidateRef.current||disabled||working)return;pick(PORTABLE_IMPORT_ACCEPT,file=>run('import',async (signal,report,name)=>{
+  name(file.name)
   const prepared=await preparePortableImport(file,signal,report)
   if(signal.aborted||!mounted.current){await prepared.stage.dispose();return}
   candidateRef.current=prepared;setCandidate(prepared);setConfirm('')

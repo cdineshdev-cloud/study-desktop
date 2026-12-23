@@ -1,0 +1,214 @@
+/** A bounded recovery journal, NOT committed library data and never exported.
+ * This module uses the existing verified single-writer lock and current
+ * selection. It never writes entries, assets, preferences or archive tables. */
+import Dexie,{type Table} from 'dexie'
+import {type Entry,type Asset,assertWrite,db,get,trashed,stickyLinkedNoteId,STICKY_LABEL} from '../storage/store'
+import {inspectRaster} from '../features/media/raster-inspect'
+import {parseSelection,selectionRaw} from '../storage/library-pointer'
+const MAX_DRAFT=16*1024*1024,MAX_TOTAL=64*1024*1024,MAX_COUNT=32
+export const RECOVERY_DB='study-desktop-recovery-v1'
+type Reservation=Readonly<{slot:string;token:symbol;revision:number}>
+export type RecoveryEdit={reservation?:Reservation;base?:Entry;row:Entry;html:string;assets:Map<string,Asset>;queued:Entry[];queueOpen?:boolean}
+type Identity={raw:string|null;key:string}
+type RecoveryScope=Identity&{epoch:number;scope:string}
+export type RecoverySummary={key:string;scope:string;ownerId:string;childId:string;title:string;bytes:number;revision:number;updated:number}
+type Record=RecoverySummary&{version:1;ownerBase:string;childBase?:string;row:Entry;html:string;assets:Asset[];queued:Entry[]}
+type RecoveryDb=Dexie&{drafts:Table<Record,string>;summaries:Table<RecoverySummary,string>;epochs:Table<{id:string;value:number},string>}
+let recovery:RecoveryDb|undefined
+function journalDb(){if(!recovery){recovery=new Dexie(RECOVERY_DB) as RecoveryDb;recovery.version(1).stores({drafts:'key,scope',summaries:'key,scope',epochs:'id'})}return recovery}
+function identity(raw=selectionRaw()):Identity{const s=parseSelection(raw);return {raw,key:JSON.stringify([s.active.name,s.active.transcript,s.generation])}}
+function checkIdentity(i:Identity){if(selectionRaw()!==i.raw)throw Error('The selected library changed. Recovery was not altered.')}
+async function scopeOf(i:Identity):Promise<RecoveryScope>{
+ const value=(await journalDb().epochs.get(i.key))?.value??0
+ if(!Number.isSafeInteger(value)||value<0)throw Error('Recovery epoch is invalid.')
+ checkIdentity(i);return {...i,epoch:value,scope:JSON.stringify([i.key,value])}
+}
+const keyFor=(scope:string,owner:string)=>JSON.stringify([scope,owner])
+async function assertScope(s:RecoveryScope){assertWrite();checkIdentity(s);if(((await journalDb().epochs.get(s.key))?.value??0)!==s.epoch)throw Error('Recovery scope was replaced.');assertWrite()}
+export const canonicalRecoveryEntry=(row:Entry)=>JSON.stringify(Object.keys(row).sort().map(k=>row[k as keyof Entry]===undefined?[k]:[k,row[k as keyof Entry]]))
+const equal=(row:Entry|undefined,base:string|undefined)=>row?canonicalRecoveryEntry(row)===base:base===undefined
+const validId=(id:unknown):id is string=>typeof id==='string'&&/^[\w-]{1,100}$/.test(id)
+function compatible(owner:Entry|undefined,row:Entry|undefined){
+ if(!owner||!row||row.parentId!==owner.id||row.trash)return false
+ switch(owner.type){case 'notes':return row.type==='note'&&row.label!==STICKY_LABEL;case 'deck':return row.type==='card';case 'concepts':return row.type==='concept';case 'flowcharts':return row.type==='flowchart';case 'stickies':return row.type==='note'&&row.label===STICKY_LABEL;default:return false}
+}
+
+function snapshotBytes(r:Pick<Record,'ownerBase'|'childBase'|'row'|'html'|'assets'|'queued'>){
+ if(typeof r.html!=='string'||r.html.length>MAX_DRAFT/2||!Array.isArray(r.assets)||r.assets.length>128||!Array.isArray(r.queued)||r.queued.length>128)throw Error('Recovery draft exceeds safe limits.')
+ let bytes=(r.ownerBase.length+(r.childBase?.length??0)+JSON.stringify(r.row).length+r.html.length+JSON.stringify(r.queued).length)*2
+ const ids=new Set<string>()
+ for(const a of r.assets){if(!a||!validId(a.id)||ids.has(a.id)||typeof a.name!=='string'||a.name.length>1000||!(a.blob instanceof Blob)||a.blob.size<=0||!/^image\/(png|jpeg|webp|gif|avif|bmp)$/.test(a.blob.type))throw Error('Invalid staged recovery attachment.');ids.add(a.id);bytes+=a.blob.size+(a.name.length+a.id.length)*2}
+ if(bytes>MAX_DRAFT)throw Error('Recovery is limited to 16 MiB per draft. Save the file explicitly.')
+ return bytes
+}
+function captured(ownerId:string,ownerBase:string,edit:RecoveryEdit){
+ if(edit.queueOpen)throw Error('Recovery paused while the nested sticky editor is open. Finish or cancel it; the last checkpoint is retained.')
+ const data={ownerBase,childBase:edit.base&&canonicalRecoveryEntry(edit.base),row:{...edit.row},html:edit.html,assets:[...edit.assets.values()].map(a=>({...a})),queued:edit.queued.map(x=>({...x}))}
+ if(!validId(ownerId)||!validId(data.row.id)||!compatible(get(ownerId),data.row)||(data.queued.length>0&&get(ownerId)?.type!=='notes'))throw Error('Invalid study recovery identity.')
+ if((get(ownerId)?.type==='stickies'||get(ownerId)?.type==='flowcharts')&&data.assets.length)throw Error('This editor does not support new attachments in recovery.')
+ return {...data,bytes:snapshotBytes(data)}
+}
+function activeBase(r:Pick<Record,'ownerId'|'childId'|'ownerBase'|'childBase'|'row'|'queued'>){
+ const owner=get(r.ownerId),child=get(r.childId)
+ if(!owner||trashed(owner.id)||!equal(owner,r.ownerBase)||!compatible(owner,r.row))throw Error('The original study file changed or is unavailable.')
+ if(!validId(r.childId)||r.row.id!==r.childId||!compatible(owner,r.row)||!equal(child,r.childBase)||child&&(!compatible(owner,child)||trashed(child.id)))throw Error('The original study item changed or its ID is already used. This recovery cannot overwrite it.')
+ if(r.queued.length&&owner.type!=='notes')throw Error('Queued sticky drafts require the original Notes file.')
+ const used=new Set([r.childId])
+ for(const row of r.queued){const dest=get(row.parentId);if(!validId(row.id)||used.has(row.id)||row.type!=='note'||row.label!==STICKY_LABEL||row.trash||stickyLinkedNoteId(row)!==r.childId||get(row.id)||dest?.type!=='stickies'||trashed(dest.id))throw Error('A queued sticky destination changed or its ID is already used.');used.add(row.id)}
+ return child
+}
+async function validateRecord(r:Record,s:RecoveryScope){
+ if(!r||r.version!==1||r.scope!==s.scope||r.key!==keyFor(s.scope,r.ownerId)||!validId(r.ownerId)||!Number.isSafeInteger(r.revision)||r.revision<1||typeof r.ownerBase!=='string'||r.childBase!==undefined&&typeof r.childBase!=='string'||snapshotBytes(r)!==r.bytes)throw Error('Recovery record is invalid or outside this library.')
+ activeBase(r)
+ if((get(r.ownerId)?.type==='stickies'||get(r.ownerId)?.type==='flowcharts')&&r.assets.length)throw Error('Unsupported staged recovery attachment for this editor.')
+ const [durableOwner,durableChild,...durableQueued]=await db.entries.bulkGet([r.ownerId,r.childId,...r.queued.map(x=>x.id)])
+ if(!equal(durableOwner,r.ownerBase)||!equal(durableChild,r.childBase)||durableQueued.some(Boolean))throw Error('Committed data changed. Recovery was not restored.')
+ if(r.assets.length&&(await db.assets.bulkGet(r.assets.map(a=>a.id))).some(Boolean))throw Error('A staged attachment ID is already committed. Recovery cannot overwrite it.')
+ for(const asset of r.assets){if(!inspectRaster(new Uint8Array(await asset.blob.arrayBuffer()),asset.blob.type,true).eligible)throw Error('A recovery attachment is damaged or unsupported. No partial restore was made.')}
+ const template=document.createElement('template');template.innerHTML=r.html
+ const staged=new Set(r.assets.map(a=>a.id)),refs=[...new Set(Array.from(template.content.querySelectorAll<HTMLElement>('figure[data-asset]'),f=>f.dataset.asset??'').filter(a=>!staged.has(a)))]
+ if(refs.length&&(await db.assets.bulkGet(refs)).some(x=>!x))throw Error('A referenced saved attachment is missing.')
+ await assertScope(s);return activeBase(r)
+}
+let tail=Promise.resolve()
+function serialize<T>(run:()=>Promise<T>){const result=tail.then(run);tail=result.then(()=>{},()=>{});return result}
+const owners=new Map<string,symbol>()
+const ownerSlot=(i:Identity,ownerId:string)=>JSON.stringify([i.key,ownerId])
+export function releaseRecoveryReservation(edit:RecoveryEdit){const r=edit.reservation;if(r&&owners.get(r.slot)===r.token)owners.delete(r.slot)}
+
+/** Pure UI scheduling calls only schedule(); blob/HTML snapshots happen at
+ * checkpoint time, not on keystrokes. One recovery operation at a time. */
+export function createNotesRecoveryJournal(ownerId:string,owner:Entry,read:()=>RecoveryEdit|null,onStatus:(status:string)=>void,expectedRevision?:number,reservation?:Reservation){
+ const capturedIdentity=identity(),ownerBase=canonicalRecoveryEntry(owner),token=Symbol(ownerId)
+ const slot=ownerSlot(capturedIdentity,ownerId)
+ if(reservation){if(reservation.slot!==slot||reservation.revision!==expectedRevision||owners.get(slot)!==reservation.token)throw Error('Recovery reservation changed. Review it again.')}
+ else if(expectedRevision!==undefined)throw Error('Explicit Restore reservation is required.')
+ else if(owners.has(slot))throw Error('This recovery is already open in an editor.')
+ owners.set(slot,token)
+ // Capture the epoch once per edit, not anew on each async checkpoint.
+ const scopeResult=scopeOf(capturedIdentity).then(value=>({value,error:undefined}),error=>({value:undefined,error}))
+ const capturedScope=async()=>{const result=await scopeResult;if(!result.value)throw result.error;return result.value}
+ let savedRevision=expectedRevision
+ let timer:ReturnType<typeof setTimeout>|undefined,maxTimer:ReturnType<typeof setTimeout>|undefined,stopped=false,attempted=expectedRevision!==undefined
+ const stopTimers=()=>{clearTimeout(timer);clearTimeout(maxTimer);timer=maxTimer=undefined}
+ let finishing:Promise<void>|undefined
+ const current=()=>!stopped&&!finishing&&owners.get(slot)===token
+ const write=()=>{
+  stopTimers();if(!current())return Promise.resolve(false)
+  const edit=read()
+  if(!edit){
+   return serialize(async()=>{if(!current()||savedRevision===undefined)return false;assertWrite();const s=await capturedScope();await assertScope(s);const database=journalDb(),key=keyFor(s.scope,ownerId)
+    await database.transaction('rw',[database.drafts,database.summaries],async()=>{if(!current())return;checkIdentity(s);const row=await database.summaries.get(key);if(row?.revision!==savedRevision)throw Error('Recovery changed.');if(!current())return;await database.drafts.delete(key);await database.summaries.delete(key)})
+    savedRevision=undefined;if(current())onStatus('No unsaved changes.');return true
+   }).catch(e=>{if(current())onStatus('Recovery could not be cleared: '+(e as Error).message);return false})
+  }
+  if(edit.queueOpen){onStatus('Recovery paused while the sticky draft is open; the last checkpoint is retained.');return Promise.resolve(false)}
+  let data:ReturnType<typeof captured>
+  try{data=captured(ownerId,ownerBase,edit)}catch(e){onStatus((e as Error).message);return Promise.resolve(false)}
+  attempted=true
+  return serialize(async()=>{
+   if(!current())return false
+   assertWrite();const s=await capturedScope();await assertScope(s);if(!current())return false
+   const database=journalDb(),key=keyFor(s.scope,ownerId)
+   activeBase({...data,ownerId,childId:data.row.id})
+   let committedRevision:number|undefined
+   await database.transaction('rw',[database.drafts,database.summaries,database.epochs],async()=>{
+    if(!current())return
+    checkIdentity(s);const epoch=(await database.epochs.get(s.key))?.value??0;if(epoch!==s.epoch)throw Error('Recovery library was replaced.')
+    const rows=await database.summaries.toArray(),previous=rows.find(r=>r.key===key)
+    if(rows.length>MAX_COUNT||rows.some(r=>!Number.isSafeInteger(r.bytes)||r.bytes<0||r.bytes>MAX_DRAFT))throw Error('Recovery index is invalid. No draft was overwritten.')
+    if(previous?.revision!==savedRevision)throw Error('A different recovery draft already exists. Restore or discard it first.')
+    if(rows.filter(r=>r.key!==key).length>=MAX_COUNT||rows.filter(r=>r.key!==key).reduce((n,r)=>n+r.bytes,0)+data.bytes>MAX_TOTAL)throw Error('Recovery space is full. Save your file or explicitly discard older recovery drafts.')
+    if(!current())return
+    const summary:RecoverySummary={key,scope:s.scope,ownerId,childId:data.row.id,title:data.row.name.slice(0,180),bytes:data.bytes,revision:(previous?.revision??0)+1,updated:Date.now()}
+    await database.drafts.put({...summary,...data,version:1});await database.summaries.put(summary);committedRevision=summary.revision
+   })
+   if(committedRevision!==undefined)savedRevision=committedRevision
+   if(current()&&!timer&&!maxTimer)onStatus('Recovery checkpoint kept locally. Save is still required.');return current()
+  }).catch(e=>{if(current())onStatus('Recovery unavailable: '+(e instanceof Error?e.message:'Local storage error')+'. Keep this tab open and Save.');return false})
+ }
+ const schedule=()=>{if(!current())return;if(!timer&&!maxTimer)onStatus('Recovery checkpoint pending. Save is still required.');clearTimeout(timer);timer=setTimeout(()=>void write(),500);maxTimer??=setTimeout(()=>void write(),2000)}
+ const finish=()=>{
+  if(finishing)return finishing
+  if(stopped)return Promise.resolve()
+  stopTimers()
+  // Keep the owner token reserved throughout cleanup, including failure.
+  // While finishing, scheduled/in-flight writes cannot begin a new checkpoint.
+  const result=serialize(async()=>{assertWrite();const s=await capturedScope();await assertScope(s);const key=keyFor(s.scope,ownerId),database=journalDb()
+   await database.transaction('rw',[database.drafts,database.summaries],async()=>{
+    if(owners.get(slot)!==token)throw Error('A newer draft is open.')
+    checkIdentity(s);const existing=await database.summaries.get(key),record=await database.drafts.get(key)
+    if(owners.get(slot)!==token)throw Error('A newer draft is open.')
+    // An already-completed cleanup is idempotent. Never erase mismatched
+    // existing revisions or an incomplete/orphan record.
+    if(!existing&&!record)return
+    if(!existing||!record||existing.revision!==savedRevision||record.revision!==savedRevision)throw Error('A newer or incomplete recovery draft exists. Review it before discarding.')
+    await database.drafts.delete(key);await database.summaries.delete(key)
+   })
+   stopped=true;savedRevision=undefined;if(owners.get(slot)===token)owners.delete(slot);window.dispatchEvent(new Event('study-recovery-resolved'))
+  })
+  const pending=result.finally(()=>{if(finishing===pending)finishing=undefined}).catch(error=>{if(current())schedule();throw error})
+  finishing=pending
+  // Failure deliberately leaves the original owner token live; callers can
+  // retry explicit cleanup or keep editing and checkpoint normally.
+  return pending
+ }
+
+ return {schedule,checkpoint:write,finish,abandon:()=>{stopTimers();stopped=true;if(owners.get(slot)===token)owners.delete(slot)},hasAttempted:()=>attempted}
+}
+export type RecoveryOffer={summary:RecoverySummary;restorable:boolean;reason?:string}
+export async function noteRecoveryOffer(ownerId:string):Promise<RecoveryOffer|undefined>{
+ return serialize(async()=>{
+  assertWrite();const s=await scopeOf(identity()),database=journalDb(),key=keyFor(s.scope,ownerId),summary=await database.summaries.get(key)
+  if(!summary)return
+  const r=await database.drafts.get(key)
+  try{if(!r||r.revision!==summary.revision)throw Error('Incomplete recovery record.');await validateRecord(r,s);return {summary,restorable:true}}
+  catch(e){return {summary,restorable:false,reason:e instanceof Error?e.message:'Recovery is unavailable.'}}
+ })
+}
+export async function restoreNotesRecovery(offer:RecoveryOffer):Promise<RecoveryEdit>{
+ return serialize(async()=>{
+  assertWrite();const s=await scopeOf(identity()),database=journalDb(),slot=ownerSlot(s,offer.summary.ownerId),key=keyFor(s.scope,offer.summary.ownerId)
+  if(offer.summary.scope!==s.scope||offer.summary.key!==key||owners.has(slot))throw Error('Recovery is outside this library or already open in an editor.')
+  const [summary,r]=await Promise.all([database.summaries.get(key),database.drafts.get(key)])
+  if(!summary||!r||summary.revision!==offer.summary.revision||r.revision!==summary.revision)throw Error('Recovery changed. Reopen the recovery choices.')
+  await validateRecord(r,s)
+  const [latestSummary,latest]=await Promise.all([database.summaries.get(key),database.drafts.get(key)])
+  await assertScope(s)
+  if(!latestSummary||!latest||latestSummary.revision!==summary.revision||latest.revision!==r.revision||owners.has(slot))throw Error('Recovery changed. Review it again.')
+  // Resolve the latest immutable map reference, not the one taken before IO.
+  const base=activeBase(r),token=Symbol(r.ownerId)
+  const edit:RecoveryEdit={base,row:{...r.row},html:r.html,assets:new Map(r.assets.map(a=>[a.id,{...a}])),queued:r.queued.map(x=>({...x})),reservation:{slot,token,revision:r.revision}}
+  owners.set(slot,token);return edit
+ })
+}
+export async function discardNotesRecovery(summary:RecoverySummary){
+ return serialize(async()=>{
+  assertWrite();const s=await scopeOf(identity());if(summary.scope!==s.scope||summary.key!==keyFor(s.scope,summary.ownerId))throw Error('Recovery belongs to another library.')
+  const slot=ownerSlot(s,summary.ownerId);if(owners.has(slot))throw Error('This recovery draft is open in an editor. Save or Cancel it there first.')
+  const database=journalDb();await database.transaction('rw',[database.drafts,database.summaries],async()=>{checkIdentity(s);const row=await database.summaries.get(summary.key);if(!row||row.revision!==summary.revision)throw Error('Recovery changed. Review it again.');if(owners.has(slot))throw Error('This recovery draft is open in an editor. Save or Cancel it there first.');await database.drafts.delete(summary.key);await database.summaries.delete(summary.key)});window.dispatchEvent(new Event('study-recovery-resolved'))
+ })
+}
+export async function currentRecoverySummaries(){assertWrite();const s=await scopeOf(identity());return journalDb().summaries.where('scope').equals(s.scope).toArray()}
+/** Store calls only after the user-approved replacement has been verified
+ * and its own exclusive/frozen guard is held. Refuse unresolved drafts.
+ * Same-DB clear/legacy restore increments this recovery-only epoch before
+ * touching content; a failed content transaction leaves no recovery removed. */
+export async function prepareRecoveryReplacement(expectedRaw:string|null,bumpEpoch:boolean){
+ return serialize(async()=>{
+  if(selectionRaw()!==expectedRaw)throw Error('The active library changed before replacement.')
+  const database=journalDb();let i:Identity
+  try{i=identity(expectedRaw)}catch(e){if(await database.summaries.count()||await database.drafts.count())throw Error('Unresolved recovery drafts exist; the library identity is unreadable. Preserve them before recovery.');if(bumpEpoch)throw e;return}
+  await database.transaction('rw',[database.epochs,database.summaries,database.drafts],async()=>{
+   checkIdentity(i);const epoch=(await database.epochs.get(i.key))?.value??0,scope=JSON.stringify([i.key,epoch])
+   if(!Number.isSafeInteger(epoch)||epoch<0)throw Error('Recovery epoch is invalid.')
+   if(await database.summaries.where('scope').equals(scope).count()||await database.drafts.where('scope').equals(scope).count())throw Error('Restore or explicitly discard unresolved Recovery drafts before replacing or clearing the library.')
+   if(bumpEpoch){if(epoch>=Number.MAX_SAFE_INTEGER)throw Error('Recovery epoch is exhausted.');await database.epochs.put({id:i.key,value:epoch+1})}
+  })
+ })
+}
+
+export const createStudyRecoveryJournal=createNotesRecoveryJournal
+export const studyRecoveryOffer=noteRecoveryOffer
+export const restoreStudyRecovery=restoreNotesRecovery
+export const discardStudyRecovery=discardNotesRecovery

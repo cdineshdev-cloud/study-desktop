@@ -50,7 +50,7 @@ try{
  const a=module.fresh('deck','','QA Terms');await module.put(a);module.mount(a.id)
  const dialog=()=>document.querySelector('dialog.term-editor-dialog[open]')
  const setValue=(input,value)=>{const proto=input.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))}
- (await until(()=>document.querySelector('button[aria-label="Add term"]'),'add')).click()
+ (await until(()=>document.querySelector('button[aria-label="Add term"]:enabled'),'Add term enabled after recovery lookup')).click()
  await until(()=>dialog()?.querySelector('.editor.tiptap')?.editor,'editor');await sleep(40)
  setValue(dialog().querySelector('[aria-label="Text"]'),'Race தமிழ்')
  setValue(dialog().querySelector('[aria-label="Meaning"]'),'Meaning')

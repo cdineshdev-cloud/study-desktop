@@ -1,11 +1,12 @@
 /** Conservative header/metadata preflight before decoding user-provided images.
  * No metadata is stripped from a file we decide to retain. */
+export const MAX_NEW_WEBP_BYTES=300000
 export const OPTIMIZE_MAX_BYTES=16*1024*1024
 export const OPTIMIZE_MAX_PIXELS=4*1024*1024
 export const OPTIMIZE_MAX_DIMENSION=4096
 export type RasterKind='png'|'jpeg'|'webp'|'gif'|'bmp'
 export type KeepReason='metadata'|'animated'|'unsupported'|'resource-limit'|'invalid'|'not-smaller'|'pixel-mismatch'|'codec-unavailable'|'timeout'
-type Result={eligible:true;kind:RasterKind;width:number;height:number;lossless?:boolean}|{eligible:false;reason:KeepReason}
+type Result={eligible:true;kind:RasterKind;width:number;height:number;lossless?:boolean;knownSrgb?:boolean}|{eligible:false;reason:KeepReason}
 const keep=(reason:KeepReason):Result=>({eligible:false,reason})
 const text=(b:Uint8Array,start:number,n:number)=>String.fromCharCode(...b.subarray(start,start+n))
 const okDim=(w:number,h:number)=>Number.isSafeInteger(w)&&Number.isSafeInteger(h)&&w>0&&h>0&&w<=OPTIMIZE_MAX_DIMENSION&&h<=OPTIMIZE_MAX_DIMENSION&&w*h<=OPTIMIZE_MAX_PIXELS
@@ -42,24 +43,52 @@ function png(b:Uint8Array,allowPhysicalResolution=false):Result{
  }
  return keep('invalid')
 }
-function jpeg(b:Uint8Array):Result{
+// Exact canonical sRGB ICC profile emitted by Chromium's sRGB Canvas JPEG
+// encoder. Native verification: original and profile-stripped synthetic
+// JPEG had identical RGBA in both default and no-conversion rendering.
+// SHA-256: 12afb4d9953adee0607d347daee5b78b18d6b3cab2d572b88970703f5edb37bc
+// Match every byte synchronously rather than trusting a profile name, length,
+// or arbitrary ICC color transforms. Other ICC/EXIF/orientation remain refused.
+const KNOWN_CHROMIUM_SRGB_HEX=[
+ '000001c800000000043000006d6e74725247422058595a2007e000010001000000000000616373700000000000000000',
+ '00000000000000000000000000000000000000010000f6d6000100000000d32d00000000000000000000000000000000',
+ '00000000000000000000000000000000000000000000000000000000000000000000000964657363000000f000000024',
+ '7258595a00000114000000146758595a00000128000000146258595a0000013c00000014777470740000015000000014',
+ '725452430000016400000028675452430000016400000028625452430000016400000028637072740000018c0000003c',
+ '6d6c756300000000000000010000000c656e5553000000080000001c007300520047004258595a200000000000006fa2',
+ '000038f50000039058595a2000000000000062990000b785000018da58595a2000000000000024a000000f840000b6cf',
+ '58595a20000000000000f6d6000100000000d32d706172610000000000040000000266660000f2a700000d59000013d0',
+ '00000a5b00000000000000006d6c756300000000000000010000000c656e5553000000200000001c0047006f006f0067',
+ '006c006500200049006e0063002e00200032003000310036',
+].join('')
+const KNOWN_CHROMIUM_SRGB=new Uint8Array(KNOWN_CHROMIUM_SRGB_HEX.match(/../g)!.map(x=>parseInt(x,16)))
+function knownSrgbICC(b:Uint8Array,start:number,len:number){
+ if(len!==KNOWN_CHROMIUM_SRGB.length+16||text(b,start,12)!=='ICC_PROFILE\0'||b[start+12]!==1||b[start+13]!==1)return false
+ for(let i=0;i<KNOWN_CHROMIUM_SRGB.length;i++)if(b[start+14+i]!==KNOWN_CHROMIUM_SRGB[i])return false
+ return true
+}
+function jpeg(b:Uint8Array,allowKnownSrgb=false):Result{
  if(b.length<8||b[0]!==255||b[1]!==216)return keep('invalid')
- const v=new DataView(b.buffer,b.byteOffset,b.byteLength);let p=2,width=0,height=0,inScan=false,scan=false
+ const v=new DataView(b.buffer,b.byteOffset,b.byteLength);let p=2,width=0,height=0,inScan=false,scan=false,knownSrgb=false,jfif=false
  while(p<b.length){
   if(b[p]!==255){if(!inScan)return keep('invalid');p++;continue}
   while(p<b.length&&b[p]===255)p++
   if(p===b.length)return keep('invalid')
   const marker=b[p++]
   if(inScan&&(marker===0||(marker>=0xd0&&marker<=0xd7)))continue
-  if(marker===0xd9){if(!scan||!width||p!==b.length)return keep('invalid');return supported('jpeg',width,height)}
+  if(marker===0xd9){if(!scan||!width||p!==b.length)return keep('invalid');const found=supported('jpeg',width,height);return found.eligible&&knownSrgb?{...found,knownSrgb:true}:found}
   inScan=false
   if(p+2>b.length)return keep('invalid')
   const len=v.getUint16(p,false),start=p+2,end=p+len
   if(len<2||end>b.length)return keep('invalid')
   if(marker>=0xe0&&marker<=0xef){
    // JFIF's ordinary unitless square-pixel no-thumbnail marker is safe.
-   // Keep all EXIF, ICC, XMP, Adobe, thumbnails and other APP metadata.
-   if(marker!==0xe0||len!==16||text(b,start,5)!=='JFIF\0'||b[start+7]!==0||v.getUint16(start+8,false)!==1||v.getUint16(start+10,false)!==1||b[start+12]||b[start+13])return keep('metadata')
+   // Other ICC, EXIF, XMP, Adobe, thumbnails and APP metadata are refused.
+   if(marker===0xe2&&allowKnownSrgb&&!scan&&!knownSrgb&&knownSrgbICC(b,start,len))knownSrgb=true
+   else{
+    if(marker!==0xe0||jfif||scan||len!==16||text(b,start,5)!=='JFIF\0'||b[start+7]!==0||v.getUint16(start+8,false)!==1||v.getUint16(start+10,false)!==1||b[start+12]||b[start+13])return keep('metadata')
+    jfif=true
+   }
   }else if(marker===0xfe)return keep('metadata')
   else if([0xc0,0xc1,0xc2].includes(marker)){
    if(width||len<8||b[start]!==8||![1,3].includes(b[start+5]))return keep('unsupported')
@@ -144,7 +173,7 @@ export function inspectRaster(b:Uint8Array,mime:string,allowPhysicalResolution=f
  if(b.length>OPTIMIZE_MAX_BYTES)return keep('resource-limit')
  switch(mime){
   case 'image/png':return png(b,allowPhysicalResolution)
-  case 'image/jpeg':return jpeg(b)
+  case 'image/jpeg':return jpeg(b,allowPhysicalResolution)
   case 'image/webp':return webp(b)
   case 'image/gif':return gif(b)
   case 'image/bmp':return bmp(b)

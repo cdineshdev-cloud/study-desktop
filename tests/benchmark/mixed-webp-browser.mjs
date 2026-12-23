@@ -10,7 +10,9 @@ import {createReadStream} from 'node:fs'
 const require=createRequire(import.meta.url)
 const {chromium}=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
 const count=Number(process.env.STUDY_BENCH_IMAGES||8),perImage=Number(process.env.STUDY_BENCH_CARDS_PER_IMAGE||5)
-assert.ok(Number.isSafeInteger(count)&&count>=1&&count<=1000,'Invalid image count')
+assert.ok(Number.isSafeInteger(count)&&count>=1&&(count<=1000||count===3200),'Invalid image count: normal maximum 1000 or explicit 3200 stress')
+const stress3200=count===3200
+if(stress3200&&process.env.STUDY_BENCH_ALLOW_3200!=='YES')throw Error('3200-image stress explicitly disabled; dedicated disposable runner opt-in required')
 assert.ok(Number.isSafeInteger(perImage)&&perImage>=1&&perImage<=20,'Invalid cards per image')
 if(count>32&&process.env.STUDY_BENCH_ALLOW_LARGE!=='YES')throw Error('Large benchmark explicitly disabled. Set STUDY_BENCH_ALLOW_LARGE=YES only on disposable runner.')
 const dist=resolve(process.argv[2]||'dist'),reportPath=resolve(process.env.STUDY_BENCH_REPORT||'mixed-webp-report.json')
@@ -18,10 +20,17 @@ const prefix='/study-desktop/',scratch=await mkdtemp(join(tmpdir(),'study-practi
 const pngSizeEstimate=1_050_000,estimatedMedia=count*pngSizeEstimate
 const memory=()=>({processRss:process.memoryUsage().rss,totalRam:totalmem(),freeRam:freemem()})
 const disk=async()=>{const s=await statfs(scratch);return s.bavail*s.bsize}
-const required=estimatedMedia*7+3*1024**3 // source+stage+OPFS+download+temporary copies and 3GiB free reserve.
+const required=estimatedMedia*7+3*1024**3 // unchanged worst-case source upper-bound disk guard
+const seedWatchdogMs=(stress3200?25:15)*60_000
+// Original blobs are generated and read one at a time, not persisted. For
+// stress3200 the mandatory stored hard cap bounds the true origin requirement:
+// reserve five full max-stored-media copies plus 1GiB for structured records,
+// caches, metadata, verification and staging. Keep prior <=1000 guard exactly.
+const maxStoredMedia=count*300000,originReserve=stress3200?5*maxStoredMedia+1024**3:estimatedMedia*5+256*1024**2
 const traceEnabled=process.env.STUDY_BENCH_PHASE_TRACE!=='0'
 const restartAfterIngest=process.env.STUDY_BENCH_RESTART_AFTER_INGEST==='YES'
-const report={schemaVersion:3,runMode:restartAfterIngest?'cold-process-restart-after-ingest':'continuous-ingest-and-backup',status:'started',phaseTraceEnabled:traceEnabled,environment:{platform:process.platform,arch:process.arch,node:process.version,cpu:cpus()[0]?.model,logicalCPUs:cpus().length,runner:process.env.RUNNER_OS||'local',memory:memory()},fixture:{requestedImages:count,cardsPerImage:perImage,dataset:'Deterministic standard browser-encoded PNG/JPEG mix: 3 screenshots, 2 diagrams, 1 scanned note, 2 photo-like PNG, 2 photo-like JPEG per ten. Accepted original input vs stored WebP vs portable archive; synthetic patterns, not actual user photography.'},requiredFreeDiskBytes:required,availableFreeDiskBytes:await disk(),measurements:{},limitations:['Disposable desktop Chromium profile, not a physical Android/iOS device','Seed bypasses CRUD to isolate bulk backup timing; actual production build UI/worker used for timed backup and restore','Timing excludes separate original generation, actual ingestion optimization and independent verification; stage + activation includes app verification and reload, not human typing delay','Single sample, not universal reduction or speed; all eligible fixture images must succeed, failures abort instead of reducing denominator; browser PNG pHYs only removed before original baseline, no unfiltered inflation; negative metadata/animation tested separately in upload gate']}
+const report={schemaVersion:3,runMode:restartAfterIngest?'cold-process-restart-after-ingest':'continuous-ingest-and-backup',status:'started',phaseTraceEnabled:traceEnabled,environment:{platform:process.platform,arch:process.arch,node:process.version,cpu:cpus()[0]?.model,logicalCPUs:cpus().length,runner:process.env.RUNNER_OS||'local',memory:memory()},fixture:{requestedImages:count,cardsPerImage:perImage,dataset:'Deterministic standard browser-encoded PNG/JPEG mix: 3 screenshots, 2 diagrams, 1 scanned note, 2 photo-like PNG, 2 photo-like JPEG per ten. Accepted original input vs stored WebP vs portable archive; synthetic patterns, not actual user photography.',sourceNormalization:{photoPNG:{width:768,height:576,previousWidth:896,previousHeight:672,reason:'The previous 896×672 synthetic photo-PNG source could exceed the existing 1.05MB source limit before ingestion (observed 1,150,955 bytes). Apply the same fixed dimensions to every photo PNG before original-source encoding and measurement; no selective retries or removed images.'},photoJPEG:{width:896,height:672,unchanged:true},sourceMinBytes:1000,sourceMaxBytes:1050000,categoryMixUnchanged:true}},requiredFreeDiskBytes:required,availableFreeDiskBytes:await disk(),measurements:{},limitations:['Disposable desktop Chromium profile, not a physical Android/iOS device','Seed bypasses CRUD to isolate bulk backup timing; actual production build UI/worker used for timed backup and restore','Timing excludes separate original generation, actual ingestion optimization and independent verification; stage + activation includes app verification and reload, not human typing delay','Single sample, not universal reduction or speed; all eligible fixture images must succeed, failures abort instead of reducing denominator; browser PNG pHYs only removed before original baseline, no unfiltered inflation; negative metadata/animation tested separately in upload gate']}
+if(stress3200)report.stressSafety={explicitOptIn:true,mode:'representative-3200',requestedSourceUpperBoundBytes:estimatedMedia,mandatoryStoredMediaUpperBoundBytes:maxStoredMedia,requiredFreeDiskBytes:required,requiredOriginFreeBeforeSeedBytes:originReserve,seedWatchdogMs,originReserveDescription:'Five copies of hard maximum stored media plus 1GiB overhead; originals generated sequentially, never persisted. Existing upper-bound disk checks unchanged. Recheck remaining actual origin usage plus structured bytes before export and import.'}
 let server,context,page,cdp,timer,diagnosticPhase='initial',sampling=false,heapTimedOut=false
 const profilePath=join(scratch,'profile'),diagnostics={samples:[],peakChromiumRssBytes:0,peakRendererRssBytes:0,peakV8BackingStorageBytes:0,crashes:[],visiblePhaseEvents:[],notes:'RSS sum can double-count shared pages; cgroup paths may be unavailable. Periodic sampling is diagnostic and included in wall-clock timings.'}
 report.memoryDiagnostics=diagnostics
@@ -73,7 +82,27 @@ const button=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const click=async(scope,name)=>button(scope,name).click({timeout:30000})
 const active=p=>p.locator('.window.active:not([hidden])')
 async function snapshotStorage(){return page.evaluate(async()=>({estimate:await navigator.storage.estimate(),heap:performance.memory?{used:performance.memory.usedJSHeapSize,total:performance.memory.totalJSHeapSize,limit:performance.memory.jsHeapSizeLimit}:null}))}
-async function openBackup(){await click(page,'Create or manage desktop');await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click();const dlg=page.locator('dialog[open]').last();await dlg.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}).waitFor();return dlg}
+async function openBackup(){
+ // Cupertino desktop action is visually collapsed until keyboard focus.
+ // Use the supported accessible keyboard action, not a forced pointer click
+ // through the desktop. Minimize rather than discard any open windows.
+ if(await active(page).count()){
+  await click(page.locator('#dock'),'Show desktop')
+  await page.waitForFunction(()=>!document.querySelector('.window.active:not([hidden])'))
+ }
+ const create=button(page,'Create or manage desktop');await create.waitFor({state:'attached'})
+ await create.focus()
+ await page.waitForFunction(()=>{const el=document.activeElement;if(el?.getAttribute('aria-label')!=='Create or manage desktop')return false;const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return r.width>=44&&r.height>=44&&!!hit&&el.contains(hit)},undefined,{timeout:15000})
+ const evidence=await create.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {focused:document.activeElement===el,width:r.width,height:r.height,reachable:!!hit&&el.contains(hit),activeWindows:document.querySelectorAll('.window.active:not([hidden])').length}})
+ assert.ok(evidence.focused&&evidence.reachable&&evidence.width>=44&&evidence.height>=44&&evidence.activeWindows===0,'Desktop backup action not keyboard reachable')
+ await create.press('Enter')
+ const menu=page.getByRole('menu',{name:'File actions'});await menu.waitFor({state:'visible'})
+ const backup=menu.getByRole('menuitem',{name:'Backup & Restore',exact:true});await backup.waitFor({state:'visible'});await backup.click()
+ const dlg=page.locator('dialog[open]').last();await dlg.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}).waitFor()
+ report.desktopBackupAccess={...evidence,method:'actual focused keyboard Enter; reachable target and visible menu verified'}
+ console.log('BACKUP_ACCESS '+JSON.stringify(report.desktopBackupAccess))
+ return dlg
+}
 async function usableNote(){
  await button(page,'QA Study Workspace — Folder').dblclick()
  await button(active(page),'QA Topic group 000 — Folder').dblclick()
@@ -88,9 +117,9 @@ try{
  const types={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.wasm':'application/wasm','.webmanifest':'application/manifest+json'}
  server=createServer(async(req,res)=>{try{const path=new URL(req.url,'http://localhost').pathname;if(req.method!=='GET'||!path.startsWith(prefix)){res.writeHead(404);res.end();return}const leaf=decodeURIComponent(path.slice(prefix.length))||'index.html';if(leaf.includes('/')||leaf.includes('\\')||leaf==='.'||leaf==='..'){res.writeHead(404);res.end();return}const data=await readFile(join(dist,leaf));res.writeHead(200,{'Content-Type':types[extname(leaf)]||'application/octet-stream','Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});res.end(data)}catch(e){res.writeHead(e.code==='ENOENT'?404:500);res.end()}})
  await stat(join(dist,'index.html'));await stat(join(dist,'image-optimizer-worker.js'));
- const appRoot=resolve(dist,'..'),encoderSource=await readFile(join(appRoot,'src/features/media/image-codecs.ts'),'utf8'),packageSource=JSON.parse(await readFile(join(appRoot,'package.json'),'utf8'))
+ const appRoot=resolve(dist,'..'),encoderSource=await readFile(join(appRoot,'src/features/media/image-codecs.ts'),'utf8'),adaptiveSource=await readFile(join(appRoot,'src/features/media/image-adaptive.ts'),'utf8'),packageSource=JSON.parse(await readFile(join(appRoot,'package.json'),'utf8'))
  assert.ok(/lossless\s*:\s*1/.test(encoderSource)&&/exact\s*:\s*1/.test(encoderSource)&&/quality\s*:\s*60/.test(encoderSource)&&/method\s*:\s*1/.test(encoderSource),'Benchmark requires selected pinned lossless method1 quality60 in build source')
- report.environment.imageEncoder={sourceSha256:createHash('sha256').update(encoderSource).digest('hex'),webpDependency:packageSource.dependencies?.['@jsquash/webp'],studyContentRoute:{lossless:true,exact:true,method:1,qualityEffort:60},photoRoute:{quality:Number(encoderSource.match(/lossless:0,quality:(\d+)/)?.[1]||0),method:2,maxLongSide:1920,note:'Only photo-like category may use verified lossy WebP; study text is pixel exact'}};
+ report.environment.imageEncoder={sourceSha256:createHash('sha256').update(encoderSource).digest('hex'),webpDependency:packageSource.dependencies?.['@jsquash/webp'],studyContentRoute:{lossless:true,exact:true,method:1,qualityEffort:60},paperRoute:{only:'over-cap opaque textured PNG scan',maxRGBDelta:2,protectedInkColorEdgeHalo:2,sameDimensions:true},photoRoute:{quality:Number(adaptiveSource.match(/PHOTO_QUALITY=(\d+)/)?.[1]||0),qualityFallback:Number(adaptiveSource.match(/\[PHOTO_QUALITY,(\d+)\]/)?.[1]||0),method:2,maxLongSide:Number(adaptiveSource.match(/PHOTO_LONG_SIDE=(\d+)/)?.[1]||0),adaptiveSourceSha256:createHash('sha256').update(adaptiveSource).digest('hex'),note:'Only photo-like category may use verified lossy photo WebP; fallback quality is used only after verified initial quality fails'}};
  await new Promise((r,j)=>server.listen(0,'127.0.0.1',r).once('error',j))
  const url='http://127.0.0.1:'+server.address().port+prefix
  const errors=[],workers=[]
@@ -103,6 +132,7 @@ try{
   heapTimedOut=false;cdp=await context.newCDPSession(page).catch(()=>null)
   await page.exposeBinding('__studyMemoryMilestone',async(_source,label)=>sampleMemory(String(label))).catch(()=>{})
   await page.exposeBinding('__studyPhaseEvent',(_source,phase)=>{if(diagnostics.visiblePhaseEvents.length<120)diagnostics.visiblePhaseEvents.push(phase)}).catch(()=>{})
+  await page.exposeBinding('__studyBenchmarkImageEvent',(_source,event)=>console.log('MIXED_IMAGE '+JSON.stringify(event)))
  }
  await launchProfile()
  await page.goto(url,{waitUntil:'domcontentloaded'});await button(page,'Create or manage desktop').waitFor()
@@ -110,12 +140,18 @@ try{
  report.environment.userAgent=await page.evaluate(()=>navigator.userAgent)
  report.storageBefore=await snapshotStorage()
  await sampleMemory('before-seed')
- assert.ok((report.storageBefore.estimate.quota-report.storageBefore.estimate.usage)>=estimatedMedia*5+256*1024**2,'Insufficient origin storage quota for safe staged benchmark')
+ assert.ok((report.storageBefore.estimate.quota-report.storageBefore.estimate.usage)>=originReserve,'Insufficient origin storage quota for safe staged benchmark')
+ if(stress3200){
+  const cgroup=await cgroupSnapshot(),host=memory(),limit=Number(cgroup?.limit)
+  assert.ok(host.totalRam>=12*1024**3&&host.freeRam>=8*1024**3,'Insufficient host RAM for 3200-image stress; no ingestion started')
+  if(Number.isFinite(limit)&&limit>0)assert.ok(limit-Number(cgroup?.currentBytes)>=6*1024**3,'Insufficient cgroup RAM reserve for 3200-image stress')
+  Object.assign(report.stressSafety,{host,cgroup,originFreeBeforeSeedBytes:report.storageBefore.estimate.quota-report.storageBefore.estimate.usage})
+ }
  // Guard: only seed a newly initialized empty, isolated synthetic profile. Never modify existing user records.
  diagnosticPhase='seed-ingestion'
  await context.setOffline(true) // Actual image optimizer and backup must work using verified offline shell.
  const seedStart=performance.now()
- const expected=await page.evaluate(async({count,perImage})=>{
+ const expected=await page.evaluate(async({count,perImage,seedWatchdogMs})=>{
   const open=name=>new Promise((resolve,reject)=>{const req=indexedDB.open(name);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);req.onupgradeneeded=()=>{req.transaction.abort();reject(Error('Expected initialized app db missing'))}})
   const names=await indexedDB.databases();if(!names.some(d=>d.name==='study-desktop')||localStorage.getItem('study.desktop.active-library.v1'))throw Error('Unexpected existing library')
   const db=await open('study-desktop')
@@ -127,7 +163,7 @@ try{
   const crcTable=Array.from({length:256},(_,i)=>{let c=i;for(let j=0;j<8;j++)c=(c>>>1)^((c&1)?0xedb88320:0);return c>>>0})
   const chunk=(type,data)=>{const buffer=new Uint8Array(12+data.length),v=new DataView(buffer.buffer);v.setUint32(0,data.length);buffer.set(new TextEncoder().encode(type),4);buffer.set(data,8);let crc=0xffffffff;for(let i=4;i<buffer.length-4;i++)crc=(crc>>>8)^crcTable[(crc^buffer[i])&255];v.setUint32(buffer.length-4,(crc^0xffffffff)>>>0);return buffer}
   const originalStats=[],decisionGroups={},pixelSamples=[]
-  const seedDeadline=performance.now()+15*60_000
+  const seedDeadline=performance.now()+seedWatchdogMs
   let optimizer=null,serial=0,workerElapsedMs=0,generationElapsedMs=0,sampleVerifyElapsedMs=0
   const stop=()=>{if(optimizer){optimizer.onmessage=null;optimizer.onerror=null;optimizer.onmessageerror=null;optimizer.terminate()}optimizer=null}
   function optimize(blob){
@@ -143,8 +179,8 @@ try{
     try{worker.postMessage({id,blob,mime:blob.type})}catch{finish({kind:'keep',reason:'codec-unavailable'},true)}
    })
   }
-  const nativePixels=async(blob,targetWidth,targetHeight)=>{
-   const bm=await createImageBitmap(blob,{imageOrientation:'none',premultiplyAlpha:'none',colorSpaceConversion:'none'})
+  const nativePixels=async(blob,targetWidth,targetHeight,colorSpaceConversion='none')=>{
+   const bm=await createImageBitmap(blob,{imageOrientation:'none',premultiplyAlpha:'none',colorSpaceConversion})
    try{
     const w=targetWidth??bm.width,h=targetHeight??bm.height,canvas=new OffscreenCanvas(w,h),ctx=canvas.getContext('2d',{willReadFrequently:true,colorSpace:'srgb'})
     if(!ctx)throw Error('Canvas unavailable')
@@ -155,7 +191,7 @@ try{
   // scanned note, 10% JPEG whiteboard. Note identifiers and geometry vary.
   const makeImage=async n=>{
    const cat=n%10<3?'screenshot':n%10<5?'diagram':n%10<6?'scanned-png':n%10<8?'photo-png':'photo-jpeg'
-   const width=cat==='screenshot'||cat==='diagram'?1280:cat.startsWith('photo')?896:768,height=cat==='screenshot'||cat==='diagram'?800:cat.startsWith('photo')?672:640
+   const width=cat==='screenshot'||cat==='diagram'?1280:cat==='photo-jpeg'?896:768,height=cat==='screenshot'||cat==='diagram'?800:cat==='photo-jpeg'?672:cat==='photo-png'?576:640
    const canvas=new OffscreenCanvas(width,height),ctx=canvas.getContext('2d',{willReadFrequently:true,colorSpace:'srgb'})
    if(!ctx)throw Error('Canvas unavailable')
    try{
@@ -201,16 +237,61 @@ try{
    return {blob,cat,width,height}
    }finally{canvas.width=1;canvas.height=1}
   }
+  // Synthetic source diagnostics only: record JPEG header metadata, never
+  // user data or image content. This does not alter input or encoder policy.
+  async function jpegMetadata(blob){
+   const b=new Uint8Array(await blob.arrayBuffer()),v=new DataView(b.buffer),out=[],profiles=[]
+   if(b[0]!==255||b[1]!==216)return {invalid:'SOI'}
+   let p=2
+   while(p+4<b.length){
+    if(b[p]!==255)return {invalid:'marker',markers:out}
+    const markerStart=p
+    while(b[p]===255)p++
+    const marker=b[p++];if(marker===0xda||marker===0xd9)break
+    const len=v.getUint16(p,false),start=p+2,end=p+len
+    if(len<2||end>b.length)return {invalid:'segment length',markers:out}
+    if(marker>=0xe0&&marker<=0xef||marker===0xfe){
+     const item={marker:'0x'+marker.toString(16),length:len,identifier:String.fromCharCode(...b.slice(start,Math.min(start+12,end))).replace(/[^ -~]/g,'.')}
+     if(marker===0xe0&&len===16&&String.fromCharCode(...b.slice(start,start+5))==='JFIF\0')Object.assign(item,{version:[b[start+5],b[start+6]],unit:b[start+7],density:[v.getUint16(start+8,false),v.getUint16(start+10,false)],thumbnail:[b[start+12],b[start+13]]})
+     if(marker===0xe2&&len>=16&&String.fromCharCode(...b.slice(start,start+12))==='ICC_PROFILE\0'){
+      const profile=b.slice(start+14,end),sequence=b[start+12],count=b[start+13],header=profile.length>=132?new DataView(profile.buffer,profile.byteOffset,profile.byteLength):null
+      const ascii=(offset,length)=>String.fromCharCode(...profile.slice(offset,offset+length))
+      let signature=null,tags=[]
+      if(header){signature={declaredSize:header.getUint32(0,false),version:hex(profile.slice(8,12)),deviceClass:ascii(12,4),colorSpace:ascii(16,4),PCS:ascii(20,4),magic:ascii(36,4),manufacturer:ascii(48,4),creator:ascii(80,4),profileID:hex(profile.slice(84,100))};const count=header.getUint32(128,false);if(count<=64&&132+12*count<=profile.length)for(let i=0;i<count;i++){const p=132+12*i,offset=header.getUint32(p+4,false),size=header.getUint32(p+8,false);tags.push({signature:ascii(p,4),offset,size,type:offset+4<=profile.length?ascii(offset,4):null,valid:offset+size<=profile.length})}}
+      Object.assign(item,{sequence,count,payloadBytes:profile.length,payloadSHA256:await digest(profile),payloadHex:hex(profile),header:signature,tags})
+      profiles.push({markerStart,end,sequence,count,profile})
+     }
+     out.push(item)
+    }
+    p=end
+   }
+   let strippingProof=null
+   if(profiles.length===1&&profiles[0].sequence===1&&profiles[0].count===1){
+    const {markerStart,end}=profiles[0]
+    // Diagnostic comparison ONLY. Preserve the original blob as actual
+    // application-worker input and original-size/denominator source.
+    const stripped=new Blob([b.subarray(0,markerStart),b.subarray(end)],{type:'image/jpeg'})
+    const originalDefault=await nativePixels(blob,undefined,undefined,'default'),strippedDefault=await nativePixels(stripped,undefined,undefined,'default')
+    const originalNone=await nativePixels(blob),strippedNone=await nativePixels(stripped)
+    const eq=(a,b)=>a.w===b.w&&a.h===b.h&&a.data.length===b.data.length&&a.data.every((v,i)=>v===b.data[i])
+    strippingProof={originalBytes:blob.size,strippedBytes:stripped.size,removedBytes:end-markerStart,sourceSHA256:await digest(b),strippedSHA256:await digest(await stripped.arrayBuffer()),originalDefaultRGBA:originalDefault.rgbaSha,strippedDefaultRGBA:strippedDefault.rgbaSha,originalNoneRGBA:originalNone.rgbaSha,strippedNoneRGBA:strippedNone.rgbaSha,dimensions:[originalDefault.w,originalDefault.h],defaultRGBAEqual:eq(originalDefault,strippedDefault),noneRGBAEqual:eq(originalNone,strippedNone),originalDefaultVsNoneEqual:eq(originalDefault,originalNone),actualInputUnchanged:true}
+   }
+   return {markers:out,strippingProof}
+  }
   async function chooseImage(n){
-   if(performance.now()>seedDeadline)throw Error('Representative fixture seed/optimizer exceeded bounded 15-minute deadline')
+   if(performance.now()>seedDeadline)throw Error('Representative fixture seed/optimizer exceeded bounded '+seedWatchdogMs/60000+'-minute deadline')
    let t=performance.now(),original=await makeImage(n);generationElapsedMs+=performance.now()-t
    const source=original.blob
-   if(source.size>1050000||source.size<1000)throw Error('Representative source outside documented 1KB–1.05MB range: '+source.size)
+   await window.__studyBenchmarkImageEvent({phase:'source',index:n,category:original.cat,sourceBytes:source.size,dimensions:[original.width,original.height]})
+   if(source.type==='image/jpeg')await window.__studyBenchmarkImageEvent({phase:'jpeg-metadata',index:n,category:original.cat,sourceBytes:source.size,metadata:await jpegMetadata(source)})
+   if(source.size>1050000||source.size<1000)throw Error('Representative source outside documented 1KB–1.05MB range at index '+n+' category '+original.cat+': '+source.size)
    const originalHash=await digest(await source.arrayBuffer())
    t=performance.now();const result=await optimize(source);workerElapsedMs+=performance.now()-t
+   await window.__studyBenchmarkImageEvent({phase:'worker',index:n,category:original.cat,sourceBytes:source.size,kind:result.kind,decision:result.mode??(result.kind==='optimized'?'lossless':'rejected'),storedBytes:result.bytes?.byteLength??null,reason:result.reason??null})
    if(result.kind!=='optimized'||!(result.bytes instanceof ArrayBuffer)||!result.bytes.byteLength)throw Error('Eligible synthetic '+original.cat+' upload rejected '+n+': '+(result.reason||'invalid result'))
    const photo=result.mode==='photo';if(photo&&!original.cat.startsWith('photo'))throw Error('Study image was destructively classified as photo: '+n)
-   const chosen=new Blob([result.bytes],{type:'image/webp'}),decision=photo?'photo':'lossless'
+   const paper=result.mode==='paper';if(paper&&original.cat!=='scanned-png')throw Error('Paper optimization escaped scanned PNG class '+n)
+   const chosen=new Blob([result.bytes],{type:'image/webp'}),decision=photo?'photo':paper?'paper':'lossless'
    if(chosen.size>300000)throw Error('Eligible synthetic fixture exceeds mandatory 300 KB cap '+n+': '+chosen.size+' bytes; benchmark fails, rejected input not counted as savings')
    // Mandatory WebP output is independently decoded for the sample set.
    // All ordinary nonphoto outcomes must preserve original dimensions;
@@ -218,13 +299,26 @@ try{
    if(!photo&&(result.width!==original.width||result.height!==original.height))throw Error('Study image geometry changed '+n)
    if(result.width>original.width||result.height>original.height||result.width<=0||result.height<=0)throw Error('Invalid optimized dimensions '+n)
    const selectedHash=await digest(await chosen.arrayBuffer())
-   const group=decisionGroups[original.cat]??={count:0,originalBytes:0,storedBytes:0,optimized:0,photo:0,lossless:0,perAssetSavings:[]}
+   const group=decisionGroups[original.cat]??={count:0,originalBytes:0,storedBytes:0,optimized:0,photo:0,paper:0,lossless:0,perAssetSavings:[]}
    group.count++;group.originalBytes+=source.size;group.storedBytes+=chosen.size;group.optimized++;group[decision]++;group.perAssetSavings.push(100*(1-chosen.size/source.size))
-   if(n<12){t=performance.now();const b=await nativePixels(chosen),a=await nativePixels(source,b.w,b.h);if(b.w!==result.width||b.h!==result.height)throw Error('Independent WebP decode dimensions differ '+n)
-    if(!photo){if(a.w!==original.width||a.h!==original.height||a.rgbaSha!==b.rgbaSha)throw Error('Independent exact study RGBA mismatch '+n)}
+   if(n<12||paper){t=performance.now();const b=await nativePixels(chosen),a=await nativePixels(source,b.w,b.h);if(b.w!==result.width||b.h!==result.height)throw Error('Independent WebP decode dimensions differ '+n)
+    if(source.type==='image/jpeg'){const defaultSource=await nativePixels(source,b.w,b.h,'default'),defaultOutput=await nativePixels(chosen,undefined,undefined,'default');if(defaultSource.rgbaSha!==a.rgbaSha||defaultOutput.rgbaSha!==b.rgbaSha)throw Error('Independent default/no-conversion color mismatch for JPEG source or WebP output '+n);await window.__studyBenchmarkImageEvent({phase:'independent-default-color-verified',index:n,category:original.cat,sourceDefaultRGBA:defaultSource.rgbaSha,outputDefaultRGBA:defaultOutput.rgbaSha,sourceDefaultEqualsNone:true,outputDefaultEqualsNone:true})}
+    if(!photo&&!paper){if(a.w!==original.width||a.h!==original.height||a.rgbaSha!==b.rgbaSha)throw Error('Independent exact study RGBA mismatch '+n)}
     let metrics=null
+    if(paper){
+     // Independent verification: construct a summed-area mask of all
+     // nonpaper pixels and strong edges, then verify every changed pixel
+     // is outside a 2px halo, has the same alpha, and a shared RGB delta <=2.
+     const w=a.w,h=a.h,mask=new Uint8Array(w*h),prefix=new Uint32Array((w+1)*(h+1)),src=a.data,dst=b.data
+     const edge=(i,j)=>Math.max(...[0,1,2].map(k=>Math.abs(src[4*i+k]-src[4*j+k])))>=18
+     for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x,rgb=[src[4*i],src[4*i+1],src[4*i+2]];if(src[4*i+3]!==255||Math.min(...rgb)<205||Math.max(...rgb)-Math.min(...rgb)>20)mask[i]=1;if(x+1<w&&edge(i,i+1))mask[i]=mask[i+1]=1;if(y+1<h&&edge(i,i+w))mask[i]=mask[i+w]=1}
+     for(let y=1;y<=h;y++)for(let x=1;x<=w;x++){const i=y*(w+1)+x;prefix[i]=mask[(y-1)*w+x-1]+prefix[i-1]+prefix[i-w-1]-prefix[i-w-2]}
+     let changed=0,protectedCount=0,sum=0,sq=0,max=0
+     for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=4*(y*w+x),x0=Math.max(0,x-2),x1=Math.min(w,x+3),y0=Math.max(0,y-2),y1=Math.min(h,y+3),protectedArea=prefix[y1*(w+1)+x1]-prefix[y0*(w+1)+x1]-prefix[y1*(w+1)+x0]+prefix[y0*(w+1)+x0],delta=dst[i]-src[i];if(protectedArea)protectedCount++;if(src[i+3]!==dst[i+3]||dst[i+1]-src[i+1]!==delta||dst[i+2]-src[i+2]!==delta||Math.abs(delta)>2||(protectedArea&&delta))throw Error('Paper scan pixel guard failed '+n+' '+x+','+y);if(delta)changed++;max=Math.max(max,Math.abs(delta));sum+=Math.abs(delta);sq+=delta*delta}
+     metrics={mae:sum/(w*h),psnr:sq===0?99:10*Math.log10(255*255*w*h/sq),maxChannelDelta:max,protectedCount,changed,protectedExact:true};if(!changed||!protectedCount||metrics.psnr<45||metrics.mae>1.2)throw Error('Independent paper quality gate failed '+JSON.stringify({n,metrics}))
+    }
     if(photo){let sum=0,sq=0,count=0;const hist=new Uint32Array(256);for(let i=0;i<a.data.length;i+=4){if(a.data[i+3]!==255||b.data[i+3]!==255)throw Error('Photo alpha changed');for(let k=0;k<3;k++){const d=Math.abs(a.data[i+k]-b.data[i+k]);sum+=d;sq+=d*d;hist[d]++;count++}}let h=0,p95=0;for(;p95<255;p95++){h+=hist[p95];if(h>=count*.95)break}metrics={mae:sum/count,psnr:sq===0?99:10*Math.log10(255*255/(sq/count)),p95};if(metrics.mae>6||metrics.psnr<32||metrics.p95>16)throw Error('Independent visual quality gate failed '+JSON.stringify({n,metrics}))}
-    sampleVerifyElapsedMs+=performance.now()-t;pixelSamples.push({index:n,category:original.cat,decision,sourceRGBAHash:a.rgbaSha,storedRGBAHash:b.rgbaSha,metrics,sourceDimensions:[original.width,original.height],storedDimensions:[b.w,b.h]})}
+    sampleVerifyElapsedMs+=performance.now()-t;const proof={index:n,category:original.cat,decision,sourceRGBAHash:a.rgbaSha,storedRGBAHash:b.rgbaSha,metrics,sourceDimensions:[original.width,original.height],storedDimensions:[b.w,b.h]};pixelSamples.push(proof);await window.__studyBenchmarkImageEvent({phase:'independent-verified',...proof})}
    const name='qa-image-'+pad(n)+'.webp'
    originalStats.push({id:'qa-asset-'+pad(n),name:'qa-image-'+pad(n)+(source.type==='image/jpeg'?'.jpg':'.png'),mime:source.type,size:source.size,sha256:originalHash,category:original.cat,decision})
    return {blob:chosen,name,hash:selectedHash}
@@ -266,9 +360,9 @@ try{
    if(new Set(hashes.map(h=>h.hash)).size!==count||new Set(originalStats.map(h=>h.sha256)).size!==count)throw Error('Duplicate fixture image hash')
    const totalOptimized=Object.values(decisionGroups).reduce((n,g)=>n+g.optimized,0)
    if(totalOptimized===0)throw Error('Actual production optimizer did not choose any verified smaller image; cannot claim optimized dataset')
-   return {entries:sorted,assets:hashes,mediaBytes,originalStats,decisionGroups,pixelSamples,ingestion:{actualProductionWorker:true,studyFixturePhotoOptimized:0,photoOptimized:Object.values(decisionGroups).reduce((n,g)=>n+g.photo,0),acceptedCount:count,rejectedCount:0,workerElapsedMs:Math.round(workerElapsedMs*100)/100,generationElapsedMs:Math.round(generationElapsedMs*100)/100,independentSampleVerifyMs:Math.round(sampleVerifyElapsedMs*100)/100,totalOptimized,totalKept:count-totalOptimized},counts:{entries:sorted.length,assets:hashes.length,cards:sorted.filter(e=>e.type==='card').length,folders:sorted.filter(e=>e.type==='folder').length,concepts:sorted.filter(e=>e.type==='concept').length,flowcharts:sorted.filter(e=>e.type==='flowchart').length,stickyNotes:sorted.filter(e=>e.label==='Study Desktop Sticky Note v1').length}}
+   return {entries:sorted,assets:hashes,mediaBytes,originalStats,decisionGroups,pixelSamples,ingestion:{actualProductionWorker:true,studyFixturePhotoOptimized:0,paperOptimized:Object.values(decisionGroups).reduce((n,g)=>n+g.paper,0),photoOptimized:Object.values(decisionGroups).reduce((n,g)=>n+g.photo,0),acceptedCount:count,rejectedCount:0,workerElapsedMs:Math.round(workerElapsedMs*100)/100,generationElapsedMs:Math.round(generationElapsedMs*100)/100,independentSampleVerifyMs:Math.round(sampleVerifyElapsedMs*100)/100,totalOptimized,totalKept:count-totalOptimized},counts:{entries:sorted.length,assets:hashes.length,cards:sorted.filter(e=>e.type==='card').length,folders:sorted.filter(e=>e.type==='folder').length,concepts:sorted.filter(e=>e.type==='concept').length,flowcharts:sorted.filter(e=>e.type==='flowchart').length,stickyNotes:sorted.filter(e=>e.label==='Study Desktop Sticky Note v1').length}}
   }finally{stop();db.close()}
- },{count,perImage})
+ },{count,perImage,seedWatchdogMs})
  report.measurements.seedMs=ms(seedStart);report.fixture={...report.fixture,...expected.counts,mediaBytes:expected.mediaBytes,minImageBytes:Math.min(...expected.assets.map(a=>a.size)),maxImageBytes:Math.max(...expected.assets.map(a=>a.size)),uniqueHashes:expected.assets.length}
  assert.equal(expected.assets.length,count)
  assert.ok(workers.some(u=>u.endsWith('/image-optimizer-worker.js')),'Actual browser image optimizer worker not observed')
@@ -316,6 +410,7 @@ try{
  const originalMeta=expected.originalStats.map(({id,name,mime,size})=>({id,name,mime,size}))
  const originalStructure=Buffer.byteLength(JSON.stringify({schema:'study-desktop-v2',tables:rawTables,assets:originalMeta}),'utf8')
  report.originalInputBaseline={definition:'Original upload source media plus canonical UTF-8 JSON with original asset metadata; before smart ingestion, not original-byte restore target after approved image conversion',mediaBytes:originalMediaBytes,structuredBytes:originalStructure,totalBytes:originalMediaBytes+originalStructure}
+ if(stress3200){const required=4*report.rawBaseline.totalBytes+1024**3,available=report.storageAfterSeed.estimate.quota-report.storageAfterSeed.estimate.usage;Object.assign(report.stressSafety,{originRequiredBeforeExportBytes:required,originFreeBeforeExportBytes:available});assert.ok(available>=required,'Insufficient remaining origin quota for four actual stored payload copies and reserve before export')}
 
 
  await page.evaluate(({enabled})=>{
@@ -397,6 +492,7 @@ try{
  report.phases.exportMarker={appCreatedAtEpochMs:opfs[0].marker.createdAt,appCreatedAtFromClickMs:opfs[0].marker.createdAt-report.phases.operations.export.clickEpochMs,markerBytes:opfs[0].bytes,postGateReadElapsedMs:opfs[0].observedFromExportClickMs,firstPolledObservation:report.phases.operations.export.events.find(e=>e.event==='opfs-ready-marker-observed')||null,observation:'Marker timestamp is taken before final marker write/close; poll observes complete marker later, not exact application completion; post-gate read is always recorded and may occur after download/checksum verification.'}
  await page.evaluate(()=>window.__studyBenchStopMarker())
  report.storageAfterExport=await snapshotStorage()
+ if(stress3200){const required=2*report.rawBaseline.totalBytes+1024**3,available=report.storageAfterExport.estimate.quota-report.storageAfterExport.estimate.usage;Object.assign(report.stressSafety,{originRequiredBeforeImportBytes:required,originFreeBeforeImportBytes:available});assert.ok(available>=required,'Insufficient remaining origin quota for two actual stored payload copies and reserve before import')}
  if(await disk()<estimatedMedia*3+2*1024**3)throw Error('Disk guard before import: insufficient capacity for named download copy and staged library')
  const namedPath=join(scratch,'benchmark.dc'),copyStart=performance.now()
  await download.saveAs(namedPath);report.measurements.namedDownloadCopyMs=ms(copyStart) // test harness only; not part of export/import timing.
@@ -448,12 +544,14 @@ try{
  },{ids:expected.assets.map(a=>a.id)})
  assert.deepEqual(actual.entries,expected.entries);assert.deepEqual(actual.assets,expected.assets);assert.deepEqual(errors,[])
  report.measurements.independentIntegrityMs=ms(integrityStart)
- report.integrity={allRecordFieldsExact:true,allStoredImageHashesExact:true,allImageHashesExact:true,independentOriginalVsStoredDecodedRenderSHAExact:true,allOriginalFileHashesNotClaimed:true,allRelationshipsExact:true,previousLibraryRetained:true,firstRestoredNoteAndImageUsable:true}
+ report.integrity={allRecordFieldsExact:true,allStoredImageHashesExact:true,allImageHashesExact:true,independentOriginalVsStoredSamples:{losslessRGBAExact:expected.pixelSamples.filter(x=>x.decision==='lossless'&&x.sourceRGBAHash===x.storedRGBAHash).length,paperProtectedPixelsExact:expected.pixelSamples.filter(x=>x.decision==='paper'&&x.metrics?.protectedExact).length,photoQualityVerified:expected.pixelSamples.filter(x=>x.decision==='photo'&&x.metrics&&x.metrics.psnr>=32&&x.metrics.mae<=6&&x.metrics.p95<=16).length,totalSamples:expected.pixelSamples.length},allOriginalFileHashesNotClaimed:true,allRelationshipsExact:true,previousLibraryRetained:true,firstRestoredNoteAndImageUsable:true}
  report.budget={export10s:report.measurements.exportMs<=10000,import30s:report.measurements.importVerifyPlusFirstUsableMs<=30000,full1000ImageTarget:count===1000,claim:'Only observed runner and representative stored-image dataset (ingestion separately timed), not phone guarantee'}
+ if(stress3200)report.budget.stress3200={requestedImages:3200,actualOriginalMediaBytes:originalMediaBytes,actualOriginalTotalBytes:report.originalInputBaseline.totalBytes,actualArchiveBytes:archive.size,atLeast1GBOriginalMedia:originalMediaBytes>=1_000_000_000,archiveAtMost300MB:archive.size<=300_000_000,all3200StoredImagesVerified:actual.assets.length===3200,allRecordFieldsExact:true}
  report.measurements.exportMBps=Math.round(expected.mediaBytes/(report.measurements.exportMs/1000)/1e6*100)/100
  report.measurements.importMBps=Math.round(expected.mediaBytes/(report.measurements.importVerifyPlusFirstUsableMs/1000)/1e6*100)/100
  report.status='completed';console.log('PRACTICAL_BENCH_RESULT '+JSON.stringify(report))
- if(count===1000&&(!report.budget.export10s||!report.budget.import30s))console.log('USER TARGET NOT MET in this run; do not claim pass')
+ if(count>=1000&&(!report.budget.export10s||!report.budget.import30s))console.log('USER TIME TARGET NOT MET in this run; do not claim pass')
+ if(stress3200&&(!report.budget.stress3200.atLeast1GBOriginalMedia||!report.budget.stress3200.archiveAtMost300MB))console.log('USER 1GB→300MB SIZE TARGET NOT MET in this run; report actual bytes')
 }catch(e){stopSampling();diagnostics.failureCgroup=await cgroupSnapshot();diagnostics.failureChromiumProcesses=await procSnapshot();await sampleMemory('caught-failure',false);if(page&&!page.isClosed())try{const trace=await page.evaluate(()=>window.__studyBenchTrace);if(trace)report.partialPhaseTrace=trace}catch{};report.status='failed';report.error=e.stack||String(e);console.error(report.error);process.exitCode=1}
 finally{
  stopSampling();await sampleMemory('before-cleanup',false)

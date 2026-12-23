@@ -44,13 +44,14 @@ const until=async(fn,label='',ms=60000)=>{const start=Date.now();while(Date.now(
 
 let module
 try{
- const source="import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import Deck from './src/features/terms/deck';export * from './src/storage/store';export * from './src/desktop/collection-routing';const root=createRoot(document.getElementById('root'));function Harness({id}){const [child,setChild]=useState();const [active,setActive]=useState(true);return <><button id='restore' onClick={()=>setActive(true)}>Restore</button><Deck id={id} childId={child} onOpenChild={setChild} active={active} onMinimize={()=>setActive(false)}/></>;}export function mount(id){root.render(<Harness id={id}/>)}"
+ const source="import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {flushSync} from 'react-dom';import Deck from './src/features/terms/deck';export * from './src/storage/store';export * from './src/desktop/collection-routing';const root=createRoot(document.getElementById('root'));function Harness({id}){const [child,setChild]=useState();const [active,setActive]=useState(true);return <><button id='restore' onClick={()=>setActive(true)}>Restore</button><Deck id={id} childId={child} onOpenChild={setChild} active={active} onMinimize={()=>setActive(false)}/></>;}export function mount(id){flushSync(()=>root.render(<Harness id={id}/>))}"
  await build({stdin:{contents:source,resolveDir:checkout,loader:'tsx',sourcefile:'terms-same-tick-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href);await module.init()
  const a=module.fresh('deck','','QA Terms');await module.put(a);module.mount(a.id)
  const dialog=()=>document.querySelector('dialog.term-editor-dialog[open]')
  const setValue=(input,value)=>{const proto=input.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))}
- (await until(()=>document.querySelector('button[aria-label="Add term"]'),'add')).click()
+ assert.equal(document.querySelector('button[aria-label="Add term"]').disabled,true,"Add must be blocked while recovery lookup is pending")
+ ;(await until(()=>document.querySelector('button[aria-label="Add term"]:enabled'),'Add term enabled after recovery lookup')).click()
  await until(()=>dialog()?.querySelector('.editor.tiptap')?.editor,'editor');await sleep(40)
  setValue(dialog().querySelector('[aria-label="Text"]'),'Race தமிழ்')
  setValue(dialog().querySelector('[aria-label="Meaning"]'),'Meaning')
