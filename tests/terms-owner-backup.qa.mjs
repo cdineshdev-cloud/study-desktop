@@ -50,7 +50,7 @@ try{
  const dialog=()=>document.querySelector('dialog.term-editor-dialog[open]')
  const setValue=(input,value)=>{const proto=input.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))}
  const clickText=async t=>{const b=await until(()=>[...dialog().querySelectorAll('button')].find(x=>x.textContent.trim()===t&&!x.disabled),t);b.click();await sleep(40)}
- const open=async()=>{(await until(()=>document.querySelector('button[aria-label="Add term"]'),'add')).click();await until(()=>dialog()?.querySelector('.editor.tiptap'),'ready')}
+ const open=async()=>{(await until(()=>document.querySelector('button[aria-label="Add term"]:enabled'),'Add term enabled after recovery lookup')).click();await until(()=>dialog()?.querySelector('.editor.tiptap'),'ready')}
  async function freezeOK(){const f=await module.freezePortableSnapshot();f.release()}
  await freezeOK();await open();setValue(dialog().querySelector('[aria-label="Text"]'),'Pending owner தமிழ்')
  await assert.rejects(module.freezePortableSnapshot(),/unsaved/i);assert.equal(await module.db.entries.count(),1)
