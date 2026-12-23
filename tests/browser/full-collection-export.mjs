@@ -22,7 +22,13 @@ try{
  const offline=await page.reload();assert.ok(offline?.ok()&&offline.fromServiceWorker());assertVercelFrameHeaders(offline.headers());await page.locator('#desktop .finder-desktop[role="region"]').waitFor()
  const red=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=32;c.height=32;const g=c.getContext('2d');g.fillStyle='#f02040';g.fillRect(0,0,32,32);return c.toDataURL('image/png').split(',')[1]})
  const ts=1700000000000,row=(id,parentId,type,name,fields={})=>({id,parentId,type,name,updated:ts,order:ts,...fields})
+ // Small deterministic text-only fixture: enough normal rich paragraphs to
+ // exceed the 12,000px PNG sheet height, without large source data or images.
+ const longTitle='தமிழ் Study '.repeat(14).slice(0,150),sheetRows=40
+ assert.ok(longTitle.length>115&&longTitle.length<=160)
  const fixture={version:2,entries:[
+ row('long-sheet-terms','','deck',longTitle),...Array.from({length:sheetRows},(_,i)=>row('long-sheet-term-'+i,'long-sheet-terms','card','Long sheet term '+i,{updated:ts+i,answer:'Meaning '+i,trick:'Memory '+i,html:Array.from({length:12},(_,j)=>'<p>தமிழ் study detail '+i+' / '+j+'</p>').join('')})),
+
  row('terms','','deck','Full Terms'),...Array.from({length:35},(_,i)=>row('term-'+i,'terms','card','Word '+i,{updated:ts+i,answer:'Meaning '+i,trick:'Memory '+i,html:'<p>Extra '+i+' தமிழ்</p>'+(i===0?'<figure data-asset="red" data-media="image" data-caption="Last term raster"></figure>':'')})),
  row('notes','','notes','Full Notes'),row('note-a','notes','note','Note Alpha',{html:'<p>Alpha தமிழ்</p>'}),row('note-b','notes','note','Note Beta',{html:'<p>Beta content</p>'}),
  row('stickies','','stickies','Full Stickies'),row('sticky-a','stickies','note','Linked Sticky',{label:'Study Desktop Sticky Note v1',trick:'study-note-link:v1:note-b',color:'yellow',html:'<p>Linked sticky Tamil reminder</p>'}),row('sticky-b','stickies','note','Standalone Sticky',{label:'Study Desktop Sticky Note v1',color:'blue',html:'<p>Standalone content</p>'}),
@@ -53,5 +59,36 @@ try{
   console.log('COLLECTION_EXPORT_VERIFIED '+JSON.stringify({id,rows:count,pngBytes:bytes.length,pixels,offline:true,printPrepared:true}))
   await win.locator('header button[aria-label="Close window"]:visible').click();await win.waitFor({state:'hidden'})
  }
+ // Actual multi-sheet ZIP download on a long Tamil title. Inspect each
+ // real sheet iframe's direct row headings and all ZIP member headers, not just
+ // a mock ZIP function or the number of downloaded bytes.
+ await page.locator('[data-file-id="long-sheet-terms"] .file-tile').dblclick()
+ const longWin=page.locator('.window.active:not([hidden])[data-entry-id="long-sheet-terms"]');await longWin.waitFor()
+ await page.evaluate(()=>{window.__printCapture=null;window.__sheetCaptures=[];const capturedNodes=new WeakSet();new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export')node.addEventListener('load',()=>{const article=node.contentDocument?.querySelector('article');if(!article)return;const header=article.querySelector(':scope>header')?.textContent??'',match=header.match(/Sheet (\d+) of (\d+)/);if(match&&!capturedNodes.has(node)){capturedNodes.add(node);window.__sheetCaptures.push({index:Number(match[1]),total:Number(match[2]),rows:[...article.querySelectorAll(':scope>.collection-export-row>h3')].map(h=>h.textContent)})}})}).observe(document.body,{childList:true})})
+ await btn(longWin,'Export collection').click();await btn(page.getByRole('dialog',{name:'Export collection'}),'Export PDF').click()
+ await page.waitForFunction(()=>!!window.__printCapture);const longPrint=await page.evaluate(()=>window.__printCapture)
+ assert.equal(longPrint.rows,sheetRows);assert.ok(longPrint.articleHeight>12000,'Deterministic multi-sheet fixture must exceed single PNG height')
+ assert.ok(longPrint.text.includes('Long sheet term 0')&&longPrint.text.includes('Long sheet term '+(sheetRows-1)))
+ const zipEvent=page.waitForEvent('download');await btn(longWin,'Export collection').click();await btn(page.getByRole('dialog',{name:'Export collection'}),'Export PNG').click()
+ const zipDownload=await zipEvent,zip=await readFile(await zipDownload.path());assert.ok(zipDownload.suggestedFilename().endsWith('.zip'),'Long collection must download actual PNG ZIP')
+ const end=zip.length-22;assert.equal(zip.readUInt32LE(end),0x06054b50);const sheetCount=zip.readUInt16LE(end+10);assert.ok(sheetCount>=2&&sheetCount<=4,'Small deterministic fixture should need only a few sheets')
+ let central=zip.readUInt32LE(end+16),priorLocal=-1;const members=[]
+ for(let i=0;i<sheetCount;i++){
+  assert.equal(zip.readUInt32LE(central),0x02014b50);const n=zip.readUInt16LE(central+28),local=zip.readUInt32LE(central+42);assert.ok(local>priorLocal);priorLocal=local
+  const nameBytes=zip.subarray(central+46,central+46+n),name=new TextDecoder('utf-8',{fatal:true}).decode(nameBytes);assert.ok(n<=240);assert.ok(name.endsWith('-'+String(i+1).padStart(3,'0')+'.png'))
+  assert.equal(zip.readUInt32LE(local),0x04034b50);assert.equal(zip.readUInt16LE(local+6),0x800);const localN=zip.readUInt16LE(local+26),len=zip.readUInt32LE(local+18)
+  assert.equal(localN,n);assert.deepEqual(zip.subarray(local+30,local+30+n),nameBytes);assert.equal(zip.readUInt32LE(local+14),zip.readUInt32LE(central+16))
+  const image=zip.subarray(local+30+n,local+30+n+len);assert.equal(image.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(image.readUInt32BE(16),800);assert.ok(image.readUInt32BE(20)>0&&image.readUInt32BE(20)<=12000)
+  // Decode every actual member and sample a smaller canvas, avoiding a
+  // second full-sized RGBA allocation for a ~12k-pixel-high sheet.
+  const ink=await page.evaluate(async base64=>{const bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:'image/png'}));try{const c=new OffscreenCanvas(200,Math.ceil(bitmap.height/4)),ctx=c.getContext('2d');ctx.drawImage(bitmap,0,0,c.width,c.height);const data=ctx.getImageData(0,0,c.width,c.height).data;let n=0;for(let i=0;i<data.length;i+=4)if(data[i]<230&&data[i+1]<230&&data[i+2]<230)n++;return n}finally{bitmap.close()}},image.toString('base64'))
+  assert.ok(ink>100,'A PNG sheet must contain visible study content')
+  members.push({name,height:image.readUInt32BE(20),bytes:len,ink});central+=46+n
+ }
+ assert.equal(central,end);assert.equal(new Set(members.map(x=>x.name)).size,sheetCount)
+ const captured=await page.evaluate(()=>window.__sheetCaptures);assert.equal(captured.length,sheetCount);assert.deepEqual(captured.map(x=>x.index),Array.from({length:sheetCount},(_,i)=>i+1));assert.ok(captured.every(x=>x.total===sheetCount))
+ assert.deepEqual(captured.flatMap(x=>x.rows),Array.from({length:sheetRows},(_,i)=>'Long sheet term '+(sheetRows-i-1)))
+ console.log('COLLECTION_MULTI_SHEET_ZIP_VERIFIED '+JSON.stringify({rows:sheetRows,sheets:members,zipBytes:zip.length,articleHeight:longPrint.articleHeight,offline:true}))
+ await longWin.locator('header button[aria-label="Close window"]:visible').click();await longWin.waitFor({state:'hidden'})
  assert.deepEqual(offOrigin,[]);assert.deepEqual(errors,[]);console.log('FULL_COLLECTION_EXPORTS_VERIFIED')
 }finally{await context?.close();await browser?.close();server.closeAllConnections?.();await new Promise(ok=>server.close(ok))}

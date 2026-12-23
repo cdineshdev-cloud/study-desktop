@@ -51,7 +51,7 @@ export async function prepareCollectionExport(ownerId:string,{buildRow,signal=ne
   const row=await buildRow(saved,{signal})
   if(row.id!==saved.id)throw Error('Export row identity does not match the saved item.')
   const rich=row.richHtml??saved.html??'',linked=snap.linked.get(saved.id)??[]
-  htmlBytes+=rich.length+linked.reduce((n,x)=>n+(x.html?.length??0)+x.name.length,0)
+  htmlBytes+=rich.length+row.title.length+(row.group?.length??0)+(row.diagram?.source.length??0)+(row.diagram?.warning?.length??0)+(row.fields?.reduce((n,f)=>n+f.label.length+f.value.length,0)??0)+linked.reduce((n,x)=>n+(x.html?.length??0)+x.name.length,0)
   if(htmlBytes>MAX_HTML)throw Error('This collection is too large for a single safe visual export. Split the collection or use a workspace backup.')
   // The original per-note renderer handles rich HTML and exact local raster
   // assets. Linked rows come from the committed snapshot, not visible UI.
@@ -68,7 +68,13 @@ export async function prepareCollectionExport(ownerId:string,{buildRow,signal=ne
   const body=prepared.article.querySelector(':scope>section');if(body)block.append(body)
   if(row.diagram){
    block.append(el('h4','Diagram'),el('pre',row.diagram.source))
-   if(row.diagram.raw){const d=sanitizeDiagram(row.diagram.raw),img=el('img');img.alt=row.title+' diagram';img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(d.svg);img.style.width='100%';img.style.height='auto';block.append(img)}
+   if(row.diagram.raw){
+    if(images>=MAX_IMAGES)throw Error('Too many image bytes for a safe full-file export; use a workspace backup or split this file.')
+    const d=sanitizeDiagram(row.diagram.raw),bytes=new TextEncoder().encode(d.svg).length
+    if(imageBytes+bytes>MAX_MEDIA_BYTES)throw Error('Too many image bytes for a safe full-file export; use a workspace backup or split this file.')
+    images++;imageBytes+=bytes
+    const img=el('img');img.alt=row.title+' diagram';img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(d.svg);img.style.width='100%';img.style.height='auto';block.append(img)
+   }
    else block.append(el('p',row.diagram.warning||'Diagram unavailable; original source preserved.','file-label'))
   }
   groupRows.push(block)
@@ -80,13 +86,27 @@ export async function prepareCollectionExport(ownerId:string,{buildRow,signal=ne
 /** ZIP STORE, UTF-8 filenames; all sheets complete before a single download. */
 const crcTable=Array.from({length:256},(_,n)=>{let c=n;for(let j=0;j<8;j++)c=(c>>>1)^((c&1)?0xedb88320:0);return c>>>0})
 function crc(bytes:Uint8Array){let c=0xffffffff;for(const b of bytes)c=(c>>>8)^crcTable[(c^b)&255];return(c^0xffffffff)>>>0}
+/** Reserve the sheet number before truncating the title. UTF-8 member
+ * filenames stay below the usual 255-byte filesystem component limit, and
+ * slicing never splits an astral Unicode character. */
+function pngSheetName(name:string,index:number){
+ const suffix='-'+String(index).padStart(3,'0'),ending=suffix+'.png',encoder=new TextEncoder()
+ const cleaned=name.trimStart().replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g,'_')
+ let stem='',bytes=encoder.encode(ending).length
+ for(const char of cleaned){
+  const cp=char.codePointAt(0)!,safe=cp>=0xd800&&cp<=0xdfff?'_':char,size=encoder.encode(safe).length
+  if(stem.length+safe.length+suffix.length>115||bytes+size>240)break
+  stem+=safe;bytes+=size
+ }
+ return stem+ending
+}
 export async function zipPngSheets(sheets:readonly Blob[],name:string){
  if(!sheets.length||sheets.length>MAX_SHEETS)throw Error('Too many PNG sheets. Use PDF for the full collection.')
  const local:BlobPart[]=[],central:BlobPart[]=[];let offset=0,centralBytes=0;const encoder=new TextEncoder()
  for(let i=0;i<sheets.length;i++){
   const png=sheets[i],bytes=new Uint8Array(await png.arrayBuffer())
   if(bytes.length<8||![137,80,78,71,13,10,26,10].every((b,j)=>bytes[j]===b))throw Error('PNG sheet is invalid.')
-  const label=encoder.encode(fileName(name+'-'+String(i+1).padStart(3,'0'),'png')),sum=crc(bytes),l=new Uint8Array(30),v=new DataView(l.buffer)
+  const label=encoder.encode(pngSheetName(name,i+1)),sum=crc(bytes),l=new Uint8Array(30),v=new DataView(l.buffer)
   v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(6,0x800,true);v.setUint16(12,0x21,true);v.setUint32(14,sum,true);v.setUint32(18,png.size,true);v.setUint32(22,png.size,true);v.setUint16(26,label.length,true)
   const c=new Uint8Array(46),cv=new DataView(c.buffer);cv.setUint32(0,0x02014b50,true);cv.setUint16(4,20,true);cv.setUint16(6,20,true);cv.setUint16(8,0x800,true);cv.setUint16(14,0x21,true);cv.setUint32(16,sum,true);cv.setUint32(20,png.size,true);cv.setUint32(24,png.size,true);cv.setUint16(28,label.length,true);cv.setUint32(42,offset,true)
   local.push(l,label,png);central.push(c,label);offset+=l.length+label.length+png.size;centralBytes+=c.length+label.length

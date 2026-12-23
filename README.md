@@ -21,4 +21,4 @@ Your data is stored in the browser's origin-specific local storage, not this rep
 
 ## Testing and limits
 
-The automated regression suites use synthetic jsdom and fake IndexedDB data. They are not substitutes for a real browser, actual airplane-mode install/relaunch, physical-device testing or a 1,000 image/1 crore workload. Inspect project evidence and known limitations before release. No private user data or credentials in test fixtures, commits or logs.
+The automated regression suites use synthetic jsdom and fake IndexedDB data, with additional actual Chromium, Firefox and WebKit CI. Representative native backup trials include 3,200 unique images and 19,585 records; see [performance evidence and limits](docs/PERFORMANCE_REPORT.md) for exact sizes, integrity, timings and limitations. These tests do not establish physical-device or 1 crore editable-record support. Keep independent `.dc` backups, and never clear site data to refresh or migrate. No private user data or credentials in test fixtures, commits or logs.
