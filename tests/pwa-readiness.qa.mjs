@@ -13,7 +13,7 @@ try {
  await build({entryPoints:['src/pwa/pwa.ts'],outfile:output,platform:'node',format:'esm',bundle:true,logLevel:'error'})
  const doc=new EventTarget();doc.documentElement={dataset:{}};doc.baseURI='https://study.example.invalid/study/index.html';doc.visibilityState='visible'
  const win=new EventTarget();win.setTimeout=setTimeout;win.clearTimeout=clearTimeout
- let clock=0,finishCheck,readyResolve,reply={type:'study-shell-status',version:'test',ready:true,expected:12,cached:12},registerArgs,updates=0
+ let clock=0,finishCheck,readyResolve,reply={type:'study-shell-status',version:'study-desktop-shell-'+'a'.repeat(24),ready:true,expected:12,cached:12},registerArgs,updates=0
  const worker=new EventTarget();worker.postMessage=(_data,ports)=>{ports[0].postMessage(reply);ports[0].close()}
  const registration=new EventTarget();Object.assign(registration,{installing:worker,waiting:null,active:null,update:()=>{updates++;return new Promise(r=>finishCheck=r)}})
  const serviceWorker=new EventTarget();Object.assign(serviceWorker,{controller:null,register:async(...args)=>{registerArgs=args;return registration},ready:new Promise(r=>readyResolve=r)})
@@ -27,7 +27,7 @@ try {
  assert.equal(pwa.offlinePreparation(),'preparing')
  serviceWorker.controller=worker;registration.installing=null;registration.active=worker
  readyResolve(registration);serviceWorker.dispatchEvent(new Event('controllerchange'))
- await until(()=>pwa.offlinePreparation()==='ready');assert.equal(doc.documentElement.dataset.studyOffline,'ready')
+ await until(()=>pwa.offlinePreparation()==='ready');assert.equal(doc.documentElement.dataset.studyOffline,'ready');assert.equal(pwa.activeOfflineRevision(),'a'.repeat(24))
  reply={...reply,cached:11};serviceWorker.dispatchEvent(new Event('controllerchange'))
  await until(()=>pwa.offlinePreparation()==='not-ready')
  // Direct foreground + visibility + online events share one in-flight
@@ -42,8 +42,12 @@ try {
  finishCheck();await wait(30);clock=119000;win.dispatchEvent(new Event('focus'));await wait(20);assert.equal(updates,2,'must throttle recent checks')
  clock=122000;registration.installing=worker;win.dispatchEvent(new Event('focus'));await wait(20);assert.equal(updates,2,'do not interrupt install')
  registration.installing=null;registration.waiting=worker;registration.dispatchEvent(new Event('updatefound'))
- await until(()=>pwa.offlinePreparation()==='update-waiting')
+ await until(()=>pwa.offlinePreparation()==='update-waiting');assert.equal(pwa.activeOfflineRevision(),'a'.repeat(24))
+ const result=await pwa.checkOfflineUpdate();assert.match(result,/Update ready/);assert.equal(updates,2);assert.equal(pwa.activeOfflineRevision(),'a'.repeat(24))
  win.dispatchEvent(new Event('focus'));win.dispatchEvent(new Event('online'));await wait(20);assert.equal(updates,2,'do not touch waiting worker');assert.equal(serviceWorker.controller,worker)
- cleanup();registration.waiting=null;clock=200000;win.dispatchEvent(new Event('focus'));win.dispatchEvent(new Event('online'));doc.dispatchEvent(new Event('visibilitychange'));await wait(20);assert.equal(updates,2,'cleanup removes listeners')
+ registration.waiting=null;reply={...reply,version:'study-desktop-shell-'+'b'.repeat(24),cached:12};serviceWorker.dispatchEvent(new Event('controllerchange'));await until(()=>pwa.activeOfflineRevision()==='b'.repeat(24));assert.equal(pwa.offlinePreparation(),'ready')
+ navigator.onLine=false;assert.match(await pwa.checkOfflineUpdate(),/Connect to the internet/);assert.equal(updates,2);navigator.onLine=true
+ const manual=pwa.checkOfflineUpdate();await until(()=>updates===3);assert.match(await pwa.checkOfflineUpdate(),/already in progress/);finishCheck();assert.match(await manual,/Update check complete/)
+ cleanup();registration.waiting=null;clock=200000;win.dispatchEvent(new Event('focus'));win.dispatchEvent(new Event('online'));doc.dispatchEvent(new Event('visibilitychange'));await wait(20);assert.equal(updates,3,'cleanup removes listeners')
  console.log('PASS scoped registration starts independently, verified readiness only with complete worker response, incomplete and waiting statuses surfaced, foreground and online throttling/cleanup verified, no forced activation.')
 }finally{await rm(temp,{recursive:true,force:true})}

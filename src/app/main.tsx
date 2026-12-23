@@ -246,7 +246,7 @@ function iconVersion(x:Entry|undefined){return x?JSON.stringify([x.type,x.color,
 function shellSignature(wins:Win[],menuOpen:boolean){
  return JSON.stringify(wins.map(w=>{const x=get(w.id);return [w.key,w.id,!!x,x?displayFileName(x):'',iconVersion(x),!!w.id&&trashed(w.id),w.childId!==undefined?availableCollectionRoute(w.id,w.childId):null,historyTarget(w.back),historyTarget(w.forward),menuOpen?displayPath(w.id):'',menuOpen?x?.parentId:undefined]}))
 }
-const DockHome=React.memo(function DockHome({mobile,onShow}:{mobile:boolean,onShow:()=>void}){
+const DockHome=React.memo(function DockHome({mobile,onShow}:{mobile:boolean,onShow:(keyboard:boolean)=>void}){
  return <DockDesktopButton mobile={mobile} onShow={onShow}><span className="dock-system-icon"><Monitor/></span><span className="dock-label">Desktop</span></DockDesktopButton>
 })
 const DockItem=React.memo(function DockItem({windowKey,entryId,label,iconKey:_,active,minimized,expanded,mobile,onRaise,onFocus,onMenu}:{windowKey:string,entryId:string,label:string,iconKey:string,active:boolean,minimized:boolean,expanded:boolean,mobile:boolean,onRaise:(key:string)=>void,onFocus:()=>void,onMenu:(request:DockMenuRequest)=>void}){
@@ -268,6 +268,7 @@ function App(){
  },[])
  const raise=useCallback((key:string)=>{setDockOpen(false);setWins(a=>a.map(w=>w.key===key?{...w,min:false,z:++serial}:w))},[])
  const showDesktop=useCallback(()=>{void flushAll().catch(()=>{});setDockOpen(phone);setWins(a=>a.map(w=>w.min?w:{...w,min:true}))},[phone])
+ const showDesktopFromDock=useCallback((keyboard:boolean)=>{showDesktop();if(keyboard)requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock .dock-window')?.focus({preventScroll:true}))},[showDesktop])
  const focusActiveWindow=useCallback(()=>requestAnimationFrame(()=>document.querySelector<HTMLElement>('.window.active:not([hidden])>header')?.focus({preventScroll:true})),[])
  // Activity pill raises the existing owner without navigating away from its
  // selected child or invoking a draft-discard guard.
@@ -485,10 +486,9 @@ function App(){
  })}</div>
 
  {wins.length>0&&<div id="dock-shell" className={(dockCollapsible?'collapsible ':'')+(phone?'mobile-dock':'')} onPointerEnter={e=>{if(dockCollapsible&&!phone&&e.pointerType==='mouse')setDockOpen(true)}} onPointerLeave={e=>{if(dockCollapsible&&!phone&&!dockMenu&&e.pointerType==='mouse'&&!e.currentTarget.contains(document.activeElement))setDockOpen(false)}}>
+ {dockShown&&(phone||!!top)&&<div className="dock-heading dock-shell-actions" role="group" aria-label="Desktop and window controls">{phone&&<><strong>Open windows</strong><span>{wins.length}</span></>}{top&&<DockHome mobile={phone} onShow={showDesktopFromDock}/>} {phone&&<button type="button" className="dock-dismiss" aria-label="Hide open windows" title="Hide open windows" onClick={()=>{setDockOpen(false);requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock-trigger')?.focus({preventScroll:true}))}}><X/></button>}</div>}
  <nav id="dock" aria-label="Open windows" hidden={!dockShown}>
- <div className="dock-heading"><strong>Open windows</strong><span>{wins.length}</span><button type="button" className="dock-dismiss" aria-label="Hide open windows" title="Hide open windows" onClick={()=>{setDockOpen(false);requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock-trigger')?.focus({preventScroll:true}))}}><X/></button></div>
  <div className="dock-items">
- <DockHome mobile={phone} onShow={showDesktop}/>
  {wins.map(w=>{const x=get(w.id),label=x?displayFileName(x):'Desktop folder',active=top?.key===w.key;return <DockItem key={w.key} windowKey={w.key} entryId={w.id} label={label} iconKey={iconVersion(x)} active={active} minimized={w.min} expanded={dockMenu?.key===w.key} mobile={phone} onRaise={raise} onFocus={focusActiveWindow} onMenu={showDockMenu}/>})}
  </div></nav>
  {phone&&!dockShown&&<button ref={dockHandleRef} id="dock-trigger" type="button" aria-label="Show open windows" aria-description="Swipe up to open the Dock; swipe left or right to switch windows" title="Show open windows" aria-expanded={false} aria-controls="dock" onPointerDown={startDockGesture} onPointerUp={finishDockGesture} onPointerCancel={()=>{dockGesture.current=null;suppressDockPointerClick.current=false}} onClick={e=>{const suppress=suppressDockPointerClick.current;suppressDockPointerClick.current=false;if(e.detail!==0&&suppress)return;setDockOpen(true);if(e.detail===0)requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock .dock-items button')?.focus({preventScroll:true}))}}><span className="dock-handle-dash" aria-hidden="true"/></button>}

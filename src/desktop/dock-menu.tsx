@@ -3,19 +3,45 @@ import {createPortal} from 'react-dom'
 import {initialOverlayStyle,placeFixedOverlay} from './safe-area'
 export type DockMenuRequest={key:string;anchor:HTMLButtonElement;x:number;y:number}
 export type DockAction={label:string;icon?:React.ReactNode;run:()=>unknown}
+// One visible tooltip for the most recent genuine interaction. Only the old
+// and new owners update; the shell and unrelated windows never subscribe.
+type TooltipOwner={show:(visible:boolean)=>void}
+let hovered:TooltipOwner|undefined,focused:TooltipOwner|undefined,visible:TooltipOwner|undefined,priority:'hover'|'focus'='focus'
+function reconcileTooltip(){
+ const next=priority==='hover'?hovered??focused:focused??hovered
+ if(next===visible)return
+ const previous=visible;visible=next;previous?.show(false);next?.show(true)
+}
+function selectTooltip(owner:TooltipOwner,kind:'hover'|'focus'){
+ if(kind==='hover')hovered=owner;else focused=owner
+ priority=kind;reconcileTooltip()
+}
+function releaseTooltip(owner:TooltipOwner,kind?:'hover'|'focus'){
+ if(kind!=='focus'&&hovered===owner)hovered=undefined
+ if(kind!=='hover'&&focused===owner)focused=undefined
+ reconcileTooltip()
+}
 function useDockTooltip(label:string,mobile:boolean,hidden=false){
- const anchor=useRef<HTMLButtonElement>(null),bubble=useRef<HTMLDivElement>(null),[hover,setHover]=useState(false),[focused,setFocused]=useState(false)
- const show=!mobile&&!hidden&&(hover||focused)
+ const anchor=useRef<HTMLButtonElement>(null),bubble=useRef<HTMLDivElement>(null),[selected,setSelected]=useState(false)
+ const owner=useRef<TooltipOwner>({show:setSelected}).current,hovering=useRef(false),eligible=!mobile&&!hidden
+ const show=eligible&&selected
+ // A hidden/menu-expanded/mobile/unmounted anchor cannot keep ownership.
+ useLayoutEffect(()=>{
+  if(!eligible)releaseTooltip(owner)
+  else if(anchor.current===document.activeElement)selectTooltip(owner,'focus')
+  else if(hovering.current)selectTooltip(owner,'hover')
+  return()=>releaseTooltip(owner)
+ },[eligible,owner])
  useLayoutEffect(()=>{if(!show||!bubble.current||!anchor.current)return;const place=()=>{if(!bubble.current||!anchor.current)return;const r=anchor.current.getBoundingClientRect();placeFixedOverlay(bubble.current,t=>({x:r.left+r.width/2-t.width/2,y:r.top-t.height-7}))};place();window.addEventListener('resize',place);return()=>window.removeEventListener('resize',place)},[show,label])
  const tooltip=show?createPortal(<div ref={bubble} className="dock-tooltip" style={initialOverlayStyle} aria-hidden="true">{label}</div>,document.body):null
- return {anchor,tooltip,onFocus:()=>setFocused(true),onBlur:()=>setFocused(false),onPointerEnter:(e:React.PointerEvent)=>{if(e.pointerType==='mouse')setHover(true)},onPointerLeave:()=>setHover(false)}
+ return {anchor,tooltip,onFocus:()=>{if(eligible)selectTooltip(owner,'focus')},onBlur:()=>releaseTooltip(owner,'focus'),onPointerEnter:(e:React.PointerEvent)=>{if(e.pointerType==='mouse'){hovering.current=true;if(eligible)selectTooltip(owner,'hover')}},onPointerMove:(e:React.PointerEvent)=>{if(e.pointerType==='mouse'&&(e.movementX||e.movementY)){hovering.current=true;if(eligible)selectTooltip(owner,'hover')}},onPointerLeave:()=>{hovering.current=false;releaseTooltip(owner,'hover')}}
 }
-export function DockDesktopButton({mobile,onShow,children}:{mobile:boolean;onShow:()=>void;children:React.ReactNode}){
+export function DockDesktopButton({mobile,onShow,children}:{mobile:boolean;onShow:(keyboard:boolean)=>void;children:React.ReactNode}){
  const {anchor,tooltip,...events}=useDockTooltip('Show desktop',mobile)
- return <button ref={anchor} {...events} type="button" className="dock-desktop" aria-label="Show desktop" onClick={onShow}>{children}{tooltip}</button>
+ return <button ref={anchor} {...events} type="button" className="dock-desktop" aria-label="Show desktop" onClick={e=>onShow(e.detail===0)}>{children}{tooltip}</button>
 }
 export function DockWindowButton({windowKey,label,active,minimized,expanded,mobile,onShow,onMenu,children}:{windowKey:string;label:string;active:boolean;minimized:boolean;expanded:boolean;mobile:boolean;onShow:(keyboard:boolean)=>void;onMenu:(request:DockMenuRequest)=>void;children:React.ReactNode}){
- const {anchor,tooltip,onPointerLeave,...tooltipEvents}=useDockTooltip(label,mobile,expanded)
+ const {anchor,tooltip,onPointerLeave,onPointerMove,...tooltipEvents}=useDockTooltip(label,mobile,expanded)
  const timer=useRef<ReturnType<typeof setTimeout>|null>(null),gesture=useRef<{id:number;x:number;y:number}|null>(null),suppression=useRef(0),held=useRef(false)
  const clear=()=>{if(timer.current!==null){clearTimeout(timer.current);timer.current=null}gesture.current=null}
  useEffect(()=>()=>clear(),[])
@@ -24,7 +50,7 @@ export function DockWindowButton({windowKey,label,active,minimized,expanded,mobi
  onContextMenu={e=>{e.preventDefault();e.stopPropagation();const wasTouch=!!gesture.current||held.current;clear();if(wasTouch){held.current=true;suppression.current=performance.now()+1000}show(e.currentTarget,e.clientX,e.clientY)}}
  onKeyDown={e=>{if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){e.preventDefault();e.stopPropagation();held.current=false;suppression.current=0;const r=e.currentTarget.getBoundingClientRect();show(e.currentTarget,r.left,r.top)}}}
  onPointerDown={e=>{clear();if(e.button!==0)return;held.current=false;suppression.current=0;if(e.pointerType!=='touch'||e.isPrimary===false)return;const anchor=e.currentTarget,x=e.clientX,y=e.clientY;gesture.current={id:e.pointerId,x,y};timer.current=setTimeout(()=>{timer.current=null;if(!gesture.current||!anchor.isConnected||anchor.closest('[hidden]'))return;held.current=true;suppression.current=performance.now()+1000;show(anchor,x,y)},550)}}
- onPointerMove={e=>{const g=gesture.current;if(g&&g.id===e.pointerId&&Math.hypot(e.clientX-g.x,e.clientY-g.y)>10)clear()}}
+ onPointerMove={e=>{onPointerMove(e);const g=gesture.current;if(g&&g.id===e.pointerId&&Math.hypot(e.clientX-g.x,e.clientY-g.y)>10)clear()}}
  onPointerUp={e=>{if(held.current)suppression.current=performance.now()+1000;clear()}}
  onPointerCancel={()=>{clear();held.current=false;suppression.current=performance.now()+250}} onPointerLeave={()=>{clear();onPointerLeave()}}>{children}{tooltip}</button>
 }

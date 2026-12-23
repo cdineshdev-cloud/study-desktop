@@ -27,7 +27,7 @@ async function assertReachable(control,phase){
 }
 async function assertDockClear(page,phase){
  const actual=await page.evaluate(()=>{
-  const island=document.querySelector('.dynamic-island'),pill=island?.querySelector('.island-pill'),dock=document.querySelector('#dock:not([hidden])')
+  const island=document.querySelector('.dynamic-island'),pill=island?.querySelector('.island-pill'),dock=document.querySelector('#dock-shell:has(#dock:not([hidden]))')
   const rect=el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}}
   const hit=el=>{const r=rect(el),target=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {rect:r,label:el.getAttribute('aria-label'),hit:target?.getAttribute('aria-label')||target?.className,ok:!!target&&(el===target||el.contains(target))}}
   return {pill:hit(pill),dock:rect(dock),measured:parseFloat(getComputedStyle(island).getPropertyValue('--island-dock-height')),bottom:getComputedStyle(island).bottom,controls:[...dock.querySelectorAll('button')].filter(b=>{const r=rect(b),d=rect(dock);return r.width>0&&r.height>0&&r.x+r.width/2>=d.x&&r.x+r.width/2<=d.x+d.width}).map(hit),viewport:{width:innerWidth,height:innerHeight}}
@@ -66,7 +66,7 @@ try{
  await dockHandle.click();const dock=page.locator('#dock');await dock.waitFor();await assertDockClear(page,'portrait open Dock')
  await page.setViewportSize({width:568,height:320});await page.evaluate(()=>{for(const [side,value] of Object.entries({left:110,right:8,top:12,bottom:22}))document.documentElement.style.setProperty('--safe-'+side,value+'px')})
  await page.waitForFunction(()=>innerWidth===568);await assertDockClear(page,'asymmetric landscape open Dock');await assertHeaderClear(win,pill,'landscape Dock open')
- await btn(dock,'Hide open windows').click()
+ await btn(page.locator('#dock-shell'),'Hide open windows').click()
  await page.setViewportSize({width:320,height:780});await page.evaluate(()=>{for(const side of ['left','right','top','bottom'])document.documentElement.style.setProperty('--safe-'+side,'0px')})
  await page.waitForFunction(()=>innerWidth===320);await assertReachable(btn(win,'Save note'),'Notes Save after rotation')
  await pill.click();const panel=page.getByRole('region',{name:'Activity and focus timer'});const panelRect=await bounds(panel);assert.ok(panelRect.x>=0&&panelRect.x+panelRect.width<=320+1);assert.deepEqual(await bounds(win),windowBefore)

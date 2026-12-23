@@ -88,7 +88,7 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
    if(phone)await click(page.locator('#dock-shell'),'Show open windows');else await click(page.locator('#dock-shell'),'Show open windows')
   }
   const windows=await page.locator('[data-win]').count()
-  await click(dock,'Show desktop');await current.waitFor({state:'hidden'})
+  await click(page.locator('#dock-shell'),'Show desktop');await current.waitFor({state:'hidden'})
   assert.equal(await page.locator('[data-win]').count(),windows,'Show desktop must preserve open windows')
   assert.equal(await page.locator('.window:not([hidden])').count(),0)
   console.log('PASS Show desktop minimizes without closing open windows '+label)

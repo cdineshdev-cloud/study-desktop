@@ -4,6 +4,7 @@ import {openDesktopActions} from '../desktop-actions-helper.mjs'
  * B uses the exact same built app bytes plus one harmless hashed marker.
  * Never use a real production site, browser profile, or existing library. */
 import assert from 'node:assert/strict'
+import {parseOfflinePacks,verifyPackBytes} from '../../scripts/offline-packs.mjs'
 import {createHash} from 'node:crypto'
 import {createServer} from 'node:http'
 import {readFile,lstat,mkdtemp,rm} from 'node:fs/promises'
@@ -11,7 +12,7 @@ import {tmpdir} from 'node:os'
 import {resolve,join,extname} from 'node:path'
 import {createRequire} from 'node:module'
 const sha=b=>createHash('sha256').update(b).digest('hex')
-const makeRevision=(template,assets)=>createHash('sha256').update(template).update('\0').update(JSON.stringify(assets)).digest('hex').slice(0,24)
+const makeRevision=(template,assets,packs)=>createHash('sha256').update(template).update('\0').update(JSON.stringify(assets)).update('\0').update(JSON.stringify(packs)).digest('hex').slice(0,24)
 const markerPath='./update-qa-revision.txt',marker=Buffer.from('Study Desktop synthetic worker revision B\n')
 const entry={path:markerPath,bytes:marker.length,sha256:sha(marker)}
 const prefix='/study-desktop/'
@@ -20,25 +21,27 @@ const swA=await readFile(join(dist,'sw.js'),'utf8')
 const start=swA.indexOf('const assets='),end=swA.indexOf('.map(entry',start)
 assert.ok(start>=0&&end>start,'Built worker manifest not found')
 const assetsA=JSON.parse(swA.slice(start+'const assets='.length,end))
-const revA=makeRevision(template,assetsA),versionA='study-desktop-shell-'+revA
+const transportA=parseOfflinePacks(swA,assetsA),packsA=transportA.packs
+const revA=makeRevision(template,assetsA,packsA),versionA='study-desktop-shell-'+revA
 assert.ok(swA.includes("const version='"+versionA+"'"),'Expected worker A revision differs from built manifest')
-assert.equal(swA,template.replace('ASSETS.map',JSON.stringify(assetsA)+'.map').replace('REVISION',revA),'Worker A differs from exact current template')
+assert.equal(swA,template.replace('ASSETS.map',JSON.stringify(assetsA)+'.map').replace('const packs=PACKS;','const packs='+JSON.stringify(packsA)+';').replace('REVISION',revA),'Worker A differs from exact current template')
 assert.ok(!assetsA.some(x=>x.path===markerPath),'Test marker unexpectedly present in real build')
 const assetsB=[...assetsA,entry].sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0)
-const revB=makeRevision(template,assetsB),versionB='study-desktop-shell-'+revB
+const revB=makeRevision(template,assetsB,packsA),versionB='study-desktop-shell-'+revB
 assert.notEqual(versionA,versionB)
-const swB=template.replace('ASSETS.map',JSON.stringify(assetsB)+'.map').replace('REVISION',revB)
+const swB=template.replace('ASSETS.map',JSON.stringify(assetsB)+'.map').replace('const packs=PACKS;','const packs='+JSON.stringify(packsA)+';').replace('REVISION',revB)
 const bytes=new Map()
 for(const item of assetsA){
  assert.match(item.path,/^\.\/[A-Za-z0-9][A-Za-z0-9._/-]*$/);assert.ok(!item.path.split('/').slice(1).some(p=>p==='.'||p==='..'||!p),'Unsafe manifest path')
  const leaf=item.path.slice(2),st=await lstat(join(dist,leaf));assert.ok(st.isFile()&&!st.isSymbolicLink());const b=await readFile(join(dist,leaf))
  assert.equal(b.length,item.bytes);assert.equal(sha(b),item.sha256);assert.ok(!bytes.has(leaf));bytes.set(leaf,b)
 }
+for(const p of packsA){const leaf=p.path.slice(2),st=await lstat(join(dist,leaf));assert.ok(st.isFile()&&!st.isSymbolicLink());const b=await readFile(join(dist,leaf));verifyPackBytes(p,b,transportA.byName);assert.ok(!bytes.has(leaf));bytes.set(leaf,b)}
 for(const f of ['index.html','app.js','flow-worker.js','manifest.webmanifest'])assert.ok(bytes.has(f),'Worker A missing '+f)
 console.log('PWA_UPDATE_EXPECTED '+JSON.stringify({versionA,versionB,countA:assetsA.length,countB:assetsB.length,markerSha:entry.sha256}))
 if(process.env.STUDY_UPDATE_MANIFEST_ONLY==='1'){console.log('PASS exact A/B synthetic worker manifest construction; no browser used');process.exit(0)}
 const require=createRequire(import.meta.url),{chromium}=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
-const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.wasm':'application/wasm','.woff2':'font/woff2','.txt':'text/plain; charset=utf-8'}
+const mime={'.bin':'application/octet-stream','.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.wasm':'application/wasm','.woff2':'font/woff2','.txt':'text/plain; charset=utf-8'}
 let release='A'
 const served=[],requests=[],errors=[],blocked=[]
 const server=createServer((req,res)=>{
@@ -228,6 +231,7 @@ async function recordDirtyDuringWaiting(page,win,editor,text){
 }
 try{
  let {context,page}=await launch();await navigate(page);await ready(page,versionA,assetsA.length)
+ for(const p of packsA)assert.ok(served.some(r=>r.release==='A'&&r.leaf===p.path.slice(2)),'Expected packed asset fetch '+p.path)
  assert.equal(await page.locator('#files .finder-item').count(),0,'Disposable test profile not empty')
  // Unrelated cache sentinel proves this app's update cleanup is namespace scoped.
  await page.evaluate(async()=>{const c=await caches.open('qa-unrelated-synthetic-cache');await c.put(new URL('qa-unrelated.txt',location.href),new Response('preserve unrelated synthetic cache'))})
@@ -293,13 +297,25 @@ try{
  const workers=[];page.on('worker',worker=>workers.push(worker.url()))
  // Minimize, not close, the saved A note window. The old document/client
  // remains open so B must not activate during this offline lazy workflow.
- await click(page.locator('#dock'),'Show desktop')
+ await click(page.locator('#dock-shell'),'Show desktop')
  await page.waitForFunction(()=>!document.querySelector('.window.active:not([hidden])'))
  const updateCue=await wait(btn(page,'Update ready'));assert.match(await updateCue.getAttribute('title'),/Save changes first/)
  assert.ok(await updateCue.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return r.width>0&&r.height>0&&!!hit&&el.contains(hit)}),'Waiting update Home cue is not reachable')
  await updateCue.click()
  const updateDialog=page.locator('dialog[open]')
- await updateDialog.getByText('Offline update prepared. Save changes first, then close all Study Desktop tabs and reopen online.',{exact:true}).waitFor()
+ await updateDialog.getByText('Offline update prepared. Save changes first, then close all Study Desktop tabs and installed app windows, then reopen online.',{exact:true}).waitFor()
+ await updateDialog.getByText('Active app version: '+revA,{exact:true}).waitFor()
+ assert.equal(await updateDialog.getByText('Active app version: '+revB,{exact:true}).count(),0,'Waiting revision displayed as active')
+ const beforeManual=await page.evaluate(()=>({timeOrigin:performance.timeOrigin,controllerUnchanged:navigator.serviceWorker.controller===window.__studyUpdateAttempt.controller}))
+ assert.equal(beforeManual.controllerUnchanged,true)
+ await click(updateDialog,'Check for updates')
+ await updateDialog.getByText('Update ready. Save your work and close all Study Desktop windows before reopening.',{exact:true}).waitFor()
+ await updateDialog.getByText('Active app version: '+revA,{exact:true}).waitFor()
+ assert.equal(await btn(updateDialog,'Check for updates').isEnabled(),true)
+ assert.equal(await page.evaluate(()=>performance.timeOrigin),beforeManual.timeOrigin,'Manual check reloaded the old client')
+ assert.equal(await page.evaluate(()=>navigator.serviceWorker.controller===window.__studyUpdateAttempt.controller),true)
+ await assertShell(page,versionA,assetsA.length,{waiting:true})
+ console.log('PWA_MANUAL_WAITING_CHECK_PASS '+JSON.stringify({activeRevision:revA,waitingRevision:revB,controllerUnchanged:true,noReload:true}))
  await click(updateDialog,'Close dialog');await updateDialog.waitFor({state:'hidden'})
  await assertShell(page,versionA,assetsA.length,{waiting:true})
  // Chromium's browser-level worker update check is not always affected by
@@ -329,6 +345,14 @@ try{
  await closeContext(context)
  ;({context,page}=await launch());await navigate(page);const after=await ready(page,versionB,assetsB.length)
  assert.equal(await btn(page,'Update ready').count(),0,'Waiting cue persists after new B activation')
+ await openDesktopActions(page)
+ await page.getByRole('menuitem',{name:'Change Wallpaper / Appearance',exact:true}).click()
+ const afterAppearance=page.locator('dialog[open]')
+ await afterAppearance.getByText('Active app version: '+revB,{exact:true}).waitFor()
+ assert.equal(await afterAppearance.getByText('Active app version: '+revA,{exact:true}).count(),0,'Obsolete A revision still shown after natural activation')
+ await click(afterAppearance,'Close dialog');await afterAppearance.waitFor({state:'hidden'})
+ await assertShell(page,versionB,assetsB.length)
+ console.log('PWA_ACTIVE_B_VERSION_PASS '+revB)
  assert.ok(!after.caches.includes(versionA),'Obsolete A cache not cleaned after successful activation')
  assert.ok(after.caches.includes(versionB)&&after.caches.includes('qa-unrelated-synthetic-cache'),'B or unrelated synthetic cache missing')
  const markerProof=await page.evaluate(async({version,path})=>{const r=await(await caches.open(version)).match(new URL(path,location.href));return r?.text()},{version:versionB,path:markerPath})

@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import {createHash} from 'node:crypto'
 import {gzipSync} from 'node:zlib'
 import path from 'node:path'
+import {directPath,RAW_LIMIT,WIRE_LIMIT,parseOfflinePacks,verifyPackBytes} from './scripts/offline-packs.mjs'
 console.log('Type checking...');
 execFileSync('node_modules/.bin/tsc',[],{stdio:'inherit'})
 // The source of static assets is public/, never stale prior dist output.
@@ -47,6 +48,28 @@ const shell=walk('dist').map(file=>path.relative('dist',file).split(path.sep).jo
  return {path:'./'+file,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')}
 })
 if(!shell.some(entry=>entry.path==='./index.html'))throw Error('Missing offline index.html')
+// Transport only: the original asset list and digests remain authoritative.
+// Deterministic first-fit decreasing bounded groups; no pack is a runtime URL.
+const groups=[]
+for(const asset of shell.filter(a=>!directPath(a.path)&&a.bytes<=RAW_LIMIT).sort((a,b)=>b.bytes-a.bytes||a.path.localeCompare(b.path,'en'))){
+ let group=groups.find(g=>g.rawBytes+asset.bytes<=RAW_LIMIT)
+ if(!group){group={rawBytes:0,entries:[]};groups.push(group)}
+ group.rawBytes+=asset.bytes;group.entries.push(asset)
+}
+const packs=[]
+for(const group of groups){
+ if(group.rawBytes===0)continue
+ const raw=Buffer.concat(group.entries.map(a=>fs.readFileSync(path.join('dist',a.path))),group.rawBytes),wire=gzipSync(raw,{level:6})
+ if(wire.length>WIRE_LIMIT)throw Error('Offline pack wire bound exceeded')
+ const sha256=createHash('sha256').update(wire).digest('hex'),name='./offline-pack-'+sha256.slice(0,24)+'.bin'
+ if(fs.existsSync(path.join('dist',name)))throw Error('Offline pack name collision')
+ fs.writeFileSync(path.join('dist',name),wire)
+ packs.push({path:name,bytes:wire.length,rawBytes:raw.length,sha256,entries:group.entries.map(a=>a.path)})
+}
 const template=fs.readFileSync('src/pwa/service.txt','utf8')
-const revision=createHash('sha256').update(template).update('\0').update(JSON.stringify(shell)).digest('hex').slice(0,24)
-fs.writeFileSync('dist/sw.js',template.replace("ASSETS.map",JSON.stringify(shell)+".map").replace('REVISION',revision))
+const revision=createHash('sha256').update(template).update('\0').update(JSON.stringify(shell)).update('\0').update(JSON.stringify(packs)).digest('hex').slice(0,24)
+const worker=template.replace('ASSETS.map',JSON.stringify(shell)+'.map').replace('const packs=PACKS;','const packs='+JSON.stringify(packs)+';').replace('REVISION',revision)
+const transport=parseOfflinePacks(worker,shell)
+for(const p of packs)verifyPackBytes(p,fs.readFileSync(path.join('dist',p.path)),transport.byName)
+fs.writeFileSync('dist/sw.js',worker)
+console.log('Offline install primary transport:',transport.installRequests,'fetches;',packs.length,'packs;',shell.length-transport.covered.size,'direct')

@@ -3,6 +3,8 @@ import {openDesktopActions} from '../desktop-actions-helper.mjs'
  * data, disposable on-disk profiles. No real user data or remote app access.
  * Deliberately unsupported capability tests are labeled simulation. */
 import assert from 'node:assert/strict'
+import {gzipSync} from 'node:zlib'
+import {parseOfflinePacks,verifyPackBytes} from '../../scripts/offline-packs.mjs'
 import {runSmartImageUploads,installImageWorkerFailure,verifySmartImagesAndFallback} from './smart-image-gate.mjs'
 import {createServer} from 'node:http'
 import {readFile,stat,mkdtemp,rm} from 'node:fs/promises'
@@ -17,6 +19,51 @@ const dist=resolve(process.argv[2]||'dist')
 const prefix='/study-desktop/'
 const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.wasm':'application/wasm','.woff2':'font/woff2'}
 await stat(join(dist,'index.html'))
+const builtWorker=await readFile(join(dist,'sw.js'),'utf8'),originalAssets=JSON.parse(builtWorker.match(/const assets=(\[.*?\])\.map\(entry/s)[1])
+const transport=parseOfflinePacks(builtWorker,originalAssets)
+for(const pack of transport.packs)verifyPackBytes(pack,await readFile(join(dist,pack.path)),transport.byName)
+const packLeaves=new Set(transport.packs.map(p=>p.path.slice(2))),probePath=prefix+'__qa-pack-probe/sw.js'
+const probeCode='self.addEventListener("message",e=>e.waitUntil((async()=>{let gzip=false,error="";try{const raw=new Response(new Uint8Array('+JSON.stringify([...gzipSync(Buffer.from('study-pack-probe'))])+')).body.pipeThrough(new DecompressionStream("gzip"));gzip=(await new Response(raw).text())==="study-pack-probe"}catch(e){error=String(e.name||e)}e.ports[0].postMessage({gzip,error})})()))'
+const packedMime={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',mjs:'text/javascript; charset=utf-8',svg:'image/svg+xml',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',avif:'image/avif',ico:'image/x-icon',webmanifest:'application/manifest+json',wasm:'application/wasm',woff:'font/woff',woff2:'font/woff2',json:'application/json',bin:'application/octet-stream',txt:'text/plain; charset=utf-8'}
+async function workerCompressionCapability(page){
+ return page.evaluate(async probePath=>{
+  const reg=await navigator.serviceWorker.register(probePath,{updateViaCache:'none'})
+  try{
+   const deadline=Date.now()+30000
+   while(reg.active?.state!=='activated'){if(Date.now()>deadline)throw Error('Probe service worker activation timed out');await new Promise(r=>setTimeout(r,50))}
+   const channel=new MessageChannel();let timer
+   try{return await new Promise((resolve,reject)=>{timer=setTimeout(()=>reject(Error('Probe worker response timeout')),10000);channel.port1.onmessage=e=>resolve(e.data);reg.active.postMessage({type:'probe'},[channel.port2])})}
+   finally{clearTimeout(timer);channel.port1.close()}
+  }finally{await reg.unregister()}
+ },probePath)
+}
+async function verifyOriginalShell(page,url){
+ const version=builtWorker.match(/const version='([^']+)'/)[1]
+ const entries=await page.evaluate(async({version,base,paths})=>{
+  const cache=await caches.open(version),keys=(await cache.keys()).map(r=>r.url).sort(),rows=[]
+  const hex=b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('')
+  for(const path of paths){const response=await cache.match(new URL(path,base));if(!response)throw Error('Missing original cached URL '+path);const data=await response.arrayBuffer();rows.push({path,bytes:data.byteLength,hash:hex(await crypto.subtle.digest('SHA-256',data)),mime:response.headers.get('Content-Type'),packed:response.headers.get('Referrer-Policy')==='no-referrer'})}
+  return {keys,rows}
+ },{version,base:url,paths:originalAssets.map(a=>a.path)})
+ assert.deepEqual(entries.keys,originalAssets.map(a=>new URL(a.path,url).href).sort(),'Cache URL set differs from originals')
+ for(const row of entries.rows){const a=transport.byName.get(row.path);assert.equal(row.bytes,a.bytes,row.path+' length');assert.equal(row.hash,a.sha256,row.path+' SHA256');if(row.packed)assert.equal(row.mime,packedMime[row.path.split('.').pop().toLowerCase()],row.path+' MIME')}
+ return entries.rows.filter(r=>r.packed).map(r=>r.path).sort()
+}
+async function verifyPackInstall(page,url,requests,name){
+ const paths=await verifyOriginalShell(page,url),probe=await workerCompressionCapability(page)
+ assert.equal(typeof probe.gzip,'boolean')
+ const observed=transport.packs.filter(p=>requests.includes(prefix+p.path.slice(2))).map(p=>p.path)
+ if(probe.gzip){
+  assert.deepEqual(observed,transport.packs.map(p=>p.path),'Native service worker supports gzip but pack request set differs')
+  assert.deepEqual(paths,[...transport.covered].sort(),'Packed asset cache marker missing: verified individual fallback is not packed-install success')
+ }else{
+  assert.equal(paths.length,0,'Gzip probe unsupported but packed assets observed')
+  for(const asset of originalAssets)assert.ok(requests.includes(prefix+asset.path.slice(2)),asset.path+' direct fallback request absent')
+ }
+ const report={engine:name,workerGzip:probe.gzip,probeError:probe.error,mode:probe.gzip?'native-packed':'direct-fallback-unsupported',originalAssets:originalAssets.length,reconstructed:paths.length,observedPacks:observed.length,plannedPackInstallRequests:transport.installRequests}
+ console.log('ENGINE_PACK_INSTALL '+JSON.stringify(report));return report
+}
+
 const root=await mkdtemp(join(tmpdir(),'study-engine-matrix-')),results=[]
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const active=page=>page.locator('.window.active:not([hidden])')
@@ -93,9 +140,10 @@ async function run(name){
  const server=createServer(async(req,res)=>{
   try{
    const u=new URL(req.url,'http://localhost');serverRequests.push(u.pathname)
+   if(req.method==='GET'&&u.pathname===probePath){res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8','Cache-Control':'no-store'});return res.end(probeCode)}
    const leaf=decodeURIComponent(u.pathname.slice(prefix.length))||'index.html'
    if(req.method!=='GET'||!u.pathname.startsWith(prefix)||leaf.includes('/')||leaf.includes('\\')||leaf==='.'||leaf==='..'){res.writeHead(404);res.end('not found');return}
-   const data=await readFile(join(dist,leaf));res.writeHead(200,{'Content-Type':mime[extname(leaf)]||'application/octet-stream','Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});res.end(data)
+   const data=await readFile(join(dist,leaf));res.writeHead(200,{'Content-Type':mime[extname(leaf)]||'application/octet-stream','Cache-Control':'no-cache','X-Content-Type-Options':'nosniff',...(packLeaves.has(leaf)?{'Referrer-Policy':'no-referrer'}:{})});res.end(data)
   }catch(e){res.writeHead(e.code==='ENOENT'?404:500);res.end('not found')}
  })
  let listening=false
@@ -122,7 +170,7 @@ async function run(name){
   phase='online initial launch';const nav=await page.goto(url,{waitUntil:'domcontentloaded'});assert.equal(nav?.status(),200)
   actualCapabilities=await capabilities(page);console.log('ENGINE_CAPABILITIES '+JSON.stringify({name,...actualCapabilities}))
   await wait(page.locator('#desktop .finder-desktop[role="region"]'));const cached=await offlineReady(page,url)
-  stages.push({name:'actual online shell and verified cache',cached})
+  const packInstall=await verifyPackInstall(page,url,[...serverRequests],name);stages.push({name:'actual online shell and verified cache',cached,packInstall})
   phase='rich text and local save'
   const note='Matrix QA '+name,text='தமிழ் Café offline note '+name
   const collection='Matrix collection '+name,manualTitle='Manual note '+name,manualText='தமிழ் manual collection '+name
@@ -155,6 +203,7 @@ async function run(name){
   // or network-offline emulation is required to prove there is no server path.
   await page.goto(url,{waitUntil:'domcontentloaded',timeout:60000})
   await wait(page.locator('#desktop .finder-desktop[role="region"]'));await offlineReady(page,url)
+  const coldPacked=await verifyOriginalShell(page,url);assert.equal(coldPacked.length,packInstall.reconstructed)
   manual=await openManualNote(page,collection,manualTitle)
   assert.equal((await manual.locator('.notes-reading strong').last().innerText()).trim(),manualText)
   await click(manual,'Edit note');const me=await wait(manual.locator('.editor.tiptap'))

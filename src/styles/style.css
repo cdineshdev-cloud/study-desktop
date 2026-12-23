@@ -1602,3 +1602,39 @@ dialog.image-choice-dialog{width:min(460px,calc(100vw - 24px));max-height:calc(9
 /* Empty desktop hint is read-only, pointer-transparent and reserves no grid space. */
 .desktop-creation-hint{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(320px,calc(100% - 40px));margin:0;padding:8px;text-align:center;font-size:.82rem;line-height:1.35;color:#fff;text-shadow:0 1px 4px #000,0 0 6px #00112b;pointer-events:none}
 .desktop-creation-hint span{display:block;margin-top:4px;font-size:.72rem}
+
+
+/* Toast remains outside the app layout and pointer transparent. Home
+   places it below the collapsed pill, or above the actual Dock and below
+   the expanded Island. Only the popover's scrollable height yields to
+   the measured status. Active windows keep their upper toast. */
+/* #root and #toast are siblings; nested :has() is invalid CSS. The
+   actual collapsed Island height is measured, plus its desktop top inset
+   (6px, mobile 3px) and at least 8px of separation. */
+#root:not(:has(.window.active:not([hidden]))):has(.dynamic-island) ~ #toast{
+ top:calc(var(--safe-top) + var(--toast-island-height,44px) + 14px)
+}
+#root:not(:has(.window.active:not([hidden]))):has(.dynamic-island.expanded) ~ #toast{
+ top:auto;bottom:calc(max(var(--safe-bottom),var(--toast-dock-offset,0px)) + 12px)
+}
+body:has(#toast:not([hidden])) #root:not(:has(.window.active:not([hidden]))) .dynamic-island.expanded .island-panel{
+ max-height:max(44px,calc(100dvh - var(--safe-top) - max(var(--safe-bottom),var(--island-toast-dock-offset,0px)) - 80px - var(--island-toast-height,96px)))
+}
+body:has(#toast:not([hidden])) #root:has(.window.active:not([hidden])) .dynamic-island.expanded .island-panel{
+ max-height:max(44px,calc(100dvh - var(--safe-top) - var(--island-bottom) - 80px - var(--island-toast-height,96px)))
+}
+
+
+/* Show Desktop is a separate transient Dock utility, not a file icon. */
+#dock-shell>.dock-shell-actions{display:flex;align-items:center;gap:4px;max-width:100%;min-width:0;padding:3px;border:1px solid var(--edge);border-radius:12px;color:var(--ink);background:var(--glass);box-shadow:var(--ui-floating-shadow)}
+#dock-shell>.dock-shell-actions strong{margin-right:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.81rem}
+#dock-shell>.dock-shell-actions>span{font-size:.75rem;color:var(--sub)}
+#dock-shell>.dock-shell-actions>button{display:grid;place-items:center;flex:0 0 44px;width:44px;min-width:44px;height:44px;min-height:44px;padding:5px;border-radius:8px;color:var(--ink);background:transparent}
+#dock-shell>.dock-shell-actions>button:is(:hover,:focus-visible){background:var(--active)}
+#dock-shell>.dock-shell-actions>button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+#dock-shell>.dock-shell-actions .dock-label{display:none}
+#dock-shell>.dock-shell-actions .dock-system-icon{display:grid;place-items:center;width:30px;height:30px;border-radius:7px;background:var(--active);color:var(--ink)}
+#dock-shell>.dock-shell-actions svg{width:20px;height:20px}
+#dock-shell.mobile-dock:has(#dock:not([hidden])){gap:3px}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more){#dock-shell>.dock-shell-actions{background:var(--sheet)}}
+@media(forced-colors:active){#dock-shell>.dock-shell-actions>button:focus-visible{outline-color:Highlight}}

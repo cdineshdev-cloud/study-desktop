@@ -87,20 +87,32 @@ try{
   assert.equal(icon('Alpha').getAttribute('aria-expanded'),'true');assert.equal(document.activeElement,ctxItem('Restore window'));assert.equal(context().dataset.overlayPositioned,'true');assert.match(context().style.transform,/clamp/);assert.ok(Number.isFinite(parseFloat(context().style.getPropertyValue('--overlay-request-x')))&&Number.isFinite(parseFloat(context().style.getPropertyValue('--overlay-request-y'))))
   document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));assert.equal(document.activeElement,ctxItem('Maximize window'))
   document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await until(()=>!context(),'menu dismissed');assert.equal(document.activeElement,icon('Alpha'));assert.equal(document.querySelector('.dock-tooltip')?.textContent,'Alpha')
+  // Keyboard focus remains on Alpha while the mouse enters Beta. Native
+  // regression previously rendered both portalled tooltips simultaneously.
+  const mouse=(el,type,relatedTarget)=>{const ev=new MouseEvent(type,{bubbles:true,cancelable:true,relatedTarget});Object.defineProperty(ev,'pointerType',{value:'mouse'});el.dispatchEvent(ev)}
+  const tooltipText=()=>[...document.querySelectorAll('.dock-tooltip')].map(x=>x.textContent)
+  await until(()=>tooltipText().length===1&&tooltipText()[0]==='Alpha','focused Tooltip Alpha')
+  mouse(icon('Beta'),'pointerover',document.body);await until(()=>tooltipText().length===1&&tooltipText()[0]==='Beta','hover wins over focus');assert.equal(document.activeElement,icon('Alpha'))
+  mouse(icon('Beta'),'pointerout',document.body);await until(()=>tooltipText().length===1&&tooltipText()[0]==='Alpha','focus tooltip returns after hover')
+  mouse(icon('Beta'),'pointerover',document.body);await until(()=>tooltipText()[0]==='Beta','hover again')
+  icon('Beta').focus();icon('Alpha').focus();await until(()=>tooltipText().length===1&&tooltipText()[0]==='Alpha','keyboard focus wins after hover')
+  const move=new MouseEvent('pointermove',{bubbles:true,cancelable:true});Object.defineProperties(move,{pointerType:{value:'mouse'},movementX:{value:2}});icon('Beta').dispatchEvent(move);await until(()=>tooltipText().length===1&&tooltipText()[0]==='Beta','actual mouse movement retakes tooltip')
+  mouse(icon('Beta'),'pointerout',document.body);await until(()=>tooltipText().length===1&&tooltipText()[0]==='Alpha','focused tooltip retained after pointer leaves');assert.equal(document.activeElement,icon('Alpha'))
+
   icon('Alpha').dispatchEvent(new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true}));await until(context,'keyboard menu');ctxItem('Restore window').click();await until(()=>active()?.getAttribute('aria-label')==='Alpha','restore selected window');assert.equal(document.querySelectorAll('[data-win]').length,2)
   rightclick(icon('Alpha'));await until(context,'menu');ctxItem('Maximize window').click();await until(()=>active()?.classList.contains('maximized'),'maximized Alpha');assert.equal(active().style.width,'100%')
   await click('Show open windows',document.querySelector('#dock-shell'));rightclick(icon('Alpha'));await until(context,'maximized menu');ctxItem('Restore window size').click();await until(()=>!active()?.classList.contains('maximized'),'restored size')
   rightclick(icon('Beta'));await until(context,'Beta menu');ctxItem('Close window').click();await until(()=>document.querySelectorAll('[data-win]').length===1,'only Beta closed');assert.equal(active().getAttribute('aria-label'),'Alpha')
   // Reopen Beta and preserve both logical windows on Desktop action.
   button('Beta — Note').dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}));await until(()=>active()?.getAttribute('aria-label')==='Beta','beta reopened');assert.match((await until(editor,'beta editor')).getHTML(),/தமிழ் draft/)
-  await click('Show desktop',dock());assert.equal(active(),null);assert.equal(document.querySelectorAll('[data-win]').length,2);assert.equal(dock().hidden,false)
+  await click('Show desktop',document.querySelector('#dock-shell'));assert.equal(active(),null);assert.equal(document.querySelectorAll('[data-win]').length,2);assert.equal(dock().hidden,false)
   await click('Show Beta',dock());assert.equal(active().getAttribute('aria-label'),'Beta');assert.equal(document.querySelectorAll('[data-win]').length,2)
   phoneMode=true;set('innerWidth',390);set('innerHeight',844);window.dispatchEvent(new Event('resize'));await sleep(50);await click('Show open windows',document.querySelector('#dock-shell'))
   const synth=(el,type,x,y)=>{const ev=new MouseEvent(type,{bubbles:true,cancelable:true,clientX:x,clientY:y,button:0});Object.defineProperties(ev,{pointerId:{value:7},pointerType:{value:'touch'},isPrimary:{value:true}});el.dispatchEvent(ev)}
   let a=icon('Alpha');synth(a,'pointerdown',30,800);synth(a,'pointermove',65,800);await sleep(600);assert.equal(context(),null);synth(a,'pointercancel',65,800)
   synth(a,'pointerdown',30,800);await until(context,'long press menu');assert.equal(context().getAttribute('aria-label'),'Window actions for Alpha');assert.equal(ctxItem('Maximize window'),undefined);synth(a,'pointerup',30,800);a.click();await sleep(45);assert.equal(active().getAttribute('aria-label'),'Beta')
   document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await until(()=>!context(),'mobile menu dismissed');assert.equal(document.activeElement,a);assert.equal(document.querySelector('.dock-tooltip'),null)
-  await click('Show desktop',dock());assert.equal(active(),null);assert.equal(document.querySelectorAll('[data-win]').length,2);assert.equal(dock().hidden,false);await click('Show Alpha',dock());assert.equal(active().getAttribute('aria-label'),'Alpha')
+  await click('Show desktop',document.querySelector('#dock-shell'));assert.equal(active(),null);assert.equal(document.querySelectorAll('[data-win]').length,2);assert.equal(dock().hidden,false);await click('Show Alpha',dock());assert.equal(active().getAttribute('aria-label'),'Alpha')
  })
 }finally{
  module?.db.close();dom.window.close();await rm(bundleDir,{recursive:true,force:true})

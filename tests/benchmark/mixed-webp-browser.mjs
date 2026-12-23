@@ -87,7 +87,7 @@ async function openBackup(){
  // The clean Home has no persistent control. Minimize any windows,
  // focus the actual named workspace, and open its keyboard context menu.
  if(await active(page).count()){
-  await click(page.locator('#dock'),'Show desktop')
+  await click(page.locator('#dock-shell'),'Show desktop')
   await page.waitForFunction(()=>!document.querySelector('.window.active:not([hidden])'))
  }
  const root=page.locator('#desktop .finder-desktop[role="region"]');await root.waitFor();await root.focus()

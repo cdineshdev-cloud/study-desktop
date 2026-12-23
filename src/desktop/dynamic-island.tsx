@@ -27,17 +27,19 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
  const [timer,setTimer]=useState(loadTimer),[now,setNow]=useState(Date.now),[expanded,setExpanded]=useState(false),[selected,setSelected]=useState(''),[saving,setSaving]=useState(false),[feedback,setFeedback]=useState('')
  const saveLock=useRef(false),live=useRef(true),host=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null),panelId=useId()
  useEffect(()=>{live.current=true;return()=>{live.current=false}},[])
+ const toastMeasureRef=useRef<(dockRect?:DOMRect)=>void>(()=>{})
  // Measure just the visible Dock's real height, before paint and on its
  // actual resize. The CSS safe-area/bottom offset then stays correct even
  // when only inset values change. This never changes workspace geometry.
  useLayoutEffect(()=>{
-  const island=host.current,dock=document.getElementById('dock')
+  const island=host.current,dock=document.getElementById('dock'),shell=document.getElementById('dock-shell')
   if(!island)return
-  if(!dockVisible||!dock||dock.hidden){island.style.removeProperty('--island-dock-height');return}
+  if(!dockVisible||!dock||dock.hidden||!shell){island.style.removeProperty('--island-dock-height');return}
   const measure=()=>{
-   const height=Math.ceil(dock.getBoundingClientRect().height)
+   const dockRect=shell.getBoundingClientRect(),height=Math.ceil(dockRect.height)
    if(height<=0)return
    island.style.setProperty('--island-dock-height',height+'px')
+   toastMeasureRef.current(dockRect)
    const css=getComputedStyle(document.documentElement),safeTop=parseFloat(css.getPropertyValue('--safe-top'))||0,safeBottom=parseFloat(css.getPropertyValue('--safe-bottom'))||0
    const visibleHeight=Math.min(innerHeight,window.visualViewport?.height??innerHeight)
    if(expanded&&visibleHeight-safeTop-safeBottom-height-16-52<76){
@@ -46,11 +48,47 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
    }
   }
   measure()
-  const observer=typeof ResizeObserver==='function'?new ResizeObserver(measure):null;observer?.observe(dock)
+  const observer=typeof ResizeObserver==='function'?new ResizeObserver(measure):null;observer?.observe(shell)
   window.addEventListener('resize',measure);window.visualViewport?.addEventListener('resize',measure)
   return()=>{observer?.disconnect();window.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('resize',measure);island.style.removeProperty('--island-dock-height')}
  },[dockVisible,expanded])
  
+ // The shared toast remains a fixed aria-live status. Observe its real
+ // rendered height without publishing a React state update on save/typing.
+ // Expanded popovers make room only while a toast is visible; no app layout
+ // changes and no extra timer, resize work or startup editor import.
+ useLayoutEffect(()=>{
+  const island=host.current,toast=document.getElementById('toast')
+  if(!island||!toast)return
+  const measure=(measuredDock?:DOMRect)=>{
+   if(toast.hidden){island.style.removeProperty('--island-toast-height');island.style.removeProperty('--island-toast-dock-offset');toast.style.removeProperty('--toast-dock-offset');toast.style.removeProperty('--toast-island-height');return}
+   const shell=document.getElementById('dock-shell'),dockRect=measuredDock??shell?.getBoundingClientRect()
+   const dockOffset=dockRect&&dockRect.height>0?Math.max(0,Math.ceil(innerHeight-dockRect.top)):0
+   island.style.setProperty('--island-toast-dock-offset',dockOffset+'px');toast.style.setProperty('--toast-dock-offset',dockOffset+'px')
+   const islandHeight=Math.ceil(island.getBoundingClientRect().height)
+   if(islandHeight>0)toast.style.setProperty('--toast-island-height',islandHeight+'px')
+   const height=Math.ceil(toast.getBoundingClientRect().height)
+   if(height>0)island.style.setProperty('--island-toast-height',height+'px')
+   // Extremely short visual viewports cannot contain both interactive
+   // popover and status. Only then collapse, retaining trigger focus.
+   if(expanded&&height>0){
+    const box=island.getBoundingClientRect(),t=toast.getBoundingClientRect()
+    if(box.height>0&&Math.min(t.bottom,box.bottom)-Math.max(t.top,box.top)>1&&Math.min(t.right,box.right)-Math.max(t.left,box.left)>1){
+     if(island.contains(document.activeElement))trigger.current?.focus({preventScroll:true})
+     setExpanded(false)
+    }
+   }
+  }
+  const refresh=()=>measure()
+  toastMeasureRef.current=dockRect=>{if(!toast.hidden)measure(dockRect)}
+  const resize=typeof ResizeObserver==='function'?new ResizeObserver(refresh):null
+  resize?.observe(toast);resize?.observe(island);const shell=document.getElementById('dock-shell');if(shell&&!dockVisible)resize?.observe(shell)
+  const mutation=new MutationObserver(refresh);mutation.observe(toast,{attributes:true,attributeFilter:['hidden'],childList:true,subtree:true,characterData:true})
+  refresh()
+  window.addEventListener('resize',refresh);window.visualViewport?.addEventListener('resize',refresh)
+  return()=>{toastMeasureRef.current=()=>{};resize?.disconnect();mutation.disconnect();window.removeEventListener('resize',refresh);window.visualViewport?.removeEventListener('resize',refresh);island.style.removeProperty('--island-toast-height');island.style.removeProperty('--island-toast-dock-offset');toast.style.removeProperty('--toast-dock-offset');toast.style.removeProperty('--toast-island-height')}
+ },[expanded,dockVisible])
+
  const left=remainingTimer(timer,now),running=timer.deadline!==null&&left>0,complete=timer.deadline===null&&timer.remainingMs===0
  useEffect(()=>{try{localStorage.setItem(FOCUS_TIMER_KEY,JSON.stringify(timer))}catch{}},[timer])
  useEffect(()=>{if(timer.deadline===null)return
