@@ -1,0 +1,59 @@
+/** Read-only source selection; no clipboard, network or durable writes. */
+import React,{useEffect,useRef,useState} from 'react'
+import {get,items,trashed,norm} from '../storage/store'
+import {modal,field} from '../shared/common'
+import {displayPath} from './collection-routing'
+type SelectionInfo={text:string;folder:string;source:HTMLElement;x:number;y:number}
+function sourceWindow(node:Node|null){
+ const element=node instanceof Element?node:node?.parentElement
+ const win=element?.closest<HTMLElement>('.window.active:not([hidden])[data-entry-id]')
+ const row=win&&get(win.dataset.entryId||'')
+ if(!win||!row||!['notes','concepts','note','concept'].includes(row.type)||!element?.closest('.window>.panel'))return null
+ if(element.closest('button,select,header,.editor-tools,.collection-list-controls,.notes-search'))return null
+ return {win,row}
+}
+function selection():SelectionInfo|null{
+ const input=document.activeElement
+ let text='',anchor:Node|null=null,end:Node|null=null,rect:DOMRect|undefined
+ if(input instanceof HTMLInputElement||input instanceof HTMLTextAreaElement){
+  if(input instanceof HTMLInputElement&&!['text',''].includes(input.type))return null
+  const a=input.selectionStart,b=input.selectionEnd;if(a===null||b===null||a===b)return null
+  text=input.value.slice(a,b);anchor=end=input;rect=input.getBoundingClientRect()
+ }else{
+  const s=window.getSelection();if(!s||s.isCollapsed||!s.rangeCount)return null
+  text=s.toString();anchor=s.anchorNode;end=s.focusNode;rect=s.getRangeAt(0).getBoundingClientRect()
+ }
+ const start=sourceWindow(anchor),finish=sourceWindow(end),trimmed=text.trim()
+ if(!start||!finish||start.win!==finish.win||!trimmed||trimmed.length>10000||!rect)return null
+ return {text:trimmed,source:start.win,folder:start.row.parentId,x:rect.left+rect.width/2,y:rect.top}
+}
+function Destinations({folder,text}:{folder:string;text:string}){
+ const [query,setQuery]=useState(''),[chosen,setChosen]=useState('')
+ const all=Array.from(items.values()).filter(x=>x.type==='deck'&&!trashed(x.id))
+ const rows=all.filter(x=>!query.trim()||norm(displayPath(x.id)).includes(norm(query))).sort((a,b)=>Number(b.parentId===folder)-Number(a.parentId===folder)||displayPath(a.id).localeCompare(displayPath(b.id)))
+ return <div className="selection-terms-destinations"><p className="muted">Selected Text</p><p className="selection-terms-text">{text}</p>
+  <label>Find a Terms file<input type="search" aria-label="Find a Terms file" value={query} onChange={e=>{setQuery(e.target.value);setChosen('')}}/></label>
+  <label>Destination<select name="destination" required value={chosen} onChange={e=>setChosen(e.target.value)}><option value="">Choose an existing Terms file</option>{rows.slice(0,150).map(x=><option key={x.id} value={x.id}>{displayPath(x.id)}{x.parentId===folder?' (current folder)':''}</option>)}</select></label>
+  {!rows.length&&<p>No matching Terms files. Create one in Finder first.</p>}{rows.length>150&&<p>Search to narrow the list.</p>}
+ </div>
+}
+export default function SelectionTerms({onOpen}:{onOpen:(id:string,text:string)=>void}){
+ const [picked,setPicked]=useState<SelectionInfo|null>(null),[context,setContext]=useState(false)
+ const current=useRef<SelectionInfo|null>(null),button=useRef<HTMLButtonElement>(null)
+ const assign=(value:SelectionInfo|null)=>{current.current=value;setPicked(value)}
+ useEffect(()=>{
+  let frame=0
+  const changed=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{if(document.activeElement===button.current&&current.current)return;if(document.querySelector('dialog[open]')){assign(null);return}const s=selection();assign(s);setContext(false)})}
+  const right=(e:MouseEvent)=>{if(document.querySelector('dialog[open]'))return;const s=selection();if(!s||!s.source.contains(e.target as Node))return;e.preventDefault();e.stopPropagation();assign({...s,x:e.clientX,y:e.clientY});setContext(true);requestAnimationFrame(()=>button.current?.focus({preventScroll:true}))}
+  const key=(e:KeyboardEvent)=>{if(e.key==='Escape'&&current.current){assign(null);setContext(false);return}if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){const s=selection();if(s&&!document.querySelector('dialog[open]')){e.preventDefault();assign(s);setContext(true);requestAnimationFrame(()=>button.current?.focus({preventScroll:true}))}}}
+  const down=(e:PointerEvent)=>{if(!button.current?.contains(e.target as Node)){assign(null);setContext(false)}}
+  document.addEventListener('selectionchange',changed);document.addEventListener('contextmenu',right,true);document.addEventListener('keydown',key);document.addEventListener('pointerdown',down,true)
+  window.addEventListener('resize',changed);document.addEventListener('scroll',changed,true)
+  return()=>{cancelAnimationFrame(frame);document.removeEventListener('selectionchange',changed);document.removeEventListener('contextmenu',right,true);document.removeEventListener('keydown',key);document.removeEventListener('pointerdown',down,true);window.removeEventListener('resize',changed);document.removeEventListener('scroll',changed,true)}
+ },[])
+ if(!picked||!picked.source.isConnected)return null
+ const add=()=>{const s=current.current;if(!s||!s.source.isConnected)return;assign(null);setContext(false);modal('Add to Terms',<Destinations folder={s.folder} text={s.text}/>,'Continue',f=>{const id=field(f,'destination'),row=get(id);if(!row||row.type!=='deck'||trashed(id))throw Error('Choose an available Terms file.');onOpen(id,s.text)})}
+ const css=getComputedStyle(document.documentElement),L=parseFloat(css.getPropertyValue('--safe-left'))||0,R=parseFloat(css.getPropertyValue('--safe-right'))||0,T=parseFloat(css.getPropertyValue('--safe-top'))||0,B=parseFloat(css.getPropertyValue('--safe-bottom'))||0
+ const left=Math.max(L+8,Math.min(innerWidth-R-148,picked.x-70)),top=Math.max(T+8,Math.min(innerHeight-B-52,picked.y-(context?0:48)))
+ return <button ref={button} type="button" className="selection-terms-action" style={{left,top}} onPointerDown={e=>e.preventDefault()} onClick={add}>Add to Terms</button>
+}

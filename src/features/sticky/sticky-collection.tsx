@@ -1,24 +1,28 @@
+import {saveCollectionItemWithProgress} from '../../shared/manual-save-progress'
+import {CollectionExportButton} from '../../shared/collection-export-button'
+import type {CollectionExportBuilder} from '../../shared/collection-export'
 import React,{useEffect,useMemo,useRef,useState} from 'react'
-import {Bold,Italic,Underline,Highlighter,Plus,Search,StickyNote,Copy,Trash2,ChevronLeft,ChevronRight} from 'lucide-react'
+import {Bold,Italic,Underline,Highlighter,Plus,Search,StickyNote,Copy,Trash2,ChevronLeft,ChevronRight,ExternalLink,Link2} from 'lucide-react'
 import {Editor} from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import Highlight from '@tiptap/extension-highlight'
-import {type Entry,clean,get,kids,norm,title,trashed,toast,fresh,saveCollectionItemManual,transfer,patch,markDraftPending,markDraftSaved} from '../../storage/store'
+import {type Entry,clean,get,kids,chain,norm,title,trashed,toast,fresh,transfer,patch,markDraftPending,markDraftSaved,stickyLinkedNoteId,linkedNote,linkedStickyRows} from '../../storage/store'
 import {STICKY_LABEL,isSticky} from './sticky'
+import {OptionalStickyNoteLink} from './sticky-linked-picker'
+import {textOf,derivedTitle,showPaperTitle} from './sticky-text'
 import {B,modal} from '../../shared/common'
-import {registerCollectionGuard,registerCollectionDraftActions,notifyCollectionDraftActions,displayFileName} from '../../desktop/collection-routing'
-const colours=['yellow','pink','mint','blue','lavender'] as const
+import {registerCollectionGuard,registerCollectionDraftActions,notifyCollectionDraftActions,displayFileName,displayPath} from '../../desktop/collection-routing'
+export const colours=['yellow','pink','mint','blue','lavender'] as const
 const colour=(v?:string)=>colours.find(c=>c===v)||'yellow'
 const pageSize=48
-type Props={id:string;childId?:string;onOpenChild:(id?:string)=>void;active?:boolean}
+type Props={id:string;childId?:string;onOpenChild:(id?:string)=>void;onOpenFile?:(id:string)=>void;active?:boolean}
 type Form={original?:Entry;entry:Entry}
-function textOf(html:string){const t=document.createElement('template');t.innerHTML=html;return Array.from(t.content.childNodes,n=>n.textContent||'').join('\n')}
 function simpleHTML(html:string){
  const t=document.createElement('template');t.innerHTML=html
  return Array.from(t.content.querySelectorAll('*')).every(el=>['P','BR','B','STRONG','I','EM','U','MARK'].includes(el.tagName)&&
   Array.from(el.attributes).every(a=>el.tagName==='MARK'&&['style','data-color'].includes(a.name)))
 }
-function StickyFormat({initial,onChange,disabled}:{initial:string;onChange:(html:string)=>void;disabled:boolean}){
+export function StickyFormat({initial,onChange,disabled}:{initial:string;onChange:(html:string)=>void;disabled:boolean}){
  const host=useRef<HTMLDivElement>(null),editor=useRef<Editor|null>(null),change=useRef(onChange);change.current=onChange
  const [ready,setReady]=useState(false),[marks,setMarks]=useState<string[]>([])
  useEffect(()=>{
@@ -34,10 +38,12 @@ function StickyFormat({initial,onChange,disabled}:{initial:string;onChange:(html
  {controls.map(({mark,label,Icon})=><button key={mark} type="button" disabled={!ready||disabled} aria-label={label} title={label} aria-pressed={marks.includes(mark)} onMouseDown={e=>e.preventDefault()} onClick={()=>editor.current?.chain().focus().toggleMark(mark).run()}><Icon/></button>)}</div><div ref={host}/></div>
 }
 function liveChild(id:string,owner:string){const x=get(id);return x&&x.parentId===owner&&isSticky(x)&&!trashed(id)?x:undefined}
-export default function StickyCollection({id,childId,onOpenChild}:Props){
+const buildStickyExportRow:CollectionExportBuilder=async(row,{signal})=>{signal.throwIfAborted();const note=linkedNote(row),target=note?displayPath(note.id):stickyLinkedNoteId(row)?'Linked note unavailable':'Standalone';const date=new Date(row.updated);return {id:row.id,title:title(row),group:target,fields:[{label:'Linked note',value:target},{label:'Colour',value:row.color||'yellow'},{label:'Updated',value:Number.isFinite(date.getTime())?date.toLocaleString():'Unknown date'}],richHtml:row.html??''}}
+export default function StickyCollection({id,childId,onOpenChild,onOpenFile}:Props){
  const [revision,setRevision]=useState(0),[query,setQuery]=useState(''),[page,setPage]=useState(0),[form,setForm]=useState<Form|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('')
  const running=useRef(false),route=useRef<string|undefined>(undefined),formRef=useRef<Form|null>(null),dirtyRef=useRef(false),saveRef=useRef<()=>Promise<boolean>>(async()=>false)
- useEffect(()=>{const listener=(e:Event)=>{const detail=(e as CustomEvent).detail;if(!detail||(detail.kind==='entries'&&(detail.parents.includes(id)||detail.ids.includes(id)))){setRevision(n=>n+1);notifyCollectionDraftActions(id)}};window.addEventListener('study-change',listener);return()=>window.removeEventListener('study-change',listener)},[id])
+ const pathDeps=useRef<Set<string>>(new Set())
+ useEffect(()=>{const listener=(e:Event)=>{const detail=(e as CustomEvent).detail;if(!detail||(detail.kind==='entries'&&(detail.parents.includes(id)||detail.ids.includes(id)||detail.ids.some((changedId:string)=>pathDeps.current.has(changedId))||detail.ids.includes(stickyLinkedNoteId(formRef.current?.entry)||'')||detail.linkedNotes?.some((noteId:string)=>stickyLinkedNoteId(formRef.current?.entry)===noteId||linkedStickyRows(noteId).some(x=>x.parentId===id))))){setRevision(n=>n+1);notifyCollectionDraftActions(id)}};window.addEventListener('study-change',listener);return()=>window.removeEventListener('study-change',listener)},[id])
  useEffect(()=>{
   if(route.current===childId)return
   route.current=childId;setError('')
@@ -62,7 +68,7 @@ export default function StickyCollection({id,childId,onOpenChild}:Props){
   running.current=true;setBusy(true);setError('')
   try{
    const entry={...current.entry,html,name:current.entry.name.trim()||textOf(html).trim().split('\n')[0].slice(0,100)||'Sticky note',updated:Date.now()}
-   const committed=await saveCollectionItemManual(entry,[],current.original)
+   const committed=await saveCollectionItemWithProgress(entry,[],current.original)
    // If an editor transaction arrives between click and disabled render,
    // preserve that newer draft rather than closing over the saved snapshot.
    const latest=formRef.current
@@ -82,8 +88,11 @@ export default function StickyCollection({id,childId,onOpenChild}:Props){
  function submit(e:React.FormEvent){e.preventDefault();void saveSticky()}
 
  const entries=useMemo(()=>kids(id).filter(isSticky).sort((a,b)=>b.updated-a.updated||a.id.localeCompare(b.id)),[id,revision])
- const filtered=useMemo(()=>{const q=norm(query);return q?entries.filter(x=>norm(x.name+' '+textOf(x.html||'')).includes(q)):entries},[entries,query])
+ const filtered=useMemo(()=>{const q=norm(query);return q?entries.filter(x=>norm(x.name+' '+textOf(x.html||'')+' '+(linkedNote(x)?.name??'')).includes(q)):entries},[entries,query])
  const last=Math.max(0,Math.ceil(filtered.length/pageSize)-1),p=Math.min(page,last)
+ const groups=new Map<string,{note?:Entry;linked:boolean;entries:Entry[]}>()
+ for(const x of filtered.slice(p*pageSize,(p+1)*pageSize)){const key=stickyLinkedNoteId(x)||'',group=groups.get(key)||{note:linkedNote(x),linked:!!key,entries:[]};group.entries.push(x);groups.set(key,group)}
+ pathDeps.current=new Set(Array.from(groups.values()).flatMap(g=>g.note?chain(g.note.parentId).map(e=>e.id):[]))
  const trash=(entry:Entry)=>modal('Move sticky to Trash?',<p>“{title(entry)}” will stay in Trash until you restore or permanently delete it.</p>,'Move to Trash',async()=>{const x=liveChild(entry.id,id);if(x!==entry)throw Error('This sticky changed. Reopen it and try again.');await patch(x.id,{trash:Date.now(),updated:Date.now()});toast('Sticky moved to Trash.')},true)
  const duplicate=(entry:Entry)=>modal('Duplicate sticky',<p>Make an independent copy in this sticky file?</p>,'Duplicate',async()=>{const x=liveChild(entry.id,id);if(x!==entry)throw Error('This sticky changed. Reopen it and try again.');await transfer([x.id],id,true);toast('Sticky duplicated.')})
  if(form){
@@ -92,16 +101,17 @@ export default function StickyCollection({id,childId,onOpenChild}:Props){
   <form className="sticky-collection-form scroll" onSubmit={submit}>
    <label>Title (optional)<input aria-label="Sticky title" value={entry.name} onChange={e=>update({name:e.target.value})} maxLength={160} disabled={busy}/></label>
    <div role="group" aria-label="Sticky colour" className="sticky-collection-colours"><span>Colour</span>{colours.map(c=><button key={c} type="button" data-colour={c} aria-label={c+' sticky colour'} aria-pressed={colour(entry.color)===c} disabled={busy} onClick={()=>update({color:c})}>{colour(entry.color)===c?'✓':''}</button>)}</div>
+   <OptionalStickyNoteLink entry={entry} disabled={busy} onChange={trick=>update({trick})}/>
    {simple?<StickyFormat key={entry.id} initial={entry.html||''} onChange={html=>update({html})} disabled={busy}/>:<><p className="muted">This existing sticky contains content beyond the small sticky editor. Its original text and attachments will be preserved unchanged.</p><div className="sticky-collection-preview" dangerouslySetInnerHTML={{__html:clean(entry.html||'')}}/></>}
    {error&&<p role="alert" className="delete">{error}</p>}
    <div className="row sticky-collection-actions"><B label="Cancel sticky" disabled={busy} on={cancel}>Cancel</B><button type="submit" className="primary" disabled={busy}>{busy?'Saving…':'Save sticky'}</button></div>
   </form></section>
  }
- return <section className="sticky-collection panel" aria-label="Sticky Notes"><div className="row sticky-collection-head"><strong>Sticky Notes</strong><B cls="primary" label="Add sticky" on={add}><Plus/>Add sticky</B></div>
+ return <section className="sticky-collection panel" aria-label="Sticky Notes"><div className="row sticky-collection-head"><strong>Sticky Notes</strong><CollectionExportButton ownerId={id} buildRow={buildStickyExportRow}/><B cls="primary" label="Add sticky" on={add}><Plus/>Add sticky</B></div>
  <div className="row sticky-collection-search"><Search/><input type="search" aria-label="Search sticky notes" placeholder="Search sticky notes…" value={query} onChange={e=>{setQuery(e.target.value);setPage(0)}}/></div>
  <div className="scroll sticky-collection-scroll">{error&&<p role="alert">{error}<B label="Return to sticky list" on={finish}>Back</B></p>}
- {!filtered.length?<div className="empty"><StickyNote/><p>{query?'No matching sticky notes.':'No sticky notes yet.'}</p></div>:<div className="sticky-collection-grid">{filtered.slice(p*pageSize,(p+1)*pageSize).map(x=><article key={x.id} data-sticky-id={x.id} className="sticky-collection-paper" data-colour={colour(x.color)}>
-  <button type="button" className="sticky-collection-hit" aria-label={'Edit sticky: '+title(x)} onClick={()=>open(x)}><strong>{title(x)}</strong><div dangerouslySetInnerHTML={{__html:clean(x.html||'')}}/></button>
-  <div className="row sticky-collection-card-actions"><B label={'Duplicate '+title(x)} on={()=>duplicate(x)}><Copy/></B><B label={'Move '+title(x)+' to Trash'} on={()=>trash(x)}><Trash2/></B></div></article>)}</div>}
+ {!filtered.length?<div className="empty"><StickyNote/><p>{query?'No matching sticky notes.':'No sticky notes yet.'}</p></div>:<>{[...groups].map(([key,group])=><section key={key} className="sticky-linked-group"><div className="row sticky-linked-group-heading"><div><strong>{group.note?title(group.note):group.linked?'Linked note unavailable':'Standalone sticky notes'}</strong>{group.note&&<small className="sticky-linked-destination" title={displayPath(group.note.parentId)}><Link2 size={13} aria-hidden="true"/> Linked · {displayPath(group.note.parentId)}</small>}</div>{group.note&&<B label={'Open linked note '+title(group.note)} disabled={!onOpenFile} on={()=>onOpenFile?.(group.note!.id)}><ExternalLink size={14}/>Open note</B>}</div><div className="sticky-collection-grid">{group.entries.map(x=><article key={x.id} data-sticky-id={x.id} className="sticky-collection-paper" data-colour={colour(x.color)}>
+  <button type="button" className="sticky-collection-hit" aria-label={'Edit sticky: '+title(x)} onClick={()=>open(x)}>{showPaperTitle(x)&&<strong>{title(x)}</strong>}<div dangerouslySetInnerHTML={{__html:clean(x.html||'')}}/></button>
+  <div className="row sticky-collection-card-actions"><B label={'Duplicate '+title(x)} on={()=>duplicate(x)}><Copy/></B><B label={'Move '+title(x)+' to Trash'} on={()=>trash(x)}><Trash2/></B></div></article>)}</div></section>)}</>}
  </div>{last>0&&<div className="row sticky-collection-pages"><B label="Previous sticky page" disabled={p===0} on={()=>setPage(p-1)}><ChevronLeft/></B><span>Page {p+1} of {last+1}</span><B label="Next sticky page" disabled={p===last} on={()=>setPage(p+1)}><ChevronRight/></B></div>}</section>
 }

@@ -111,7 +111,7 @@ try{
    dom.window.confirm=()=>true;await click('Save note',w);await until(()=>module.kids(notes.id).length===1,'manual note saved');assert.equal(openCount(),5);await desktop()
  })
  await test('Concept and sticky manual Save keep children out of window list',async()=>{
-   await click('Show Ideas.concept');let w=await until(active,'concept');await click('Add concept',w);await change('Concept text','Tamil concept',w);assert.equal(module.kids(concept.id).length,0);await textClick('Save',w);await until(()=>module.kids(concept.id).length===1,'concept saved');await desktop()
+   await click('Show Ideas.concept');let w=await until(active,'concept');await click('Add concept',w);await change('Concept text','Tamil concept',w);await change('Concept memory trick','Tamil concept recall',w);assert.equal(module.kids(concept.id).length,0);await textClick('Save',w);await until(()=>module.kids(concept.id).length===1,'concept saved');await desktop()
    await click('Show Reminders.sticky');w=await until(active,'sticky');await click('Add sticky',w);await change('Sticky title','Tamil sticky',w);const stickyEditor=await until(()=>w.querySelector('.sticky-collection-editor')?.editor,'sticky text editor');stickyEditor.commands.setContent('<p>தமிழ் sticky body</p>');await sleep(40);assert.equal(module.kids(sticky.id).length,0);await textClick('Save sticky',w);await until(()=>module.kids(sticky.id).length===1,'sticky saved');assert.equal(openCount(),5);await desktop()
  })
  await test('Flowchart unsaved form Cancel leaves no child; legacy note opens unchanged',async()=>{

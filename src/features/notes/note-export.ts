@@ -2,10 +2,12 @@
  * persistence; the saved note remains the input. */
 import {type Entry,clean,db,link,title} from '../../storage/store'
 import {rasterMime} from '../../shared/common'
+import {LINKED_FLOWCHART_SELECTOR,savedFlowchart,renderLinkedFlowchart} from '../flowcharts/linked-flowchart'
 const WIDTH=800,MAX_HEIGHT=12000,MAX_PIXELS=12_000_000,MAX_HTML=1_000_000,MAX_IMAGES=80,MAX_IMAGE_BYTES=12*1024*1024
-const STYLE=`
+export const VISUAL_EXPORT_STYLE=`
 *{box-sizing:border-box}html,body{margin:0;padding:0;background:white;color:#17212b}
-article{display:flow-root;width:100%;padding:32px;font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-wrap:anywhere;background:#fff;color:#17212b}
+.collection-export-row{display:flow-root;padding-bottom:14px;border-bottom:1px solid #d6dde4;margin-bottom:14px}.collection-export-row h2{margin-top:0}.collection-export-group{font-size:18px;color:#344d64}.collection-export-row>section{min-width:0}.collection-export-row .meta{margin:0 0 8px}.collection-export-row img{max-width:100%;height:auto}.collection-export-field{white-space:pre-wrap;margin:.3em 0}.collection-export-row pre{break-inside:auto}.collection-export-heading{margin-bottom:16px}.collection-export-row h3{break-after:avoid}
+article{display:flow-root;width:100%;padding:32px;font:16px/1.55 system-ui,-apple-system,"Segoe UI","Noto Sans Tamil",sans-serif;overflow-wrap:anywhere;background:#fff;color:#17212b}
 h1{font-size:28px;margin:0 0 8px;line-height:1.3;font-weight:700}h2,h3,h4,h5,h6{line-height:1.3;margin:1em 0 .4em}
 p{margin:.55em 0;white-space:pre-wrap}ul,ol{padding-inline-start:1.6em}li>p{margin:.15em 0}
 .meta{font-size:12px;color:#566375;border-bottom:1px solid #d6dde4;padding:0 0 12px;margin:0 0 16px;white-space:pre-wrap}
@@ -14,6 +16,7 @@ code{font-family:ui-monospace,monospace}table{border-collapse:collapse;max-width
 blockquote{border-left:3px solid #9caab5;padding-left:12px;margin:.5em 0;color:#415265}
 a{color:#205a9c;text-decoration:underline}figure{margin:12px 0;break-inside:avoid;max-width:100%}figure img{max-width:100%;height:auto;vertical-align:top}figcaption{font-size:13px;color:#415265;white-space:pre-wrap}
 .file-label{font-size:13px;border:1px solid #d5dce3;padding:10px;border-radius:5px;color:#435365;white-space:pre-wrap}
+.linked-paper{border:1px solid #d6b94f;background:#fff7cc;padding:10px;margin:8px 0;border-radius:6px;break-inside:avoid}.linked-paper h3{margin:0 0 5px;font-size:16px}
 input[type=checkbox]{margin:0 6px 0 0}label{display:inline}hr{border:0;border-top:1px solid #d5dce3}
 @media print{article{padding:0;width:auto}figure img{max-height:235mm;object-fit:contain}pre{break-inside:auto}tr{break-inside:avoid}@page{margin:14mm}body{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
 `
@@ -22,11 +25,12 @@ const safeFile=(name:string,ext:string)=>(name.trim().replace(/[<>:"/\\|?*\u0000
 function bounded<T>(p:Promise<T>,message:string,ms=15000){let alarm:ReturnType<typeof setTimeout>;return Promise.race([p,new Promise<never>((_,reject)=>{alarm=setTimeout(()=>reject(Error(message)),ms)})]).finally(()=>clearTimeout(alarm!))}
 function dataUrl(blob:Blob){return bounded(new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(Error('Unable to read an attachment.'));reader.readAsDataURL(blob)}),'Attachment read timed out.')}
 function makeLabel(text:string){const p=document.createElement('div');p.className='file-label';p.textContent=text;return p}
-export async function prepareNoteExport(entry:Entry){
- const html=entry.html??'';if(html.length>MAX_HTML)throw Error('This note is too large for visual export. Export a workspace backup to keep all content.')
+export async function prepareNoteExport(entry:Entry,linked:readonly Entry[]=[],signal=new AbortController().signal){
+ const html=entry.html??'';if(html.length+linked.reduce((size,x)=>size+(x.html?.length??0)+x.name.length,0)>MAX_HTML)throw Error('This note is too large for visual export. Export a workspace backup to keep all content.')
  const article=document.createElement('article'),heading=document.createElement('h1'),meta=document.createElement('p'),body=document.createElement('section')
  heading.textContent=title(entry);meta.className='meta';const date=new Date(entry.updated);meta.textContent=[Number.isFinite(date.getTime())?date.toLocaleDateString():'Unknown date',entry.label??''].filter(Boolean).join('  ·  ')
  body.innerHTML=clean(html);article.append(heading,meta,body)
+ if(linked.length){const h=document.createElement('h2');h.textContent='Sticky Notes';body.append(h);for(const sticky of linked){const paper=document.createElement('section'),label=document.createElement('h3'),content=document.createElement('div');paper.className='linked-paper';label.textContent=title(sticky);content.innerHTML=clean(sticky.html??'');paper.append(label,content);body.append(paper)}}
  // Whitelist inline presentation properties; never allow source-bearing CSS
  // values, arbitrary URLs, custom properties or document-position tricks.
  for(const element of body.querySelectorAll<HTMLElement>('*')){
@@ -37,7 +41,21 @@ export async function prepareNoteExport(entry:Entry){
  let images=0,total=0,nonVisual=0
  // Only known raster types with matching bytes are inlined. Missing or
  // unreadable images have explicit placeholders; no fake complete PNG.
- for(const figure of body.querySelectorAll<HTMLElement>('figure')){
+ for(const figure of body.querySelectorAll<HTMLElement>('figure[data-asset],figure[data-src],'+LINKED_FLOWCHART_SELECTOR)){
+  signal.throwIfAborted()
+  if(figure.matches(LINKED_FLOWCHART_SELECTOR)){
+   const id=figure.getAttribute('data-flowchart')||'',row=savedFlowchart(id)
+   let diagram
+   if(row)try{diagram=await renderLinkedFlowchart(row.answer??'',signal)}catch{signal.throwIfAborted()}
+   if(row!==savedFlowchart(id))throw Error('A linked flowchart changed during export. Retry using the saved diagram.')
+   if(row&&diagram){
+    if(++images>MAX_IMAGES||(total+=new TextEncoder().encode(diagram.svg).length)>MAX_IMAGE_BYTES)throw Error('Too many or too-large images for visual export. Export a workspace backup instead.')
+    const image=document.createElement('img');image.alt=title(row)+' diagram';image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(diagram.svg);image.style.width='100%';image.style.height='auto'
+    const label=document.createElement('figcaption');label.textContent='Linked flowchart: '+title(row);figure.replaceChildren(image,label)
+   }else{nonVisual++;figure.replaceChildren(makeLabel(row?'Linked flowchart preview unavailable: '+title(row):'Linked flowchart unavailable.'))}
+   for(const attr of Array.from(figure.attributes))if(attr.name.startsWith('data-'))figure.removeAttribute(attr.name)
+   continue
+  }
   const {asset,media,src,caption,width,align}=figure.dataset
   const name=caption||'Attachment'
   if(asset){
@@ -51,9 +69,9 @@ export async function prepareNoteExport(entry:Entry){
   else{nonVisual++;figure.replaceChildren(makeLabel('Unsupported attachment'))}
   for(const attr of Array.from(figure.attributes))if(attr.name.startsWith('data-'))figure.removeAttribute(attr.name)
  }
- return {article,images,nonVisual}
+ return {article,images,nonVisual,imageBytes:total}
 }
-function docHtml(article:HTMLElement){return '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"><style>'+STYLE+'</style></head><body>'+article.outerHTML+'</body></html>'}
+function docHtml(article:HTMLElement){return '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"><style>'+VISUAL_EXPORT_STYLE+'</style></head><body>'+article.outerHTML+'</body></html>'}
 async function mountFrame(article:HTMLElement){
  const frame=document.createElement('iframe');frame.setAttribute('sandbox','allow-same-origin allow-modals');frame.title='Local note export';frame.tabIndex=-1;frame.setAttribute('aria-hidden','true')
  Object.assign(frame.style,{position:'fixed',left:'-10000px',top:'0',width:WIDTH+'px',height:'800px',border:'0',pointerEvents:'none'})
@@ -66,8 +84,8 @@ async function mountFrame(article:HTMLElement){
   return frame
  }catch(error){frame.remove();throw error}
 }
-export async function printNotePdf(entry:Entry,stillCurrent=()=>true){
- const prepared=await prepareNoteExport(entry),frame=await mountFrame(prepared.article)
+export async function printPreparedArticle(article:HTMLElement,stillCurrent=()=>true){
+ const frame=await mountFrame(article)
  if(!stillCurrent()){frame.remove();return null}
  const view=frame.contentWindow
  if(!view||typeof view.print!=='function'){frame.remove();throw Error('Printing is not available in this browser.')}
@@ -77,10 +95,14 @@ export async function printNotePdf(entry:Entry,stillCurrent=()=>true){
  const cleanup=()=>{clearTimeout(timer);frame.remove()}
  view.addEventListener('afterprint',cleanup,{once:true});timer=setTimeout(cleanup,10*60*1000)
  try{view.focus();view.print()}catch(error){cleanup();throw error}
- return {nonVisual:prepared.nonVisual}
+ return true
 }
-export async function downloadNotePng(entry:Entry,stillCurrent=()=>true){
- const prepared=await prepareNoteExport(entry),frame=await mountFrame(prepared.article)
+export async function printNotePdf(entry:Entry,stillCurrent=()=>true,linked:readonly Entry[]=[]){
+ const prepared=await prepareNoteExport(entry,linked)
+ return await printPreparedArticle(prepared.article,stillCurrent)?{nonVisual:prepared.nonVisual}:null
+}
+export async function encodePreparedPng(preparedArticle:HTMLElement,stillCurrent=()=>true):Promise<Blob|null>{
+ const frame=await mountFrame(preparedArticle)
  try{
   const article=frame.contentDocument?.querySelector('article');if(!article)throw Error('Export content is unavailable.')
   const height=Math.ceil(article.getBoundingClientRect().height)+2
@@ -90,9 +112,9 @@ export async function downloadNotePng(entry:Entry,stillCurrent=()=>true){
   // sentinel outside the captured document detects engines that silently skip
   // foreignObject rendering; it is cropped out before download.
   const root=document.createElement('div');root.setAttribute('xmlns','http://www.w3.org/1999/xhtml');root.style.cssText='width:'+WIDTH+'px;background:#fff;'
-  const style=document.createElement('style');style.textContent=STYLE
+  const style=document.createElement('style');style.textContent=VISUAL_EXPORT_STYLE
   const marker=document.createElement('div');marker.style.cssText='height:2px;width:2px;background:rgb(17,137,211)'
-  root.append(style,marker,prepared.article.cloneNode(true))
+  root.append(style,marker,preparedArticle.cloneNode(true))
   const serialized=new XMLSerializer().serializeToString(root)
   const svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+WIDTH+'" height="'+(height+2)+'" viewBox="0 0 '+WIDTH+' '+(height+2)+'"><foreignObject width="100%" height="100%">'+serialized+'</foreignObject></svg>'
   const image=new Image()
@@ -107,8 +129,23 @@ export async function downloadNotePng(entry:Entry,stillCurrent=()=>true){
   const blob=await bounded(new Promise<Blob>((resolve,reject)=>cropped.toBlob(value=>value?resolve(value):reject(Error('Unable to create PNG.')),'image/png')),'PNG encoding timed out.')
   cropped.width=cropped.height=0
   if(!stillCurrent())return null
-  const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=safeFile(title(entry),'png');document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000)
-  return {nonVisual:prepared.nonVisual}
+  return blob
  }catch(error){if(error instanceof DOMException&&error.name==='SecurityError')throw Error('This browser cannot safely export rich PNG. Use Print / Save as PDF instead.');throw error}
  finally{frame.remove()}
 }
+
+export async function downloadNotePng(entry:Entry,stillCurrent=()=>true,linked:readonly Entry[]=[]){
+ const prepared=await prepareNoteExport(entry,linked),blob=await encodePreparedPng(prepared.article,stillCurrent)
+ if(!blob||!stillCurrent())return null
+ downloadVisualBlob(blob,safeFile(title(entry),'png'))
+ return {nonVisual:prepared.nonVisual}
+}
+export function downloadVisualBlob(blob:Blob,name:string){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);try{a.click()}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000)}}
+export async function measurePreparedArticle(article:HTMLElement){
+ const frame=await mountFrame(article)
+ try{const rendered=frame.contentDocument?.querySelector('article');if(!rendered)throw Error('Export layout unavailable.')
+  const top=rendered.getBoundingClientRect().top
+  return {height:Math.ceil(rendered.getBoundingClientRect().height)+2,blocks:Array.from(rendered.children,el=>({top:el.getBoundingClientRect().top-top,bottom:el.getBoundingClientRect().bottom-top}))}
+ }finally{frame.remove()}
+}
+export const VISUAL_EXPORT_MAX_HEIGHT=Math.min(MAX_HEIGHT,Math.floor(MAX_PIXELS/WIDTH))
