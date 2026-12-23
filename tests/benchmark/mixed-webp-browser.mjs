@@ -90,7 +90,7 @@ try{
  await stat(join(dist,'index.html'));await stat(join(dist,'image-optimizer-worker.js'));
  const appRoot=resolve(dist,'..'),encoderSource=await readFile(join(appRoot,'src/features/media/image-codecs.ts'),'utf8'),packageSource=JSON.parse(await readFile(join(appRoot,'package.json'),'utf8'))
  assert.ok(/lossless\s*:\s*1/.test(encoderSource)&&/exact\s*:\s*1/.test(encoderSource)&&/quality\s*:\s*60/.test(encoderSource)&&/method\s*:\s*1/.test(encoderSource),'Benchmark requires selected pinned lossless method1 quality60 in build source')
- report.environment.imageEncoder={sourceSha256:createHash('sha256').update(encoderSource).digest('hex'),webpDependency:packageSource.dependencies?.['@jsquash/webp'],studyContentRoute:{lossless:true,exact:true,method:1,qualityEffort:60},photoRoute:{quality:Number(encoderSource.match(/lossless:0,quality:(\d+)/)?.[1]||0),method:2,maxLongSide:1920,note:'Only photo-like category may use verified lossy WebP; study text is pixel exact'}};
+ report.environment.imageEncoder={sourceSha256:createHash('sha256').update(encoderSource).digest('hex'),webpDependency:packageSource.dependencies?.['@jsquash/webp'],studyContentRoute:{lossless:true,exact:true,method:1,qualityEffort:60},paperRoute:{only:'over-cap opaque textured PNG scan',maxRGBDelta:2,protectedInkColorEdgeHalo:2,sameDimensions:true},photoRoute:{quality:Number(encoderSource.match(/lossless:0,quality:(\d+)/)?.[1]||0),method:2,maxLongSide:1920,note:'Only photo-like category may use verified lossy photo WebP'}};
  await new Promise((r,j)=>server.listen(0,'127.0.0.1',r).once('error',j))
  const url='http://127.0.0.1:'+server.address().port+prefix
  const errors=[],workers=[]
@@ -210,7 +210,8 @@ try{
    t=performance.now();const result=await optimize(source);workerElapsedMs+=performance.now()-t
    if(result.kind!=='optimized'||!(result.bytes instanceof ArrayBuffer)||!result.bytes.byteLength)throw Error('Eligible synthetic '+original.cat+' upload rejected '+n+': '+(result.reason||'invalid result'))
    const photo=result.mode==='photo';if(photo&&!original.cat.startsWith('photo'))throw Error('Study image was destructively classified as photo: '+n)
-   const chosen=new Blob([result.bytes],{type:'image/webp'}),decision=photo?'photo':'lossless'
+   const paper=result.mode==='paper';if(paper&&original.cat!=='scanned-png')throw Error('Paper optimization escaped scanned PNG class '+n)
+   const chosen=new Blob([result.bytes],{type:'image/webp'}),decision=photo?'photo':paper?'paper':'lossless'
    if(chosen.size>300000)throw Error('Eligible synthetic fixture exceeds mandatory 300 KB cap '+n+': '+chosen.size+' bytes; benchmark fails, rejected input not counted as savings')
    // Mandatory WebP output is independently decoded for the sample set.
    // All ordinary nonphoto outcomes must preserve original dimensions;
@@ -218,11 +219,23 @@ try{
    if(!photo&&(result.width!==original.width||result.height!==original.height))throw Error('Study image geometry changed '+n)
    if(result.width>original.width||result.height>original.height||result.width<=0||result.height<=0)throw Error('Invalid optimized dimensions '+n)
    const selectedHash=await digest(await chosen.arrayBuffer())
-   const group=decisionGroups[original.cat]??={count:0,originalBytes:0,storedBytes:0,optimized:0,photo:0,lossless:0,perAssetSavings:[]}
+   const group=decisionGroups[original.cat]??={count:0,originalBytes:0,storedBytes:0,optimized:0,photo:0,paper:0,lossless:0,perAssetSavings:[]}
    group.count++;group.originalBytes+=source.size;group.storedBytes+=chosen.size;group.optimized++;group[decision]++;group.perAssetSavings.push(100*(1-chosen.size/source.size))
-   if(n<12){t=performance.now();const b=await nativePixels(chosen),a=await nativePixels(source,b.w,b.h);if(b.w!==result.width||b.h!==result.height)throw Error('Independent WebP decode dimensions differ '+n)
-    if(!photo){if(a.w!==original.width||a.h!==original.height||a.rgbaSha!==b.rgbaSha)throw Error('Independent exact study RGBA mismatch '+n)}
+   if(n<12||paper){t=performance.now();const b=await nativePixels(chosen),a=await nativePixels(source,b.w,b.h);if(b.w!==result.width||b.h!==result.height)throw Error('Independent WebP decode dimensions differ '+n)
+    if(!photo&&!paper){if(a.w!==original.width||a.h!==original.height||a.rgbaSha!==b.rgbaSha)throw Error('Independent exact study RGBA mismatch '+n)}
     let metrics=null
+    if(paper){
+     // Independent verification: construct a summed-area mask of all
+     // nonpaper pixels and strong edges, then verify every changed pixel
+     // is outside a 2px halo, has the same alpha, and a shared RGB delta <=2.
+     const w=a.w,h=a.h,mask=new Uint8Array(w*h),prefix=new Uint32Array((w+1)*(h+1)),src=a.data,dst=b.data
+     const edge=(i,j)=>Math.max(...[0,1,2].map(k=>Math.abs(src[4*i+k]-src[4*j+k])))>=18
+     for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x,rgb=[src[4*i],src[4*i+1],src[4*i+2]];if(src[4*i+3]!==255||Math.min(...rgb)<205||Math.max(...rgb)-Math.min(...rgb)>20)mask[i]=1;if(x+1<w&&edge(i,i+1))mask[i]=mask[i+1]=1;if(y+1<h&&edge(i,i+w))mask[i]=mask[i+w]=1}
+     for(let y=1;y<=h;y++)for(let x=1;x<=w;x++){const i=y*(w+1)+x;prefix[i]=mask[(y-1)*w+x-1]+prefix[i-1]+prefix[i-w-1]-prefix[i-w-2]}
+     let changed=0,protectedCount=0,sum=0,sq=0,max=0
+     for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=4*(y*w+x),x0=Math.max(0,x-2),x1=Math.min(w,x+3),y0=Math.max(0,y-2),y1=Math.min(h,y+3),protectedArea=prefix[y1*(w+1)+x1]-prefix[y0*(w+1)+x1]-prefix[y1*(w+1)+x0]+prefix[y0*(w+1)+x0],delta=dst[i]-src[i];if(protectedArea)protectedCount++;if(src[i+3]!==dst[i+3]||dst[i+1]-src[i+1]!==delta||dst[i+2]-src[i+2]!==delta||Math.abs(delta)>2||(protectedArea&&delta))throw Error('Paper scan pixel guard failed '+n+' '+x+','+y);if(delta)changed++;max=Math.max(max,Math.abs(delta));sum+=Math.abs(delta);sq+=delta*delta}
+     metrics={mae:sum/(w*h),psnr:sq===0?99:10*Math.log10(255*255*w*h/sq),maxChannelDelta:max,protectedCount,changed,protectedExact:true};if(!changed||!protectedCount||metrics.psnr<45||metrics.mae>1.2)throw Error('Independent paper quality gate failed '+JSON.stringify({n,metrics}))
+    }
     if(photo){let sum=0,sq=0,count=0;const hist=new Uint32Array(256);for(let i=0;i<a.data.length;i+=4){if(a.data[i+3]!==255||b.data[i+3]!==255)throw Error('Photo alpha changed');for(let k=0;k<3;k++){const d=Math.abs(a.data[i+k]-b.data[i+k]);sum+=d;sq+=d*d;hist[d]++;count++}}let h=0,p95=0;for(;p95<255;p95++){h+=hist[p95];if(h>=count*.95)break}metrics={mae:sum/count,psnr:sq===0?99:10*Math.log10(255*255/(sq/count)),p95};if(metrics.mae>6||metrics.psnr<32||metrics.p95>16)throw Error('Independent visual quality gate failed '+JSON.stringify({n,metrics}))}
     sampleVerifyElapsedMs+=performance.now()-t;pixelSamples.push({index:n,category:original.cat,decision,sourceRGBAHash:a.rgbaSha,storedRGBAHash:b.rgbaSha,metrics,sourceDimensions:[original.width,original.height],storedDimensions:[b.w,b.h]})}
    const name='qa-image-'+pad(n)+'.webp'
@@ -266,7 +279,7 @@ try{
    if(new Set(hashes.map(h=>h.hash)).size!==count||new Set(originalStats.map(h=>h.sha256)).size!==count)throw Error('Duplicate fixture image hash')
    const totalOptimized=Object.values(decisionGroups).reduce((n,g)=>n+g.optimized,0)
    if(totalOptimized===0)throw Error('Actual production optimizer did not choose any verified smaller image; cannot claim optimized dataset')
-   return {entries:sorted,assets:hashes,mediaBytes,originalStats,decisionGroups,pixelSamples,ingestion:{actualProductionWorker:true,studyFixturePhotoOptimized:0,photoOptimized:Object.values(decisionGroups).reduce((n,g)=>n+g.photo,0),acceptedCount:count,rejectedCount:0,workerElapsedMs:Math.round(workerElapsedMs*100)/100,generationElapsedMs:Math.round(generationElapsedMs*100)/100,independentSampleVerifyMs:Math.round(sampleVerifyElapsedMs*100)/100,totalOptimized,totalKept:count-totalOptimized},counts:{entries:sorted.length,assets:hashes.length,cards:sorted.filter(e=>e.type==='card').length,folders:sorted.filter(e=>e.type==='folder').length,concepts:sorted.filter(e=>e.type==='concept').length,flowcharts:sorted.filter(e=>e.type==='flowchart').length,stickyNotes:sorted.filter(e=>e.label==='Study Desktop Sticky Note v1').length}}
+   return {entries:sorted,assets:hashes,mediaBytes,originalStats,decisionGroups,pixelSamples,ingestion:{actualProductionWorker:true,studyFixturePhotoOptimized:0,paperOptimized:Object.values(decisionGroups).reduce((n,g)=>n+g.paper,0),photoOptimized:Object.values(decisionGroups).reduce((n,g)=>n+g.photo,0),acceptedCount:count,rejectedCount:0,workerElapsedMs:Math.round(workerElapsedMs*100)/100,generationElapsedMs:Math.round(generationElapsedMs*100)/100,independentSampleVerifyMs:Math.round(sampleVerifyElapsedMs*100)/100,totalOptimized,totalKept:count-totalOptimized},counts:{entries:sorted.length,assets:hashes.length,cards:sorted.filter(e=>e.type==='card').length,folders:sorted.filter(e=>e.type==='folder').length,concepts:sorted.filter(e=>e.type==='concept').length,flowcharts:sorted.filter(e=>e.type==='flowchart').length,stickyNotes:sorted.filter(e=>e.label==='Study Desktop Sticky Note v1').length}}
   }finally{stop();db.close()}
  },{count,perImage})
  report.measurements.seedMs=ms(seedStart);report.fixture={...report.fixture,...expected.counts,mediaBytes:expected.mediaBytes,minImageBytes:Math.min(...expected.assets.map(a=>a.size)),maxImageBytes:Math.max(...expected.assets.map(a=>a.size)),uniqueHashes:expected.assets.length}

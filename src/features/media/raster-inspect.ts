@@ -1,5 +1,6 @@
 /** Conservative header/metadata preflight before decoding user-provided images.
  * No metadata is stripped from a file we decide to retain. */
+export const MAX_NEW_WEBP_BYTES=300000
 export const OPTIMIZE_MAX_BYTES=16*1024*1024
 export const OPTIMIZE_MAX_PIXELS=4*1024*1024
 export const OPTIMIZE_MAX_DIMENSION=4096

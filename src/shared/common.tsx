@@ -2,6 +2,7 @@ import {beginOperationProgress,subscribeOperationProgress,getOperationProgress,g
 import React,{useEffect,useState} from 'react'
 import {type Entry,type Asset,uid,db,toast,link,clean,assertWrite,saveUploadedAsset,beginAttachmentIngestion} from '../storage/store'
 import {optimizeUploadedRaster} from '../features/media/image-optimizer-client'
+import {MAX_NEW_WEBP_BYTES} from '../features/media/raster-inspect'
 import {Star,X} from 'lucide-react'
 import {createRoot} from 'react-dom/client'
 /** Small, original vector artwork, shared by Finder, search results, Trash and Dock. */
@@ -121,7 +122,7 @@ export async function rasterMime(blob:Blob):Promise<string>{
  }
  return ''
 }
-export const MAX_NEW_WEBP_BYTES=300000
+export {MAX_NEW_WEBP_BYTES}
 export function assertNewWebpSize(bytes:number){
  if(bytes>MAX_NEW_WEBP_BYTES)throw Error('This image cannot be converted to WebP within 300 KB without risking readability. Crop or split the image and try again. Nothing was saved.')
 }
@@ -143,7 +144,7 @@ async function prepareAttachmentBytes(f:File,_image=false){
   if(await rasterMime(blob)!=='image/webp')throw Error('WebP conversion did not produce a valid image. Nothing was saved.')
   assertNewWebpSize(blob.size)
   const saving=100*(1-blob.size/source.size)
-  const message=(mime==='image/webp'?'Verified existing WebP':result.mode==='photo'?'Compact WebP photo':'Pixel-exact WebP')+(saving>0?' · '+saving.toFixed(1)+'% smaller':saving<0?' · '+(-saving).toFixed(1)+'% larger to preserve image':' · same size')
+  const message=(mime==='image/webp'?'Verified existing WebP':result.mode==='photo'?'Compact WebP photo':result.mode==='paper'?'Compact WebP scan · paper texture adjusted':'Pixel-exact WebP')+(saving>0?' · '+saving.toFixed(1)+'% smaller':saving<0?' · '+(-saving).toFixed(1)+'% larger to preserve image':' · same size')
   return {blob,mime:'image/webp',message}
  }finally{island.end()}
 }

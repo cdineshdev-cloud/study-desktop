@@ -2,9 +2,10 @@
  * sources use the verified exact original/lossless path. Only confidently
  * photo-like opaque media may use one smaller lossy WebP image for all views.
  * Heuristics are not OCR; bias towards preserving source resolution/details. */
-import {inspectRaster,OPTIMIZE_MAX_BYTES} from './raster-inspect'
-import {optimizeRasterBlob,verifyLosslessCandidate,type NativeDecoder,type OptimizedImage} from './image-optimization'
+import {inspectRaster,OPTIMIZE_MAX_BYTES,MAX_NEW_WEBP_BYTES} from './raster-inspect'
+import {optimizeRasterBlob,verifyLosslessCandidate,pixelsEqual,type NativeDecoder,type OptimizedImage} from './image-optimization'
 import type {Pixels,RasterCodecs} from './image-codecs'
+import {compactScanPaper} from './scan-paper'
 export const PHOTO_QUALITY=76,PHOTO_LONG_SIDE=1920
 type AdaptiveCodecs=RasterCodecs
 type Resize=(source:Pixels,w:number,h:number)=>Promise<Pixels>
@@ -56,7 +57,23 @@ export async function optimizeAdaptiveRaster(blob:Blob,mime:string,codecs:Adapti
   if(header.kind==='jpeg'){for(let i=3;i<p.data.length;i+=4)if(p.data[i]!==255)return {kind:'keep',reason:'pixel-mismatch'}}
   const exact=async()=>verifyLosslessCandidate(blob,p.width,p.height,p,await codecs.encode(p),codecs,header.kind!=='jpeg',native,webpOnly)
   // Already decoded: preserve exact path without a second full source decode.
-  if(!photoEvidence(p).photoLike)return await exact()
+  if(!photoEvidence(p).photoLike){
+   const verified=await exact()
+   // Only new PNG scans and only after a proven exact candidate exceeds
+   // the hard cap. Other types (especially JPEG and entropy) remain exact
+   // or rejected. No adjustment for already acceptable study images.
+   if(!webpOnly||header.kind!=='png'||verified.kind!=='optimized'||verified.bytes.byteLength<=MAX_NEW_WEBP_BYTES)return verified
+   const paper=compactScanPaper(p)
+   if(!paper)return verified
+   const encoded=await codecs.encode(paper)
+   if(encoded.byteLength>MAX_NEW_WEBP_BYTES)return verified
+   const output=inspectRaster(new Uint8Array(encoded),'image/webp'),candidate=new Blob([encoded],{type:'image/webp'})
+   if(!output.eligible||!output.lossless||output.width!==p.width||output.height!==p.height)return verified
+   // Codec and native renderer must both reproduce the entire bounded
+   // transformed raster exactly; the exact original was verified above.
+   if(!pixelsEqual(paper,await codecs.webp(encoded))||!pixelsEqual(paper,await native(candidate,p.width,p.height)))return verified
+   return {kind:'optimized',mode:'paper',bytes:encoded,width:p.width,height:p.height,originalBytes:blob.size,needsRenderCheck:false}
+  }
   // Verify native decode corresponds to the original raw decode before
   // compressing a PNG/WebP. JPEG pixels already came from native.
   if(header.kind!=='jpeg'&&!photoQuality(p,await native(blob,p.width,p.height)).ok)return await exact()

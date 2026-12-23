@@ -1,5 +1,8 @@
-name: Manual representative smart-WebP browser benchmark
+name: Isolated mixed WebP browser benchmark
 on:
+  push:
+    branches: [paper-scan-benchmark]
+    paths: ['.github/workflows/representative-benchmark.yml']
   workflow_dispatch:
     inputs:
       fixture:
@@ -17,7 +20,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: study-representative-benchmark
+  group: study-mixed-webp-benchmark
   cancel-in-progress: false
 jobs:
   benchmark:
@@ -36,16 +39,16 @@ jobs:
         run: |
           npm ci --prefix qa/browser
           qa/browser/node_modules/.bin/playwright install --with-deps chromium
-      - name: Isolated representative smart-ingestion benchmark
+      - name: Isolated mixed WebP cap benchmark
         timeout-minutes: 35
         env:
           STUDY_PLAYWRIGHT_MODULE: ${{ github.workspace }}/qa/browser/node_modules/playwright
           STUDY_BENCH_IMAGES: ${{ inputs.fixture == 'representative-1000' && '1000' || '12' }}
           STUDY_BENCH_ALLOW_LARGE: ${{ inputs.fixture == 'representative-1000' && 'YES' || 'NO' }}
-          STUDY_BENCH_REPORT: ${{ runner.temp }}/representative-webp-report.json
+          STUDY_BENCH_REPORT: ${{ runner.temp }}/mixed-webp-report.json
           STUDY_BENCH_RESTART_AFTER_INGEST: ${{ inputs.session_mode == 'restart-after-ingest' && 'YES' || 'NO' }}
-        run: node tests/benchmark/representative-browser.mjs dist
+        run: node tests/benchmark/mixed-webp-browser.mjs dist
       - name: Show synthetic report only
         if: always()
         run: |
-          test ! -f "$RUNNER_TEMP/representative-webp-report.json" || cat "$RUNNER_TEMP/representative-webp-report.json"
+          test ! -f "$RUNNER_TEMP/mixed-webp-report.json" || cat "$RUNNER_TEMP/mixed-webp-report.json"

@@ -1,6 +1,6 @@
 import {inspectRaster,OPTIMIZE_MAX_BYTES,type KeepReason} from './raster-inspect'
 import type {Pixels,RasterCodecs} from './image-codecs'
-export type OptimizedImage={kind:'optimized';bytes:ArrayBuffer;width:number;height:number;originalBytes:number;needsRenderCheck:boolean;mode?:'lossless'|'photo';originalWidth?:number;originalHeight?:number}|{kind:'keep';reason:KeepReason}
+export type OptimizedImage={kind:'optimized';bytes:ArrayBuffer;width:number;height:number;originalBytes:number;needsRenderCheck:boolean;mode?:'lossless'|'photo'|'paper';originalWidth?:number;originalHeight?:number}|{kind:'keep';reason:KeepReason}
 export type NativeDecoder=(blob:Blob,width:number,height:number)=>Promise<Pixels>
 const valid=(p:Pixels,w:number,h:number)=>p.width===w&&p.height===h&&p.data.length===w*h*4
 export function pixelsEqual(a:Pixels,b:Pixels):boolean{
