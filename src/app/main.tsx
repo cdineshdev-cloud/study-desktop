@@ -200,18 +200,20 @@ function spotlight(open:(id:string)=>void){
    if(!query){setResult(null);return}
    const controller=new AbortController(),rows:Entry[]=[],started=performance.now()
    const timer=window.setTimeout(async()=>{
-    let next=cursor,pinned:Entry[]=[],lastPublishedRows=0,lastPublishAt=0
+    let next=cursor,pinned:Entry[]=[],lastPublishedRows=0,lastPublishAt=0,lastYieldAt=performance.now(),usedFallback=false
     const publish=(done:boolean,error='')=>{if(!controller.signal.aborted)setResult({query,revision,cursor,rows:rows.slice(),pinned:cursor?[]:pinned,next:done?next:null,error,done})}
     try{
      pinned=await searchTitlePreview(query,controller.signal);if(controller.signal.aborted)return
      const omit=new Set(pinned.map(x=>x.id)),capacity=100-(cursor?0:pinned.length)
      if(pinned.length&&!cursor)publish(false)
-     const waitForFallback=async()=>{const delay=110-(performance.now()-started);if(delay<=0||controller.signal.aborted)return
+     const waitForFallback=async()=>{usedFallback=true;const delay=110-(performance.now()-started);if(delay<=0||controller.signal.aborted)return
       await new Promise<void>(resolve=>{const done=()=>{clearTimeout(timer);controller.signal.removeEventListener('abort',done);resolve()};const timer=window.setTimeout(done,delay);controller.signal.addEventListener('abort',done,{once:true})})}
-     do{const page=await searchSelectiveCommittedPage(query,next,capacity-rows.length,96,controller.signal,waitForFallback);rows.push(...page.rows.filter(x=>!omit.has(x.id)));next=page.next
+     do{usedFallback=false;let published=false;const page=await searchSelectiveCommittedPage(query,next,capacity-rows.length,96,controller.signal,waitForFallback,256);rows.push(...page.rows.filter(x=>!omit.has(x.id)));next=page.next
       if(controller.signal.aborted)return
-      if(rows.length>lastPublishedRows&&next&&rows.length<capacity&&(lastPublishedRows===0||performance.now()-lastPublishAt>=80)){lastPublishedRows=rows.length;lastPublishAt=performance.now();publish(false)}
-      if(next&&rows.length<capacity)await new Promise(r=>setTimeout(r,0))
+      if(rows.length>lastPublishedRows&&next&&rows.length<capacity&&(lastPublishedRows===0||performance.now()-lastPublishAt>=80)){lastPublishedRows=rows.length;lastPublishAt=performance.now();published=true;publish(false)}
+      // Keep existing warm-index scheduling. Cold IndexedDB already yields between
+      // transactions; give React and input another turn on publication or after 8ms.
+      if(next&&rows.length<capacity&&(!usedFallback||published||performance.now()-lastYieldAt>=8)){await new Promise(r=>setTimeout(r,0));lastYieldAt=performance.now()}
      }while(next&&rows.length<capacity)
      publish(true)
     }catch(e){if(!controller.signal.aborted){next=null;publish(true,e instanceof Error?e.message:'Search unavailable')}}
