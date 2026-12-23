@@ -245,9 +245,16 @@ try{
  release='broken-B';await startUpdate(page)
  await page.waitForFunction(()=>window.__studyUpdateStates?.includes('redundant'),undefined,{timeout:180000})
  assert.ok(served.some(r=>r.release==='broken-B'&&r.leaf===markerPath.slice(2)&&r.sha!==entry.sha256),'Corrupt marker was never actually served')
- await pollAwaited('interrupted B cache deletion',()=>page.evaluate(async version=>!(await caches.keys()).includes(version),versionB),Boolean,30000)
- await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready')
+ // Chromium may automatically retry the same corrupt release between a
+ // cache-absence poll and the next shell snapshot. Stop the real HTTP
+ // origin after actual redundant/corrupt-marker proof, so a second attempt
+ // cannot fetch/install B. Any in-flight retry must also fail and clean up.
+ await stopServer();assert.equal(server.listening,false)
+ const quiescent=await pollAwaited('all interrupted B attempts quiescent and A exact',()=>shell(page),s=>s?.installing===null&&s.waiting===null&&s.active==='activated'&&s.unchangedController===true&&s.offlineUI==='ready'&&s.status.version===versionA&&s.status.ready===true&&s.status.expected===assetsA.length&&s.status.cached===assetsA.length&&!s.caches.includes(versionB),60000)
+ assert.ok(!quiescent.caches.includes(versionB),'Interrupted B cache survived')
  const failed=await assertShell(page,versionA,assetsA.length)
+ assert.equal(failed.installing,null,'Broken retry still installing after origin stopped')
+ assert.equal(failed.unchangedController,true,'A controller changed after interrupted B')
  assert.ok(!failed.caches.includes(versionB),'Interrupted B cache survived')
  assert.ok(failed.caches.includes('qa-unrelated-synthetic-cache'))
  assert.equal((await editor.innerText()).trim(),interrupted);await save(win)
@@ -263,7 +270,7 @@ try{
   const observer=new MutationObserver(check);observer.observe(document.body,{subtree:true,childList:true,characterData:true});check()
   window.__waitingCueObserverCleanup=()=>observer.disconnect()
  })
- release='B';await startUpdate(page)
+ release='B';await listen(port);assert.equal(server.listening,true);await startUpdate(page)
  const waiting=await exactWaitingB(page)
  await page.waitForFunction(()=>window.__waitingCueShown===true)
  assert.equal(await page.evaluate(()=>window.__waitingCuePointerEvents),'none','Waiting notice must never intercept editor interaction')
