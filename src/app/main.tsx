@@ -2,7 +2,7 @@ import {beginOperationProgress} from '../shared/operation-progress'
 import React,{useEffect,useLayoutEffect,useState,useRef,useMemo,useCallback,lazy,Suspense} from 'react'
 import {createRoot} from 'react-dom/client'
 import {ArrowLeft,ChevronLeft,ChevronRight,Search,Settings,Trash2,FileText,Layers3,Folder,Plus,X,Maximize2,Minus,Copy,Download,Upload,Monitor,ChevronUp} from 'lucide-react'
-import {type Entry,type Position,type StudyChange,isCollection,items,groups,positions,prefs,db,init,get,kids,title,path,chain,searchTitlePreview,searchCommittedPage,norm,type SearchCursor,put,fresh,pos,unsaved,toast,warning,changed,trashed,backup,readBackup,exportBackupReceipt,verifyBackupReceipt,clearWorkspace,type BackupReceipt,patch,setPrefs,beginAttachmentIngestion,purge,topIds,tree,link,restoreLocation,restoreNameTaken,restoreTrash,restoreSuggestedName} from '../storage/store'
+import {type Entry,type Position,type StudyChange,isCollection,items,groups,positions,prefs,db,init,get,kids,title,path,chain,searchTitlePreview,searchSelectiveCommittedPage,norm,type SearchCursor,put,fresh,pos,unsaved,toast,warning,changed,trashed,backup,readBackup,exportBackupReceipt,verifyBackupReceipt,clearWorkspace,type BackupReceipt,patch,setPrefs,beginAttachmentIngestion,purge,topIds,tree,link,restoreLocation,restoreNameTaken,restoreTrash,restoreSuggestedName} from '../storage/store'
 import {B,Icon,modal,field,pick,storeFile,wallpaper} from '../shared/common'
 import Finder from '../desktop/finder'
 import {isInlineStickyDraftOwner} from '../features/sticky/sticky'
@@ -196,7 +196,7 @@ function spotlight(open:(id:string)=>void){
      const omit=new Set(pinned.map(x=>x.id)),capacity=100-(cursor?0:pinned.length)
      if(pinned.length&&!cursor)publish(false)
      const delay=110-(performance.now()-started);if(delay>0)await new Promise(r=>setTimeout(r,delay));if(controller.signal.aborted)return
-     do{const page=await searchCommittedPage(query,next,capacity-rows.length,96,controller.signal);rows.push(...page.rows.filter(x=>!omit.has(x.id)));next=page.next
+     do{const page=await searchSelectiveCommittedPage(query,next,capacity-rows.length,96,controller.signal);rows.push(...page.rows.filter(x=>!omit.has(x.id)));next=page.next
       if(controller.signal.aborted)return
       if(rows.length>lastPublishedRows&&next&&rows.length<capacity&&(lastPublishedRows===0||performance.now()-lastPublishAt>=80)){lastPublishedRows=rows.length;lastPublishAt=performance.now();publish(false)}
       if(next&&rows.length<capacity)await new Promise(r=>setTimeout(r,0))
