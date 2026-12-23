@@ -40,7 +40,7 @@ try{
  let input=await openSearch();const complete=async()=>{await page.waitForFunction(()=>document.querySelector('#results')?.dataset.searchComplete==='true');assert.equal(await page.locator('#results [role=alert]').count(),0)}
  const labels=()=>page.locator('#results button.match').evaluateAll(es=>es.map(e=>e.getAttribute('aria-label')))
  const search=async(q,expected)=>{await input.fill(q);await complete();assert.deepEqual(await labels(),expected)}
- const closeSearch=async()=>{await page.keyboard.press('Escape');await page.getByRole('dialog',{name:'Spotlight'}).waitFor({state:'hidden'})}
+ const closeSearch=async()=>{const d=page.getByRole('dialog',{name:'Spotlight'});await btn(d,'Close dialog').click();await d.waitFor({state:'hidden'})}
  const warm=async()=>{await page.waitForFunction(()=>window.__bodyProbe.events.some(e=>e.kind==='reply'&&e.operation==='build'&&e.result?.docs>0),undefined,{timeout:185000});const e=await page.evaluate(()=>window.__bodyProbe.events.find(e=>e.kind==='reply'&&e.operation==='build'&&e.result?.docs>0));assert.ok(e.result.records<=150000&&e.result.retainedBytes<=32*1024*1024);return e.result}
  await search('bodytoken-'+pad(Math.floor(n/2)),['Open '+name(Math.floor(n/2))]);const build=await warm()
  const beginCapture=()=>page.evaluate(()=>Object.assign(window.__bodyProbe,{capture:true,gets:0,scans:0,maxTxGets:0,maxGetAll:0}))

@@ -2,8 +2,6 @@ name: Study Desktop isolated native body index
 on:
   push:
     branches: [qa-body-index-5k]
-    paths:
-      - '.github/workflows/body-index-native-diagnostic.yml'
 permissions:
   contents: read
 jobs:
