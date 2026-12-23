@@ -26,8 +26,12 @@ async function createFolder(page,scope,name){
  await launch.focus();await launch.press('Enter')
  const menu=await wait(page.getByRole('menu',{name:'File actions'}))
  await menu.getByRole('menuitem',{name:'New Folder',exact:true}).press('Enter')
- const dlg=await wait(page.locator('dialog[open]'));await dlg.locator('input[name=name]').fill(name)
- await btn(dlg,'Create').click();await dlg.waitFor({state:'hidden'})
+ const dlg=await wait(page.locator('dialog[open]'))
+ // Native close() clears [open] before its queued close event runs cleanup
+ // and restores focus. Wait for the actual mounted dialog to be removed.
+ const mounted=page.locator('dialog[aria-label='+JSON.stringify(await dlg.getAttribute('aria-label'))+']')
+ assert.equal(await mounted.count(),1);await dlg.locator('input[name=name]').fill(name)
+ await btn(dlg,'Create').click();await mounted.waitFor({state:'detached'})
 }
 async function keyboardFinderItems(page,scope){
  await wait(btn(scope,'Finder QA Alpha — Folder'));await wait(btn(scope,'Finder QA Beta — Folder'))
@@ -119,8 +123,14 @@ try{
   const response=await page.goto(url,{waitUntil:'domcontentloaded'});assert.equal(response?.status(),200)
   await wait(btn(page,'Create or manage desktop'))
   await createFolder(page,page,'Finder keyboard QA')
-  const tile=await wait(btn(page,'Finder keyboard QA — Folder'));await tile.focus();await page.keyboard.press('Enter')
-  await page.waitForFunction(()=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')==='Finder keyboard QA')
+  const tile=await wait(btn(page,'Finder keyboard QA — Folder'))
+  try{
+   await tile.focus();assert.ok(await tile.evaluate(el=>document.activeElement===el),'Created folder must own keyboard focus after dialog cleanup');await page.keyboard.press('Enter')
+   await page.waitForFunction(()=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')==='Finder keyboard QA')
+  }catch(error){
+   const detail=await page.evaluate(()=>({focus:{tag:document.activeElement?.tagName,label:document.activeElement?.getAttribute('aria-label'),className:String(document.activeElement?.className??'')},dialogs:[...document.querySelectorAll('dialog')].map(d=>({label:d.getAttribute('aria-label'),open:d.open})),windows:[...document.querySelectorAll('.window')].map(w=>({label:w.getAttribute('aria-label'),active:w.classList.contains('active'),hidden:w.hidden}))}))
+   console.error('FINDER_INITIAL_KEYBOARD_OPEN_FAILURE '+JSON.stringify({phone,detail}));throw error
+  }
   const win=page.locator('.window.active:not([hidden])'),key=await win.getAttribute('data-win'),scope=page.locator('[data-win='+JSON.stringify(key)+']')
   await createFolder(page,scope,'Finder QA Alpha');await createFolder(page,scope,'Finder QA Beta')
   assert.equal(await page.locator('[data-win]').count(),1,'opening folder fixtures must not open other windows')
