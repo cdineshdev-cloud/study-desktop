@@ -311,7 +311,7 @@ export async function searchCommittedPage(query:string,after:SearchCursor|null,l
    }catch(e){fail(e)}}
   }catch(e){fail(e)}
  })
- while(scanned<budget&&rows.length<limit){check();const page=await batch(last,Math.min(32,budget-scanned));check();if(!page.values.length){more=false;break}
+ while(scanned<budget&&rows.length<limit){check();const page=await batch(last,Math.min(64,budget-scanned));check();if(!page.values.length){more=false;break}
   let processed=0,start=performance.now()
   for(const entry of page.values){check();const committed=get(entry.id);if(!committed)throw Error('Workspace changed during search. Try again.')
    scanned++;processed++;last=entry.id

@@ -140,11 +140,16 @@ try{
  })
  await test('Native getAll batch bounds, oversized singleton, continuation and cursor compatibility',async()=>{
   await module.patch('n-010',{html:'<p>oversized needle '+('x'.repeat(200000))+'</p>'})
-  const original=IDBObjectStore.prototype.getAll,keyOriginal=IDBObjectStore.prototype.getAllKeys,counts=[]
-  IDBObjectStore.prototype.getAll=function(q,n){if(this.name==='entries')counts.push(n);return original.call(this,q,n)}
+  await module.patch('n-011',{html:'<p>'+('m'.repeat(70000))+'</p>'});await module.patch('n-012',{html:'<p>'+('m'.repeat(70000))+'</p>'})
+  const original=IDBObjectStore.prototype.getAll,keyOriginal=IDBObjectStore.prototype.getAllKeys,counts=[],sizes=[]
+  IDBObjectStore.prototype.getAll=function(q,n){const request=original.call(this,q,n);if(this.name==='entries'){counts.push(n);request.addEventListener('success',()=>{const values=request.result;const units=values.reduce((sum,row)=>sum+Object.values(row).reduce((n,v)=>typeof v==='string'?n+v.length:v!==null&&typeof v==='object'?Infinity:n,128),0);sizes.push({count:values.length,units})})}return request}
   try{let next=null,rows=[],scanned=0
    do{const r=await module.searchCommittedPage('oversized needle',next,1,23);assert.ok(r.scanned<=23);rows.push(...r.rows);scanned+=r.scanned;next=r.next}while(next)
-   assert.equal(scanned,228);assert.deepEqual(rows.map(x=>x.id),['n-010']);assert.ok(counts.length>0&&counts.every(n=>n>=1&&n<=32));assert.ok(counts.includes(1))
+   assert.equal(scanned,228);assert.deepEqual(rows.map(x=>x.id),['n-010']);assert.ok(counts.length>0&&counts.every(n=>n>=1&&n<=23));assert.ok(counts.includes(1))
+   assert.ok(sizes.every(b=>b.count<=1||b.units<=128*1024));assert.ok(sizes.some(b=>b.count===1&&b.units>128*1024))
+   counts.length=0;sizes.length=0;next=null;rows=[];scanned=0
+   do{const r=await module.searchCommittedPage('oversized needle',next,100,96);assert.ok(r.scanned<=96&&r.rows.length<=100);rows.push(...r.rows);scanned+=r.scanned;next=r.next}while(next)
+   assert.equal(scanned,228);assert.deepEqual(rows.map(x=>x.id),['n-010']);assert.ok(counts.includes(64)&&counts.every(n=>n>=1&&n<=64));assert.ok(counts.includes(1));assert.ok(sizes.every(b=>b.count<=1||b.units<=128*1024));assert.ok(sizes.some(b=>b.count===1&&b.units>128*1024))
   }finally{IDBObjectStore.prototype.getAll=original}
   try{IDBObjectStore.prototype.getAllKeys=undefined;const exact=await module.searchCommittedPage('oversized needle',null,1,256);assert.deepEqual(exact.rows.map(x=>x.id),['n-010'])}finally{IDBObjectStore.prototype.getAllKeys=keyOriginal}
  })
