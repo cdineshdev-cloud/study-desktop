@@ -1638,3 +1638,15 @@ body:has(#toast:not([hidden])) #root:has(.window.active:not([hidden])) .dynamic-
 #dock-shell.mobile-dock:has(#dock:not([hidden])){gap:3px}
 @media(prefers-reduced-transparency:reduce),(prefers-contrast:more){#dock-shell>.dock-shell-actions{background:var(--sheet)}}
 @media(forced-colors:active){#dock-shell>.dock-shell-actions>button:focus-visible{outline-color:Highlight}}
+
+/* Legacy pre-collection explicit Save/Cancel, compact inline board controls. */
+.legacy-manual-actions{position:sticky;bottom:0;z-index:2;flex-wrap:wrap;justify-content:flex-end;background:var(--base);padding:8px 2px;border-top:1px solid var(--line);margin-top:10px}
+.legacy-manual-actions>span{margin-inline-end:auto;font-size:.78rem;color:var(--sub)}
+.legacy-manual-actions>[role=alert]{flex:1 1 100%;margin:0;overflow-wrap:anywhere}
+.legacy-manual-actions button{min-height:40px}
+.sticky-card>.sticky-rich{flex:1;min-height:0}
+.sticky-inline-actions{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:3px;padding:2px 4px;border-top:1px solid #6853232c;background:#ffffff31}
+.sticky-inline-actions small{margin-right:auto;color:#6f684d;font-size:.68rem;line-height:1.2}
+.sticky-inline-actions button{color:#493d28;min-height:27px;padding:3px 7px;font-size:.75rem;box-shadow:none}
+.sticky-inline-actions button:last-child{font-weight:650;background:#68532322}
+@media(max-width:650px),(pointer:coarse){.sticky-inline-actions button{min-height:44px;min-width:48px}}

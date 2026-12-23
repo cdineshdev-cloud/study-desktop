@@ -1,4 +1,5 @@
 import {openDesktopActions} from '../desktop-actions-helper.mjs'
+import {legacyCommitted,saveLegacyDraft} from './manual-legacy-save.mjs'
 /** Actual Chromium A -> interrupted B -> valid B service-worker update safety.
  * Only localhost, synthetic learning content, disposable persistent profile.
  * B uses the exact same built app bytes plus one harmless hashed marker.
@@ -119,7 +120,7 @@ async function exactFlowSource(chart,source){
  if(await field.count())assert.equal(await field.inputValue(),source,'Flowchart source changed')
  else{const pre=chart.locator('.collection-code');if(!await pre.isVisible())await chart.getByText('Original Mermaid code',{exact:true}).click();await pre.waitFor({state:'visible'});assert.equal(await pre.textContent(),source,'Saved Flowchart source changed')}
 }
-async function save(win){await win.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:45000})}
+async function save(win,before){await saveLegacyDraft(win,before,true)}
 async function startUpdate(page){
  await page.evaluate(async()=>{
   const reg=await navigator.serviceWorker.ready
@@ -213,11 +214,11 @@ async function verifyFlowchartPreviewAndExport(page,chart,source,expectedLabels,
  await exactFlowSource(chart,source)
  return semantic
 }
-async function recordDirtyDuringWaiting(page,win,editor,text){
+async function recordDirtyDuringWaiting(page,win,editor,text,before){
  await page.evaluate(async()=>{
   const reg=await navigator.serviceWorker.ready,controller=navigator.serviceWorker.controller
   window.__studyDirtyObserver?.disconnect();window.__studyDirtyStates=[]
-  const inspect=()=>{const status=document.querySelector('.window.active [role=status][aria-live=polite]')?.textContent||'';if(/Unsaved changes|Saving locally/.test(status))window.__studyDirtyStates.push({status,waiting:reg.waiting?.state,unchangedController:navigator.serviceWorker.controller===controller,ui:document.documentElement.dataset.studyOffline})}
+  const inspect=()=>{const status=document.querySelector('.window.active .legacy-manual-actions [role=status]')?.textContent||'';if(/Unsaved changes|Saving locally/.test(status))window.__studyDirtyStates.push({status,waiting:reg.waiting?.state,unchangedController:navigator.serviceWorker.controller===controller,ui:document.documentElement.dataset.studyOffline})}
   const observer=new MutationObserver(inspect);observer.observe(document.body,{subtree:true,childList:true,characterData:true})
   window.__studyDirtyObserver=observer
  })
@@ -227,7 +228,7 @@ async function recordDirtyDuringWaiting(page,win,editor,text){
  assert.ok(proof.some(x=>/Unsaved changes|Saving locally/.test(x.status)&&x.waiting==='installed'&&x.unchangedController),'Could not observe a dirty editor under waiting B and unchanged A')
  console.log('PWA_DIRTY_DURING_WAITING '+JSON.stringify(proof))
  assert.equal((await editor.innerText()).trim(),text)
- await save(win)
+ await save(win,before)
 }
 try{
  let {context,page}=await launch();await navigate(page);await ready(page,versionA,assetsA.length)
@@ -238,14 +239,14 @@ try{
  const note='QA update safety note',initial='தமிழ் A initial note',interrupted='தமிழ் A draft before interrupted B',valid='தமிழ் A draft before valid B',finalText='தமிழ் A dirty while B waiting · saved'
  // New files use collection UI and explicit Save. Seed exactly one legacy
  // leaf only in this fresh synthetic profile so the A/B test keeps the
- // original autosaving dirty-editor safety scenario intact.
+ // original explicit dirty-editor safety scenario intact.
  await seedLegacyNote(page,note);await closeContext(context)
  ;({context,page}=await launch());await navigate(page);await ready(page,versionA,assetsA.length)
  let win=await openRoot(page,note,'Note'),editor=await wait(win.locator('.editor.tiptap[contenteditable=true]'))
- await editor.fill(initial);await editor.blur();await save(win)
+ const emptyLegacy=await legacyCommitted(win);await editor.fill(initial);await editor.blur();await save(win,emptyLegacy)
 
  phase='interrupted B install while A editor remains open'
- await editor.fill(interrupted)
+ const beforeInterrupted=await legacyCommitted(win);await editor.fill(interrupted)
  release='broken-B';await startUpdate(page)
  await page.waitForFunction(()=>window.__studyUpdateStates?.includes('redundant'),undefined,{timeout:180000})
  assert.ok(served.some(r=>r.release==='broken-B'&&r.leaf===markerPath.slice(2)&&r.sha!==entry.sha256),'Corrupt marker was never actually served')
@@ -261,11 +262,11 @@ try{
  assert.equal(failed.unchangedController,true,'A controller changed after interrupted B')
  assert.ok(!failed.caches.includes(versionB),'Interrupted B cache survived')
  assert.ok(failed.caches.includes('qa-unrelated-synthetic-cache'))
- assert.equal((await editor.innerText()).trim(),interrupted);await save(win)
+ assert.equal((await editor.innerText()).trim(),interrupted);await save(win,beforeInterrupted)
  console.log('PASS_INTERRUPTED_B '+JSON.stringify({states:await page.evaluate(()=>window.__studyUpdateStates),active:versionA,corruptMarkerFetched:true}))
 
  phase='valid B waiting with old A editor open'
- await editor.fill(valid)
+ const beforeValid=await legacyCommitted(win);await editor.fill(valid)
  // Observe the short-lived notice while B installs. Its absence after
  // expensive hash verification is not a false failure if it was visible.
  await page.evaluate(()=>{
@@ -282,7 +283,7 @@ try{
  assert.ok(waiting.cacheNames.includes(versionA)&&waiting.cacheNames.includes(versionB),'Both complete versions must coexist while B waits')
  assert.equal(await page.evaluate(async({version,path})=>(await(await caches.open(version)).match(new URL(path,location.href))).text(),{version:versionB,path:markerPath}),marker.toString())
  assert.equal((await editor.innerText()).trim(),valid)
- await recordDirtyDuringWaiting(page,win,editor,finalText)
+ await recordDirtyDuringWaiting(page,win,editor,finalText,beforeValid)
 
  phase='second tab lock safe refusal while A remains open'
  const blockedTab=await context.newPage();watch(blockedTab,'second-tab');await blockedTab.goto(url,{waitUntil:'domcontentloaded'})

@@ -41,8 +41,8 @@ const LinkedFlowchartNode=Node.create({
  }}
 })
 const Indent=Extension.create({name:'indent',addGlobalAttributes(){return [{types:['paragraph','heading'],attributes:{indent:{default:0,parseHTML:el=>Math.max(0,Math.min(8,parseInt(el.style.marginLeft)||0)/24),renderHTML:a=>a.indent?{style:'margin-left:'+a.indent*24+'px'}:{}}}}]}})
-export type RichEditorProps={initial:string,flowchartLinkOwner?:string,onChange:(html:string)=>void,storeAttachment?:(file:File,image:boolean,quality?:ImageQuality)=>Promise<string>,resolveAttachment?:(id:string)=>Promise<Asset|undefined>,onAttachmentBusy?:(busy:boolean)=>void,onReady?:(ready:boolean)=>void,onReadHtml?:(read:(()=>string)|undefined)=>void,onPlainTextPaste?:(text:string)=>void}
-export default function RichEditor({initial,flowchartLinkOwner,onChange,storeAttachment,resolveAttachment,onAttachmentBusy,onReady,onReadHtml,onPlainTextPaste}:RichEditorProps){
+export type RichEditorProps={initial:string,flowchartLinkOwner?:string,allowHd?:boolean,onChange:(html:string)=>void,storeAttachment?:(file:File,image:boolean,quality?:ImageQuality)=>Promise<string>,resolveAttachment?:(id:string)=>Promise<Asset|undefined>,onAttachmentBusy?:(busy:boolean)=>void,onReady?:(ready:boolean)=>void,onReadHtml?:(read:(()=>string)|undefined)=>void,onPlainTextPaste?:(text:string)=>void}
+export default function RichEditor({initial,flowchartLinkOwner,allowHd,onChange,storeAttachment,resolveAttachment,onAttachmentBusy,onReady,onReadHtml,onPlainTextPaste}:RichEditorProps){
  const ref=useRef<HTMLDivElement>(null), editor=useRef<Editor|null>(null),change=useRef(onChange);change.current=onChange
  const plainPaste=useRef(onPlainTextPaste);plainPaste.current=onPlainTextPaste
  const [ready,setReady]=useState(false),[more,setMore]=useState(false),[active,setActive]=useState(''),[textStyle,setTextStyle]=useState('p')
@@ -66,10 +66,18 @@ export default function RichEditor({initial,flowchartLinkOwner,onChange,storeAtt
   const updatePending=()=>{surface.closest('.rich-editor')?.toggleAttribute('data-attachment-busy',queued>0);if(alive){setPending(queued);onAttachmentBusy?.(queued>0);notifyClipboardTarget()}}
   const insertFile=async(f:File,ed:Editor,choose=false)=>{
    try{
-    let quality:ImageQuality='compressed'
-    if(choose){const chosen=await (await import('../../features/media/image-choice')).chooseImageFile(f,lifetime.signal,!!storeAttachment);if(!chosen)return;f=chosen.file;quality=chosen.quality}
+    // New binary ingestion is image-only, including OS paste/drop and the
+    // internal insertion event. Sniff bytes, not the supplied file extension
+    // or MIME. Reject before opening a chooser or invoking any write/stage
+    // callback. Existing generic asset references and URL media are separate.
+    if(!await rasterMime(f))throw Error('Choose a supported raster image: PNG, JPEG, WebP, GIF or BMP. Nothing was saved.')
     if(!alive||ed.isDestroyed)return
-    const im=!!(await rasterMime(f)),asset=await (storeAttachment?storeAttachment(f,im,quality):storeFile(f,im))
+    let quality:ImageQuality='compressed'
+    if(choose){const chosen=await (await import('../../features/media/image-choice')).chooseImageFile(f,lifetime.signal,allowHd??!!storeAttachment);if(!chosen)return;f=chosen.file;quality=chosen.quality}
+    if(!alive||ed.isDestroyed)return
+    if(!await rasterMime(f))throw Error('Choose a supported raster image: PNG, JPEG, WebP, GIF or BMP. Nothing was saved.')
+    if(!alive||ed.isDestroyed)return
+    const asset=await (storeAttachment?storeAttachment(f,true,quality):storeFile(f,true))
     knownAssets.add(asset)
     if(!alive||ed.isDestroyed){if(!storeAttachment)toast('Attachment saved locally but the editor closed before it could be inserted.');return}
     // Media upload is an insertion, not a replacement. The live selection may
@@ -77,7 +85,7 @@ export default function RichEditor({initial,flowchartLinkOwner,onChange,storeAtt
     // upload, or may have moved while asynchronous image processing completed.
     // Insert at its end to preserve all selected material. Do not steal focus
     // from another window while this editor remains mounted in the background.
-    const inserted=ed.commands.insertContentAt(ed.state.selection.to,{type:'media',attrs:{asset,media:im?'image':'file',caption:f.name,width:'90',align:'center'}})
+    const inserted=ed.commands.insertContentAt(ed.state.selection.to,{type:'media',attrs:{asset,media:'image',caption:f.name,width:'90',align:'center'}})
     if(!inserted)toast('Could not insert attachment. Try another location.')
    }catch(e){toast((e as Error).message)}
   };
@@ -125,13 +133,13 @@ export default function RichEditor({initial,flowchartLinkOwner,onChange,storeAtt
   const mark=({'Bold':'bold','Italic':'italic','Underline':'underline','Strikethrough':'strike','Bullets':'bulletList','Numbered list':'orderedList','Checklist':'taskList','Inline code':'code','Code block':'codeBlock','Quote':'blockquote'} as Record<string,string>)[label]
   return <button type="button" key={label} title={label} aria-label={label} disabled={!ready} aria-pressed={mark?active.split(' ').includes(mark):undefined} className={mark&&active.split(' ').includes(mark)?'pressed':''} onMouseDown={e=>e.preventDefault()} onClick={()=>run(f)}>{caption}</button>
  }
- const addFile=(accept:string)=>pick(accept,f=>ref.current?.dispatchEvent(new CustomEvent(accept==='image/*'?'choose-study-image':'insert-study-file',{detail:f})))
+ const addImage=()=>pick('image/*',f=>ref.current?.dispatchEvent(new CustomEvent('choose-study-image',{detail:f})))
  const addFlowchart=()=>{if(!flowchartLinkOwner)return;modal('Link saved flowchart',close=><FlowchartLinkPicker ownerId={flowchartLinkOwner} onSelect={row=>{
   const current=savedFlowchart(row.id),ed=editor.current;if(!current||!ed||ed.isDestroyed){toast('The saved diagram or note editor is unavailable.');return}
   if(ed.commands.insertContentAt(ed.state.selection.to,{type:'linkedFlowchart',attrs:{flowchart:current.id}}))close();else toast('Could not insert the linked diagram.')
  }}/>)}
 
- const addLink=(kind:string)=>modal(kind==='link'?'Insert hyperlink':'Insert '+kind,<label>URL<input name="url" type="url" required placeholder="https://"/></label>,'Insert',f=>{
+ const addLink=(kind:string)=>modal(kind==='link'?'Insert hyperlink':'Insert '+kind+' URL',<label>URL<input name="url" type="url" required placeholder="https://"/></label>,'Insert',f=>{
   const href=link(field(f,'url'));if(!href||(kind!=='link'&&!href.startsWith('https:')))throw Error('Enter a valid link.')
   if(kind==='youtube'&&!videoId(href))throw Error('Enter a YouTube video URL.')
   run(e=>{
@@ -158,7 +166,7 @@ export default function RichEditor({initial,flowchartLinkOwner,onChange,storeAtt
  {button('Bold',e=>e.chain().focus().toggleBold().run(),'B')}{button('Italic',e=>e.chain().focus().toggleItalic().run(),'I')}{button('Underline',e=>e.chain().focus().toggleUnderline().run(),'U')}{button('Strikethrough',e=>e.chain().focus().toggleStrike().run(),'S')}
  <select aria-label="Text style" value={textStyle} onChange={ev=>run(e=>ev.target.value==='p'?e.chain().focus().setParagraph().run():e.chain().focus().setHeading({level:Number(ev.target.value) as 1|2|3|4|5|6}).run())}><option value="p">Text</option><option value="1">Heading 1</option><option value="2">Heading 2</option><option value="3">Heading 3</option><option value="4">Heading 4</option><option value="5">Heading 5</option><option value="6">Heading 6</option></select>
  {button('Bullets',e=>e.chain().focus().toggleBulletList().run(),'• List')}{button('Numbered list',e=>e.chain().focus().toggleOrderedList().run(),'1. List')}{button('Checklist',e=>e.chain().focus().toggleTaskList().run(),'☑')}
- <button type="button" className="editor-image-choice" aria-label="Insert image" title="Insert image" disabled={!ready||pending>0} onClick={()=>addFile('image/*')}><ImageIcon aria-hidden="true"/></button>{flowchartLinkOwner&&<B label="Link flowchart" disabled={!ready} on={addFlowchart}><GitBranch/> Link diagram</B>}<button type="button" aria-label="More formatting" title="More formatting" aria-expanded={more} onClick={()=>setMore(x=>!x)}>···</button>
+ <button type="button" className="editor-image-choice" aria-label="Insert image" title="Insert image" disabled={!ready||pending>0} onClick={addImage}><ImageIcon aria-hidden="true"/></button>{flowchartLinkOwner&&<B label="Link flowchart" disabled={!ready} on={addFlowchart}><GitBranch/> Link diagram</B>}<button type="button" aria-label="More formatting" title="More formatting" aria-expanded={more} onClick={()=>setMore(x=>!x)}>···</button>
  </div>{more&&<div className="tools editor-tools extra-tools">
  <label>Size <select aria-label="Font size" defaultValue="16px" onChange={v=>run(e=>e.chain().focus().setFontSize(v.target.value).run())}>{[12,14,16,18,20,24,28,32].map(n=><option key={n}>{n}px</option>)}</select></label>
  <label>Text <input type="color" aria-label="Text color" onChange={v=>run(e=>e.chain().focus().setColor(v.target.value).run())}/></label>
@@ -168,8 +176,8 @@ export default function RichEditor({initial,flowchartLinkOwner,onChange,storeAtt
  {button('Outdent',e=>e.chain().focus().updateAttributes('paragraph',{indent:Math.max(0,(e.getAttributes('paragraph').indent||0)-1)}).run())}
  {button('Quote',e=>e.chain().focus().toggleBlockquote().run())}{button('Divider',e=>e.chain().focus().setHorizontalRule().run())}{button('Inline code',e=>e.chain().focus().toggleCode().run(),'< >')}{button('Code block',e=>e.chain().focus().toggleCodeBlock().run(),'Code block')}
  {button('Table',e=>e.chain().focus().insertTable({rows:3,cols:3,withHeaderRow:true}).run())}{button('Add table row',e=>e.chain().focus().addRowAfter().run(),'+ row')}{button('Add column',e=>e.chain().focus().addColumnAfter().run(),'+ col')}{button('Delete table',e=>e.chain().focus().deleteTable().run())}
- {['link','audio','video','youtube'].map(k=><B key={k} label={'Insert '+k} on={()=>addLink(k)}>{k}</B>)}
- <B label="Attach file" on={()=>addFile('*/*')}>Attach</B><B label="Find and replace" on={replace}>Find / replace</B>
+ {['link','audio','video','youtube'].map(k=><B key={k} label={'Insert '+k+(k==='link'?'':' URL')} on={()=>addLink(k)}>{k}</B>)}
+ <B label="Find and replace" on={replace}>Find / replace</B>
  {button('Undo',e=>e.chain().focus().undo().run(),'↶')}{button('Redo',e=>e.chain().focus().redo().run(),'↷')}
  </div>}{pending>0&&<p role="status" className="muted attachment-status">Preparing / optimizing {pending} attachment{pending===1?'':'s'}…</p>}<div ref={ref} className="editor-surface" aria-busy={!ready}/></div>
 }

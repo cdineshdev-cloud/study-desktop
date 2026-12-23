@@ -1,10 +1,11 @@
 import {beginOperationProgress} from '../shared/operation-progress'
-import React,{useEffect,useState,useRef,useMemo,useCallback,lazy,Suspense} from 'react'
+import React,{useEffect,useLayoutEffect,useState,useRef,useMemo,useCallback,lazy,Suspense} from 'react'
 import {createRoot} from 'react-dom/client'
 import {ArrowLeft,ChevronLeft,ChevronRight,Search,Settings,Trash2,FileText,Layers3,Folder,Plus,X,Maximize2,Minus,Copy,Download,Upload,Monitor,ChevronUp} from 'lucide-react'
-import {type Entry,type Position,type StudyChange,isCollection,items,groups,positions,prefs,db,init,get,kids,title,path,chain,searchCommittedPage,norm,type SearchCursor,put,fresh,pos,unsaved,toast,warning,changed,trashed,backup,readBackup,exportBackupReceipt,verifyBackupReceipt,clearWorkspace,type BackupReceipt,patch,setPrefs,beginAttachmentIngestion,purge,topIds,tree,link,restoreLocation,restoreNameTaken,restoreTrash,restoreSuggestedName} from '../storage/store'
+import {type Entry,type Position,type StudyChange,isCollection,items,groups,positions,prefs,db,init,get,kids,title,path,chain,searchTitlePreview,searchCommittedPage,norm,type SearchCursor,put,fresh,pos,unsaved,toast,warning,changed,trashed,backup,readBackup,exportBackupReceipt,verifyBackupReceipt,clearWorkspace,type BackupReceipt,patch,setPrefs,beginAttachmentIngestion,purge,topIds,tree,link,restoreLocation,restoreNameTaken,restoreTrash,restoreSuggestedName} from '../storage/store'
 import {B,Icon,modal,field,pick,storeFile,wallpaper} from '../shared/common'
 import Finder from '../desktop/finder'
+import {isInlineStickyDraftOwner} from '../features/sticky/sticky'
 import {useEntrySnapshot} from '../storage/entry-subscription'
 import {COLLECTION_NEW_ITEM,displayFileName,displayPath,resolveWindowTarget,availableCollectionRoute,canLeaveCollection,handleCollectionBack,type CollectionViewProps} from '../desktop/collection-routing'
 import Deck from '../features/terms/deck'
@@ -13,14 +14,13 @@ import DynamicIsland from '../desktop/dynamic-island'
 import SelectionTerms from '../desktop/selection-terms'
 import TermPreview from '../desktop/term-preview'
 import {ConceptDocument,FlowchartDocument} from '../features/legacy/study-files'
-import {draft,schedule,saveDraft,flushAll} from '../shared/editor/drafts'
-import SaveStatus from '../shared/editor/save-status'
+import {draft,saveDraft,flushAll} from '../shared/editor/drafts'
+import {LegacyDocument} from '../features/legacy/manual-document'
 import LazyOutletBoundary from '../shared/lazy-outlet-boundary'
 import {prepareOffline} from '../pwa/pwa'
 import OfflinePreparationStatus,{OfflineUpdateAnnouncement} from '../pwa/offline-status'
 import {fitPosition,transformPosition,displayPosition,snapTarget,snappedPosition,floatingPosition,resizeEdges,type ResizeEdge,type SnapTarget} from '../desktop/window-geometry'
 import {DockWindowButton,DockDesktopButton,DockContextMenu,type DockMenuRequest,type DockAction} from '../desktop/dock-menu'
-const Editor=React.memo(lazy(()=>import('../shared/editor/editor')))
 const NotesCollection=lazy(()=>import('../features/notes/notes-collection'))
 const ConceptsCollection=lazy(()=>import('../features/concepts/concepts-collection'))
 const FlowchartsCollection=lazy(()=>import('../features/flowcharts/flowcharts-collection'))
@@ -182,42 +182,40 @@ function TrashDialog(){
 }
 function spotlight(open:(id:string)=>void){
  function Results({close}:{close:()=>void}){
-  const [q,setQ]=useState(''),[revision,setRevision]=useState(0),[cursor,setCursor]=useState<SearchCursor|null>(null),[result,setResult]=useState<{query:string,revision:number,cursor:SearchCursor|null,rows:Entry[],next:SearchCursor|null,error:string}|null>(null)
+  const [q,setQ]=useState(''),[revision,setRevision]=useState(0),[cursor,setCursor]=useState<SearchCursor|null>(null),[result,setResult]=useState<{query:string,revision:number,cursor:SearchCursor|null,rows:Entry[],pinned:Entry[],next:SearchCursor|null,error:string,done:boolean}|null>(null)
   const query=norm(q)
   useEffect(()=>{const change=(event:Event)=>{if((event as CustomEvent).detail?.kind==='progress')return;setRevision(n=>n+1);setCursor(null)};window.addEventListener('study-change',change);return()=>window.removeEventListener('study-change',change)},[])
   useEffect(()=>{
    if(!query){setResult(null);return}
-   const controller=new AbortController(),rows:Entry[]=[]
+   const controller=new AbortController(),rows:Entry[]=[],started=performance.now()
    const timer=window.setTimeout(async()=>{
-    let next=cursor;try{
-     do{const page=await searchCommittedPage(query,next,100-rows.length,96,controller.signal);rows.push(...page.rows);next=page.next
+    let next=cursor,pinned:Entry[]=[],lastPublishedRows=0,lastPublishAt=0
+    const publish=(done:boolean,error='')=>{if(!controller.signal.aborted)setResult({query,revision,cursor,rows:rows.slice(),pinned:cursor?[]:pinned,next:done?next:null,error,done})}
+    try{
+     pinned=await searchTitlePreview(query,controller.signal);if(controller.signal.aborted)return
+     const omit=new Set(pinned.map(x=>x.id)),capacity=100-(cursor?0:pinned.length)
+     if(pinned.length&&!cursor)publish(false)
+     const delay=110-(performance.now()-started);if(delay>0)await new Promise(r=>setTimeout(r,delay));if(controller.signal.aborted)return
+     do{const page=await searchCommittedPage(query,next,capacity-rows.length,96,controller.signal);rows.push(...page.rows.filter(x=>!omit.has(x.id)));next=page.next
       if(controller.signal.aborted)return
-      if(next&&rows.length<100)await new Promise(r=>setTimeout(r,0))
-     }while(next&&rows.length<100)
-     if(!controller.signal.aborted)setResult({query,revision,cursor,rows,next,error:''})
-    }catch(e){if(!controller.signal.aborted)setResult({query,revision,cursor,rows:[],next:null,error:e instanceof Error?e.message:'Search unavailable'})}
-   },110)
+      if(rows.length>lastPublishedRows&&next&&rows.length<capacity&&(lastPublishedRows===0||performance.now()-lastPublishAt>=80)){lastPublishedRows=rows.length;lastPublishAt=performance.now();publish(false)}
+      if(next&&rows.length<capacity)await new Promise(r=>setTimeout(r,0))
+     }while(next&&rows.length<capacity)
+     publish(true)
+    }catch(e){if(!controller.signal.aborted){next=null;publish(true,e instanceof Error?e.message:'Search unavailable')}}
+   },25)
    return()=>{window.clearTimeout(timer);controller.abort()}
   },[query,revision,cursor])
   const shown=result?.query===query&&result.revision===revision&&result.cursor===cursor?result:null
-  return <><input type="search" autoFocus value={q} placeholder="Search folders and study files" aria-label="Search Study Desktop" onChange={e=>{setQ(e.target.value);setCursor(null)}}/><div id="results" aria-busy={!!query&&!shown}>{shown?.rows.map(x=><B key={x.id} cls="match" label={'Open '+displayFileName(x)} on={()=>{if(!get(x.id)||trashed(x.id)){toast('This item is no longer available.');return}close();open(x.id)}}><Icon x={x}/><span><strong>{displayFileName(x)}</strong><small>{displayPath(x.parentId)}</small></span></B>)}
-   {query&&!shown&&<p className="muted" role="status">Searching…</p>}{shown?.error&&<p role="alert">{shown.error} <button type="button" onClick={()=>setRevision(n=>n+1)}>Retry</button></p>}
-   {shown&&!shown.error&&!shown.rows.length&&<p className="muted">{cursor?'No further matching items.':'No matching items.'}</p>}
-   {shown?.next&&<B label="More search results" on={()=>setCursor(shown.next)}>More results</B>}{cursor&&shown&&<B label="First search results" on={()=>setCursor(null)}>First results</B>}
+  const render=(x:Entry)=><B key={x.id} cls="match" label={'Open '+displayFileName(x)} on={()=>{if(!get(x.id)||trashed(x.id)){toast('This item is no longer available.');return}close();open(x.id)}}><Icon x={x}/><span><strong>{displayFileName(x)}</strong><small>{displayPath(x.parentId)}</small></span></B>
+  return <><input type="search" autoFocus value={q} placeholder="Search folders and study files" aria-label="Search Study Desktop" onChange={e=>{setQ(e.target.value);setCursor(null)}}/><div id="results" data-search-complete={shown?.done?"true":"false"}>{shown?.pinned.map(render)}{shown?.rows.map(render)}
+   {query&&(!shown||!shown.done)&&<p className="muted" role="status">{shown?.pinned.length||shown?.rows.length?'Searching other records…':'Searching…'}</p>}{shown?.error&&<p role="alert">{shown.error} <button type="button" onClick={()=>setRevision(n=>n+1)}>Retry</button></p>}
+   {shown?.done&&!shown.error&&!shown.rows.length&&!shown.pinned.length&&<p className="muted">{cursor?'No further matching items.':'No matching items.'}</p>}
+   {shown?.done&&shown.next&&<B label="More search results" on={()=>setCursor(shown.next)}>More results</B>}{cursor&&shown?.done&&<B label="First search results" on={()=>setCursor(null)}>First results</B>}
   </div></>
  }
 
  modal('Spotlight',close=><Results close={close}/>,undefined,undefined,false,'spotlight')
-}
-function Document({id}:{id:string}){
- const x=get(id)!,isCard=x.type==='card',existing=draft.get(id),[name,setName]=useState(existing?.name??x.name),[answer,setAnswer]=useState(existing?.answer??x.answer??''),[trick,setTrick]=useState(existing?.trick??x.trick??'')
- const updateHtml=useCallback((html:string)=>schedule(id,{html}),[id])
- useEffect(()=>{if(!draft.has(id)&&!(document.activeElement?.closest('[aria-label="Note title"],[aria-label="Card title"]')))setName(x.name)},[x.name,id])
- return <article className="scroll document" key={id}>
- <label className="doc-title-label">{isCard?'Title (required for study)':'Note title'}<input className="document-title" aria-label={isCard?'Card title':'Note title'} placeholder={isCard?'Enter question or term':'Untitled note'} value={name} onChange={e=>{setName(e.target.value);schedule(id,{name:e.target.value})}} onBlur={()=>void saveDraft(id).catch(()=>{})}/></label>
- {isCard&&<div className="doc-fields"><label>Meaning / Answer<textarea rows={3} value={answer} onChange={e=>{setAnswer(e.target.value);schedule(id,{answer:e.target.value})}} onBlur={()=>void saveDraft(id).catch(()=>{})}/></label><label>Memory Trick<textarea rows={2} value={trick} onChange={e=>{setTrick(e.target.value);schedule(id,{trick:e.target.value})}} onBlur={()=>void saveDraft(id).catch(()=>{})}/></label><h3>Extra</h3></div>}
- <LazyOutletBoundary label="Editor"><Suspense fallback={<p className="muted">Opening editor…</p>}><Editor initial={existing?.html??x.html??''} onChange={updateHtml}/></Suspense></LazyOutletBoundary>
- <SaveStatus id={id} detail={isCard&&!name.trim()?'Untitled draft (not included in study)':'This browser only'}/></article>
 }
 type NavKind='direct'|'back'|'forward'
 type WindowContentProps={id:string,childId?:string,termPrefill?:string,windowKey:string,flowActive:boolean,collectionActive:boolean,back:string|undefined,forward:string|undefined,onOpen:(id:string)=>void,onNav:(key:string,to:string,kind?:NavKind)=>void,onChild:(key:string,childId?:string)=>void,onMinimize:(key:string)=>void,onTrash:()=>void,onAppearance:()=>void,onBackup:()=>void,onSpotlight:()=>void}
@@ -238,7 +236,7 @@ const WindowContent=React.memo(function WindowContent({id,childId,termPrefill,wi
  }
  if(x.type==='concept')return <ConceptDocument key={id} id={id}/>
  if(x.type==='flowchart')return <FlowchartDocument key={id} id={id} active={flowActive}/>
- return <Document key={id} id={id}/>
+ return <LegacyDocument key={id} id={id}/>
 })
 // Only fields consumed by shell labels/icons/navigation/availability are part
 // of shell identity. Body, answer, session and progress are not.
@@ -270,18 +268,19 @@ function App(){
  const showDesktop=useCallback(()=>{void flushAll().catch(()=>{});setDockOpen(phone);setWins(a=>a.map(w=>w.min?w:{...w,min:true}))},[phone])
  const showDesktopFromDock=useCallback((keyboard:boolean)=>{showDesktop();if(keyboard)requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock .dock-window')?.focus({preventScroll:true}))},[showDesktop])
  const focusActiveWindow=useCallback(()=>requestAnimationFrame(()=>document.querySelector<HTMLElement>('.window.active:not([hidden])>header')?.focus({preventScroll:true})),[])
- // Activity pill raises the existing owner without navigating away from its
- // selected child or invoking a draft-discard guard.
- useEffect(()=>{const focus=(event:Event)=>{const id=(event as CustomEvent<{ownerId?:string}>).detail?.ownerId;if(typeof id!=='string')return;const win=latest.current.find(w=>w.id===id);if(win){raise(win.key);focusActiveWindow()}}
+ const inlineStickyFocus=useRef<string|null>(null)
+ const revealInlineSticky=useCallback((ownerId:string)=>{inlineStickyFocus.current=ownerId;setDockOpen(false);setWins(a=>a.map(w=>w.min?w:{...w,min:true}))},[])
+ useLayoutEffect(()=>{const ownerId=inlineStickyFocus.current;if(!ownerId||wins.some(w=>!w.min))return;inlineStickyFocus.current=null;if(isInlineStickyDraftOwner(ownerId))window.dispatchEvent(new CustomEvent('study-focus-inline-sticky',{detail:{ownerId}}))},[wins])
+ useEffect(()=>{const focus=(event:Event)=>{const id=(event as CustomEvent<{ownerId?:string}>).detail?.ownerId;if(typeof id!=='string')return;const win=latest.current.find(w=>w.id===id);if(win){raise(win.key);focusActiveWindow()}else if(isInlineStickyDraftOwner(id))revealInlineSticky(id)}
   window.addEventListener('study-focus-collection-draft',focus);return()=>window.removeEventListener('study-focus-collection-draft',focus)
- },[raise,focusActiveWindow])
+ },[raise,focusActiveWindow,revealInlineSticky])
  
  // A manual form belongs to one owning file. Routes never create a
  // child window, and changing a child cannot discard an unsaved manual form.
  const routeLocks=useRef(new Set<string>())
  const sameWindow=(w:Win)=>latest.current.find(x=>x.key===w.key&&x.id===w.id&&x.childId===w.childId)
  const flushWindow=async(w:Win)=>{
-  if(isCollection(get(w.id)?.type)){if(!await canLeaveCollection(w.id))return false}
+  if(!await canLeaveCollection(w.id))return false
   // Do not block closing a clean window because another collection holds a
   // manual unsaved form. Legacy autosave fields in this window still drain.
   for(const id of [w.id,w.childId])if(id&&get(id)){
@@ -313,13 +312,16 @@ function App(){
    if(childId!==undefined&&existing.childId!==childId)onChild(existing.key,childId)
    return
   }
-  void flushAll().catch(()=>{})
-  setWins(a=>{
+  const openFresh=()=>{void flushAll().catch(()=>{});setWins(a=>{
    const found=a.find(w=>w.id===owner)
    if(found)return a.map(w=>w.key===found.key?{...w,min:false,z:++serial}:w)
    return [...a,{key:crypto.randomUUID(),id:owner,childId,back:[],forward:[],min:false,z:++serial,p:initialPos(owner||'desktop',a.length)}]
-  })
- },[raise,onChild])
+  })}
+  if(isInlineStickyDraftOwner(owner)){void canLeaveCollection(owner).then(allowed=>{if(!allowed){revealInlineSticky(owner);return}
+   const current=resolveWindowTarget(id);if(!current||current.ownerId!==owner||current.childId!==childId){toast('This item is no longer available.');return}openFresh()
+  }).catch(e=>toast(e instanceof Error?e.message:'Save or cancel the open sticky draft.'));return}
+  openFresh()
+ },[raise,onChild,revealInlineSticky])
  const openSelectedTerm=useCallback((id:string,text:string)=>{
   const target=get(id);if(!target||target.type!=='deck'||trashed(id))throw Error('Choose an available Terms file.')
   const existing=latest.current.find(w=>w.id===id)

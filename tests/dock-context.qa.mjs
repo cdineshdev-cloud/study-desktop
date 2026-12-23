@@ -46,6 +46,12 @@ async function test(name,fn){console.log('RUN',name);try{await fn();results.push
 const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+label+'"]')
 const active=()=>document.querySelector('.window.active:not([hidden])')
 const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
+
+const manualControl=(label,scope=active())=>[...(scope?.querySelectorAll('.legacy-manual-actions button')||[])].find(b=>b.textContent===label)
+const manualStatus=(scope=active())=>scope?.querySelector('.legacy-manual-actions [role=status]')?.textContent||''
+async function legacyReady(scope){await until(()=>{const f=(scope??active())?.querySelector('.document-title,.study-file-fields input');return f&&!f.disabled},'legacy recovery inspected')}
+async function manualClick(label,scope=active()){const b=await until(()=>{const x=manualControl(label,scope);return x&&!x.disabled&&x},'manual '+label);b.click();await sleep(45)}
+async function saveLegacy(scope=active()){await manualClick('Save',scope);await until(()=>manualStatus(scope).includes('Saved ·'),'explicit legacy save and recovery cleanup')}
 async function click(label,scope=document){if(label==='Desktop actions'){openDesktopActionsDOM();await new Promise(r=>setTimeout(r,50));return}const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
 async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
 const dialog=()=>document.querySelector('dialog[open]')
@@ -80,7 +86,7 @@ try{
  await test('Dock context menu acts on exact window, keyboard escapes and show desktop preserves all',async()=>{
   await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'desktop ready')
   await create('Note','Alpha',true);alpha=await until(()=>[...module.items.values()].find(x=>x.name==='Alpha'),'alpha');await until(editor,'alpha editor');await click('Minimize window',active())
-  await create('Note','Beta',true);beta=await until(()=>[...module.items.values()].find(x=>x.name==='Beta'),'beta');const ed=await until(editor,'beta editor');ed.commands.setContent('<p>தமிழ் draft</p>',{emitUpdate:true})
+  await create('Note','Beta',true);beta=await until(()=>[...module.items.values()].find(x=>x.name==='Beta'),'beta');await legacyReady();const ed=await until(editor,'beta editor');ed.commands.setContent('<p>தமிழ் draft</p>',{emitUpdate:true})
   const dock=()=>document.querySelector('#dock'),icon=label=>button('Show '+label,dock()),context=()=>document.querySelector('.dock-context-menu'),ctxItem=label=>[...context()?.querySelectorAll('[role=menuitem]')??[]].find(x=>x.textContent===label)
   const rightclick=target=>target.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:1278,clientY:798}))
   rightclick(icon('Alpha'));await until(context,'Alpha Dock menu');assert.equal(active().getAttribute('aria-label'),'Beta');assert.equal(context().getAttribute('aria-label'),'Window actions for Alpha');assert.ok(ctxItem('Restore window'));assert.ok(ctxItem('Maximize window'));assert.ok(ctxItem('Open containing folder'));assert.ok(ctxItem('Show Desktop / Beta'));assert.ok(ctxItem('Close window'))
@@ -102,6 +108,10 @@ try{
   icon('Alpha').dispatchEvent(new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true}));await until(context,'keyboard menu');ctxItem('Restore window').click();await until(()=>active()?.getAttribute('aria-label')==='Alpha','restore selected window');assert.equal(document.querySelectorAll('[data-win]').length,2)
   rightclick(icon('Alpha'));await until(context,'menu');ctxItem('Maximize window').click();await until(()=>active()?.classList.contains('maximized'),'maximized Alpha');assert.equal(active().style.width,'100%')
   await click('Show open windows',document.querySelector('#dock-shell'));rightclick(icon('Alpha'));await until(context,'maximized menu');ctxItem('Restore window size').click();await until(()=>!active()?.classList.contains('maximized'),'restored size')
+  const betaWin=()=>document.querySelector('[data-entry-id="'+beta.id+'"]'),previous=(await module.db.entries.get(beta.id)).html
+  const confirm=window.confirm;let asked=0;window.confirm=()=>{asked++;return false}
+  try{rightclick(icon('Beta'));await until(context,'dirty Beta menu');ctxItem('Close window').click();await until(()=>asked===1&&!context(),'refused dirty close');assert.equal((await module.db.entries.get(beta.id)).html,previous);assert.match(betaWin().querySelector('.editor.tiptap').editor.getHTML(),/தமிழ் draft/);assert.equal(document.querySelectorAll('[data-win]').length,2)}finally{window.confirm=confirm}
+  await click('Show Beta',dock());await saveLegacy(active());assert.match((await module.db.entries.get(beta.id)).html,/தமிழ் draft/);await click('Show Alpha',dock())
   rightclick(icon('Beta'));await until(context,'Beta menu');ctxItem('Close window').click();await until(()=>document.querySelectorAll('[data-win]').length===1,'only Beta closed');assert.equal(active().getAttribute('aria-label'),'Alpha')
   // Reopen Beta and preserve both logical windows on Desktop action.
   button('Beta — Note').dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}));await until(()=>active()?.getAttribute('aria-label')==='Beta','beta reopened');assert.match((await until(editor,'beta editor')).getHTML(),/தமிழ் draft/)
@@ -110,7 +120,7 @@ try{
   phoneMode=true;set('innerWidth',390);set('innerHeight',844);window.dispatchEvent(new Event('resize'));await sleep(50);await click('Show open windows',document.querySelector('#dock-shell'))
   const synth=(el,type,x,y)=>{const ev=new MouseEvent(type,{bubbles:true,cancelable:true,clientX:x,clientY:y,button:0});Object.defineProperties(ev,{pointerId:{value:7},pointerType:{value:'touch'},isPrimary:{value:true}});el.dispatchEvent(ev)}
   let a=icon('Alpha');synth(a,'pointerdown',30,800);synth(a,'pointermove',65,800);await sleep(600);assert.equal(context(),null);synth(a,'pointercancel',65,800)
-  synth(a,'pointerdown',30,800);await until(context,'long press menu');assert.equal(context().getAttribute('aria-label'),'Window actions for Alpha');assert.equal(ctxItem('Maximize window'),undefined);synth(a,'pointerup',30,800);a.click();await sleep(45);assert.equal(active().getAttribute('aria-label'),'Beta')
+  synth(a,'pointerdown',30,800);await until(context,'long press menu');assert.equal(context().getAttribute('aria-label'),'Window actions for Alpha');assert.equal(ctxItem('Maximize window'),undefined);synth(a,'pointerup',30,800);a.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1}));await sleep(45);assert.equal(active().getAttribute('aria-label'),'Beta')
   document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await until(()=>!context(),'mobile menu dismissed');assert.equal(document.activeElement,a);assert.equal(document.querySelector('.dock-tooltip'),null)
   await click('Show desktop',document.querySelector('#dock-shell'));assert.equal(active(),null);assert.equal(document.querySelectorAll('[data-win]').length,2);assert.equal(dock().hidden,false);await click('Show Alpha',dock());assert.equal(active().getAttribute('aria-label'),'Alpha')
  })

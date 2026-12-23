@@ -46,6 +46,12 @@ async function test(name,fn){console.log('RUN',name);try{await fn();results.push
 const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+label+'"]')
 const active=()=>document.querySelector('.window.active:not([hidden])')
 const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
+
+const manualControl=(label,scope=active())=>[...(scope?.querySelectorAll('.legacy-manual-actions button')||[])].find(b=>b.textContent===label)
+const manualStatus=(scope=active())=>scope?.querySelector('.legacy-manual-actions [role=status]')?.textContent||''
+async function legacyReady(scope){await until(()=>{const f=(scope??active())?.querySelector('.document-title,.study-file-fields input');return f&&!f.disabled},'legacy recovery inspected')}
+async function manualClick(label,scope=active()){const b=await until(()=>{const x=manualControl(label,scope);return x&&!x.disabled&&x},'manual '+label);b.click();await sleep(45)}
+async function saveLegacy(scope=active()){await manualClick('Save',scope);await until(()=>manualStatus(scope).includes('Saved ·'),'explicit legacy save and recovery cleanup')}
 async function click(label,scope=document){if(label==='Desktop actions'){openDesktopActionsDOM();await new Promise(r=>setTimeout(r,50));return}const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
 async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
 const dialog=()=>document.querySelector('dialog[open]')
@@ -69,7 +75,7 @@ async function backupPanel(){await click('Desktop actions');await menu('Backup &
 try{
  console.log('Bundling actual React application and store')
  await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error',plugins:[{name:'simulate-rejected-deferred-module',setup(build){
-  build.onLoad({filter:/[\/]study-files\.tsx$/},async args=>{const raw=await readFile(args.path,'utf8'),token="const Editor=lazy(()=>import('../../shared/editor/editor'))";assert.ok(raw.includes(token));return {contents:raw.replace(token,"const Editor=lazy(()=>new Promise((_,reject)=>{globalThis.__rejectConceptEditor=reject}))"),loader:'tsx',resolveDir:dirname(args.path)}})
+  build.onLoad({filter:/[\/]manual-document\.tsx$/},async args=>{const raw=await readFile(args.path,'utf8'),token="const Editor=lazy(()=>import('../../shared/editor/editor'))",outlet='<Editor {...edit.editorProps}/>';assert.ok(raw.includes(token)&&raw.includes(outlet));return {contents:raw.replace(token,token+"\nconst RejectedConcept=lazy(()=>new Promise((_,reject)=>{globalThis.__rejectConceptEditor=reject}))").replace(outlet,"{label==='Concept editor'?<RejectedConcept {...edit.editorProps}/>:<Editor {...edit.editorProps}/>}"),loader:'tsx',resolveDir:dirname(args.path)}})
   build.onLoad({filter:/[\/]main\.tsx$/},async args=>{const raw=await readFile(args.path,'utf8'),token="const PortableBackupPanel=lazy(()=>import('../backup/portable-backup-panel').then(m=>({default:m.PortableBackupPanel})))";assert.ok(raw.includes(token));return {contents:raw.replace(token,"const PortableBackupPanel=lazy(()=>new Promise((_,reject)=>{globalThis.__rejectPortableBackup=reject}))"),loader:'tsx',resolveDir:dirname(args.path)}})
  }}]})
  module=await import(pathToFileURL(target).href)
@@ -81,27 +87,27 @@ try{
   let release,blocked=false;const gate=new Promise(r=>release=r),original=module.db.transaction
   module.db.transaction=function(...args){if(!blocked){blocked=true;return gate.then(()=>original.apply(this,args))}return original.apply(this,args)}
   try{
-   ed.commands.setContent('<p>தமிழ் unsaved note across unavailable chunk</p>',{emitUpdate:true});const saving=module.flushAll();await until(()=>blocked,'delayed local write');assert.match(module.draft.get(note.id).html,/unsaved note/)
+   await legacyReady(nwin);ed.commands.setContent('<p>தமிழ் unsaved note across unavailable chunk</p>',{emitUpdate:true});await manualClick('Save',nwin);await until(()=>blocked,'delayed explicit local write');assert.match(ed.getHTML(),/unsaved note/)
    globalThis.__rejectConceptEditor(new TypeError('Simulated offline lazy module fetch failure'))
    const fallback=await until(()=>cwin.querySelector('[role=alert][aria-label="Concept editor unavailable"]'),'isolated editor fallback')
-   assert.match(fallback.textContent,/Reconnect/);assert.match(fallback.textContent,/Do not clear browser data/);assert.ok(document.getElementById('desktop'));assert.ok(nwin.isConnected&&cwin.isConnected);assert.equal(nwin.querySelector('.editor.tiptap')?.editor,ed);assert.match(ed.getHTML(),/unsaved note/);assert.match(module.draft.get(note.id).html,/unsaved note/)
-   release();await saving;await until(()=>nwin.querySelector('.save-note')?.textContent.includes('Saved locally'),'saved after isolated rejection');assert.match((await module.db.entries.get(note.id)).html,/தமிழ் unsaved note/);assert.equal(await module.db.entries.count(),2);assert.ok(await module.db.entries.get(concept.id))
+   assert.match(fallback.textContent,/Reconnect/);assert.match(fallback.textContent,/Do not clear browser data/);assert.ok(document.getElementById('desktop'));assert.ok(nwin.isConnected&&cwin.isConnected);assert.equal(nwin.querySelector('.editor.tiptap')?.editor,ed);assert.match(ed.getHTML(),/unsaved note/);assert.match(ed.getHTML(),/unsaved note/);assert.ok(module.unsaved())
+   release();await until(()=>manualStatus(nwin).includes('Saved ·'),'explicit Save after isolated rejection');assert.match((await module.db.entries.get(note.id)).html,/தமிழ் unsaved note/);assert.equal(await module.db.entries.count(),2);assert.ok(await module.db.entries.get(concept.id))
   }finally{release();module.db.transaction=original}
   // The failed window's title remains available and the ordinary close path works.
-  const title=cwin.querySelector('input[aria-label="Concept title"]');assert.ok(title);setValue(title,'Concept still recoverable');await module.flushAll();assert.equal((await module.db.entries.get(concept.id)).name,'Concept still recoverable')
+  const title=cwin.querySelector('input[aria-label="Concept title"]');assert.ok(title);await legacyReady(cwin);setValue(title,'Concept still recoverable');assert.equal((await module.db.entries.get(concept.id)).name,concept.name);assert.equal(manualControl('Save',cwin).disabled,true);const confirm=window.confirm;window.confirm=()=>true;try{await manualClick('Cancel',cwin);await until(()=>title.value===concept.name,'Cancel title')}finally{window.confirm=confirm}
   await click('Close window',cwin);await until(()=>!cwin.isConnected,'failed concept closed');assert.ok(nwin.isConnected);assert.equal(nwin.querySelector('.editor.tiptap')?.editor,ed)
  })
  await test('Rejected portable backup lazy module keeps modal legacy export and existing dirty note available',async()=>{
   const nwin=await until(active,'healthy window'),noteId=nwin.dataset.entryId,ed=await until(()=>nwin.querySelector('.editor.tiptap')?.editor,'note editor');assert.ok(ed)
+  const before=await module.db.entries.get(noteId);downloaded=undefined
+  ed.commands.setContent('<p>தமிழ் latest note during unavailable backup</p>',{emitUpdate:true});await until(()=>manualStatus(nwin).includes('Unsaved'),'manual draft')
   await backupPanel();const modal=dialog();await until(()=>typeof globalThis.__rejectPortableBackup==='function','deferred backup module')
-  let release,blocked=false;const gate=new Promise(r=>release=r),original=module.db.transaction;module.db.transaction=function(...args){if(!blocked){blocked=true;return gate.then(()=>original.apply(this,args))}return original.apply(this,args)}
-  try{
-   ed.commands.setContent('<p>தமிழ் latest note during unavailable backup</p>',{emitUpdate:true});const saving=module.flushAll();await until(()=>blocked,'delayed note write')
-   globalThis.__rejectPortableBackup(new TypeError('Simulated missing offline backup chunk'))
-   await until(()=>modal.querySelector('[role=alert][aria-label="Portable backup tools unavailable"]'),'isolated backup fallback');assert.ok(modal.isConnected&&nwin.isConnected);assert.equal(nwin.querySelector('.editor.tiptap')?.editor,ed);assert.match(module.draft.get(noteId).html,/latest note/);assert.ok(button('Export JSON backup',modal));assert.equal(button('Export JSON backup',modal).disabled,false)
-   release();await saving;assert.match((await module.db.entries.get(noteId)).html,/latest note/);assert.equal(await module.db.entries.count(),2)
-   await click('Export JSON backup',modal);await until(()=>downloaded?.blob&&downloaded.filename.endsWith('.json'),'legacy backup remains usable');const data=JSON.parse(await downloaded.blob.text());assert.equal(data.entries.length,2);assert.match(data.entries.find(x=>x.id===noteId).html,/latest note/)
-  }finally{release();module.db.transaction=original}
+  globalThis.__rejectPortableBackup(new TypeError('Simulated missing offline backup chunk'))
+  await until(()=>modal.querySelector('[role=alert][aria-label="Portable backup tools unavailable"]'),'isolated backup fallback');assert.ok(modal.isConnected&&nwin.isConnected);assert.equal(nwin.querySelector('.editor.tiptap')?.editor,ed);assert.match(ed.getHTML(),/latest note/);assert.deepEqual(await module.db.entries.get(noteId),before);assert.ok(button('Export JSON backup',modal));assert.equal(button('Export JSON backup',modal).disabled,false)
+  await click('Export JSON backup',modal);await until(()=>document.getElementById('toast').textContent.includes('Save or cancel the open standalone item'),'dirty manual backup refused');assert.equal(downloaded,undefined);assert.deepEqual(await module.db.entries.get(noteId),before)
+  await click('Close dialog',modal);await until(()=>!modal.isConnected,'backup closed');await saveLegacy(nwin);assert.match((await module.db.entries.get(noteId)).html,/latest note/);assert.equal(await module.db.entries.count(),2)
+  await backupPanel();const again=dialog();await until(()=>again.querySelector('[role=alert][aria-label="Portable backup tools unavailable"]'),'isolated fallback on reopen')
+  await click('Export JSON backup',again);await until(()=>downloaded?.blob&&downloaded.filename.endsWith('.json'),'legacy backup remains usable after Save');const data=JSON.parse(await downloaded.blob.text());assert.equal(data.entries.length,2);assert.match(data.entries.find(x=>x.id===noteId).html,/latest note/)
  })
 }finally{
  module?.db.close();dom.window.close();await rm(bundleDir,{recursive:true,force:true})

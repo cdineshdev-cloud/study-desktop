@@ -46,6 +46,12 @@ async function test(name,fn){console.log('RUN',name);try{await fn();results.push
 const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+label+'"]')
 const active=()=>document.querySelector('.window.active:not([hidden])')
 const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
+
+const manualControl=(label,scope=active())=>[...(scope?.querySelectorAll('.legacy-manual-actions button')||[])].find(b=>b.textContent===label)
+const manualStatus=(scope=active())=>scope?.querySelector('.legacy-manual-actions [role=status]')?.textContent||''
+async function legacyReady(scope){await until(()=>{const f=(scope??active())?.querySelector('.document-title,.study-file-fields input');return f&&!f.disabled},'legacy recovery inspected')}
+async function manualClick(label,scope=active()){const b=await until(()=>{const x=manualControl(label,scope);return x&&!x.disabled&&x},'manual '+label);b.click();await sleep(45)}
+async function saveLegacy(scope=active()){await manualClick('Save',scope);await until(()=>manualStatus(scope).includes('Saved ·'),'explicit legacy save and recovery cleanup')}
 async function click(label,scope=document){if(label==='Desktop actions'){openDesktopActionsDOM();await new Promise(r=>setTimeout(r,50));return}const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
 async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
 const dialog=()=>document.querySelector('dialog[open]')
@@ -85,55 +91,49 @@ try{
   await until(()=>active()?.getAttribute('aria-label')==='QA Folder','folder window')
   assert.ok(document.querySelector('#dock'))
  })
- await test('Open legacy note within folder and actual editor autosaves Tamil rich content',async()=>{
+ await test('Open legacy note within folder and explicit Save persists Tamil rich content',async()=>{
   // Legacy standalone note fixture: menu now creates collection files only.
   await module.put(module.fresh('note',folder.id,'QA Note'))
   const noteTile=await until(()=>button('QA Note — Note',active()),'legacy note tile')
   noteTile.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}))
   note=await until(()=>[...module.items.values()].find(x=>x.name==='QA Note'),'note entry')
   assert.equal(note.parentId,folder.id)
-  const ed=await until(editor,'rich editor')
+  await legacyReady();const ed=await until(editor,'rich editor')
   ed.commands.setContent('<p>தமிழ் QA note</p><p><strong>bold</strong></p>',{emitUpdate:true})
-  await until(()=>module.get(note.id).html?.includes('தமிழ் QA note'),'autosave')
+  await sleep(850);assert.equal((await module.db.entries.get(note.id)).html,note.html,'No implicit legacy commit');await saveLegacy();await until(()=>module.get(note.id).html?.includes('தமிழ் QA note'),'manual Save')
   assert.match((await module.db.entries.get(note.id)).html,/<strong>bold<\/strong>/)
   await closeActive()
   assert.equal(active().getAttribute('aria-label'),'QA Folder')
  })
- await test('Delayed commit keeps latest editor draft; flush drains edits queued while saving',async()=>{
+ await test('Delayed explicit commit keeps newer editor draft; requires second explicit Save',async()=>{
   const tile=await until(()=>button('QA Note — Note',active()),'saved note tile')
   tile.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}))
-  const ed=await until(editor,'reopened editor')
+  await legacyReady();const ed=await until(editor,'reopened editor')
   let release;const gate=new Promise(r=>release=r),original=module.db.transaction;let delayed=false
   module.db.transaction=function(...args){if(!delayed){delayed=true;return gate.then(()=>original.apply(this,args))}return original.apply(this,args)}
   try{
    ed.commands.setContent('<p>first delayed draft</p>',{emitUpdate:true})
-   const flushing=module.flushAll()
+   await manualClick('Save')
    await until(()=>delayed,'blocked first write')
-   assert.match(module.draft.get(note.id).html,/first delayed draft/)
-   assert.match(active().querySelector('.save-note').textContent,/Saving locally/)
+   assert.match(ed.getHTML(),/first delayed draft/);assert.doesNotMatch((await module.db.entries.get(note.id)).html,/first delayed draft/)
+   assert.match(manualStatus(),/Saving/)
    ed.commands.setContent('<p>latest தமிழ் draft</p>',{emitUpdate:true})
-   release();await flushing
-   assert.match((await module.db.entries.get(note.id)).html,/latest தமிழ் draft/)
-   assert.equal(module.draft.has(note.id),false)
-   await until(()=>active().querySelector('.save-note')?.textContent.includes('Saved locally'),'saved status')
+   release();await until(()=>active().querySelector('.legacy-manual-actions [role=alert]')?.textContent.includes('Newer changes'),'newer draft retained');assert.match((await module.db.entries.get(note.id)).html,/first delayed draft/);assert.match(ed.getHTML(),/latest தமிழ் draft/);await assert.rejects(module.flushAll(),/unsaved/i);await saveLegacy();assert.match((await module.db.entries.get(note.id)).html,/latest தமிழ் draft/);assert.equal(module.unsaved(),false)
   }finally{release();module.db.transaction=original}
   await closeActive()
  })
  await test('Failed editor commit keeps window and draft, then retry persists the newest content',async()=>{
   const tile=await until(()=>button('QA Note — Note',active()),'saved note tile')
   tile.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}))
-  const ed=await until(editor,'reopened editor');const win=active(),original=module.db.entries.put
+  await legacyReady();const ed=await until(editor,'reopened editor');const win=active(),original=module.db.entries.put
   module.db.entries.put=function(){throw new DOMException('Synthetic quota failure','QuotaExceededError')}
   try{
    ed.commands.setContent('<p>failed draft</p>',{emitUpdate:true})
-   await click('Close window',win)
-   await until(()=>win.querySelector('.save-note')?.textContent.includes('Save failed'),'failure status')
-   assert.ok(win.isConnected);assert.match(module.draft.get(note.id).html,/failed draft/)
+   const previous=(await module.db.entries.get(note.id)).html;await manualClick('Save',win);await until(()=>win.querySelector('.legacy-manual-actions [role=alert]')?.textContent,'failure status');assert.ok(win.isConnected);assert.match(ed.getHTML(),/failed draft/);assert.equal((await module.db.entries.get(note.id)).html,previous);assert.ok(module.unsaved());const confirm=window.confirm;window.confirm=()=>false;try{await click('Close window',win);await sleep(100);assert.ok(win.isConnected)}finally{window.confirm=confirm}
    ed.commands.setContent('<p>latest recovered draft</p>',{emitUpdate:true})
-   assert.match(module.draft.get(note.id).html,/latest recovered draft/)
+   assert.match(ed.getHTML(),/latest recovered draft/)
   }finally{module.db.entries.put=original}
-  await click('Retry local save',win)
-  await until(()=>win.querySelector('.save-note')?.textContent.includes('Saved locally'),'retry committed')
+  await saveLegacy(win)
   assert.match((await module.db.entries.get(note.id)).html,/latest recovered draft/)
   await closeActive()
  })

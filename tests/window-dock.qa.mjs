@@ -46,6 +46,12 @@ async function test(name,fn){console.log('RUN',name);try{await fn();results.push
 const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+label+'"]')
 const active=()=>document.querySelector('.window.active:not([hidden])')
 const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
+
+const manualControl=(label,scope=active())=>[...(scope?.querySelectorAll('.legacy-manual-actions button')||[])].find(b=>b.textContent===label)
+const manualStatus=(scope=active())=>scope?.querySelector('.legacy-manual-actions [role=status]')?.textContent||''
+async function legacyReady(scope){await until(()=>{const f=(scope??active())?.querySelector('.document-title,.study-file-fields input');return f&&!f.disabled},'legacy recovery inspected')}
+async function manualClick(label,scope=active()){const b=await until(()=>{const x=manualControl(label,scope);return x&&!x.disabled&&x},'manual '+label);b.click();await sleep(45)}
+async function saveLegacy(scope=active()){await manualClick('Save',scope);await until(()=>manualStatus(scope).includes('Saved ·'),'explicit legacy save and recovery cleanup')}
 async function click(label,scope=document){if(label==='Desktop actions'){openDesktopActionsDOM();await new Promise(r=>setTimeout(r,50));return}const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
 async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
 const dialog=()=>document.querySelector('dialog[open]')
@@ -80,7 +86,7 @@ try{
  await test('Desktop maximize uses full window, toggle Dock does not change inline geometry',async()=>{
   await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'desktop ready')
   await create('Note','Alpha',true);alpha=await until(()=>[...module.items.values()].find(x=>x.name==='Alpha'),'alpha')
-  const e=await until(editor,'alpha editor'); e.commands.setContent('<p>தமிழ் alpha draft</p>',{emitUpdate:true})
+  await legacyReady();const e=await until(editor,'alpha editor'); e.commands.setContent('<p>தமிழ் alpha draft</p>',{emitUpdate:true})
   const w=await until(active,'alpha window')
   const saved={width:w.style.width,height:w.style.height,left:w.style.left,top:w.style.top}
   set('innerWidth',700);set('innerHeight',430);dom.window.innerWidth=700;dom.window.innerHeight=430;window.dispatchEvent(new Event('resize'));await sleep(45)
@@ -108,14 +114,14 @@ try{
   await click('Show Alpha',document.querySelector('#dock'));const restored=await until(active,'alpha restored');assert.match((await until(editor,'alpha editor')).getHTML(),/தமிழ் alpha draft/)
   const min=restored.querySelector('.phone-minimize');assert.ok(min);min.click();await sleep(50);assert.equal(active(),null);assert.equal(document.querySelectorAll('[data-win]').length,1)
   await create('Note','Beta',true);beta=await until(()=>[...module.items.values()].find(x=>x.name==='Beta'),'beta')
-  const e=await until(editor,'beta editor');e.commands.setContent('<p>Beta content</p>',{emitUpdate:true})
+  await legacyReady();const e=await until(editor,'beta editor');e.commands.setContent('<p>Beta content</p>',{emitUpdate:true})
   assert.equal(document.querySelectorAll('[data-win]').length,2)
   await click('Show open windows',document.querySelector('#dock-shell'));await click('Show Alpha',document.querySelector('#dock'))
   assert.match((await until(editor,'alpha editor re-opened')).getHTML(),/தமிழ் alpha draft/)
   assert.equal(document.querySelectorAll('.window:not([hidden])').length,1);assert.equal(document.querySelectorAll('[data-win]').length,2)
   await click('Show open windows',document.querySelector('#dock-shell'));await click('Show Beta',document.querySelector('#dock'))
   assert.match((await until(editor,'beta editor re-opened')).getHTML(),/Beta content/)
-  await until(()=>module.get(alpha.id).html?.includes('தமிழ் alpha draft'),'alpha autosave');await until(()=>module.get(beta.id).html?.includes('Beta content'),'beta autosave')
+  assert.doesNotMatch(module.get(alpha.id).html||'',/தமிழ் alpha draft/);assert.doesNotMatch(module.get(beta.id).html||'',/Beta content/);await saveLegacy(active());await click('Show open windows',document.querySelector('#dock-shell'));await click('Show Alpha',document.querySelector('#dock'));await saveLegacy(active());await click('Show open windows',document.querySelector('#dock-shell'));await click('Show Beta',document.querySelector('#dock'));assert.match(module.get(alpha.id).html,/தமிழ் alpha draft/);assert.match(module.get(beta.id).html,/Beta content/)
   await click('Back',active().querySelector('header'));assert.equal(active(),null)
  })
  await test('Mobile nested folders have independent Open in New Window; normal tap continues same window',async()=>{

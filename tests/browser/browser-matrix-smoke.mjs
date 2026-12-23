@@ -1,4 +1,5 @@
 import {openDesktopActions} from '../desktop-actions-helper.mjs'
+import {legacyCommitted,saveLegacyDraft} from './manual-legacy-save.mjs'
 /** Actual Playwright Firefox/WebKit/Chromium desktop engines; synthetic local
  * data, disposable on-disk profiles. No real user data or remote app access.
  * Deliberately unsupported capability tests are labeled simulation. */
@@ -177,8 +178,8 @@ async function run(name){
   let manual=await createManualNote(page,collection,manualTitle,manualText)
   await closeNote(manual)
   let win=await createLegacyNote(page,note);const editor=await wait(win.locator('.editor.tiptap[contenteditable=true]'))
-  await editor.fill(text);await editor.press('Control+a');await click(win,'Bold');await editor.locator('strong').waitFor();assert.equal((await editor.locator('strong').innerText()).trim(),text)
-  await editor.blur();await win.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:45000})
+  const beforeLegacy=await legacyCommitted(win);await editor.fill(text);await editor.press('Control+a');await click(win,'Bold');await editor.locator('strong').waitFor();assert.equal((await editor.locator('strong').innerText()).trim(),text)
+  await editor.blur();await saveLegacyDraft(win,beforeLegacy)
   await closeNote(win);await close(context)
   stages.push({name:'actual manual collection save (no durable draft) and legacy rich-text formatting/local save'})
   phase='safe failure without Web Locks (capability simulation)'
@@ -214,8 +215,8 @@ async function run(name){
   await closeNote(manual)
   win=await openNote(page,note)
   const bold=await wait(win.locator('.editor.tiptap strong'));assert.equal((await bold.innerText()).trim(),text)
-  const offlineText=' Offline edit';const ed=win.locator('.editor.tiptap');await ed.press('End');await ed.press('ArrowRight');await page.keyboard.insertText(offlineText)
-  await ed.blur();await win.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:45000})
+  const beforeOffline=await legacyCommitted(win),offlineText=' Offline edit';const ed=win.locator('.editor.tiptap');await ed.press('End');await ed.press('ArrowRight');await page.keyboard.insertText(offlineText)
+  await ed.blur();await saveLegacyDraft(win,beforeOffline)
   assert.ok((await ed.innerText()).includes(offlineText.trim()))
   if(process.env.STUDY_SMART_IMAGE_MATRIX==='1'){phase='actual smart image uploads during offline cold restart';naturalImages=await runSmartImageUploads({page,win,note,engine:name,offlineText});stages.push({name:'actual offline consecutive image uploads; smaller lossless WebP or exact original',decision:naturalImages.second.decision})}
   await closeNote(win)

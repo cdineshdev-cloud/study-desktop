@@ -1,3 +1,4 @@
+import {legacyCommitted,saveLegacyDraft} from './manual-legacy-save.mjs'
 /** Actual browser focused gate. Caller supplies booted Study Desktop note window.
  * All fixture uploads go through real file picker, actual worker & normal save.
  * Read-only independent IndexedDB and browser decoding. No production data. */
@@ -53,16 +54,16 @@ export async function runWebpOnlyGate({page,win}){
  const withProfile=(jpg,...segments)=>Buffer.concat([jpg.subarray(0,20),...segments,jpg.subarray(20)])
  const checks=[]
  for(const [name,source,mime] of [['webp-native-jpeg.jpg',jpeg,'image/jpeg'],['webp-native-known-srgb.jpg',withProfile(jpeg,app2()),'image/jpeg'],['webp-native-tamil.png',png,'image/png']]){
-  await choose(page,win,name,source,mime);const proof=await waitProof(page,name,source,mime)
+  const before=await legacyCommitted(win);await choose(page,win,name,source,mime);await saveLegacyDraft(win,before);const proof=await waitProof(page,name,source,mime)
   assert.equal(proof.mime,'image/webp');assert.ok(proof.bytes<=300000&&proof.webp&&proof.pixelExact,'Study screenshot/JPEG must decode pixel-identically')
   checks.push({name,sourceBytes:source.length,webpBytes:proof.bytes})
   if(mime==='image/png'){
    const prior=Buffer.from(proof.base64,'base64'),name='webp-existing.webp'
-   await choose(page,win,name,prior,'image/webp');const existing=await waitProof(page,name,prior,'image/webp')
+   const before=await legacyCommitted(win);await choose(page,win,name,prior,'image/webp');await saveLegacyDraft(win,before);const existing=await waitProof(page,name,prior,'image/webp')
    assert.equal(await sha(Buffer.from(existing.base64,'base64')),await sha(prior));assert.ok(existing.pixelExact)
   }
  }
- const scan=await fixture('paper-scan-reference.png'),scanName='webp-scan-paper.png';await choose(page,win,scanName,scan,'image/png');const scanProof=await waitProof(page,scanName,scan,'image/png')
+ const scan=await fixture('paper-scan-reference.png'),scanName='webp-scan-paper.png',beforeScan=await legacyCommitted(win);await choose(page,win,scanName,scan,'image/png');await saveLegacyDraft(win,beforeScan);const scanProof=await waitProof(page,scanName,scan,'image/png')
  assert.equal(scanProof.mime,'image/webp');assert.ok(scanProof.webp&&scanProof.bytes<=300000)
  assert.ok(scanProof.paper?.valid&&scanProof.paper.changed>0&&scanProof.paper.protectedCount>0&&scanProof.paper.maxChannelDelta<=2&&scanProof.paper.mae<=1.2&&scanProof.paper.psnr>=45,JSON.stringify(scanProof.paper))
  assert.deepEqual(scanProof.paper.dimensions,[768,640]);checks.push({name:scanName,sourceBytes:scan.length,webpBytes:scanProof.bytes,paper:scanProof.paper})

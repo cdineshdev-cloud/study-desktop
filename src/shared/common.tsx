@@ -1,3 +1,4 @@
+import {rasterIdentity,exactStoredRaster} from '../storage/asset-dedup'
 import {LINKED_FLOWCHART_SELECTOR,mountLinkedFlowchart} from '../features/flowcharts/linked-flowchart'
 import {beginOperationProgress,subscribeOperationProgress,getOperationTasks,getServerOperationTasks} from './operation-progress'
 import React,{useEffect,useState} from 'react'
@@ -136,7 +137,7 @@ async function prepareAttachmentBytes(f:File,_image=false,quality:'compressed'|'
  if(!f.size)throw Error('This file is empty.')
  if(f.size>16*1024*1024)throw Error('Choose an image smaller than 16 MB for safe WebP conversion.')
  const mime=await rasterMime(f)
- if(!mime)throw Error('Choose a supported raster image: PNG, JPEG, WebP, GIF or BMP.')
+ if(!mime)throw Error('Choose a supported raster image: PNG, JPEG, WebP, GIF or BMP. Nothing was saved.')
  const source=f.slice(0,f.size,mime)
  toast(quality==='hd'?'Converting HD image to lossless WebP locally…':'Converting image to WebP locally…')
  const island=beginOperationProgress('compress',quality==='hd'?'Converting / checking HD WebP':'Converting / checking WebP',f.name)
@@ -161,10 +162,28 @@ export async function prepareStagedAttachment(f:File,image=false,quality:'compre
  if(message)toast(message)
  return {id:uid(),name:f.name,blob}
 }
+ /** Preserve legacy name-scoped identity without committing files before Save. */
+export async function prepareLegacyStagedAttachment(f:File,image:boolean,staged:ReadonlyMap<string,Asset>,quality:'compressed'|'hd'='compressed'):Promise<Asset>{
+ assertWrite()
+ if(quality==='hd')throw Error('HD image is unavailable in legacy files. Choose compressed WebP. Nothing was saved.')
+ const end=beginAttachmentIngestion()
+ try{
+ const {blob,mime,message}=await prepareAttachmentBytes(f,image,quality)
+ const candidate=mime?await rasterIdentity(f.name,blob):null
+ let id:string|undefined
+ if(candidate){
+  const local=staged.get(candidate),existing=await db.assets.get(candidate)
+  if((!local||await exactStoredRaster(f.name,blob,local))&&(!existing||await exactStoredRaster(f.name,blob,existing)))id=candidate
+ }
+ if(!id){do{id=uid()}while(staged.has(id)||await db.assets.get(id))}
+ assertWrite();if(message)toast(message)
+ return {id,name:f.name,blob}
+ }finally{end()}
+}
 export async function storeFile(f:File,image=false){
  assertWrite()
  if(f.size===0)throw Error('This file is empty.')
- if(f.size>50*1024*1024)throw Error('Choose an attachment smaller than 50 MB.')
+ if(f.size>16*1024*1024)throw Error('Choose an image smaller than 16 MB for safe WebP conversion.')
  const end=beginAttachmentIngestion()
  try{
   const {blob,mime,message}=await prepareAttachmentBytes(f,image)

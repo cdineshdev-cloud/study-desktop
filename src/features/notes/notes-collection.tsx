@@ -1,4 +1,4 @@
-import {createNotesRecoveryJournal,noteRecoveryOffer,restoreNotesRecovery,discardNotesRecovery,releaseRecoveryReservation,type RecoveryOffer,type RecoveryEdit} from '../../recovery/notes-recovery'
+import {createNotesRecoveryJournal,noteRecoveryOffer,restoreNotesRecovery,discardNotesRecovery,releaseRecoveryReservation,type RecoveryOffer,type RecoveryEdit,canonicalRecoveryEntry} from '../../recovery/notes-recovery'
 import {useChunkedCollectionFilter} from '../../shared/use-chunked-collection-filter'
 import {saveCollectionItemWithProgress} from '../../shared/manual-save-progress'
 import {CollectionExportButton} from '../../shared/collection-export-button'
@@ -6,14 +6,15 @@ import type {CollectionExportBuilder} from '../../shared/collection-export'
 import React,{lazy,Suspense,useCallback,useEffect,useId,useMemo,useRef,useState} from 'react'
 import {ArrowLeft,Download,FileText,Paperclip,Pencil,Plus,Search,Trash2,StickyNote as StickyIcon,ExternalLink,Link2} from 'lucide-react'
 import {B,Rich,prepareStagedAttachment,rasterMime} from '../../shared/common'
-import {type Asset,type Entry,db,fresh,get,kids,chain,linkedStickyRows,clean,markDraftPending,markDraftSaved,match,norm,patch,title,toast,trashed,type StudyChange} from '../../storage/store'
+import {type Asset,type Entry,db,fresh,get,kids,chain,linkedStickyRows,clean,stickyNoteMarker,STICKY_LABEL,markDraftPending,markDraftSaved,match,norm,patch,title,toast,trashed,type StudyChange} from '../../storage/store'
 import LazyOutletBoundary from '../../shared/lazy-outlet-boundary'
-import {showPaperTitle} from '../sticky/sticky-text'
+import {showPaperTitle,derivedTitle,textOf} from '../sticky/sticky-text'
 import {registerCollectionGuard,registerCollectionDraftActions,notifyCollectionDraftActions,displayFileName,displayPath} from '../../desktop/collection-routing'
+const LinkedStickyDialog=lazy(()=>import('../sticky/linked-sticky-dialog'))
 const QueuedStickyEditor=lazy(()=>import('../sticky/queued-sticky-editor'))
 const Editor=lazy(()=>import('../../shared/editor/editor'))
 type Props={id:string;childId?:string;onOpenChild:(id?:string)=>void;onOpenFile?:(id:string)=>void;active?:boolean}
-type Edit={base?:Entry;row:Entry;html:string;assets:Map<string,Asset>;queued:Entry[];queueOpen?:boolean}
+type Edit=RecoveryEdit
 const draftChanged=(edit:Edit)=>edit.assets.size>0||edit.queued.length>0||!!edit.queueOpen||edit.row.name!==(edit.base?.name??'')||(edit.row.label??'')!==(edit.base?.label??'')||edit.html!==(edit.base?.html??'')
 const normalizedTopic=(row:Entry)=>(row.label??'').split(',')[0].trim()
 const excerptBlocks=new Set(['P','DIV','BR','H1','H2','H3','H4','H5','H6','LI','UL','OL','PRE','BLOCKQUOTE','HR','TABLE','TR','TD','TH','FIGURE'])
@@ -115,7 +116,12 @@ export default function NotesCollection({id,childId,onOpenChild,onOpenFile,activ
  const selected=rows.find(x=>x.id===childId)
  const linked=useMemo(()=>selected?linkedStickyRows(selected.id):[],[selected,revision])
  const pathDeps=useRef<Set<string>>(new Set());pathDeps.current=new Set(linked.slice(0,linkedLimit).flatMap(x=>chain(x.parentId).map(y=>y.id)))
- async function addLinked(row:Entry){if(linkDialogBusy)return;setLinkDialogBusy(true);try{const mod=await import('../sticky/linked-sticky-dialog');if(live.current&&selectedRef.current===row.id&&get(row.id)===row&&!trashed(row.id))mod.addLinkedStickyToSavedNote(row)}catch(e){setError(e instanceof Error?e.message:'Unable to open linked sticky editor.')}finally{if(live.current)setLinkDialogBusy(false)}}
+ function addLinked(row:Entry){
+  if(linkDialogBusy||editRef.current||recoveryChecking.current||offerRef.current||busyRef.current||get(row.id)!==row||trashed(row.id))return
+  if(!beginJournal()){setError('Recovery could not open; retry before creating a linked sticky.');return}
+  setPreview(false);setError('');setRecoveryStatus('')
+  update({base:row,row:{...row},html:row.html??'',assets:new Map(),queued:[],queueOpen:true,linkedOnly:true,stickyId:fresh('note',id,'').id,nestedSticky:{destination:'',name:'',colour:'yellow',html:'<p></p>'}})
+ }
  const {filtered,searching}=useChunkedCollectionFilter(rows,query,match)
  const topicCounts=useMemo(()=>{const counts=new Map<string,number>();for(const row of filtered){const key=norm(normalizedTopic(row));counts.set(key,(counts.get(key)??0)+1)}return counts},[filtered])
  const grouped=useMemo(()=>{const groups=new Map<string,{label:string,entries:Entry[]}>();for(const row of filtered.slice(0,limit)){const label=normalizedTopic(row),key=norm(label);const group=groups.get(key)??{label,entries:[]};group.entries.push(row);groups.set(key,group)}return [...groups]},[filtered,limit])
@@ -127,8 +133,8 @@ export default function NotesCollection({id,childId,onOpenChild,onOpenFile,activ
   if(current.hasAttempted())await current.finish();else current.abandon()
   if(journal.current===current)journal.current=null
  }
- const canLeave=async()=>{if(busyRef.current||attachmentRef.current){setError('Wait for the current attachment or save to finish.');return false}
-  if(editRef.current&&draftChanged(editRef.current)&&!window.confirm('Discard unsaved changes to this note?'))return false
+ const canLeave=async(confirmDiscard=true)=>{if(busyRef.current||attachmentRef.current){setError('Wait for the current attachment or save to finish.');return false}
+  if(confirmDiscard&&editRef.current&&draftChanged(editRef.current)&&!window.confirm('Discard unsaved changes to this note?'))return false
   if(editRef.current){
    busyRef.current=true;setRecoveryBusy(true)
    try{await finishRecovery();setRecoveryStatus('')}catch(e){setRecoveryStatus('Recovery could not be discarded. Keep this tab open and retry or Save.');return false}
@@ -141,10 +147,10 @@ export default function NotesCollection({id,childId,onOpenChild,onOpenFile,activ
   const listener=(event:Event)=>{const change=(event as CustomEvent<StudyChange>).detail;if(!change||change.kind==='entries'&&(change.parents.includes(id)||change.ids.includes(id)||change.ids.some(changedId=>pathDeps.current.has(changedId))||!!selectedRef.current&&change.linkedNotes?.includes(selectedRef.current)))setRevision(v=>v+1)}
   window.addEventListener('study-change',listener);return()=>window.removeEventListener('study-change',listener)
  },[id])
- useEffect(()=>{const unregister=registerCollectionGuard(id,{canLeave,handleBack:async()=>{if(!editRef.current)return false;await canLeave();return true}});return()=>{unregister();markDraftSaved(id)}},[id])
+ useEffect(()=>{const unregister=registerCollectionGuard(id,{canLeave:()=>canLeave(),handleBack:async()=>{if(!editRef.current)return false;await canLeave();return true}});return()=>{unregister();markDraftSaved(id)}},[id])
  useEffect(()=>registerCollectionDraftActions(id,{
   getDraft:()=>{const current=editRef.current,owner=get(id);if(!current||!owner||!(attachmentRef.current||busyRef.current||draftChanged(current)))return undefined
-   return {name:displayFileName(owner),childId:current.base?.id,childName:current.row.name.trim()||'Untitled note'}},
+   return {name:displayFileName(owner),childId:current.base?.id,childName:current.linkedOnly?(current.nestedSticky?.name.trim()||'New linked sticky'):current.row.name.trim()||'Untitled note'}},
   save:()=>saveRef.current()
  }),[id])
  
@@ -160,7 +166,25 @@ export default function NotesCollection({id,childId,onOpenChild,onOpenFile,activ
   draft.assets.set(asset.id,asset);syncGuard();journal.current?.schedule();return asset.id
  }
  const setAttachment=(busy:boolean)=>{attachmentRef.current=busy;setAttachmentBusy(busy);syncGuard();if(!busy&&editRef.current&&draftChanged(editRef.current))journal.current?.schedule()}
+ async function saveLinked(){
+  const draft=editRef.current,n=draft?.nestedSticky
+  if(!draft?.linkedOnly||!draft.base||!draft.stickyId||!n||busyRef.current)return false
+  const dest=get(n.destination),source=get(draft.base.id),body=clean(n.html)
+  if(!source||canonicalRecoveryEntry(source)!==canonicalRecoveryEntry(draft.base)||trashed(source.id)){setError('The saved note changed. Nothing was saved.');return false}
+  if(!dest||dest.type!=='stickies'||trashed(dest.id)||canonicalRecoveryEntry(dest)!==n.destinationBase){setError('Choose an unchanged sticky destination. Nothing was saved.');return false}
+  if(!textOf(body).trim()){setError('Enter sticky text.');return false}
+  busyRef.current=true;setSaving(true);setError('');syncGuard()
+  try{
+   const sticky={...fresh('note',dest.id,n.name.trim()||derivedTitle(body)),id:draft.stickyId,label:STICKY_LABEL,trick:stickyNoteMarker(source.id),html:body,color:n.colour}
+   await saveCollectionItemWithProgress(sticky,[],undefined,[],{note:source,destination:dest})
+   toast('Linked sticky saved.')
+   try{await finishRecovery();setRecoveryStatus('')}catch{journal.current?.abandon();journal.current=null;setRecoveryStatus('Sticky saved. Old recovery cleanup failed; the committed sticky ID prevents a duplicate.')}
+   busyRef.current=false;clear();onOpenChild(source.id);void noteRecoveryOffer(id).then(setRecoveryOffer).catch(()=>{});return true
+  }catch(e){setError(e instanceof Error?e.message:'Unable to save linked sticky. Draft retained.');return false}
+  finally{busyRef.current=false;setSaving(false);syncGuard()}
+ }
  async function save(){
+  if(editRef.current?.linkedOnly)return saveLinked()
   const draft=editRef.current;if(!draft||busyRef.current||attachmentRef.current||!readyRef.current){setError('Wait until the note and its attachments are ready, then retry.');return false}
   if(draft.queueOpen){setError('Add or cancel the open sticky draft before saving this note.');return false}
   if(!draft.row.name.trim()){setError('Enter a note title.');root.current?.querySelector<HTMLInputElement>('[aria-label="Note title"]')?.focus();return false}
@@ -202,23 +226,23 @@ export default function NotesCollection({id,childId,onOpenChild,onOpenFile,activ
   {!editing&&offer&&<section className="notes-recovery" aria-label="Recovery draft"><strong>Recovery draft · {offer.summary.title||'Untitled note'}</strong><p>{offer.restorable?'A local checkpoint is available. It may not contain changes made just before the app closed. Restore opens an unsaved draft.':offer.reason}</p><div className="row flex-wrap">{offer.restorable&&<B label="Restore recovery draft" cls="primary" disabled={recoveryBusy} on={()=>void recoverDraft()}>Restore</B>}<B label="Discard recovery draft" disabled={recoveryBusy} on={()=>void discardRecovery()}>Discard</B></div></section>}
   {recoveryStatus&&<p className="notes-meta" role="status">{recoveryStatus}</p>}
 
-  {editing?<div className="notes-edit" key={editing.row.id}>
+  {editing&&!editing.linkedOnly?<div className="notes-edit" key={editing.row.id}>
    <header className="notes-editor-header"><input aria-label="Note title" placeholder="Untitled note" value={editing.row.name} maxLength={180} disabled={saving} onChange={e=>updateField({name:e.target.value})}/><B label="Cancel note editing" disabled={saving||attachmentBusy||recoveryBusy} on={()=>void canLeave()}>Cancel</B><B label="Save note" cls="primary" disabled={saving||recoveryBusy||attachmentBusy||!ready||editing.queueOpen} on={()=>void save()}>{saving?'Saving…':'Save'}</B></header>
    <label className="notes-topic-field">Topic / tags<input aria-label="Topic / tags" list={listId} value={editing.row.label??''} maxLength={500} disabled={saving} placeholder="Optional topic, tags" onChange={e=>updateField({label:e.target.value})}/></label>
    <datalist id={listId}>{topics.map(t=><option key={t} value={t}/>)}</datalist>
    <B label={preview?'Edit draft':'Preview draft'} disabled={saving||attachmentBusy||!ready} on={()=>setPreview(v=>!v)}>{preview?'Edit':'Preview'}</B>
    <fieldset className="notes-editor-fields" disabled={saving||recoveryBusy} inert={saving||recoveryBusy||preview} style={preview?{display:'none'}:undefined}><LazyOutletBoundary label="Note editor"><Suspense fallback={<p role="status">Opening editor…</p>}><Editor initial={editing.html} flowchartLinkOwner={id} onChange={updateHtml} storeAttachment={stage} resolveAttachment={async asset=>editRef.current?.assets.get(asset)} onAttachmentBusy={setAttachment} onReady={editorReady}/></Suspense></LazyOutletBoundary></fieldset>{preview&&<section aria-label="Note draft preview"><Rich html={editing.html} resolveAttachment={resolvePreview}/></section>}
    <section className="notes-linked-stickies" aria-label="Queued linked stickies">
-    <div className="row notes-linked-heading"><h2>New sticky drafts ({editing.queued.length})</h2><B label="Add queued linked sticky" disabled={saving||editing.queueOpen} on={()=>{const d=editRef.current;if(d&&!d.queueOpen&&!busyRef.current)update({...d,queueOpen:true})}}>Add sticky</B></div>
+    <div className="row notes-linked-heading"><h2>New sticky drafts ({editing.queued.length})</h2><B label="Add queued linked sticky" disabled={saving||editing.queueOpen} on={()=>{const d=editRef.current;if(d&&!d.queueOpen&&!busyRef.current)update({...d,queueOpen:true,nestedSticky:{destination:"",name:"",colour:"yellow",html:"<p></p>"}})}}>Add sticky</B></div>
     {editing.queued.map(x=><div className="notes-linked-paper" data-colour={x.color||'yellow'} key={x.id}><strong>{title(x)}</strong><div dangerouslySetInnerHTML={{__html:clean(x.html||'')}}/><small className="notes-linked-destination" title={displayPath(x.parentId)}><Link2 size={13} aria-hidden="true"/> {displayPath(x.parentId)}</small><B label={'Remove queued sticky '+title(x)} disabled={saving} on={()=>{const d=editRef.current;if(d&&!busyRef.current)update({...d,queued:d.queued.filter(y=>y.id!==x.id)})}}>Remove draft</B></div>)}
-    {editing.queueOpen&&<LazyOutletBoundary label="Sticky draft editor"><Suspense fallback={<p>Opening sticky editor…</p>}><QueuedStickyEditor noteId={editing.row.id} notesOwnerId={id} currentFolder={get(id)?.parentId} onQueue={entry=>{const d=editRef.current;if(d?.queueOpen&&!busyRef.current)update({...d,queued:[...d.queued,entry],queueOpen:false})}} onCancel={()=>{const d=editRef.current;if(d&&!busyRef.current)update({...d,queueOpen:false})}}/></Suspense></LazyOutletBoundary>}
+    {editing.queueOpen&&<LazyOutletBoundary label="Sticky draft editor"><Suspense fallback={<p>Opening sticky editor…</p>}><QueuedStickyEditor draft={editing.nestedSticky!} onChange={nestedSticky=>{const d=editRef.current;if(d?.queueOpen&&!busyRef.current)update({...d,nestedSticky})}} noteId={editing.row.id} notesOwnerId={id} currentFolder={get(id)?.parentId} onQueue={entry=>{const d=editRef.current;if(d?.queueOpen&&!busyRef.current)update({...d,queued:[...d.queued,entry],queueOpen:false,nestedSticky:undefined})}} onCancel={()=>{const d=editRef.current;if(d&&!busyRef.current)update({...d,queueOpen:false,nestedSticky:undefined})}}/></Suspense></LazyOutletBoundary>}
    </section>
    <p className="notes-meta" role="status">{attachmentBusy?'Preparing attachment locally…':saving?'Saving locally…':'Changes are kept only when you select Save.'}</p>
   </div>:selected?<article className="notes-reading">
    <header className="notes-detail-toolbar"><B label="All notes" on={()=>{setError('');onOpenChild(undefined)}}><ArrowLeft size={16}/> All notes</B><div className="row"><CollectionExportButton ownerId={id} buildRow={buildNotesExportRow}/><B label="Print / Save as PDF" disabled={exportBusy} on={()=>void exportNote(selected,'pdf')}><Download size={15}/> PDF</B><B label="Save note as PNG" disabled={exportBusy} on={()=>void exportNote(selected,'png')}><Download size={15}/> PNG</B><B label="Edit note" disabled={!recoveryReady||!!offer||recoveryBusy} on={()=>start(selected)}><Pencil size={15}/> Edit</B><B label="Move note to Trash" disabled={saving} on={()=>void remove(selected)}><Trash2 size={15}/></B></div></header>
    <h1><button type="button" className="notes-reader-disclosure" aria-expanded={expanded} aria-controls={listId+'-body'} onClick={()=>setExpanded(v=>!v)}><span aria-hidden="true">{expanded?'▾':'▸'}</span>{title(selected)}</button></h1><div className="notes-meta"><NoteDate updated={selected.updated}/>{selected.label&&<span>{selected.label}</span>}</div>
    {exportBusy||exportStatus?<p className="notes-meta" role="status">{exportBusy?'Preparing local export…':exportStatus}</p>:null}<div id={listId+'-body'} hidden={!expanded}>{active&&expanded&&<Rich html={selected.html??''}/>}</div>
-   {active&&<section className="notes-linked-stickies" aria-label="Linked sticky notes"><div className="row notes-linked-heading"><h2>Linked Sticky Notes ({linked.length})</h2><B label="Add linked sticky" disabled={linkDialogBusy} on={()=>void addLinked(selected)}><StickyIcon size={15}/>Add sticky</B></div>
+   {active&&<section className="notes-linked-stickies" aria-label="Linked sticky notes"><div className="row notes-linked-heading"><h2>Linked Sticky Notes ({linked.length})</h2><B label="Add linked sticky" disabled={linkDialogBusy||!recoveryReady||!!offer||recoveryBusy||!!editing} on={()=>addLinked(selected)}><StickyIcon size={15}/>Add sticky</B></div>
     {linked.length>0&&<div className="notes-linked-grid">{linked.slice(0,linkedLimit).map(x=><article className="notes-linked-paper" data-colour={x.color||'yellow'} key={x.id}>{showPaperTitle(x)&&<strong>{title(x)}</strong>}<Rich html={x.html||''}/><small className="notes-linked-destination" title={displayPath(x.parentId)}><Link2 size={13} aria-hidden="true"/> Linked · {displayPath(x.parentId)}</small><B label={'Open linked sticky '+title(x)} disabled={!onOpenFile} on={()=>onOpenFile?.(x.id)}><ExternalLink size={14}/>Open sticky</B></article>)}</div>}
     {linked.length>linkedLimit&&<B label="Show more linked stickies" on={()=>setLinkedLimit(n=>n+24)}>Show more</B>}
    </section>}
@@ -232,6 +256,7 @@ export default function NotesCollection({id,childId,onOpenChild,onOpenFile,activ
    </section>):<div className="notes-empty"><FileText size={34} aria-hidden="true"/><strong>{query?'No matching notes':'Start your first note'}</strong><span>{query?'Try searching for another title or phrase.':'Add formatted text, links, tables, images and attachments.'}</span></div>}
    {filtered.length>limit&&<B label="Show more notes" on={()=>setLimit(n=>n+48)}>Show more</B>}
   </>}
-  {error&&<p role="alert" className="notes-error">{error}</p>}
+  {editing?.linkedOnly&&editing.base&&editing.nestedSticky&&<LazyOutletBoundary label="Linked sticky editor"><Suspense fallback={<p>Opening linked sticky editor…</p>}><LinkedStickyDialog note={editing.base} ownerId={id} folder={get(id)?.parentId} draft={editing.nestedSticky} onChange={nestedSticky=>{const d=editRef.current;if(d?.linkedOnly&&!busyRef.current)update({...d,nestedSticky})}} onSave={()=>void saveLinked()} onCancel={()=>void canLeave(false)} onRequestClose={()=>void canLeave()} active={active} busy={saving||recoveryBusy} status={recoveryStatus} error={error}/></Suspense></LazyOutletBoundary>}
+  {error&&!editing?.linkedOnly&&<p role="alert" className="notes-error">{error}</p>}
  </section>
 }
