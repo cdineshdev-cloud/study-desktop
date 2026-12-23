@@ -73,7 +73,27 @@ const button=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const click=async(scope,name)=>button(scope,name).click({timeout:30000})
 const active=p=>p.locator('.window.active:not([hidden])')
 async function snapshotStorage(){return page.evaluate(async()=>({estimate:await navigator.storage.estimate(),heap:performance.memory?{used:performance.memory.usedJSHeapSize,total:performance.memory.totalJSHeapSize,limit:performance.memory.jsHeapSizeLimit}:null}))}
-async function openBackup(){await click(page,'Create or manage desktop');await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click();const dlg=page.locator('dialog[open]').last();await dlg.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}).waitFor();return dlg}
+async function openBackup(){
+ // Cupertino desktop action is visually collapsed until keyboard focus.
+ // Use the supported accessible keyboard action, not a forced pointer click
+ // through the desktop. Minimize rather than discard any open windows.
+ if(await active(page).count()){
+  await click(page.locator('#dock'),'Show desktop')
+  await page.waitForFunction(()=>!document.querySelector('.window.active:not([hidden])'))
+ }
+ const create=button(page,'Create or manage desktop');await create.waitFor({state:'attached'})
+ await create.focus()
+ await page.waitForFunction(()=>{const el=document.activeElement;if(el?.getAttribute('aria-label')!=='Create or manage desktop')return false;const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return r.width>=44&&r.height>=44&&!!hit&&el.contains(hit)},undefined,{timeout:15000})
+ const evidence=await create.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {focused:document.activeElement===el,width:r.width,height:r.height,reachable:!!hit&&el.contains(hit),activeWindows:document.querySelectorAll('.window.active:not([hidden])').length}})
+ assert.ok(evidence.focused&&evidence.reachable&&evidence.width>=44&&evidence.height>=44&&evidence.activeWindows===0,'Desktop backup action not keyboard reachable')
+ await create.press('Enter')
+ const menu=page.getByRole('menu',{name:'File actions'});await menu.waitFor({state:'visible'})
+ const backup=menu.getByRole('menuitem',{name:'Backup & Restore',exact:true});await backup.waitFor({state:'visible'});await backup.click()
+ const dlg=page.locator('dialog[open]').last();await dlg.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}).waitFor()
+ report.desktopBackupAccess={...evidence,method:'actual focused keyboard Enter; reachable target and visible menu verified'}
+ console.log('BACKUP_ACCESS '+JSON.stringify(report.desktopBackupAccess))
+ return dlg
+}
 async function usableNote(){
  await button(page,'QA Study Workspace — Folder').dblclick()
  await button(active(page),'QA Topic group 000 — Folder').dblclick()
@@ -507,7 +527,7 @@ try{
  },{ids:expected.assets.map(a=>a.id)})
  assert.deepEqual(actual.entries,expected.entries);assert.deepEqual(actual.assets,expected.assets);assert.deepEqual(errors,[])
  report.measurements.independentIntegrityMs=ms(integrityStart)
- report.integrity={allRecordFieldsExact:true,allStoredImageHashesExact:true,allImageHashesExact:true,independentOriginalVsStoredDecodedRenderSHAExact:true,allOriginalFileHashesNotClaimed:true,allRelationshipsExact:true,previousLibraryRetained:true,firstRestoredNoteAndImageUsable:true}
+ report.integrity={allRecordFieldsExact:true,allStoredImageHashesExact:true,allImageHashesExact:true,independentOriginalVsStoredSamples:{losslessRGBAExact:expected.pixelSamples.filter(x=>x.decision==='lossless'&&x.sourceRGBAHash===x.storedRGBAHash).length,paperProtectedPixelsExact:expected.pixelSamples.filter(x=>x.decision==='paper'&&x.metrics?.protectedExact).length,photoQualityVerified:expected.pixelSamples.filter(x=>x.decision==='photo'&&x.metrics&&x.metrics.psnr>=32&&x.metrics.mae<=6&&x.metrics.p95<=16).length,totalSamples:expected.pixelSamples.length},allOriginalFileHashesNotClaimed:true,allRelationshipsExact:true,previousLibraryRetained:true,firstRestoredNoteAndImageUsable:true}
  report.budget={export10s:report.measurements.exportMs<=10000,import30s:report.measurements.importVerifyPlusFirstUsableMs<=30000,full1000ImageTarget:count===1000,claim:'Only observed runner and representative stored-image dataset (ingestion separately timed), not phone guarantee'}
  report.measurements.exportMBps=Math.round(expected.mediaBytes/(report.measurements.exportMs/1000)/1e6*100)/100
  report.measurements.importMBps=Math.round(expected.mediaBytes/(report.measurements.importVerifyPlusFirstUsableMs/1000)/1e6*100)/100
