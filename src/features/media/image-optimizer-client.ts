@@ -4,7 +4,7 @@ type Reply={id:number;result:OptimizedImage}
 const TIMEOUT_MS=15000,IDLE_MS=10000,MAX_QUEUED=2
 let worker:Worker|null=null,serial=0,idle:ReturnType<typeof setTimeout>|undefined,queue=Promise.resolve(),pending=0
 function stop(){if(idle)clearTimeout(idle);idle=undefined;worker?.terminate();worker=null}
-function job(blob:Blob,mime:string):Promise<OptimizedImage>{
+function job(blob:Blob,mime:string,quality:'compressed'|'hd'):Promise<OptimizedImage>{
  if(typeof Worker!=='function')return Promise.resolve({kind:'keep',reason:'codec-unavailable'})
  if(idle)clearTimeout(idle);idle=undefined
  return new Promise(resolve=>{
@@ -29,7 +29,7 @@ function job(blob:Blob,mime:string):Promise<OptimizedImage>{
    active.onmessageerror=()=>finish({kind:'keep',reason:'codec-unavailable'},true)
    timer=setTimeout(()=>finish({kind:'keep',reason:'timeout'},true),TIMEOUT_MS)
    // File/Blob is a structured-cloned handle, not a giant main-thread pixel buffer.
-   active.postMessage({id,blob,mime})
+   active.postMessage({id,blob,mime,quality})
   }catch{finish({kind:'keep',reason:'codec-unavailable'},true)}
  })
 }
@@ -50,12 +50,12 @@ async function checkRenderable(blob:Blob,width:number,height:number):Promise<boo
 }
 /** Global one-image-at-a-time queue across all document types and wallpaper.
  * The idle worker is disposed to release codec heaps. Failure preserves input. */
-export function optimizeUploadedRaster(blob:Blob,mime:string):Promise<OptimizedImage>{
+export function optimizeUploadedRaster(blob:Blob,mime:string,quality:'compressed'|'hd'='compressed'):Promise<OptimizedImage>{
  if(blob.size>OPTIMIZE_MAX_BYTES)return Promise.resolve({kind:'keep',reason:'resource-limit'})
  if(pending>=MAX_QUEUED)return Promise.resolve({kind:'keep',reason:'resource-limit'})
  pending++
  const result=queue.then(async():Promise<OptimizedImage>=>{
-  const value=await job(blob,mime)
+  const value=await job(blob,mime,quality)
   if(value.kind==='optimized'&&value.needsRenderCheck){
    const candidate=new Blob([value.bytes],{type:'image/webp'})
    if(!await checkRenderable(candidate,value.width,value.height))return {kind:'keep',reason:'codec-unavailable'}

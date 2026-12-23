@@ -142,6 +142,20 @@ try{
   const asset=await db.assets.get('qa-asset')
   assert.deepEqual([...new Uint8Array(await asset.blob.arrayBuffer())],[0,17,32,255])
  })
+ await test('Bounded search visibility and simple HTML fast path preserve exact durable results',async()=>{
+  const parent=fresh('folder','','QA Search Memo Parent'),nested=fresh('folder',parent.id,'QA Search Memo Nested')
+  const normal={...fresh('note',nested.id,'QA Search Memo Plain'),html:'<p>memoUniq Tamil தமிழ் plain</p>'},entity={...fresh('note',nested.id,'QA Search Memo Entity'),html:'<p>memoUniq &lt;entity&gt; &amp; தமிழ்</p><pre>line\r\nsecond</pre>'},outside={...fresh('note','','QA Search Memo Visible'),html:'<p>memoUniq visible</p>'}
+  await put(parent,nested,normal,entity,outside)
+  async function committed(q){let after=null,out=[];for(let i=0;i<1000;i++){const page=await store.searchCommittedPage(q,after,2,3);out.push(...page.rows.map(x=>x.id));if(!page.next)return out.sort();after=page.next}throw Error('Search continuation exceeded bound')}
+  const all=[normal.id,entity.id,outside.id].sort();assert.deepEqual(find('memoUniq').map(x=>x.id).sort(),all);assert.deepEqual(await committed('memoUniq'),all)
+  assert.deepEqual(await committed('<entity>'),[entity.id]);assert.ok(find('line\nsecond').some(x=>x.id===entity.id));assert.equal(find('memoUniq',1).length,1)
+  await trash(entity);assert.deepEqual(await committed('memoUniq'),[normal.id,outside.id].sort())
+  await trash(parent);assert.deepEqual(await committed('memoUniq'),[outside.id]);assert.deepEqual(find('memoUniq').map(x=>x.id),[outside.id])
+  await trash(parent,false);await trash(entity,false);assert.deepEqual(await committed('memoUniq'),all)
+  const first=await store.searchCommittedPage('memoUniq',null,1,3);assert.ok(first.next);await store.patch(normal.id,{name:'QA Search Memo Plain renamed'});await assert.rejects(store.searchCommittedPage('memoUniq',first.next,1,3),/continuation changed/)
+  const controller=new AbortController();controller.abort();await assert.rejects(store.searchCommittedPage('memoUniq',null,2,3,controller.signal),/cancelled/)
+  await trash(parent);await purge(parent.id);await trash(outside);await purge(outside.id)
+ })
  await test('Atomic copy/move, duplicate IDs remapped and nested card remains intact',async()=>{
   const clone=await transfer([deep.id],other.id,true)
   assert.equal(clone.length,4);assert.ok(clone.every(x=>!([deep.id,deck.id,card.id,note.id].includes(x.id))))

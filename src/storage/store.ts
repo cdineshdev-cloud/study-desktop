@@ -109,6 +109,7 @@ export async function activatePortableStage(stage:IdbSdeskStage,signal?:AbortSig
   const target=stage.verifiedRef()
   await inspectExistingLibrary(target.name,target)
   signal?.throwIfAborted();frozen.check()
+  await (await import('../recovery/notes-recovery')).prepareRecoveryReplacement(frozen.expected,false);signal?.throwIfAborted();frozen.check()
   // Retain before pointer write, so a navigation/exception cannot trigger stage
   // cleanup that deletes a library that may already be selected.
   const retained=stage.retainForActivation()
@@ -127,6 +128,7 @@ export async function openRetainedLibrary(name:string,signal?:AbortSignal){
   if(!target)throw Error('This retained library could not be verified.')
   await inspectExistingLibrary(name,target)
   signal?.throwIfAborted();frozen.check()
+  await (await import('../recovery/notes-recovery')).prepareRecoveryReplacement(frozen.expected,false);signal?.throwIfAborted();frozen.check()
   const selected=switchSelection(frozen.expected,target,candidates)
   restoring=true;return selected
  }finally{frozen.release()}
@@ -139,6 +141,7 @@ export async function recoverLibraryAtStartup(name:string){
   const expected=selectionRaw(),candidates=await discoverRetainedLibraries(),target=candidates.find(r=>r.name===name)
   if(!target)throw Error('This retained library could not be verified.')
   await inspectExistingLibrary(name,target)
+  await (await import('../recovery/notes-recovery')).prepareRecoveryReplacement(expected,false)
   const selected=switchSelection(expected,target,candidates)
   restoring=true;return selected
  }catch(e){releaseWorkspace();throw e}
@@ -187,7 +190,7 @@ export async function saveUploadedAsset(name:string,blob:Blob,deduplicateRaster=
 
 // Bounded on-demand text cache only. Never build a global trigram index at startup.
 const decoder=document.createElement('textarea')
-function plain(html:string){if(!html)return '';decoder.innerHTML=html.replace(/<[^>]*>/g,' ');return decoder.value}
+function plain(html:string){if(!html)return '';const stripped=html.replace(/<[^>]*>/g,' ');if(!/[&<\r\n\0]/.test(stripped))return stripped;decoder.innerHTML=stripped;return decoder.value}
 function content(x:Entry){return norm([x.name,collectionFilename(x.name,x.type),x.label,x.answer,x.trick,plain(x.html||'')].join(' '))}
 const textCache=new Map<string,{entry:Entry,text:string}>()
 let textUnits=0
@@ -204,13 +207,16 @@ export function match(x:Entry,q:string){
  return text.includes(norm(q))
 }
 /** Compatibility helper for existing callers/tests; interactive Spotlight uses a bounded async cursor. */
-export function find(query:string,limit=100){const q=norm(query),out:Entry[]=[];for(const x of items.values()){if(!trashed(x.id)&&match(x,q)){out.push(x);if(out.length>=limit)break}}return out}
+/** Per-search bounded parent visibility memo. Never decode hidden content ahead
+ * of Trash checks; one invocation cannot reuse stale ancestry from another. */
+function searchVisibleMemo(){const parents=new Map<string,boolean>();return (entry:Entry)=>{if(entry.trash)return false;let hidden=parents.get(entry.parentId);if(hidden===undefined){hidden=trashed(entry.parentId);if(parents.size>=128)parents.delete(parents.keys().next().value!);parents.set(entry.parentId,hidden)}return !hidden}}
+export function find(query:string,limit=100){const q=norm(query),out:Entry[]=[],visible=searchVisibleMemo();for(const x of items.values()){if(visible(x)&&match(x,q)){out.push(x);if(out.length>=limit)break}}return out}
 export type SearchCursor={query:string,last:string,revision:number}
 export type SearchPage={rows:Entry[],next:SearchCursor|null,scanned:number}
 export async function searchCommittedPage(query:string,after:SearchCursor|null,limit=50,budget=96,signal?:AbortSignal):Promise<SearchPage>{
  const q=norm(query)
  if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(budget)||budget<1||budget>256)throw Error('Invalid search page')
- const revision=queryRevision
+ const revision=queryRevision,visible=searchVisibleMemo()
  if(after&&(after.query!==q||after.revision!==revision||typeof after.last!=='string'))throw Error('Search continuation changed')
  const aborted=()=>new DOMException('Search cancelled','AbortError')
  if(signal?.aborted||restoring)throw aborted()
@@ -237,7 +243,7 @@ export async function searchCommittedPage(query:string,after:SearchCursor|null,l
    // Refuse inconsistent/unloaded data; never treat absent metadata as visible.
    const committed=get(entry.id)
    if(!committed){failure=Error('Workspace changed during search. Try again.');try{tx.abort()}catch{reject(failure)}return}
-   try{if(!entry.trash&&!trashed(entry.id)&&content(entry).includes(q)){
+   try{if(!entry.trash&&visible(committed)&&content(entry).includes(q)){
     const {html:_,answer:__,trick:___,...summary}=entry;rows.push(summary)
    }
    cursor.continue()}catch(e){failure=e;try{tx.abort()}catch{reject(e)}}
@@ -469,9 +475,9 @@ export function restoreTrash(id:string,choice:{name?:string;destination?:string}
   return next
  })
 }
-export async function transfer(ids:string[],to:string,copy=false){
+export async function transfer(ids:string[],to:string,copy=false,guard?:()=>void){
  assertWrite();return enqueue(async()=>{
- assertNoFailedWrites();const roots=topIds([...ids]);if(!roots.length||roots.some(id=>trashed(id)||!validParent(get(id)!,to)))throw Error('Choose another destination outside the selection.')
+ assertWrite();assertNoFailedWrites();guard?.();const roots=topIds([...ids]);if(!roots.length||roots.some(id=>trashed(id)||!validParent(get(id)!,to)))throw Error('Choose another destination outside the selection.')
  const out:Entry[]=[],copiedIds=new Map<string,string>(),used=indexedNames(kids(to).filter(x=>copy||!roots.includes(x.id)))
  for(const id of roots){
   const x=get(id)!,map=copy?copiedIds:new Map<string,string>()
@@ -488,7 +494,7 @@ export async function transfer(ids:string[],to:string,copy=false){
  // The same copy may include the linked note in a different selected root.
  // Remap only recognized associations whose actual saved note was copied.
  if(copy)for(const row of out){const target=stickyLinkedNoteId(row),mapped=target?copiedIds.get(target):undefined;if(target&&mapped&&isLinkableNote(get(target)))row.trick=stickyNoteMarker(mapped)}
- validateUpdates(out);await safe(db.transaction('rw',[db.entries,db.assets],async()=>{await validateNewAssetRefs(out);await db.entries.bulkPut(out)}))
+ validateUpdates(out);await safe(db.transaction('rw',[db.entries,db.assets],async()=>{await validateNewAssetRefs(out);guard?.();await db.entries.bulkPut(out)}))
  const detail=entryChange(out);for(const x of out){add(x);index(x);recoverableEntries.delete(x.id)}changed(detail);return out
  })
 }
@@ -643,6 +649,7 @@ export async function clearWorkspace(verified:VerifiedBackupReceipt){
    if(attachmentIngestions||recoverableEntries.size||recoverablePatches.size||prefsDirty||dirtyPositions.size||pendingDraftIds.size)throw Error('Some edits have not been saved. Export a new backup before clearing.')
    const current=await encodeSnapshot(await snapshotRecords())
    if(await revisionOf(current)!==receipt.revision)throw Error('The workspace changed after export. Nothing was cleared; export a new backup.')
+   await (await import('../recovery/notes-recovery')).prepareRecoveryReplacement(activeSelectionRaw,true)
    await db.transaction('rw',contentTables(),async()=>{
     for(const table of contentTables())await table.clear()
     // Keep migration marker. The older V1 localStorage is deliberately untouched.
@@ -653,7 +660,7 @@ export async function clearWorkspace(verified:VerifiedBackupReceipt){
    receipts.delete(receipt)
   })
  }catch(e){restoring=false;throw e}
- changed();location.reload()
+ changed();window.dispatchEvent(new Event('study-library-replaced'));location.reload()
 }
 export async function readBackup(file:File){
  const raw=JSON.parse(await file.text()),d=raw?.version===1?convertV1(raw):raw,bad=()=>{throw Error('Invalid or incomplete Study Desktop backup.')}
@@ -680,5 +687,5 @@ export async function readBackup(file:File){
  const positionIds=new Set<string>(),progressIds=new Set<string>(),historyIds=new Set<string>();for(const p of d.positions){if(!p||positionIds.has(p.id)||(!map.has(p.id)&&p.id!=='desktop')||![p.x,p.y,p.w,p.h].every(Number.isFinite)||p.w<=0||p.h<=0||typeof p.max!=='boolean'||(p.snap!==undefined&&(p.max||!['left','right'].includes(p.snap))))bad();positionIds.add(p.id)}
  for(const p of d.progress){if(!p||progressIds.has(p.id)||map.get(p.id)?.type!=='card'||!states.includes(p.level)||!Number.isFinite(p.due)||typeof p.wrong!=='boolean')bad();progressIds.add(p.id)}
  for(const h of d.history){if(!h||!ok(h.id)||historyIds.has(h.id)||map.get(h.card)?.type!=='card'||!states.includes(h.level)||!Number.isFinite(h.time)||typeof h.wrong!=='boolean')bad();historyIds.add(h.id)}
- return {count:map.size,restore:async()=>{assertWrite();restoring=true;try{await enqueue(()=>{assertNoFailedWrites();return db.transaction('rw',contentTables(),async()=>{for(const t of contentTables())await t.clear();await db.entries.bulkAdd(cleanEntries);await db.assets.bulkAdd(assets);await db.positions.bulkAdd(d.positions);await db.preferences.put(allowedPrefs(d.prefs));await db.progress.bulkAdd(d.progress);await db.history.bulkAdd(d.history)})})}catch(e){restoring=false;throw e}recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();prefsDirty=false;location.reload()}}
+ return {count:map.size,restore:async()=>{assertWrite();restoring=true;try{await enqueue(async()=>{assertNoFailedWrites();await (await import('../recovery/notes-recovery')).prepareRecoveryReplacement(activeSelectionRaw,true);return db.transaction('rw',contentTables(),async()=>{for(const t of contentTables())await t.clear();await db.entries.bulkAdd(cleanEntries);await db.assets.bulkAdd(assets);await db.positions.bulkAdd(d.positions);await db.preferences.put(allowedPrefs(d.prefs));await db.progress.bulkAdd(d.progress);await db.history.bulkAdd(d.history)})})}catch(e){restoring=false;throw e}recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();prefsDirty=false;window.dispatchEvent(new Event('study-library-replaced'));location.reload()}}
 }

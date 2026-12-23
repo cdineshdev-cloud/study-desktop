@@ -22,7 +22,7 @@ try{
  await btn(page,'New note').click();await page.getByRole('textbox',{name:'Note title',exact:true}).fill('தமிழ் Study')
  const editor=page.locator('.editor.tiptap');await editor.waitFor();await editor.evaluate(el=>el.editor.commands.setContent('<h2>தமிழ் heading</h2><p><strong>Bold</strong> <em>italic</em></p><table><tbody><tr><th><p>Term</p></th><td><p>தமிழ்</p></td></tr></tbody></table><p><a href="https://example.invalid/private">External reference</a></p>',{emitUpdate:true}))
  const image=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=32;c.height=32;const g=c.getContext('2d');g.fillStyle='#f02040';g.fillRect(0,0,32,32);return c.toDataURL('image/png').split(',')[1]})
- const choose=page.waitForEvent('filechooser');await btn(page,'Insert image').click();await (await choose).setFiles({name:'fixture-red.png',mimeType:'image/png',buffer:Buffer.from(image,'base64')})
+ const choose=page.waitForEvent('filechooser');await btn(page,'Insert image').click();await (await choose).setFiles({name:'fixture-red.png',mimeType:'image/png',buffer:Buffer.from(image,'base64')});await page.getByRole('dialog',{name:'Insert image',exact:true}).getByRole('button',{name:'Save',exact:true}).click()
  await page.waitForFunction(()=>document.querySelector('.editor.tiptap figure[data-asset]')||document.querySelector('.editor.tiptap figure .row'))
  await btn(page,'Save note').click();await btn(page,'Print / Save as PDF').waitFor()
  // Intercept native print only, inspect isolated self-contained frame. This

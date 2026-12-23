@@ -67,6 +67,13 @@ try{
  for(const [name,mime,bytes] of [['entropy.png','image/png',hardPng],['entropy.webp','image/webp',hardWebp]]){
   const f=new File([bytes],name,{type:mime});await assert.rejects(m.prepareStagedAttachment(f,true),/300 KB/);await assert.rejects(m.storeFile(f,true),/300 KB/);assert.equal(await m.db.assets.count(),priorCount);await m.flushWrites()
  }
+ // Explicit HD in collection staging must remain full-resolution and
+ // lossless even when compressed uploads are refused by the hard cap.
+ const beforeHD=await m.db.assets.count(),hd=await m.prepareStagedAttachment(new File([hardPng],'selected-hd.png',{type:'image/png'}),true,'hd')
+ assert.equal(hd.blob.type,'image/webp');assert.ok(hd.blob.size>300000);assert.equal(await m.db.assets.count(),beforeHD)
+ const hdDecoded=await codecs.webp(await hd.blob.arrayBuffer()),sourceDecoded=await codecs.png(await new Blob([hardPng]).arrayBuffer())
+ assert.deepEqual([hdDecoded.width,hdDecoded.height],[sourceDecoded.width,sourceDecoded.height]);assert.deepEqual(hdDecoded.data,sourceDecoded.data)
+ console.log('PASS explicit HD path remains full-resolution exact WebP with no default cap or durable pre-save mutation')
  // Old >cap asset is not subject to new-upload policy, even in archive round trip.
  await m.saveAsset({id:'old-big-webp',name:'old-large.webp',blob:new Blob([hardWebp],{type:'image/webp'})})
  const row=m.fresh('note','','Legacy over-cap image');await m.put({...row,html:'<figure data-asset="old-big-webp" data-media="image"></figure>'})

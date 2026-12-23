@@ -76,7 +76,7 @@ async function selectFile(file){
 async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
 async function backupPanel(){await click('Create or manage desktop');await menu('Backup & Restore');await until(dialog,'backup panel')}
 try{
- await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export {prepareNoteExport} from './src/features/notes/note-export';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-selection-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
+ await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export {prepareNoteExport} from './src/features/notes/note-export'; export * from './src/shared/operation-progress';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-selection-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href);await until(()=>button('Create or manage desktop'),'ready')
  const folder=module.fresh('folder','','Study');await module.put(folder)
  const notes=module.fresh('notes',folder.id,'Selected Notes');await module.put(notes)
@@ -116,6 +116,53 @@ try{
  const move=new MouseEvent('pointermove',{bubbles:true,clientX:100,clientY:100});Object.defineProperty(move,'pointerType',{value:'mouse'});editNode.parentElement.dispatchEvent(move)
  await sleep(350);assert.equal(document.querySelector('.saved-term-preview'),null,'no preview when editing');assert.deepEqual(await module.db.entries.get(note.id),before)
  console.log('PASS no term preview while editing')
+ // Hold the reader's index cursor before entry iteration. An explicit save
+ // must commit and publish success independently, and closing cancels the
+ // stale reader without a discard warning. Reopen reads newly committed data.
+ const where=module.db.entries.where;let scans=0,releaseScan,held=true
+ const gate=new Promise(resolve=>releaseScan=resolve)
+ module.db.entries.where=function(...args){
+  const query=where.apply(this,args)
+  if(args[0]==='type'){
+   const equals=query.equals.bind(query)
+   query.equals=value=>{
+    const collection=equals(value)
+    if(value==='card'){
+     const untilMethod=collection.until.bind(collection)
+     collection.until=(...filters)=>{
+      const filtered=untilMethod(...filters),each=filtered.each.bind(filtered)
+      filtered.each=async fn=>{scans++;if(held)await gate;return each(fn)}
+      return filtered
+     }
+    }
+    return collection
+   }
+  }
+  return query
+ }
+ let confirms=0;const originalConfirm=window.confirm;window.confirm=()=>{confirms++;return false}
+ try{
+  editor().commands.setContent('<p>Networking TCP durable saved text</p>',{emitUpdate:true})
+  await module.put({...module.fresh('card',terms.id,'TCP'),answer:'Transport protocol',trick:'Reliable stream'})
+  await sleep(320);assert.equal(scans,0,'no committed term scan while editor open')
+  await click('Save note',active());await until(()=>document.querySelector('.notes-reading')?.textContent.includes('durable saved text'),'saved reader')
+  assert.match(document.querySelector('#toast').textContent,/Saved locally/);assert.equal(module.unsaved(),false)
+  assert.match((await module.db.entries.get(note.id)).html,/TCP durable saved text/)
+  await until(()=>scans>0&&module.getOperationTasks().some(t=>t.kind==='prepare'),'reader scan actually held')
+  assert.doesNotMatch(document.querySelector('.island-pill').textContent,/Saving/)
+  await closeActive();assert.equal(confirms,0,'saved note closes without discard warning')
+  await until(()=>!module.getOperationTasks().some(t=>t.kind==='prepare'),'closed reader prep cleared')
+  assert.equal(module.unsaved(),false)
+  held=false;releaseScan()
+  await open('Study — Folder');await open('Selected Notes.notes — Notes File',active());await click('Open note Selection QA',active())
+  const text=await until(()=>document.querySelector('.notes-reading .rich p')?.firstChild,'reopened durable note')
+  Object.defineProperty(document,'caretPositionFromPoint',{configurable:true,value:()=>({offsetNode:text,offset:12})})
+  const popup=await until(()=>{const e=new MouseEvent('pointermove',{bubbles:true,clientX:100,clientY:100});Object.defineProperty(e,'pointerType',{value:'mouse'});text.parentElement.dispatchEvent(e);return document.querySelector('.saved-term-preview')},'reopened current term preview')
+  assert.match(popup.textContent,/Transport protocol/);assert.match(popup.textContent,/Reliable stream/);assert.equal(module.unsaved(),false)
+  assert.ok(scans>=2,'reopened reader rebuilt cancelled index')
+  console.log('PASS durable Saved before held preview mapping; close cancels reader task without warning; reopen rebuilds current committed Terms')
+ }finally{held=false;releaseScan();module.db.entries.where=where;window.confirm=originalConfirm}
+
 
 
 }finally{try{module?.db.close()}catch{};dom.window.close();await rm(bundleDir,{recursive:true,force:true})}

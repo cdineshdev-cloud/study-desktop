@@ -135,7 +135,7 @@ async function upload(page,win,note,filename,declaredMime,source,pattern,allowWe
   window.__studyMatrixImageObserver=new MutationObserver(capture);window.__studyMatrixImageObserver.observe(toast,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['hidden']})
  })
  const [picker]=await Promise.all([page.waitForEvent('filechooser'),win.getByRole('button',{name:'Insert image',exact:true}).click()])
- await picker.setFiles({name:filename,mimeType:declaredMime,buffer:source})
+ await picker.setFiles({name:filename,mimeType:declaredMime,buffer:source});await page.getByRole('dialog',{name:'Insert image',exact:true}).getByRole('button',{name:'Save',exact:true}).click()
  // Await completion feedback first, then verify committed reference/bytes
  // before the DOM preview. A preview failure cannot hide data proof.
  await page.waitForFunction(()=>window.__studyMatrixImageToasts?.some(t=>/Pixel-exact WebP|Verified existing WebP/.test(t)),undefined,{timeout:60000})
@@ -213,7 +213,7 @@ export async function verifySmartImagesAndFallback({page,win,note,engine,offline
  const forcedName='matrix-forced-'+engine+'.webp'
  const prior=await page.evaluate(async()=>{const p=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null');const d=await new Promise((r,j)=>{const q=indexedDB.open(p?.active.name||'study-desktop');q.onsuccess=()=>r(q.result);q.onerror=()=>j(q.error)});try{return await new Promise((r,j)=>{const q=d.transaction('assets').objectStore('assets').count();q.onsuccess=()=>r(q.result);q.onerror=()=>j(q.error)})}finally{d.close()}})
  const [picker]=await Promise.all([page.waitForEvent('filechooser'),win.getByRole('button',{name:'Insert image',exact:true}).click()])
- await picker.setFiles({name:forcedName,mimeType:'image/webp',buffer:smartPNG()})
+ await picker.setFiles({name:forcedName,mimeType:'image/webp',buffer:smartPNG()});await page.getByRole('dialog',{name:'Insert image',exact:true}).getByRole('button',{name:'Save',exact:true}).click()
  await page.locator('#toast').filter({hasText:'Nothing was saved'}).waitFor({state:'visible',timeout:60000})
  await win.locator('[data-attachment-busy]').waitFor({state:'detached',timeout:60000})
  const after=await page.evaluate(async()=>{const p=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null');const d=await new Promise((r,j)=>{const q=indexedDB.open(p?.active.name||'study-desktop');q.onsuccess=()=>r(q.result);q.onerror=()=>j(q.error)});try{return await new Promise((r,j)=>{const q=d.transaction('assets').objectStore('assets').count();q.onsuccess=()=>r(q.result);q.onerror=()=>j(q.error)})}finally{d.close()}})

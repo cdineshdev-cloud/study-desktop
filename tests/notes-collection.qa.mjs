@@ -106,7 +106,7 @@ try{
   ed().commands.setContent('<p>unsaved change</p>',{emitUpdate:true})
   assert.match((await module.db.entries.get(note.id)).html,/தமிழ் content/)
   dom.window.confirm=()=>true;await click('Cancel note editing');await until(()=>button('Edit note'),'detail again')
-  assert.match(document.querySelector('.notes-reading').textContent,/தமிழ் content/)
+  await until(()=>document.querySelector('.notes-reading')?.textContent.includes('தமிழ் content'),'restored saved note body');assert.match(document.querySelector('.notes-reading').textContent,/தமிழ் content/)
   await click('Edit note');await until(ed,'editor again')
   ed().commands.setContent('<p>committed edit</p>',{emitUpdate:true});await click('Save note')
   await until(()=>document.querySelector('.notes-reading')?.textContent.includes('committed edit'),'new detail')

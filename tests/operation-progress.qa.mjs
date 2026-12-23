@@ -68,3 +68,20 @@ test('delayed saving/preparing show only actual pending operations, with filenam
  }finally{a.end();b.end();prep.end();off()}
  assert.equal(getOperationProgress(),null)
 })
+
+test('all task snapshots preserve independent IDs, same-name jobs and lower-priority progress',async()=>{
+ const {getOperationTasks,getServerOperationTasks}=await import('../src/shared/operation-progress.ts')
+ assert.equal(getServerOperationTasks().length,0)
+ const backup=beginOperationProgress('export','Exporting media','Backup.dc'),a=beginOperationProgress('compress','Converting WebP','Same.png'),b=beginOperationProgress('compress','Converting WebP','Same.png'),save=beginDelayedOperationProgress('save','Saving locally','Notes.notes',10)
+ try{
+  await new Promise(r=>setTimeout(r,30))
+  assert.equal(getOperationTasks().length,4);assert.equal(new Set(getOperationTasks().map(x=>x.id)).size,4)
+  const first=getOperationTasks(),top=getOperationProgress()
+  b.update('Checking WebP');backup.setFileName('Chosen backup.dc');assert.equal(getOperationTasks()[0].fileName,'Chosen backup.dc');const updatedTop=getOperationProgress();
+  assert.notEqual(getOperationTasks(),first);assert.notEqual(updatedTop,top);assert.equal(getOperationProgress(),updatedTop)
+  assert.equal(getOperationTasks().filter(x=>x.kind==='compress').length,2)
+  b.end();assert.equal(getOperationTasks().length,3);b.update('Late',1,1);assert.equal(getOperationTasks().length,3)
+  backup.end();assert.equal(getOperationTasks()[0].kind,'save')
+ }finally{save.end();backup.end();a.end();b.end()}
+ assert.equal(getOperationTasks().length,0)
+})

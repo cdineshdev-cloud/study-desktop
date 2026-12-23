@@ -102,6 +102,7 @@ async function create(kind,name,root=false){
  const input=await until(()=>dialog()?.querySelector('input[name=name]'),'name input')
  setValue(input,name);await submit('Create');await until(()=>!dialog(),'dialog saved')
 }
+async function saveImageChoice(){const b=await until(()=>[...document.querySelectorAll('dialog.image-choice-dialog button')].find(b=>b.textContent==='Save'&&!b.disabled),'image choice Save');b.click();await until(()=>!document.querySelector('dialog.image-choice-dialog'),'image choice closed')}
 async function selectFile(file){
  const pick=await until(()=>document.querySelector('input[type=file]'),'file picker')
  Object.defineProperty(pick,'files',{value:[file],configurable:true})
@@ -152,8 +153,8 @@ try{
    await field('Concept text','Different');assert.equal(button('Add dictionary details to Extra',active()),null);await field('Concept text','தமிழ் concept')
   }finally{globalThis.fetch=fetchBefore}
 
-  const before=editor().getHTML();await click('Insert image',active());await selectFile(new File(['not raster'],'example.png',{type:'image/png'}));await until(()=>document.querySelector('#toast')?.textContent.includes('Choose a supported raster image'),'nonraster rejection');assert.equal(editor().getHTML(),before);assert.equal(await module.db.assets.count(),0)
-  await click('Insert image',active());await selectFile(new File([png],'qa-original.png',{type:'image/png'}))
+  const before=editor().getHTML();await click('Insert image',active());await selectFile(new File(['not raster'],'example.png',{type:'image/png'}));await saveImageChoice();await until(()=>document.querySelector('#toast')?.textContent.includes('Choose a supported raster image'),'nonraster rejection');assert.equal(editor().getHTML(),before);assert.equal(await module.db.assets.count(),0)
+  await click('Insert image',active());await selectFile(new File([png],'qa-original.png',{type:'image/png'}));await saveImageChoice()
   await until(()=>/figure data-asset/.test(editor().getHTML()),'staged attachment visible')
   assert.deepEqual(savedCounts(),{concepts:0,flows:0});assert.equal(await module.db.assets.count(),0);await assert.rejects(module.makeBackup(),/Save or cancel|unsaved/i)
   await click('Toggle active');await sleep(100);assert.equal(draftRow(c.id)?.childName,'தமிழ் concept');assert.equal(module.kids(c.id).length,0);const firstSave=saveFromIsland(c.id),secondSave=saveFromIsland(c.id);assert.equal(firstSave,secondSave);assert.equal(await firstSave,true);assert.equal(draftRow(c.id),undefined);await click('Toggle active');await until(()=>module.kids(c.id).length===1,'concept committed');await until(()=>button('Add concept',active()),'concept list')

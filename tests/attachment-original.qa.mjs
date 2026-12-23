@@ -68,6 +68,7 @@ async function create(kind,name,root=false){
  const input=await until(()=>dialog()?.querySelector('input[name=name]'),'name input')
  setValue(input,name);await submit('Create');await until(()=>!dialog(),'dialog saved')
 }
+async function saveImageChoice(){const b=await until(()=>[...document.querySelectorAll('dialog.image-choice-dialog button')].find(b=>b.textContent==='Save'&&!b.disabled),'image choice Save');b.click();await until(()=>!document.querySelector('dialog.image-choice-dialog'),'image choice closed')}
 async function selectFile(file){
  const pick=await until(()=>document.querySelector('input[type=file]'),'file picker')
  Object.defineProperty(pick,'files',{value:[file],configurable:true})
@@ -109,18 +110,22 @@ try{
   await closeActive()
   assert.equal(active().getAttribute('aria-label'),'QA Folder')
  })
- await test('Separate normal and HD image controls; unavailable HD and canceled normal picker do not write',async()=>{
-  const tile=await until(()=>button('QA Note — Note',active()),'saved note tile');tile.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}));await until(editor,'HD toolbar editor')
+ await test('Single image picker: cancel picker, default local compressed choice, cloud unavailable online/offline and cancel choice do not write',async()=>{
+  const tile=await until(()=>button('QA Note — Note',active()),'saved note tile');tile.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}));await until(editor,'image toolbar editor')
   const win=active(),before=await module.db.assets.count(),html=editor().getHTML()
-  const hd=button('Insert HD image',win),normal=button('Insert image',win)
-  assert.ok(hd&&normal&&hd!==normal);assert.equal(hd.disabled,true);assert.ok(hd.textContent.includes('HD'));assert.match(hd.getAttribute('aria-description'),/Cloudinary/)
-  hd.click();assert.equal(document.querySelector('input[type=file]'),null)
-  Object.defineProperty(navigator,'onLine',{value:false,configurable:true});window.dispatchEvent(new Event('offline'))
-  await until(()=>hd.getAttribute('aria-description').includes('offline'),'HD offline disabled');assert.equal(hd.disabled,true);hd.click();assert.equal(document.querySelector('input[type=file]'),null);assert.equal(normal.disabled,false)
-  Object.defineProperty(navigator,'onLine',{value:true,configurable:true});window.dispatchEvent(new Event('online'))
-  await until(()=>hd.getAttribute('aria-description').includes('Cloudinary'),'HD online setup required');assert.equal(hd.disabled,true)
+  assert.ok(button('Insert image',win));assert.equal(button('Insert HD image',win),null)
   await click('Insert image',win);const picker=await until(()=>document.querySelector('input[type=file]'),'normal image file picker');assert.equal(picker.accept,'image/*');picker.dispatchEvent(new Event('cancel'));await until(()=>!picker.isConnected,'cancel picker')
-  assert.equal(await module.db.assets.count(),before);assert.equal(editor().getHTML(),html);await closeActive()
+  for(const online of [false,true]){
+   Object.defineProperty(navigator,'onLine',{value:online,configurable:true});window.dispatchEvent(new Event(online?'online':'offline'))
+   await click('Insert image',win);await selectFile(new File([pngFixture()],'cancelled.png',{type:'image/png'}))
+   const choice=await until(()=>document.querySelector('dialog.image-choice-dialog [role=switch]')?.closest('dialog'),'one image choice')
+   assert.equal(choice.querySelector('[role=switch]').checked,false)
+   assert.equal(choice.querySelector('input[name=image-destination]:checked').parentElement.textContent.startsWith('Save in File'),true)
+   assert.equal(choice.querySelector('input[name=image-destination]:disabled').parentElement.textContent.startsWith('Save to Cloud'),true)
+   const cancel=[...choice.querySelectorAll('button')].find(b=>b.textContent==='Cancel');cancel.click();await until(()=>!choice.isConnected,'choice canceled')
+   assert.equal(await module.db.assets.count(),before);assert.equal(editor().getHTML(),html)
+  }
+  await closeActive()
  })
  await test('New images store pixel-exact capped WebP; spoof upload rejected; historical opaque files safe',async()=>{
   const tile=await until(()=>button('QA Note — Note',active()),'saved note tile')
@@ -132,7 +137,7 @@ try{
   const initialEditor=editor();let tamilRange
   initialEditor.state.doc.descendants((n,p)=>{if(n.isText&&n.text.includes('தமிழ் QA note'))tamilRange={from:p,to:p+n.nodeSize}})
   assert.ok(tamilRange);initialEditor.commands.setTextSelection(tamilRange)
-  await click('Insert image',active());await selectFile(new File([png],'original.png',{type:'image/png'}))
+  await click('Insert image',active());await selectFile(new File([png],'original.png',{type:'image/png'}));await saveImageChoice()
   await until(()=>active()?.querySelector('img[alt="original.png"]'),'original image preview')
   const first=await module.db.assets.filter(a=>a.name==='original.png').first()
   assert.ok(first);await exact(png,first.blob)
@@ -162,7 +167,7 @@ try{
   assert.ok(Number.isInteger(firstPos));edit.commands.setNodeSelection(firstPos)
   assert.equal(edit.state.selection.node?.attrs.asset,first.id)
   const beforeReject=await module.db.assets.count(),beforeHtml=edit.getHTML()
-  await click('Insert image',active());await selectFile(new File([generic],'spoof.png',{type:'image/png'}))
+  await click('Insert image',active());await selectFile(new File([generic],'spoof.png',{type:'image/png'}));await saveImageChoice()
   await until(()=>document.getElementById('toast').textContent.includes('supported raster'),'spoof upload rejected')
   assert.equal(await module.db.assets.count(),beforeReject);assert.equal(edit.getHTML(),beforeHtml)
   // Simulate a saved historical opaque attachment: retain old download/backup byte assertions.
