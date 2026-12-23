@@ -10,7 +10,9 @@ import {createReadStream} from 'node:fs'
 const require=createRequire(import.meta.url)
 const {chromium}=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
 const count=Number(process.env.STUDY_BENCH_IMAGES||8),perImage=Number(process.env.STUDY_BENCH_CARDS_PER_IMAGE||5)
-assert.ok(Number.isSafeInteger(count)&&count>=1&&count<=1000,'Invalid image count')
+assert.ok(Number.isSafeInteger(count)&&count>=1&&(count<=1000||count===3200),'Invalid image count: normal maximum 1000 or explicit 3200 stress')
+const stress3200=count===3200
+if(stress3200&&process.env.STUDY_BENCH_ALLOW_3200!=='YES')throw Error('3200-image stress explicitly disabled; dedicated disposable runner opt-in required')
 assert.ok(Number.isSafeInteger(perImage)&&perImage>=1&&perImage<=20,'Invalid cards per image')
 if(count>32&&process.env.STUDY_BENCH_ALLOW_LARGE!=='YES')throw Error('Large benchmark explicitly disabled. Set STUDY_BENCH_ALLOW_LARGE=YES only on disposable runner.')
 const dist=resolve(process.argv[2]||'dist'),reportPath=resolve(process.env.STUDY_BENCH_REPORT||'mixed-webp-report.json')
@@ -18,10 +20,17 @@ const prefix='/study-desktop/',scratch=await mkdtemp(join(tmpdir(),'study-practi
 const pngSizeEstimate=1_050_000,estimatedMedia=count*pngSizeEstimate
 const memory=()=>({processRss:process.memoryUsage().rss,totalRam:totalmem(),freeRam:freemem()})
 const disk=async()=>{const s=await statfs(scratch);return s.bavail*s.bsize}
-const required=estimatedMedia*7+3*1024**3 // source+stage+OPFS+download+temporary copies and 3GiB free reserve.
+const required=estimatedMedia*7+3*1024**3 // unchanged worst-case source upper-bound disk guard
+const seedWatchdogMs=(stress3200?25:15)*60_000
+// Original blobs are generated and read one at a time, not persisted. For
+// stress3200 the mandatory stored hard cap bounds the true origin requirement:
+// reserve five full max-stored-media copies plus 1GiB for structured records,
+// caches, metadata, verification and staging. Keep prior <=1000 guard exactly.
+const maxStoredMedia=count*300000,originReserve=stress3200?5*maxStoredMedia+1024**3:estimatedMedia*5+256*1024**2
 const traceEnabled=process.env.STUDY_BENCH_PHASE_TRACE!=='0'
 const restartAfterIngest=process.env.STUDY_BENCH_RESTART_AFTER_INGEST==='YES'
 const report={schemaVersion:3,runMode:restartAfterIngest?'cold-process-restart-after-ingest':'continuous-ingest-and-backup',status:'started',phaseTraceEnabled:traceEnabled,environment:{platform:process.platform,arch:process.arch,node:process.version,cpu:cpus()[0]?.model,logicalCPUs:cpus().length,runner:process.env.RUNNER_OS||'local',memory:memory()},fixture:{requestedImages:count,cardsPerImage:perImage,dataset:'Deterministic standard browser-encoded PNG/JPEG mix: 3 screenshots, 2 diagrams, 1 scanned note, 2 photo-like PNG, 2 photo-like JPEG per ten. Accepted original input vs stored WebP vs portable archive; synthetic patterns, not actual user photography.',sourceNormalization:{photoPNG:{width:768,height:576,previousWidth:896,previousHeight:672,reason:'The previous 896×672 synthetic photo-PNG source could exceed the existing 1.05MB source limit before ingestion (observed 1,150,955 bytes). Apply the same fixed dimensions to every photo PNG before original-source encoding and measurement; no selective retries or removed images.'},photoJPEG:{width:896,height:672,unchanged:true},sourceMinBytes:1000,sourceMaxBytes:1050000,categoryMixUnchanged:true}},requiredFreeDiskBytes:required,availableFreeDiskBytes:await disk(),measurements:{},limitations:['Disposable desktop Chromium profile, not a physical Android/iOS device','Seed bypasses CRUD to isolate bulk backup timing; actual production build UI/worker used for timed backup and restore','Timing excludes separate original generation, actual ingestion optimization and independent verification; stage + activation includes app verification and reload, not human typing delay','Single sample, not universal reduction or speed; all eligible fixture images must succeed, failures abort instead of reducing denominator; browser PNG pHYs only removed before original baseline, no unfiltered inflation; negative metadata/animation tested separately in upload gate']}
+if(stress3200)report.stressSafety={explicitOptIn:true,mode:'representative-3200',requestedSourceUpperBoundBytes:estimatedMedia,mandatoryStoredMediaUpperBoundBytes:maxStoredMedia,requiredFreeDiskBytes:required,requiredOriginFreeBeforeSeedBytes:originReserve,seedWatchdogMs,originReserveDescription:'Five copies of hard maximum stored media plus 1GiB overhead; originals generated sequentially, never persisted. Existing upper-bound disk checks unchanged. Recheck remaining actual origin usage plus structured bytes before export and import.'}
 let server,context,page,cdp,timer,diagnosticPhase='initial',sampling=false,heapTimedOut=false
 const profilePath=join(scratch,'profile'),diagnostics={samples:[],peakChromiumRssBytes:0,peakRendererRssBytes:0,peakV8BackingStorageBytes:0,crashes:[],visiblePhaseEvents:[],notes:'RSS sum can double-count shared pages; cgroup paths may be unavailable. Periodic sampling is diagnostic and included in wall-clock timings.'}
 report.memoryDiagnostics=diagnostics
@@ -131,12 +140,18 @@ try{
  report.environment.userAgent=await page.evaluate(()=>navigator.userAgent)
  report.storageBefore=await snapshotStorage()
  await sampleMemory('before-seed')
- assert.ok((report.storageBefore.estimate.quota-report.storageBefore.estimate.usage)>=estimatedMedia*5+256*1024**2,'Insufficient origin storage quota for safe staged benchmark')
+ assert.ok((report.storageBefore.estimate.quota-report.storageBefore.estimate.usage)>=originReserve,'Insufficient origin storage quota for safe staged benchmark')
+ if(stress3200){
+  const cgroup=await cgroupSnapshot(),host=memory(),limit=Number(cgroup?.limit)
+  assert.ok(host.totalRam>=12*1024**3&&host.freeRam>=8*1024**3,'Insufficient host RAM for 3200-image stress; no ingestion started')
+  if(Number.isFinite(limit)&&limit>0)assert.ok(limit-Number(cgroup?.currentBytes)>=6*1024**3,'Insufficient cgroup RAM reserve for 3200-image stress')
+  Object.assign(report.stressSafety,{host,cgroup,originFreeBeforeSeedBytes:report.storageBefore.estimate.quota-report.storageBefore.estimate.usage})
+ }
  // Guard: only seed a newly initialized empty, isolated synthetic profile. Never modify existing user records.
  diagnosticPhase='seed-ingestion'
  await context.setOffline(true) // Actual image optimizer and backup must work using verified offline shell.
  const seedStart=performance.now()
- const expected=await page.evaluate(async({count,perImage})=>{
+ const expected=await page.evaluate(async({count,perImage,seedWatchdogMs})=>{
   const open=name=>new Promise((resolve,reject)=>{const req=indexedDB.open(name);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);req.onupgradeneeded=()=>{req.transaction.abort();reject(Error('Expected initialized app db missing'))}})
   const names=await indexedDB.databases();if(!names.some(d=>d.name==='study-desktop')||localStorage.getItem('study.desktop.active-library.v1'))throw Error('Unexpected existing library')
   const db=await open('study-desktop')
@@ -148,7 +163,7 @@ try{
   const crcTable=Array.from({length:256},(_,i)=>{let c=i;for(let j=0;j<8;j++)c=(c>>>1)^((c&1)?0xedb88320:0);return c>>>0})
   const chunk=(type,data)=>{const buffer=new Uint8Array(12+data.length),v=new DataView(buffer.buffer);v.setUint32(0,data.length);buffer.set(new TextEncoder().encode(type),4);buffer.set(data,8);let crc=0xffffffff;for(let i=4;i<buffer.length-4;i++)crc=(crc>>>8)^crcTable[(crc^buffer[i])&255];v.setUint32(buffer.length-4,(crc^0xffffffff)>>>0);return buffer}
   const originalStats=[],decisionGroups={},pixelSamples=[]
-  const seedDeadline=performance.now()+15*60_000
+  const seedDeadline=performance.now()+seedWatchdogMs
   let optimizer=null,serial=0,workerElapsedMs=0,generationElapsedMs=0,sampleVerifyElapsedMs=0
   const stop=()=>{if(optimizer){optimizer.onmessage=null;optimizer.onerror=null;optimizer.onmessageerror=null;optimizer.terminate()}optimizer=null}
   function optimize(blob){
@@ -264,7 +279,7 @@ try{
    return {markers:out,strippingProof}
   }
   async function chooseImage(n){
-   if(performance.now()>seedDeadline)throw Error('Representative fixture seed/optimizer exceeded bounded 15-minute deadline')
+   if(performance.now()>seedDeadline)throw Error('Representative fixture seed/optimizer exceeded bounded '+seedWatchdogMs/60000+'-minute deadline')
    let t=performance.now(),original=await makeImage(n);generationElapsedMs+=performance.now()-t
    const source=original.blob
    await window.__studyBenchmarkImageEvent({phase:'source',index:n,category:original.cat,sourceBytes:source.size,dimensions:[original.width,original.height]})
@@ -347,7 +362,7 @@ try{
    if(totalOptimized===0)throw Error('Actual production optimizer did not choose any verified smaller image; cannot claim optimized dataset')
    return {entries:sorted,assets:hashes,mediaBytes,originalStats,decisionGroups,pixelSamples,ingestion:{actualProductionWorker:true,studyFixturePhotoOptimized:0,paperOptimized:Object.values(decisionGroups).reduce((n,g)=>n+g.paper,0),photoOptimized:Object.values(decisionGroups).reduce((n,g)=>n+g.photo,0),acceptedCount:count,rejectedCount:0,workerElapsedMs:Math.round(workerElapsedMs*100)/100,generationElapsedMs:Math.round(generationElapsedMs*100)/100,independentSampleVerifyMs:Math.round(sampleVerifyElapsedMs*100)/100,totalOptimized,totalKept:count-totalOptimized},counts:{entries:sorted.length,assets:hashes.length,cards:sorted.filter(e=>e.type==='card').length,folders:sorted.filter(e=>e.type==='folder').length,concepts:sorted.filter(e=>e.type==='concept').length,flowcharts:sorted.filter(e=>e.type==='flowchart').length,stickyNotes:sorted.filter(e=>e.label==='Study Desktop Sticky Note v1').length}}
   }finally{stop();db.close()}
- },{count,perImage})
+ },{count,perImage,seedWatchdogMs})
  report.measurements.seedMs=ms(seedStart);report.fixture={...report.fixture,...expected.counts,mediaBytes:expected.mediaBytes,minImageBytes:Math.min(...expected.assets.map(a=>a.size)),maxImageBytes:Math.max(...expected.assets.map(a=>a.size)),uniqueHashes:expected.assets.length}
  assert.equal(expected.assets.length,count)
  assert.ok(workers.some(u=>u.endsWith('/image-optimizer-worker.js')),'Actual browser image optimizer worker not observed')
@@ -395,6 +410,7 @@ try{
  const originalMeta=expected.originalStats.map(({id,name,mime,size})=>({id,name,mime,size}))
  const originalStructure=Buffer.byteLength(JSON.stringify({schema:'study-desktop-v2',tables:rawTables,assets:originalMeta}),'utf8')
  report.originalInputBaseline={definition:'Original upload source media plus canonical UTF-8 JSON with original asset metadata; before smart ingestion, not original-byte restore target after approved image conversion',mediaBytes:originalMediaBytes,structuredBytes:originalStructure,totalBytes:originalMediaBytes+originalStructure}
+ if(stress3200){const required=4*report.rawBaseline.totalBytes+1024**3,available=report.storageAfterSeed.estimate.quota-report.storageAfterSeed.estimate.usage;Object.assign(report.stressSafety,{originRequiredBeforeExportBytes:required,originFreeBeforeExportBytes:available});assert.ok(available>=required,'Insufficient remaining origin quota for four actual stored payload copies and reserve before export')}
 
 
  await page.evaluate(({enabled})=>{
@@ -476,6 +492,7 @@ try{
  report.phases.exportMarker={appCreatedAtEpochMs:opfs[0].marker.createdAt,appCreatedAtFromClickMs:opfs[0].marker.createdAt-report.phases.operations.export.clickEpochMs,markerBytes:opfs[0].bytes,postGateReadElapsedMs:opfs[0].observedFromExportClickMs,firstPolledObservation:report.phases.operations.export.events.find(e=>e.event==='opfs-ready-marker-observed')||null,observation:'Marker timestamp is taken before final marker write/close; poll observes complete marker later, not exact application completion; post-gate read is always recorded and may occur after download/checksum verification.'}
  await page.evaluate(()=>window.__studyBenchStopMarker())
  report.storageAfterExport=await snapshotStorage()
+ if(stress3200){const required=2*report.rawBaseline.totalBytes+1024**3,available=report.storageAfterExport.estimate.quota-report.storageAfterExport.estimate.usage;Object.assign(report.stressSafety,{originRequiredBeforeImportBytes:required,originFreeBeforeImportBytes:available});assert.ok(available>=required,'Insufficient remaining origin quota for two actual stored payload copies and reserve before import')}
  if(await disk()<estimatedMedia*3+2*1024**3)throw Error('Disk guard before import: insufficient capacity for named download copy and staged library')
  const namedPath=join(scratch,'benchmark.dc'),copyStart=performance.now()
  await download.saveAs(namedPath);report.measurements.namedDownloadCopyMs=ms(copyStart) // test harness only; not part of export/import timing.
@@ -529,10 +546,12 @@ try{
  report.measurements.independentIntegrityMs=ms(integrityStart)
  report.integrity={allRecordFieldsExact:true,allStoredImageHashesExact:true,allImageHashesExact:true,independentOriginalVsStoredSamples:{losslessRGBAExact:expected.pixelSamples.filter(x=>x.decision==='lossless'&&x.sourceRGBAHash===x.storedRGBAHash).length,paperProtectedPixelsExact:expected.pixelSamples.filter(x=>x.decision==='paper'&&x.metrics?.protectedExact).length,photoQualityVerified:expected.pixelSamples.filter(x=>x.decision==='photo'&&x.metrics&&x.metrics.psnr>=32&&x.metrics.mae<=6&&x.metrics.p95<=16).length,totalSamples:expected.pixelSamples.length},allOriginalFileHashesNotClaimed:true,allRelationshipsExact:true,previousLibraryRetained:true,firstRestoredNoteAndImageUsable:true}
  report.budget={export10s:report.measurements.exportMs<=10000,import30s:report.measurements.importVerifyPlusFirstUsableMs<=30000,full1000ImageTarget:count===1000,claim:'Only observed runner and representative stored-image dataset (ingestion separately timed), not phone guarantee'}
+ if(stress3200)report.budget.stress3200={requestedImages:3200,actualOriginalMediaBytes:originalMediaBytes,actualOriginalTotalBytes:report.originalInputBaseline.totalBytes,actualArchiveBytes:archive.size,atLeast1GBOriginalMedia:originalMediaBytes>=1_000_000_000,archiveAtMost300MB:archive.size<=300_000_000,all3200StoredImagesVerified:actual.assets.length===3200,allRecordFieldsExact:true}
  report.measurements.exportMBps=Math.round(expected.mediaBytes/(report.measurements.exportMs/1000)/1e6*100)/100
  report.measurements.importMBps=Math.round(expected.mediaBytes/(report.measurements.importVerifyPlusFirstUsableMs/1000)/1e6*100)/100
  report.status='completed';console.log('PRACTICAL_BENCH_RESULT '+JSON.stringify(report))
- if(count===1000&&(!report.budget.export10s||!report.budget.import30s))console.log('USER TARGET NOT MET in this run; do not claim pass')
+ if(count>=1000&&(!report.budget.export10s||!report.budget.import30s))console.log('USER TIME TARGET NOT MET in this run; do not claim pass')
+ if(stress3200&&(!report.budget.stress3200.atLeast1GBOriginalMedia||!report.budget.stress3200.archiveAtMost300MB))console.log('USER 1GB→300MB SIZE TARGET NOT MET in this run; report actual bytes')
 }catch(e){stopSampling();diagnostics.failureCgroup=await cgroupSnapshot();diagnostics.failureChromiumProcesses=await procSnapshot();await sampleMemory('caught-failure',false);if(page&&!page.isClosed())try{const trace=await page.evaluate(()=>window.__studyBenchTrace);if(trace)report.partialPhaseTrace=trace}catch{};report.status='failed';report.error=e.stack||String(e);console.error(report.error);process.exitCode=1}
 finally{
  stopSampling();await sampleMemory('before-cleanup',false)

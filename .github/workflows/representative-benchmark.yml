@@ -6,11 +6,11 @@ on:
   workflow_dispatch:
     inputs:
       fixture:
-        description: "12-image smoke or 1,000 realistic synthetic images (original files up to ~1MiB, not forced 1GB)"
+        description: "12-image smoke, 1,000 representative images, or separately opted-in 3,200 images (~1GB aggregate expected; exact actual bytes reported)"
         required: true
         default: representative-smoke
         type: choice
-        options: [representative-smoke, representative-1000]
+        options: [representative-smoke, representative-1000, representative-3200]
       session_mode:
         description: "Continuous same-process stress or explicit cold process restart after ingestion"
         required: true
@@ -43,8 +43,9 @@ jobs:
         timeout-minutes: 35
         env:
           STUDY_PLAYWRIGHT_MODULE: ${{ github.workspace }}/qa/browser/node_modules/playwright
-          STUDY_BENCH_IMAGES: ${{ (github.event_name == 'push' || inputs.fixture == 'representative-1000') && '1000' || '12' }}
-          STUDY_BENCH_ALLOW_LARGE: ${{ (github.event_name == 'push' || inputs.fixture == 'representative-1000') && 'YES' || 'NO' }}
+          STUDY_BENCH_IMAGES: ${{ (github.event_name == 'push' || inputs.fixture == 'representative-3200') && '3200' || inputs.fixture == 'representative-1000' && '1000' || '12' }}
+          STUDY_BENCH_ALLOW_LARGE: ${{ (github.event_name == 'push' || inputs.fixture == 'representative-1000' || inputs.fixture == 'representative-3200') && 'YES' || 'NO' }}
+          STUDY_BENCH_ALLOW_3200: ${{ (github.event_name == 'push' || inputs.fixture == 'representative-3200') && 'YES' || 'NO' }}
           STUDY_BENCH_REPORT: ${{ runner.temp }}/mixed-webp-report.json
           STUDY_BENCH_RESTART_AFTER_INGEST: ${{ inputs.session_mode == 'restart-after-ingest' && 'YES' || 'NO' }}
         run: node tests/benchmark/mixed-webp-browser.mjs dist
