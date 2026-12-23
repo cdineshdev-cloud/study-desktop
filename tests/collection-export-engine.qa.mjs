@@ -109,4 +109,22 @@ try{
   for(let i=0;i<2;i++){assert.equal(b.readUInt32LE(central),0x02014b50);const nameLen=b.readUInt16LE(central+28),local=b.readUInt32LE(central+42);assert.equal(b.readUInt32LE(local),0x04034b50);assert.equal(b.readUInt16LE(local+6),0x800);const len=b.readUInt32LE(local+18),n=b.readUInt16LE(local+26);assert.equal(len,png.length);assert.deepEqual(b.subarray(local+30+n,local+30+n+len),png);const checksum=b.readUInt32LE(local+14);assert.equal(b.readUInt32LE(central+16),checksum);if(i===0)crc0=checksum;else assert.equal(checksum,crc0);central+=46+nameLen}
   assert.equal(central,end);await assert.rejects(module.zipPngSheets([new Blob(['bad'])],'bad'),/invalid/)
  })
+ await test('PNG sheet ZIP reserves unique ordered suffixes under UTF-8/title bounds',async()=>{
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aW3sAAAAASUVORK5CYII=','base64')
+  const titles=['தமிழ் Study '.repeat(13).slice(0,150),'க'.repeat(150),'x'.repeat(112)+'😀tail','😀'.repeat(78),'prefix\ud800invalid\udc00suffix','Folder/தமிழ்\\path:unsafe?','Short தமிழ்']
+  const read=async(name,count)=>{
+   const zip=await module.zipPngSheets(Array.from({length:count},()=>new Blob([png])),name),b=Buffer.from(await zip.arrayBuffer()),end=b.length-22;assert.equal(b.readUInt16LE(end+10),count)
+   let central=b.readUInt32LE(end+16),priorLocal=-1,names=[]
+   for(let i=0;i<count;i++){
+    assert.equal(b.readUInt32LE(central),0x02014b50);const n=b.readUInt16LE(central+28),local=b.readUInt32LE(central+42);assert.ok(local>priorLocal);priorLocal=local
+    const member=b.subarray(central+46,central+46+n),decoded=new TextDecoder('utf-8',{fatal:true}).decode(member);assert.ok(n<=240,'UTF-8 extraction name budget');assert.ok(!/[\/\\:\u0000-\u001f\ufffd]/.test(decoded));assert.ok(decoded.endsWith('-'+String(i+1).padStart(3,'0')+'.png'))
+    assert.equal(b.readUInt32LE(local),0x04034b50);const localN=b.readUInt16LE(local+26),len=b.readUInt32LE(local+18);assert.equal(n,localN);assert.deepEqual(b.subarray(local+30,local+30+n),member);assert.equal(b.readUInt32LE(local+14),b.readUInt32LE(central+16));assert.equal(len,png.length);assert.deepEqual(b.subarray(local+30+n,local+30+n+len),png)
+    names.push(decoded);central+=46+n
+   }
+   assert.equal(central,end);assert.equal(new Set(names).size,count);return names
+  }
+  for(const title of titles)await read(title,3)
+  assert.deepEqual(await read('Short தமிழ்',3),['Short தமிழ்-001.png','Short தமிழ்-002.png','Short தமிழ்-003.png'])
+  const last=await read('தமிழ்'.repeat(30),150);assert.ok(last.at(-1).endsWith('-150.png'))
+ })
 }finally{module?.db.close();console.log(JSON.stringify(results,null,2));dom.window.close();await rm(bundleDir,{recursive:true,force:true});process.exit(results.some(r=>r.status==='FAIL')?1:0)}

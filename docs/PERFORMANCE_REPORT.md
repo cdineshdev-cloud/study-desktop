@@ -2,6 +2,19 @@
 
 Results below are synthetic isolated test-library measurements on desktop Linux CI; they are not physical Android/iPhone benchmarks. No personal data was used.
 
+## Latest verified representative benchmarks (23 December 2026)
+
+The normal application optimizes accepted images **on ingestion**, not on every backup. New standard images default to compressed WebP; HD is opt-in and may increase backup size. The portable filename extension is `.dc`; historical reports below use the earlier `.sdesk` name. Do not infer new-image behavior from historical experiments.
+
+| Actual native Chromium workload | Original logical input | `.dc` archive | Reduction | Export | First usable verified import |
+|---|---:|---:|---:|---:|---:|
+| 3,200 unique images + 19,585 records | 1,031,605,751 B | 179,107,592 B | 82.638% | 4.649 s | 16.114 s |
+| 10,000 study items (10,301 records) | 5,352,566 B | 259,428 B | 95.1532% | 0.319 s | 4.249 s |
+
+The [exact 3,200-image full native run](https://github.com/cdineshdev-cloud/study-desktop/actions/runs/51283670943) verified every record field, all 3,200 stored image SHA-256 hashes and relationships, prior-library retention, and 331 independent image quality samples (7 exact decoded pixel, 320 protected-paper ink, 4 photo quality). Archive SHA-256 `bde2ac729fc4b35cdc0753d353526d34abd7965291889300709f4d5391107981`. The output is byte-identical to the [prior exact repeat](https://github.com/cdineshdev-cloud/study-desktop/actions/runs/51279664079). Input includes the original image uploads, not already compressed stored bytes; the stored logical input was 186,611,039 B, so archive-only savings are 4.0209%. Image ingestion was separately measured (1,170.545 s for 3,200 images on this runner). Observed import/activation long frames exceeded 50 ms (80.7 ms and 64.6 ms); no observed export long frame. The strict size and time gates passed for this corpus, but perfect responsiveness did not. Benchmark times vary with the device and I/O. The [text-only run](https://github.com/cdineshdev-cloud/study-desktop/actions/runs/51278132019) verified every field, including rich Tamil text, with no image media.
+
+Already-compressed or high-entropy media and HD assets need not shrink by 82%. Do not re-compress images on backup or alter user data to produce a target ratio. The portable output roundtrip preserves the *stored* image bytes and rich content, not necessarily original upload bytes after explicitly approved lossy image conversion. Physical mobile devices, OS storage eviction, and 1 crore editable records remain unverified. The lower historical figures below are different datasets and versions, retained as historical evidence.
+
 ## Practical hard-to-compress workload
 
 1,000 unique valid random RGB PNG files, each 996,272 bytes; 6,121 entries including 5,000 study cards, nested folders, concepts, diagrams and sticky notes. Raw canonical logical payload (media + UTF-8 JSON tables and attachment metadata) 998,838,210 bytes. Both versions produced the identical 996,518,720-byte `.sdesk` (SHA-256 `98a4bd0b357d254ec0367de283fc740bc632abbb61ac8ecba14e3d21c63541d9`), saving 0.2322% on deliberately incompressible already-compressed PNGs.
