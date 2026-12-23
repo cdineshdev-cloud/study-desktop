@@ -17,9 +17,9 @@ async function toast(page,message){
  // Exactly the rendered DOM contract used by store.toast; held only for
  // deterministic geometry tests rather than relying on its 2.45s timeout.
  await page.evaluate(text=>{const el=document.getElementById('toast');el.textContent=text;el.hidden=false},message)
- await page.waitForFunction(()=>Number.parseFloat(document.querySelector('.dynamic-island').style.getPropertyValue('--island-toast-height'))>0)
+ await page.waitForFunction(()=>Number.parseFloat(document.querySelector('.dynamic-island').style.getPropertyValue('--island-toast-height'))>0&&Number.parseFloat(document.getElementById('toast').style.getPropertyValue('--toast-island-height'))>0)
 }
-async function hide(page){await page.evaluate(()=>document.getElementById('toast').hidden=true);await page.waitForFunction(()=>!document.querySelector('.dynamic-island').style.getPropertyValue('--island-toast-height'))}
+async function hide(page){await page.evaluate(()=>document.getElementById('toast').hidden=true);await page.waitForFunction(()=>!document.querySelector('.dynamic-island').style.getPropertyValue('--island-toast-height')&&!document.getElementById('toast').style.getPropertyValue('--toast-island-height'))}
 async function check(page,phase,expanded){
  const d=await page.evaluate(()=>{
   const t=document.getElementById('toast'),i=document.querySelector('.dynamic-island'),p=i.querySelector('.island-pill'),shell=document.getElementById('dock-shell')
@@ -42,7 +42,18 @@ try{
    await page.goto(url,{waitUntil:'domcontentloaded'});await page.locator('#desktop .finder-desktop[role="region"]').waitFor()
    await page.evaluate(()=>{for(const [k,v] of Object.entries({'--safe-top':'18px','--safe-right':'12px','--safe-bottom':'20px','--safe-left':'10px'}))document.documentElement.style.setProperty(k,v)})
    const island=page.locator('.island-pill'),long='Saved locally. தமிழில் ஒரு குறிப்பும் படங்களும் பாதுகாப்பாகச் சேமிக்கப்பட்டன. '+('Status text for a narrow screen. '.repeat(2))
-   await toast(page,'Saved locally.');await check(page,'Home collapsed '+width,false);await hide(page)
+   await toast(page,'Saved locally.');await check(page,'Home collapsed '+width,false)
+   // Actual ResizeObserver updates clearance when a taller pill is rendered.
+   // No synthetic geometry or overlap threshold: real viewport, live CSS.
+   if(width===1280){
+    await page.evaluate(()=>{document.querySelector('.island-pill').style.minHeight='66px'})
+    await page.waitForFunction(()=>Number.parseFloat(document.getElementById('toast').style.getPropertyValue('--toast-island-height'))>=66)
+    await check(page,'Home collapsed taller pill '+width,false)
+    await page.evaluate(()=>{document.querySelector('.island-pill').style.removeProperty('min-height')})
+    await page.waitForFunction(()=>Number.parseFloat(document.getElementById('toast').style.getPropertyValue('--toast-island-height'))<66)
+    await check(page,'Home collapsed pill restored '+width,false)
+   }
+   await hide(page)
    await island.click();await toast(page,long);await check(page,'Home expanded '+width,true);await hide(page);await island.click()
    await openDesktopActions(page);await page.getByRole('menuitem',{name:'New Folder',exact:true}).click()
    const dialog=page.locator('dialog[open]');await dialog.locator('input[name=name]').fill('Toast geometry fixture');await btn(dialog,'Create').click();await dialog.waitFor({state:'hidden'})
@@ -56,6 +67,6 @@ try{
    await island.click();await toast(page,long);await check(page,'Home retained Dock expanded '+width,true);await hide(page);await island.click()
   }finally{await context.close()}
  }}finally{await browser.close()}
- assert.equal(cases.length,matrix.length*5)
+ assert.equal(cases.length,matrix.length*5+2)
  console.log(JSON.stringify({cases,passed:cases.length},null,2))
 }finally{await new Promise(resolve=>{server.close(()=>resolve());server.closeAllConnections?.()})}

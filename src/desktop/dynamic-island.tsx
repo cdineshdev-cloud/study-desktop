@@ -61,10 +61,12 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
   const island=host.current,toast=document.getElementById('toast')
   if(!island||!toast)return
   const measure=(measuredDock?:DOMRect)=>{
-   if(toast.hidden){island.style.removeProperty('--island-toast-height');island.style.removeProperty('--island-toast-dock-offset');toast.style.removeProperty('--toast-dock-offset');return}
+   if(toast.hidden){island.style.removeProperty('--island-toast-height');island.style.removeProperty('--island-toast-dock-offset');toast.style.removeProperty('--toast-dock-offset');toast.style.removeProperty('--toast-island-height');return}
    const shell=document.getElementById('dock-shell'),dockRect=measuredDock??shell?.getBoundingClientRect()
    const dockOffset=dockRect&&dockRect.height>0?Math.max(0,Math.ceil(innerHeight-dockRect.top)):0
    island.style.setProperty('--island-toast-dock-offset',dockOffset+'px');toast.style.setProperty('--toast-dock-offset',dockOffset+'px')
+   const islandHeight=Math.ceil(island.getBoundingClientRect().height)
+   if(islandHeight>0)toast.style.setProperty('--toast-island-height',islandHeight+'px')
    const height=Math.ceil(toast.getBoundingClientRect().height)
    if(height>0)island.style.setProperty('--island-toast-height',height+'px')
    // Extremely short visual viewports cannot contain both interactive
@@ -80,11 +82,11 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
   const refresh=()=>measure()
   toastMeasureRef.current=dockRect=>{if(!toast.hidden)measure(dockRect)}
   const resize=typeof ResizeObserver==='function'?new ResizeObserver(refresh):null
-  resize?.observe(toast);const shell=document.getElementById('dock-shell');if(shell&&!dockVisible)resize?.observe(shell)
+  resize?.observe(toast);resize?.observe(island);const shell=document.getElementById('dock-shell');if(shell&&!dockVisible)resize?.observe(shell)
   const mutation=new MutationObserver(refresh);mutation.observe(toast,{attributes:true,attributeFilter:['hidden'],childList:true,subtree:true,characterData:true})
   refresh()
   window.addEventListener('resize',refresh);window.visualViewport?.addEventListener('resize',refresh)
-  return()=>{toastMeasureRef.current=()=>{};resize?.disconnect();mutation.disconnect();window.removeEventListener('resize',refresh);window.visualViewport?.removeEventListener('resize',refresh);island.style.removeProperty('--island-toast-height');island.style.removeProperty('--island-toast-dock-offset');toast.style.removeProperty('--toast-dock-offset')}
+  return()=>{toastMeasureRef.current=()=>{};resize?.disconnect();mutation.disconnect();window.removeEventListener('resize',refresh);window.visualViewport?.removeEventListener('resize',refresh);island.style.removeProperty('--island-toast-height');island.style.removeProperty('--island-toast-dock-offset');toast.style.removeProperty('--toast-dock-offset');toast.style.removeProperty('--toast-island-height')}
  },[expanded,dockVisible])
 
  const left=remainingTimer(timer,now),running=timer.deadline!==null&&left>0,complete=timer.deadline===null&&timer.remainingMs===0

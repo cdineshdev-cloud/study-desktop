@@ -1608,10 +1608,13 @@ dialog.image-choice-dialog{width:min(460px,calc(100vw - 24px));max-height:calc(9
    places it below the collapsed pill, or above the actual Dock and below
    the expanded Island. Only the popover's scrollable height yields to
    the measured status. Active windows keep their upper toast. */
-body:has(#root:not(:has(.window.active:not([hidden]))) .dynamic-island) #toast{
- top:calc(56px + var(--safe-top))
+/* #root and #toast are siblings; nested :has() is invalid CSS. The
+   actual collapsed Island height is measured, plus its desktop top inset
+   (6px, mobile 3px) and at least 8px of separation. */
+#root:not(:has(.window.active:not([hidden]))):has(.dynamic-island) ~ #toast{
+ top:calc(var(--safe-top) + var(--toast-island-height,44px) + 14px)
 }
-body:has(#root:not(:has(.window.active:not([hidden]))) .dynamic-island.expanded) #toast{
+#root:not(:has(.window.active:not([hidden]))):has(.dynamic-island.expanded) ~ #toast{
  top:auto;bottom:calc(max(var(--safe-bottom),var(--toast-dock-offset,0px)) + 12px)
 }
 body:has(#toast:not([hidden])) #root:not(:has(.window.active:not([hidden]))) .dynamic-island.expanded .island-panel{

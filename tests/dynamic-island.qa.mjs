@@ -73,19 +73,25 @@ try{
  let owner
  await test('Real toast status updates only transient Island clearance, uses latest wrapped height and clears on hidden',async()=>{
   await until(pill,'island ready')
-  const toastEl=document.getElementById('toast'),island=document.querySelector('.dynamic-island'),original=toastEl.getBoundingClientRect
-  let h=40
+  const toastEl=document.getElementById('toast'),island=document.querySelector('.dynamic-island'),original=toastEl.getBoundingClientRect,originalIsland=island.getBoundingClientRect
+  let h=40,ih=34
+  island.getBoundingClientRect=()=>new DOMRect(80,24,120,ih)
   toastEl.getBoundingClientRect=()=>new DOMRect(80,56,220,h)
   try{
    module.toast('Saved locally.')
    await until(()=>island.style.getPropertyValue('--island-toast-height')==='40px','toast exact height')
+   assert.equal(toastEl.style.getPropertyValue('--toast-island-height'),'34px')
+   ih=66;window.dispatchEvent(new Event('resize'))
+   await until(()=>toastEl.style.getPropertyValue('--toast-island-height')==='66px','measured taller Island')
+   ih=34;window.dispatchEvent(new Event('resize'))
+   await until(()=>toastEl.style.getPropertyValue('--toast-island-height')==='34px','measured restored Island')
    h=88;module.toast('Longer wrapped synthetic status')
    await until(()=>island.style.getPropertyValue('--island-toast-height')==='88px','replacement height')
    assert.equal(toastEl.textContent,'Longer wrapped synthetic status')
    toastEl.hidden=true
-   await until(()=>!island.style.getPropertyValue('--island-toast-height')&&!toastEl.style.getPropertyValue('--toast-dock-offset'),'toast clearance removed')
+   await until(()=>!island.style.getPropertyValue('--island-toast-height')&&!toastEl.style.getPropertyValue('--toast-dock-offset')&&!toastEl.style.getPropertyValue('--toast-island-height'),'toast clearance removed')
    assert.ok(!island.classList.contains('expanded'))
-  }finally{toastEl.hidden=true;toastEl.getBoundingClientRect=original}
+  }finally{toastEl.hidden=true;toastEl.getBoundingClientRect=original;island.getBoundingClientRect=originalIsland}
  })
  await test('Real measured progress updates own pill, unknown stage stays indeterminate',async()=>{
   await until(pill,'island ready')
