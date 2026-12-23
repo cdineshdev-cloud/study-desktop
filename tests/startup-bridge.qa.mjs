@@ -130,6 +130,24 @@ try{
   const second=Array.from(dialog().querySelectorAll('#results button.match'),e=>e.getAttribute('aria-label'))
   assert.equal(first.length+second.length,124);assert.equal(new Set([...first,...second]).size,124);assert.ok(!second.includes('Open Many results'))
  })
+ await test('Independent bounded title tokens preserve Unicode, duplicate hits, hidden ancestors and rename',async()=>{
+  await module.patch('n-002',{name:'Study Café meta தமிழ்-123456'});await module.patch('n-003',{name:'CAFÉ second'})
+  assert.deepEqual((await module.searchTitlePreview('CAFÉ')).map(x=>x.id).sort(),['n-000','n-002','n-003'])
+  assert.deepEqual((await module.searchTitlePreview('தமிழ்-123456')).map(x=>x.id),['n-002'])
+  assert.deepEqual(await module.searchTitlePreview('search'),[])
+  await module.patch('n-002',{name:'Changed title'});assert.deepEqual((await module.searchTitlePreview('தமிழ்-123456')),[])
+  const current=await module.db.entries.get('n-003');await module.db.entries.put({...current,name:'changed directly'});assert.deepEqual((await module.searchTitlePreview('CAFÉ')).map(x=>x.id).sort(),['n-000']);await module.db.entries.put(current)
+ })
+ await test('Native getAll batch bounds, oversized singleton, continuation and cursor compatibility',async()=>{
+  await module.patch('n-010',{html:'<p>oversized needle '+('x'.repeat(200000))+'</p>'})
+  const original=IDBObjectStore.prototype.getAll,keyOriginal=IDBObjectStore.prototype.getAllKeys,counts=[]
+  IDBObjectStore.prototype.getAll=function(q,n){if(this.name==='entries')counts.push(n);return original.call(this,q,n)}
+  try{let next=null,rows=[],scanned=0
+   do{const r=await module.searchCommittedPage('oversized needle',next,1,23);assert.ok(r.scanned<=23);rows.push(...r.rows);scanned+=r.scanned;next=r.next}while(next)
+   assert.equal(scanned,228);assert.deepEqual(rows.map(x=>x.id),['n-010']);assert.ok(counts.length>0&&counts.every(n=>n>=1&&n<=32));assert.ok(counts.includes(1))
+  }finally{IDBObjectStore.prototype.getAll=original}
+  try{IDBObjectStore.prototype.getAllKeys=undefined;const exact=await module.searchCommittedPage('oversized needle',null,1,256);assert.deepEqual(exact.rows.map(x=>x.id),['n-010'])}finally{IDBObjectStore.prototype.getAllKeys=keyOriginal}
+ })
 }finally{
  console.log(JSON.stringify({results,passed:results.filter(r=>r.status==='PASS').length,failed:results.filter(r=>r.status==='FAIL').length},null,2))
  dom.window.close();await rm(bundleDir,{recursive:true,force:true});process.exitCode=results.some(r=>r.status==='FAIL')?1:0

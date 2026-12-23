@@ -25,12 +25,16 @@ export const items=new Map<string,Entry>(),groups=new Map<string,Set<string>>(),
 export const uid=()=>crypto.randomUUID(),root='',get=(id:string)=>items.get(id),title=(x:Entry)=>x.name.trim()||('Untitled '+names[x.type].toLowerCase()),norm=(s:string)=>s.normalize().trim().toLowerCase()
 // Bounded title-only keys, incrementally kept with committed metadata; no rich body index.
 const titleExact=new Map<string,Set<string>>(),titleIndexed=new Map<string,string[]>()
-let titleUnits=0
-const titleRows=100000,titleUnitLimit=2*1024*1024
+const titleTokenExact=new Map<string,Set<string>>(),titleTokenIndexed=new Map<string,string[]>()
+let titleUnits=0,titleTokenUnits=0
+const titleRows=100000,titleUnitLimit=2*1024*1024,tokenUnitLimit=1024*1024
 const titleKeys=(x:Entry)=>x.name.length>4096?[]:[...new Set([norm(x.name),norm(collectionFilename(x.name,x.type))])].filter(Boolean)
-function removeTitle(id:string){const old=titleIndexed.get(id);if(!old)return;for(const k of old){titleUnits-=k.length;const ids=titleExact.get(k)!;ids.delete(id);if(!ids.size)titleExact.delete(k)}titleIndexed.delete(id)}
-function addTitle(x:Entry){removeTitle(x.id);const keys=titleKeys(x),n=keys.reduce((a,k)=>a+k.length,0);if(!keys.length||titleIndexed.size>=titleRows||titleUnits+n>titleUnitLimit)return;titleIndexed.set(x.id,keys);titleUnits+=n;for(const k of keys){const ids=titleExact.get(k)??new Set<string>();ids.add(x.id);titleExact.set(k,ids)}}
-function clearTitles(){titleExact.clear();titleIndexed.clear();titleUnits=0}
+const titleTokenKeys=(x:Entry)=>{const whole=titleKeys(x),full=new Set(whole);return [...new Set(whole.flatMap(k=>k.split(/\s+/u)))].filter(k=>k.length>=3&&k.length<=128&&!full.has(k))}
+function removeFromIndex(id:string,byId:Map<string,string[]>,byKey:Map<string,Set<string>>){const old=byId.get(id);if(!old)return 0;let removed=0;for(const k of old){removed+=k.length;const ids=byKey.get(k)!;ids.delete(id);if(!ids.size)byKey.delete(k)}byId.delete(id);return removed}
+function appendToIndex(id:string,keys:string[],byId:Map<string,string[]>,byKey:Map<string,Set<string>>,used:number,max:number){const n=keys.reduce((a,k)=>a+k.length,0);if(!keys.length||byId.size>=titleRows||used+n>max)return 0;byId.set(id,keys);for(const k of keys){const ids=byKey.get(k)??new Set<string>();ids.add(id);byKey.set(k,ids)}return n}
+function removeTitle(id:string){titleUnits-=removeFromIndex(id,titleIndexed,titleExact);titleTokenUnits-=removeFromIndex(id,titleTokenIndexed,titleTokenExact)}
+function addTitle(x:Entry){removeTitle(x.id);titleUnits+=appendToIndex(x.id,titleKeys(x),titleIndexed,titleExact,titleUnits,titleUnitLimit);titleTokenUnits+=appendToIndex(x.id,titleTokenKeys(x),titleTokenIndexed,titleTokenExact,titleTokenUnits,tokenUnitLimit)}
+function clearTitles(){titleExact.clear();titleIndexed.clear();titleTokenExact.clear();titleTokenIndexed.clear();titleUnits=0;titleTokenUnits=0}
 /** Optional relation metadata uses an existing string field on sticky notes
  * only. Unknown legacy trick text is not interpreted or silently rewritten. */
 const stickyLinkPrefix='study-note-link:v1:',stickyNoteIndex=new Map<string,Set<string>>()
@@ -222,15 +226,18 @@ export async function searchTitlePreview(query:string,signal?:AbortSignal):Promi
  const aborted=()=>new DOMException('Search cancelled','AbortError')
  const check=()=>{if(signal?.aborted||restoring||db!==selected||selectionRaw()!==expected||queryRevision!==revision)throw aborted()}
  check();if(!q)return []
- const ids:string[]=[];let scanned=0
- for(const id of titleExact.get(q)??[]){if(++scanned>256)break;if(!trashed(id)&&get(id))ids.push(id);if(ids.length===20)break}
+ const ids:string[]=[],seen=new Set<string>()
+ for(const pool of [titleExact.get(q),titleTokenExact.get(q)]){if(!pool)continue;let scanned=0,start=performance.now()
+  for(const id of pool){if(++scanned>256||ids.length===20)break;if(!seen.has(id)&&!trashed(id)&&get(id)){seen.add(id);ids.push(id)}if(scanned%32===0||performance.now()-start>=4){await new Promise(r=>setTimeout(r,0));check();start=performance.now()}}
+  if(ids.length===20)break
+ }
  if(!ids.length)return []
  const durable=await selected.entries.bulkGet(ids);check()
  const out:Entry[]=[]
- for(const x of durable){if(!x)continue;const current=get(x.id);if(!current||current.name!==x.name||current.type!==x.type||current.parentId!==x.parentId||current.trash!==x.trash||x.trash||trashed(x.id)||!titleKeys(x).includes(q))continue;const {html:_,answer:__,trick:___,...summary}=x;out.push(summary)}
+ for(const x of durable){if(!x)continue;const current=get(x.id);if(!current||current.name!==x.name||current.type!==x.type||current.parentId!==x.parentId||current.trash!==x.trash||x.trash||trashed(x.id)||!(titleKeys(x).includes(q)||titleTokenKeys(x).includes(q)))continue;const {html:_,answer:__,trick:___,...summary}=x;out.push(summary)}
  return out
 }
-export async function searchCommittedPage(query:string,after:SearchCursor|null,limit=50,budget=96,signal?:AbortSignal):Promise<SearchPage>{
+async function searchCommittedPageCursor(query:string,after:SearchCursor|null,limit=50,budget=96,signal?:AbortSignal):Promise<SearchPage>{
  const q=norm(query)
  if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(budget)||budget<1||budget>256)throw Error('Invalid search page')
  const revision=queryRevision
@@ -266,6 +273,55 @@ export async function searchCommittedPage(query:string,after:SearchCursor|null,l
    cursor.continue()}catch(e){failure=e;try{tx.abort()}catch{reject(e)}}
   }
  })
+}
+/** Native bounded getAll pages: two IDB requests per small batch rather than
+ * one cursor callback per row, preserve strict continuation and durable values. */
+export async function searchCommittedPage(query:string,after:SearchCursor|null,limit=50,budget=96,signal?:AbortSignal):Promise<SearchPage>{
+ if(typeof IDBObjectStore==='undefined'||typeof IDBObjectStore.prototype.getAllKeys!=='function'||typeof IDBObjectStore.prototype.getAll!=='function')return searchCommittedPageCursor(query,after,limit,budget,signal)
+ const q=norm(query)
+ if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(budget)||budget<1||budget>256)throw Error('Invalid search page')
+ const revision=queryRevision
+ if(after&&(after.query!==q||after.revision!==revision||typeof after.last!=='string'))throw Error('Search continuation changed')
+ const aborted=()=>new DOMException('Search cancelled','AbortError')
+ if(signal?.aborted||restoring)throw aborted()
+ if(!q)return {rows:[],next:null,scanned:0}
+ const selected=db,connection=selected.backendDB(),expected=activeSelectionRaw
+ const selectionMatches=()=>{try{return selectionRaw()===expected}catch{return false}}
+ const check=()=>{if(signal?.aborted||db!==selected||!selectionMatches()||restoring||queryRevision!==revision)throw aborted()}
+ check()
+ const rows:Entry[]=[],parents=new Map<string,boolean>()
+ const visible=(entry:Entry)=>{if(entry.trash)return false;let hidden=parents.get(entry.parentId);if(hidden===undefined){hidden=trashed(entry.parentId);if(parents.size>=128)parents.delete(parents.keys().next().value!);parents.set(entry.parentId,hidden)}return !hidden}
+ const units=(x:Entry)=>Object.values(x).reduce<number>((sum,v)=>typeof v==='string'?sum+v.length:v!==null&&typeof v==='object'?Infinity:sum,128)
+ let last=after?.last,scanned=0,more=false
+ const batch=(from:string|undefined,max:number)=>new Promise<{values:Entry[],more:boolean}>((resolve,reject)=>{
+  const tx=connection.transaction('entries','readonly'),object=tx.objectStore('entries'),range=from===undefined?null:IDBKeyRange.lowerBound(from,true)
+  let result:{values:Entry[],more:boolean}|undefined,failure:unknown
+  const clean=()=>signal?.removeEventListener('abort',cancel)
+  const fail=(e:unknown)=>{failure=e;try{tx.abort()}catch{clean();reject(e)}}
+  const cancel=()=>fail(aborted())
+  tx.onabort=()=>{clean();reject(failure??tx.error??aborted())};tx.onerror=()=>{failure??=tx.error}
+  tx.oncomplete=()=>{clean();try{check();if(failure||!result)throw failure??Error('Search read failed');resolve(result)}catch(e){reject(e)}}
+  signal?.addEventListener('abort',cancel,{once:true})
+  try{check();const keyRequest=object.getAllKeys(range,max+1);keyRequest.onerror=()=>{failure=keyRequest.error}
+   keyRequest.onsuccess=()=>{try{check();const keys=keyRequest.result;if(!keys.length){result={values:[],more:false};return}
+    let count=0,total=0
+    for(let i=0;i<Math.min(max,keys.length);i++){const key=keys[i],known=typeof key==='string'?get(key):undefined,u=known?units(known):Infinity;if(count&&total+u>128*1024)break;total+=u;count++;if(total>128*1024)break}
+    const request=object.getAll(range,count);request.onerror=()=>{failure=request.error}
+    request.onsuccess=()=>{try{check();const values=request.result as Entry[];if(values.length!==count||values.some((x,i)=>x.id!==keys[i]))throw Error('Workspace changed during search. Try again.');result={values,more:keys.length>count}}catch(e){fail(e)}}
+   }catch(e){fail(e)}}
+  }catch(e){fail(e)}
+ })
+ while(scanned<budget&&rows.length<limit){check();const page=await batch(last,Math.min(32,budget-scanned));check();if(!page.values.length){more=false;break}
+  let processed=0,start=performance.now()
+  for(const entry of page.values){check();const committed=get(entry.id);if(!committed)throw Error('Workspace changed during search. Try again.')
+   scanned++;processed++;last=entry.id
+   if(!entry.trash&&visible(committed)&&content(entry).includes(q)){const {html:_,answer:__,trick:___,...summary}=entry;rows.push(summary)}
+   if(scanned===budget||rows.length===limit)break
+   if(processed<page.values.length&&performance.now()-start>=4){await new Promise(r=>setTimeout(r,0));check();start=performance.now()}
+  }
+  more=processed<page.values.length||page.more;if(!more)break
+ }
+ check();return {rows,next:more&&last!==undefined?{query:q,last,revision}:null,scanned}
 }
 /** Preserve complete synchronous maps until all UI callers are migrated, but
  * avoid the additional full-array allocation of entries/progress/positions. */

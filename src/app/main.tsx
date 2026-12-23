@@ -181,7 +181,7 @@ function spotlight(open:(id:string)=>void){
   useEffect(()=>{const change=(event:Event)=>{if((event as CustomEvent).detail?.kind==='progress')return;setRevision(n=>n+1);setCursor(null)};window.addEventListener('study-change',change);return()=>window.removeEventListener('study-change',change)},[])
   useEffect(()=>{
    if(!query){setResult(null);return}
-   const controller=new AbortController(),rows:Entry[]=[]
+   const controller=new AbortController(),rows:Entry[]=[],started=performance.now()
    const timer=window.setTimeout(async()=>{
     let next=cursor,pinned:Entry[]=[],lastPublishedRows=0,lastPublishAt=0
     const publish=(done:boolean,error='')=>{if(!controller.signal.aborted)setResult({query,revision,cursor,rows:rows.slice(),pinned:cursor?[]:pinned,next:done?next:null,error,done})}
@@ -189,6 +189,7 @@ function spotlight(open:(id:string)=>void){
      pinned=await searchTitlePreview(query,controller.signal);if(controller.signal.aborted)return
      const omit=new Set(pinned.map(x=>x.id)),capacity=100-(cursor?0:pinned.length)
      if(pinned.length&&!cursor)publish(false)
+     const delay=110-(performance.now()-started);if(delay>0)await new Promise(r=>setTimeout(r,delay));if(controller.signal.aborted)return
      do{const page=await searchCommittedPage(query,next,capacity-rows.length,96,controller.signal);rows.push(...page.rows.filter(x=>!omit.has(x.id)));next=page.next
       if(controller.signal.aborted)return
       if(rows.length>lastPublishedRows&&next&&rows.length<capacity&&(lastPublishedRows===0||performance.now()-lastPublishAt>=80)){lastPublishedRows=rows.length;lastPublishAt=performance.now();publish(false)}
@@ -196,7 +197,7 @@ function spotlight(open:(id:string)=>void){
      }while(next&&rows.length<capacity)
      publish(true)
     }catch(e){if(!controller.signal.aborted){next=null;publish(true,e instanceof Error?e.message:'Search unavailable')}}
-   },110)
+   },25)
    return()=>{window.clearTimeout(timer);controller.abort()}
   },[query,revision,cursor])
   const shown=result?.query===query&&result.revision===revision&&result.cursor===cursor?result:null
