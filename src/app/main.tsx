@@ -270,8 +270,16 @@ function App(){
  const [wins,setWins]=useState<Win[]>([]),[tick,setTick]=useState(0),[phone,setPhone]=useState(mobile),[error,setError]=useState(''),[ready,setReady]=useState(false),[dockOpen,setDockOpen]=useState(false),[viewport,setViewport]=useState(()=>({width:innerWidth,height:innerHeight}))
  const [dockMenu,setDockMenu]=useState<DockMenuRequest|null>(null)
  const dockGesture=useRef<{id:number,x:number,y:number}|null>(null),suppressDockPointerClick=useRef(false)
- // Consume exactly the trailing pointer click, not a wall-clock period.
- const dockHandleRef=useCallback((element:HTMLButtonElement|null)=>{if(!element){dockGesture.current=null;suppressDockPointerClick.current=false}},[])
+ // Opening the Dock unmounts its handle before the browser's compatibility
+ // click. Consume that click even if it retargets to a newly exposed control.
+ // A fresh physical press always starts a new sequence; keyboard clicks stay usable.
+ const dockHandleRef=useCallback((element:HTMLButtonElement|null)=>{if(!element)dockGesture.current=null},[])
+ useEffect(()=>{
+  const freshPress=()=>{suppressDockPointerClick.current=false}
+  const trailingClick=(e:MouseEvent)=>{if(e.detail!==0&&suppressDockPointerClick.current){suppressDockPointerClick.current=false;e.preventDefault();e.stopImmediatePropagation()}}
+  window.addEventListener('pointerdown',freshPress,true);window.addEventListener('click',trailingClick,true)
+  return()=>{window.removeEventListener('pointerdown',freshPress,true);window.removeEventListener('click',trailingClick,true)}
+ },[])
  const latest=useRef(wins);latest.current=wins
  const shellRef=useRef(''),menuOpenRef=useRef(false);menuOpenRef.current=!!dockMenu;shellRef.current=shellSignature(wins,menuOpenRef.current)
  useEffect(()=>{const cleanupOffline=prepareOffline(),refresh=(event:Event)=>{const detail=(event as CustomEvent<StudyChange>).detail;if(detail?.kind==='progress')return;const signature=shellSignature(latest.current,menuOpenRef.current);if(!detail||signature!==shellRef.current){shellRef.current=signature;setTick(n=>n+1)}},resize=()=>{setPhone(mobile());setViewport(v=>v.width===innerWidth&&v.height===innerHeight?v:{width:innerWidth,height:innerHeight})};window.addEventListener('study-change',refresh);window.addEventListener('resize',resize);const dark=matchMedia('(prefers-color-scheme:dark)');dark.addEventListener('change',appearance)
@@ -463,8 +471,9 @@ function App(){
  };window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key)},[ready,search])
  useEffect(()=>{if(!ready)return;setWins(a=>{const b=a.filter(w=>!w.id||(get(w.id)&&!trashed(w.id)));return a.length===b.length?a:b})},[tick,ready])
  const top=wins.filter(w=>!w.min).sort((a,b)=>b.z-a.z)[0]
- const startDockGesture=(e:React.PointerEvent<HTMLButtonElement>)=>{if(e.button!==0)return;/* A fresh pointer sequence is a new intentional gesture. */suppressDockPointerClick.current=false;dockGesture.current={id:e.pointerId,x:e.clientX,y:e.clientY};try{e.currentTarget.setPointerCapture(e.pointerId)}catch{}}
- const finishDockGesture=(e:React.PointerEvent<HTMLButtonElement>)=>{const g=dockGesture.current;dockGesture.current=null;if(!g||g.id!==e.pointerId)return;const dx=e.clientX-g.x,dy=g.y-e.clientY;if(Math.hypot(dx,dy)<25)return
+ const startDockGesture=(e:React.PointerEvent<HTMLButtonElement>)=>{if(e.button!==0||e.isPrimary===false||dockGesture.current)return;dockGesture.current={id:e.pointerId,x:e.clientX,y:e.clientY};try{e.currentTarget.setPointerCapture(e.pointerId)}catch{}}
+ const cancelDockGesture=(e:React.PointerEvent<HTMLButtonElement>)=>{if(dockGesture.current?.id===e.pointerId)dockGesture.current=null}
+ const finishDockGesture=(e:React.PointerEvent<HTMLButtonElement>)=>{const g=dockGesture.current;if(!g||g.id!==e.pointerId)return;dockGesture.current=null;const dx=e.clientX-g.x,dy=g.y-e.clientY;if(Math.hypot(dx,dy)<25)return
   suppressDockPointerClick.current=true;e.preventDefault()
   if(dy>=25&&dy>Math.abs(dx)*1.2){setDockOpen(true);return}
   if(Math.abs(dx)>=28&&Math.abs(dx)>Math.abs(dy)*1.2&&wins.length){const current=top||[...wins].sort((a,b)=>b.z-a.z)[0],index=wins.findIndex(w=>w.key===current?.key),next=wins[(index+(dx>0?1:-1)+wins.length)%wins.length];if(next)raise(next.key)}
@@ -507,7 +516,7 @@ function App(){
  <div className="dock-items">
  {wins.map(w=>{const x=get(w.id),label=x?displayFileName(x):'Desktop folder',active=top?.key===w.key;return <DockItem key={w.key} windowKey={w.key} entryId={w.id} label={label} iconKey={iconVersion(x)} active={active} minimized={w.min} expanded={dockMenu?.key===w.key} mobile={phone} onRaise={raise} onFocus={focusActiveWindow} onMenu={showDockMenu}/>})}
  </div></nav>
- {phone&&!dockShown&&<button ref={dockHandleRef} id="dock-trigger" type="button" aria-label="Show open windows" aria-description="Swipe up to open the Dock; swipe left or right to switch windows" title="Show open windows" aria-expanded={false} aria-controls="dock" onPointerDown={startDockGesture} onPointerUp={finishDockGesture} onPointerCancel={()=>{dockGesture.current=null;suppressDockPointerClick.current=false}} onClick={e=>{const suppress=suppressDockPointerClick.current;suppressDockPointerClick.current=false;if(e.detail!==0&&suppress)return;setDockOpen(true);if(e.detail===0)requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock .dock-items button')?.focus({preventScroll:true}))}}><span className="dock-handle-dash" aria-hidden="true"/></button>}
+ {phone&&!dockShown&&<button ref={dockHandleRef} id="dock-trigger" type="button" aria-label="Show open windows" aria-description="Swipe up to open the Dock; swipe left or right to switch windows" title="Show open windows" aria-expanded={false} aria-controls="dock" onPointerDown={startDockGesture} onPointerUp={finishDockGesture} onPointerCancel={cancelDockGesture} onLostPointerCapture={cancelDockGesture} onClick={e=>{setDockOpen(true);if(e.detail===0)requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock .dock-items button')?.focus({preventScroll:true}))}}><span className="dock-handle-dash" aria-hidden="true"/></button>}
  {dockCollapsible&&!phone&&<button id="dock-trigger" type="button" aria-label="Show open windows" title="Show open windows" aria-expanded={dockShown} aria-controls="dock" onClick={e=>{if(e.detail===0)setDockOpen(v=>!v);else setDockOpen(true)}}><ChevronUp/><span>{wins.length}</span></button>}
 
  </div>}

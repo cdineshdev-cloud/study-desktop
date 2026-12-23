@@ -1210,7 +1210,7 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
  #dock-shell.mobile-dock #dock .dock-items{display:flex;grid-template-columns:none;gap:3px;overflow-x:auto;overflow-y:hidden;max-width:100%;padding:2px;overscroll-behavior-x:contain;scrollbar-width:none}
  #dock-shell.mobile-dock #dock .dock-items>button{width:54px;min-width:54px;max-width:54px;min-height:58px;padding:3px 2px 8px;flex:0 0 54px}
  #dock-shell.mobile-dock #dock-trigger{width:70px;min-width:70px;height:44px;min-height:44px;padding:0;border:0;box-shadow:none;background:transparent;color:inherit;display:grid;place-items:end center;touch-action:none;user-select:none}
- #dock-shell.mobile-dock #dock-trigger .dock-handle-dash{display:block;width:32px;height:4px;min-height:4px;margin-bottom:6px;border-radius:999px;background:var(--ink);opacity:0;animation:dock-cue 3s ease-out}
+ #dock-shell.mobile-dock #dock-trigger .dock-handle-dash{display:block;width:40px;height:4px;min-height:4px;margin-bottom:6px;border-radius:999px;background:var(--ink);opacity:0;animation:dock-cue 3s ease-out}
  #dock-shell.mobile-dock #dock-trigger:is(:focus-visible,:active) .dock-handle-dash{opacity:.75;animation:none}
  #dock-shell.mobile-dock #dock-trigger:focus-visible{outline:2px solid var(--accent);outline-offset:-7px}
  #root:has(.window.active :is(input,textarea,select,[contenteditable=true]):focus) #dock-trigger .dock-handle-dash{opacity:0;animation:none}
@@ -1284,6 +1284,7 @@ dialog.wallpaper-dialog>form>label{margin:8px 0 5px}
  #desktop #files.finder-grid .file-actions,.finder-window>.finder-grid .file-actions{opacity:0;pointer-events:none;min-width:44px;min-height:44px;padding:8px}
  #desktop #files.finder-grid .file-actions:focus,.finder-window>.finder-grid .file-actions:focus{opacity:1;pointer-events:auto}
  .finder-window>.finder-list .file-actions{min-width:44px;min-height:44px;padding:8px}
+ .finder-window>.finder-selection>button{min-width:44px;min-height:44px}
  /* Scrollable Home still respects the safe area; the Dock remains an overlay. */
  #desktop{padding-bottom:calc(12px + var(--safe-bottom));scroll-padding-bottom:calc(44px + var(--safe-bottom))}
 }
@@ -1650,3 +1651,8 @@ body:has(#toast:not([hidden])) #root:has(.window.active:not([hidden])) .dynamic-
 .sticky-inline-actions button{color:#493d28;min-height:27px;padding:3px 7px;font-size:.75rem;box-shadow:none}
 .sticky-inline-actions button:last-child{font-weight:650;background:#68532322}
 @media(max-width:650px),(pointer:coarse){.sticky-inline-actions button{min-height:44px;min-width:48px}}
+
+/* Single-selection actions are for touch. On fine-pointer desktop the existing
+   file ellipsis/context menu remains, avoiding grid movement between the two
+   clicks of a desktop double-click. Explicit multi-select still shows its bar. */
+@media(min-width:651px) and (pointer:fine){.finder-window>.finder-selection.single-selection{display:none}}

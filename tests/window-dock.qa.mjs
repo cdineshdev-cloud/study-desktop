@@ -167,6 +167,7 @@ try{
   gesture(2,7);await sleep(40);assert.equal(dock().hidden,true)
   gesture(0,-50);await until(()=>!dock().hidden,'up reveals Dock');assert.equal(dash(),null)
   assert.equal(dock().querySelectorAll('.dock-window').length,count)
+  const identity=active();const close=button('Close window',identity.querySelector('header'));assert.equal(close.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1})),false,'release click retargeted to editor close is consumed');assert.equal(active(),identity);assert.equal(document.querySelectorAll('[data-win]').length,count)
   await click('Show Alpha',dock());assert.equal((await until(active,'alpha restored')).getAttribute('aria-label'),'Alpha');assert.match((await until(editor,'alpha editor')).getHTML(),/தமிழ் alpha draft/);assert.equal(dock().hidden,true);assert.ok(dash())
   const order=[...dock().querySelectorAll('.dock-window')].map(x=>x.getAttribute('aria-label').slice(5)),i=order.indexOf('Alpha');assert.ok(i>=0)
   gesture(55,0);await until(()=>active()?.getAttribute('aria-label')===order[(i+1)%order.length],'right neighboring window');gesture(-55,0);await until(()=>active()?.getAttribute('aria-label')==='Alpha','left cycles back');assert.equal(document.querySelectorAll('[data-win]').length,count)
