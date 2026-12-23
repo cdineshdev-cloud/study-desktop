@@ -14,6 +14,10 @@ const fake=req('fake-indexeddb')
 const dom=new JSDOM('<!doctype html><html><body><div id="root"></div><div id="warning" hidden></div><div id="toast" hidden></div></body></html>',{url:'https://qa-study-desktop.invalid/',pretendToBeVisual:true,virtualConsole:new VirtualConsole()})
 const set=(k,v)=>Object.defineProperty(globalThis,k,{value:v,writable:true,configurable:true})
 set('window',dom.window);set('document',dom.window.document);set('navigator',dom.window.navigator);set('localStorage',dom.window.localStorage);set('location',dom.window.location)
+// Match the JSDOM realm: its Event objects cannot be delivered through Node's
+// native BroadcastChannel EventTarget. This single-realm reload fixture does
+// not emulate cross-tab transport; Dexie uses its DOM/localStorage fallback.
+set('BroadcastChannel',dom.window.BroadcastChannel)
 for(const k of ['HTMLElement','HTMLInputElement','HTMLSelectElement','Element','Text','Node','DOMParser','MutationObserver','CustomEvent','Event','MouseEvent','KeyboardEvent','Range','Selection','FormData','DOMRect','HTMLDialogElement'])set(k,dom.window[k])
 for(const k of ['getSelection','getComputedStyle','requestAnimationFrame','cancelAnimationFrame'])set(k,dom.window[k].bind(dom.window))
 for(const k of ['indexedDB','IDBKeyRange','IDBCursor','IDBDatabase','IDBIndex','IDBObjectStore','IDBRequest','IDBTransaction','IDBOpenDBRequest'])set(k,fake[k])
