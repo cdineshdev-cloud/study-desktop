@@ -1,7 +1,7 @@
 name: Isolated body-index application scale timing
 on:
   push:
-    branches: [qa-body-index-scale-25k, qa-body-index-scale-100k]
+    branches: [qa-body-index-scale-25k, qa-body-index-scale-100k, qa-body-index-preflight-25k]
 permissions:
   contents: read
 concurrency:

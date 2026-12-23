@@ -368,8 +368,10 @@ window.addEventListener('pagehide',stopBodyIndex)
 window.addEventListener('study-library-replaced',stopBodyIndex)
 window.addEventListener('storage',()=>{try{if(selectionRaw()!==activeSelectionRaw)stopBodyIndex()}catch{stopBodyIndex()}})
 /** Same durable ID-key order and exact search predicate as normal pager. */
-export async function searchSelectiveCommittedPage(query:string,after:SearchCursor|null,limit=50,budget=96,signal?:AbortSignal):Promise<SearchPage>{
- const fallback=()=>searchCommittedPage(query,after,limit,budget,signal)
+export async function searchSelectiveCommittedPage(query:string,after:SearchCursor|null,limit=50,budget=96,signal?:AbortSignal,beforeFallback?:()=>Promise<void>):Promise<SearchPage>{
+ // Spotlight may preflight a ready selective index immediately after title
+ // preview. Keep its existing debounce before any full durable cursor scan.
+ const fallback=async()=>{if(!signal?.aborted&&beforeFallback)await beforeFallback();return searchCommittedPage(query,after,limit,budget,signal)}
  const q=norm(query)
  if(q.length<3||q.length>4096||!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(budget)||budget<1||budget>256)return fallback()
  if(!bodyReady||bodyReady.version!==bodyWorkerVersion()){if(bodyReady)stopBodyIndex();scheduleBodyIndex();return fallback()}

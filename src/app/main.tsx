@@ -195,8 +195,9 @@ function spotlight(open:(id:string)=>void){
      pinned=await searchTitlePreview(query,controller.signal);if(controller.signal.aborted)return
      const omit=new Set(pinned.map(x=>x.id)),capacity=100-(cursor?0:pinned.length)
      if(pinned.length&&!cursor)publish(false)
-     const delay=110-(performance.now()-started);if(delay>0)await new Promise(r=>setTimeout(r,delay));if(controller.signal.aborted)return
-     do{const page=await searchSelectiveCommittedPage(query,next,capacity-rows.length,96,controller.signal);rows.push(...page.rows.filter(x=>!omit.has(x.id)));next=page.next
+     const waitForFallback=async()=>{const delay=110-(performance.now()-started);if(delay<=0||controller.signal.aborted)return
+      await new Promise<void>(resolve=>{const done=()=>{clearTimeout(timer);controller.signal.removeEventListener('abort',done);resolve()};const timer=window.setTimeout(done,delay);controller.signal.addEventListener('abort',done,{once:true})})}
+     do{const page=await searchSelectiveCommittedPage(query,next,capacity-rows.length,96,controller.signal,waitForFallback);rows.push(...page.rows.filter(x=>!omit.has(x.id)));next=page.next
       if(controller.signal.aborted)return
       if(rows.length>lastPublishedRows&&next&&rows.length<capacity&&(lastPublishedRows===0||performance.now()-lastPublishAt>=80)){lastPublishedRows=rows.length;lastPublishAt=performance.now();publish(false)}
       if(next&&rows.length<capacity)await new Promise(r=>setTimeout(r,0))

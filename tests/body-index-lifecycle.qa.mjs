@@ -59,11 +59,27 @@ try{
  const parent=seed('parent',{type:'folder'}),rows=[parent,...Array.from({length:5000},(_,i)=>seed('r'+String(i).padStart(5,'0'),{html:i===100?'rare needle ORIGINAL தமிழ்':i===250?'rare needle SECOND தமிழ்':'ordinary body',parentId:i===250?parent.id:''}))]
  await m.db.open();await m.db.entries.bulkPut(rows);await m.db.preferences.put({...m.prefs});m.db.close();await m.init()
  const all=async(fn,q,after=null,limit=100,budget=96)=>{let a=[],count=0;do{const p=await fn(q,after,limit,budget);a.push(...p.rows.map(x=>x.id));after=p.next;count+=p.scanned}while(after);return {ids:a,scanned:count}}
+ // Cold/unknown path must honor the fallback gate; no durable cursor until
+ // released. Ready selective worker candidates can bypass exactly that gate.
+ let gateCalls=0,finished=false,releaseGate
+ const cold=m.searchSelectiveCommittedPage('rare needle',null,100,96,undefined,()=>{gateCalls++;return new Promise(r=>releaseGate=r)}).then(page=>{finished=true;return page})
+ await until(()=>gateCalls===1);assert.equal(finished,false);releaseGate();await cold
  // Initial fallback schedules worker; next search should go through actual index.
  let r=await all(m.searchSelectiveCommittedPage,'rare needle');assert.deepEqual(r.ids,['r00100','r00250']);await until(()=>completedBuilds===1)
  await sleep(0)
  let prev=queries;r=await all(m.searchSelectiveCommittedPage,'rare needle');assert.ok(queries>prev);assert.deepEqual(r.ids,['r00100','r00250']);assert.ok(r.scanned<5000)
  console.log('PASS initial fallback and warm index actual IDs',r)
+ const bypass=await m.searchSelectiveCommittedPage('rare needle',null,100,96,undefined,async()=>{throw Error('Selective index should not enter fallback gate')});assert.deepEqual(bypass.rows.map(x=>x.id),['r00100','r00250']);assert.equal(bypass.next,null)
+ for(const query of ['or','ordinary body']){
+  let invoked=false,done=false,release
+  const held=m.searchSelectiveCommittedPage(query,null,100,96,undefined,()=>{invoked=true;return new Promise(r=>release=r)}).then(x=>{done=true;return x})
+  await until(()=>invoked);assert.equal(done,false);release();const page=await held,expected=await m.searchCommittedPage(query,null,100,96);assert.deepEqual(page,expected)
+ }
+ const abort=new AbortController;let invoked=false,releaseAbort
+ const held=m.searchSelectiveCommittedPage('or',null,100,96,abort.signal,()=>{invoked=true;return new Promise(r=>releaseAbort=r)})
+ await until(()=>invoked);abort.abort();releaseAbort();await assert.rejects(held,{name:'AbortError'})
+ console.log('PASS exact ready selective bypass; short/broad/cold fallbacks gate; cancelled fallback rejects')
+
  await m.patch('r00100',{html:'new body unique தமிழில்'})
  await m.put(seed('added',{html:'new body unique தமிழில்'}))
  r=await all(m.searchSelectiveCommittedPage,'new body unique');assert.deepEqual(r.ids,['added','r00100'])
