@@ -40,7 +40,12 @@ async function viewport(v){
  assert.ok(await page.evaluate(()=>matchMedia('(pointer:coarse)').matches),'Chromium touch emulation required')
 }
 async function measure(locator,label,{font=false}={}){
- await locator.waitFor({state:'visible'});await locator.scrollIntoViewIfNeeded()
+ await locator.waitFor({state:'visible'})
+ // A viewport-visible element can still be under a floating overlay. Use a
+ // genuine native scroll to bring collection document controls into the
+ // scrollport's center before measuring their real, unobstructed hit target.
+ await locator.evaluate(el=>{if(el.closest('.study-collection-editor'))el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})})
+ await locator.scrollIntoViewIfNeeded()
  const r=await locator.evaluate(el=>{const b=el.getBoundingClientRect(),style=getComputedStyle(el),hit=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);return {width:b.width,height:b.height,left:b.left,top:b.top,right:b.right,bottom:b.bottom,viewport:{width:innerWidth,height:innerHeight},hit:!!hit&&(el===hit||el.contains(hit)),hitTarget:hit?.getAttribute('aria-label')||hit?.className?.toString()||hit?.tagName,fontSize:parseFloat(style.fontSize)}})
  if(r.width<43.9||r.height<43.9){
   // Native CI reports the actual active media and matching declarations, not
@@ -145,7 +150,7 @@ async function checks(label,controls,{win,flow=false,modal=false}={}){
   if(modal)await assertTermGrid(v)
   if(flow){
    const back=btn(win,'Back to code')
-   if(await back.isVisible())await back.click()
+   if(await back.isVisible()){await measure(back,'Back to code');await back.click()}
   }
   const measured=[];for(const [name,locator,opts] of controls){
    if(flow&&name==='Zoom out'){
@@ -190,12 +195,12 @@ try{
 
  win=await open('concepts','QA Concepts.concept','Concept File');await btn(win,'Edit QA concept').click()
  await checks('Concept editor',[['Concept title',win.getByRole('textbox',{name:'Concept text'}),{font:true}],['Concept topic',win.getByRole('combobox',{name:'Concept topic',exact:true}),{font:true}],['Back to concepts',btn(win,'Back to concepts')],['Delete concept',btn(win,'Delete concept')],['Save concept',btn(win,'Save')],['Cancel concept edit',btn(win,'Cancel concept edit')],...await richControls(win)],{win})
- await btn(win,'Cancel concept edit').click();await close(win)
+ await measure(btn(win,'Cancel concept edit'),'Concept Cancel before pointer interaction');await btn(win,'Cancel concept edit').click();await btn(win,'Edit QA concept').waitFor();await close(win)
 
  win=await open('flows','QA Flows.flowchart','Flowchart File');await btn(win,'Open QA diagram').click();await btn(win,'Edit flowchart').click()
  await win.locator('.flowchart-diagram').waitFor()
  await checks('Flowchart editor',[['Flowchart title',win.getByRole('textbox',{name:'Flowchart title'}),{font:true}],['Flowchart code',win.getByRole('textbox',{name:'Flowchart code'}),{font:true}],['Zoom out',btn(win,'Zoom out diagram')],['Zoom in',btn(win,'Zoom in diagram')],['Fit diagram',btn(win,'Fit diagram to width')],['SVG',btn(win,'Export diagram SVG')],['PNG',btn(win,'Export diagram PNG')],['Save flowchart',btn(win,'Save')],['Cancel flowchart',btn(win,'Cancel flowchart edit')]],{win,flow:true})
- await btn(win,'Cancel flowchart edit').click();await close(win)
+ await measure(btn(win,'Cancel flowchart edit'),'Flowchart Cancel before pointer interaction');await btn(win,'Cancel flowchart edit').click();await btn(win,'Edit flowchart').waitFor();await close(win)
 
  win=await open('stickies','QA Stickies.sticky','Sticky File');await btn(win,'Edit sticky: QA sticky').click()
  await checks('Sticky editor',[['Sticky title',win.getByRole('textbox',{name:'Sticky title'}),{font:true}],['Sticky Bold',btn(win,'Bold')],['Sticky Underline',btn(win,'Underline')],['Sticky yellow',btn(win,'yellow sticky colour')],['Save sticky',btn(win,'Save sticky')],['Cancel sticky',btn(win,'Cancel sticky')]],{win})
