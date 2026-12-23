@@ -108,7 +108,7 @@ function WallpaperGallery(){
 function preferences(){
  if(wallpaperUploadInProgress){toast('Wait for the current wallpaper to finish saving.');return}
  modal('Appearance',close=><><WallpaperGallery/><WallpaperUploadButton close={close}/>
- <label>Theme<select name="theme" defaultValue={prefs.theme}>{['System','Light','Dark','Focus','Retro','Sketch','Notebook'].map(x=><option key={x}>{x}</option>)}</select></label>
+ <label>Theme<select name="theme" defaultValue={prefs.theme}>{['System','Light','Dark','Focus','Retro','Sketch','Notebook','Index Cards'].map(x=><option key={x}>{x}</option>)}</select></label>
  <label>Icon size<input type="range" name="size" min="45" max="100" defaultValue={prefs.size}/></label>
  <label>Grid spacing<input type="range" name="gap" min="4" max="28" defaultValue={prefs.gap}/></label>
  <label>Window opacity<input type="range" name="opacity" min="85" max="100" defaultValue={prefs.opacity}/></label>

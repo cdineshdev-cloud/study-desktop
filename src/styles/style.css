@@ -3,7 +3,7 @@
 
 *,*::before,*::after{box-sizing:border-box}
 :root{
- font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;
+ font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,"Noto Sans Tamil","Tamil Sangam MN",sans-serif;
  font-size:16px;line-height:1.5;color-scheme:light;
  --ink:#17243a;--sub:#59677a;--glass:#f4f7fcef;--sheet:#fff;--base:#fff;--line:#152e5026;--soft:#e9eff6;--active:#dceaff;--blue:#1463cd;--red:#ae2636;--edge:#ffffffa3;
  --shadow:0 14px 40px #07163745,0 2px 5px #0002;--radius:16px;
@@ -11,7 +11,16 @@
  --safe-top:env(safe-area-inset-top,0px);--safe-bottom:env(safe-area-inset-bottom,0px);
  --safe-left:env(safe-area-inset-left,0px);--safe-right:env(safe-area-inset-right,0px);
  --dock-space:64px;
+ /* Original web tokens inspired by Cupertino hierarchy, not a native clone.
+    Existing theme colors remain the source of semantic color. */
+ --ui-control-radius:9px;--ui-field-radius:10px;--ui-card-radius:11px;--ui-popover-radius:14px;--ui-dialog-radius:18px;
+ --ui-chrome:var(--sheet);--ui-field:var(--base);--ui-field-border:var(--sub);--ui-divider:var(--line);
+ --ui-reading-leading:1.68;--ui-caption-size:.8125rem;--ui-control-weight:550;--ui-heading-weight:650;
+ --ui-floating-shadow:0 5px 16px #07163730,0 1px 2px #00112524;
  font-synthesis:none;
+}
+@supports(color:color-mix(in srgb,black,white)){
+ :root{--ui-chrome:color-mix(in srgb,var(--sheet) 72%,var(--soft));--ui-field:color-mix(in srgb,var(--base) 92%,var(--soft));--ui-field-border:color-mix(in srgb,var(--sub) 84%,var(--sheet))}
 }
 :root.dark,:root[data-theme="dark" i]{
  color-scheme:dark;--ink:#f1f4fa;--sub:#bac6d8;--glass:#202839f5;--sheet:#192131;--base:#263043;--line:#e2ebff29;--soft:#303d52;--active:#2b527f;--blue:#91c6ff;--red:#ff9f9f;--edge:#ffffff30;--shadow:0 14px 38px #0008,0 2px 5px #0004
@@ -28,19 +37,23 @@
 :root.notebook,:root[data-theme="notebook" i]{
  color-scheme:light;--ink:#29364d;--sub:#635f55;--glass:#f7edda;--sheet:#fffdf4;--base:#fff9e8;--line:#7d899d42;--soft:#e5eef3;--active:#d4e6f4;--blue:#995125;--red:#a82b2b;--edge:#837d6a;--shadow:0 10px 24px #22160030
 }
+:root[data-theme="Index Cards" i]{
+ color-scheme:light;--ink:#243652;--sub:#4f5d70;--glass:#f4eee1f2;--sheet:#fffdf4;--base:#fff8e3;--line:#51637e44;--soft:#e5edf7;--active:#f5e6ae;--blue:#31588c;--red:#a33745;--edge:#8a8473;
+ --shadow:0 10px 24px #38272230;--index-front:#fff3c6;--index-back:#e4effc;--index-rule:#7e97b328;--index-margin:#bd596537;
+}
 html,body,#root{margin:0;width:100%;height:100%;min-width:0;overflow:hidden}
 html,body{overscroll-behavior:none}
 body{background:#285ca6 url(lake.svg) center center/cover no-repeat;color:var(--ink);isolation:isolate;-webkit-tap-highlight-color:transparent}
 #root{position:relative;min-height:0;height:100dvh;isolation:isolate}
 [hidden]{display:none!important}
 button,input,textarea,select{font:inherit;color:inherit;min-width:0;max-width:100%}
-button{appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:7px;border:0;background:transparent;border-radius:9px;padding:9px 11px;min-height:36px;cursor:pointer;font-size:.875rem;font-weight:550;white-space:normal}
+button{appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:7px;border:0;background:transparent;border-radius:var(--ui-control-radius);padding:9px 11px;min-height:36px;cursor:pointer;font-size:.875rem;font-weight:var(--ui-control-weight);white-space:normal}
 button:disabled{opacity:.44;cursor:default}
 button:not(:disabled):hover{background:var(--soft)}
 button:focus-visible,a:focus-visible,[tabindex]:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 button:active:not(:disabled){transform:translateY(.5px)}
 button svg{pointer-events:none}
-input,textarea,select{border:1px solid var(--line);border-radius:10px;background:var(--base);padding:9px 12px;outline:none;width:100%;min-height:40px}
+input,textarea,select{border:1px solid var(--line);border-radius:var(--ui-field-radius);background:var(--base);padding:9px 12px;outline:none;width:100%;min-height:40px}
 input[type=checkbox],input[type=radio]{width:18px;height:18px;min-height:auto;accent-color:var(--blue);flex:none}
 input[type=color]{height:34px;width:40px;min-height:0;padding:3px}
 input[type=range]{width:100%;min-height:0;padding:8px 0;accent-color:var(--blue)}
@@ -52,13 +65,14 @@ img{max-width:100%;height:auto}
 h1,h2,h3,p{margin:0}
 a{color:var(--blue);overflow-wrap:anywhere}
 label{display:block;font-size:.875rem;font-weight:550}
-small,.muted,.meta{font-size:.8125rem;color:var(--sub)}
+small,.muted,.meta{font-size:var(--ui-caption-size);color:var(--sub)}
 .primary,.primary:not(:disabled):hover{background:#1463cd;color:white}
 .danger,.danger:not(:disabled):hover{background:#b9283c;color:white}
 :root.focus .primary,:root[data-theme="focus" i] .primary{background:#f3d36c;color:#272218}
 :root.retro .primary,:root[data-theme="retro" i] .primary{background:#f8cc69;color:#322421}
 :root.sketch .primary,:root[data-theme="sketch" i] .primary{background:#202020;color:white}
 :root.notebook .primary,:root[data-theme="notebook" i] .primary{background:#995125;color:white}
+:root[data-theme="Index Cards" i] .primary,:root[data-theme="Index Cards" i] .primary:not(:disabled):hover{background:var(--blue);color:#fff}
 .delete,.error{color:var(--red)}
 .pressed,[aria-pressed=true],.on,.current{background:var(--active)}
 .ico{padding:8px}
@@ -180,7 +194,7 @@ footer{padding:6px 12px;justify-content:center;border-top:1px solid var(--line);
 /* Context menus and modals. Portals stay above windows and dock, not behind keyboards. */
 #menu,.context-menu,.menu-popover{
  position:fixed;z-index:20000;width:min(270px,calc(100vw - 16px - var(--safe-left) - var(--safe-right)));max-height:calc(100dvh - 16px - var(--safe-top) - var(--safe-bottom));
- overflow:auto;overscroll-behavior:contain;background:var(--glass);color:var(--ink);border:1px solid var(--edge);border-radius:14px;padding:6px;box-shadow:var(--shadow)
+ overflow:auto;overscroll-behavior:contain;background:var(--sheet);color:var(--ink);border:1px solid var(--edge);border-radius:var(--ui-popover-radius);padding:6px;box-shadow:var(--shadow)
 }
 #menu button,.context-menu button,.menu-popover button{width:100%;justify-content:flex-start;text-align:left;min-height:38px;padding:8px 11px}
 #menu button:hover,.context-menu button:hover,.menu-popover button:hover,#menu button:focus-visible{background:var(--active)}
@@ -188,7 +202,7 @@ footer{padding:6px 12px;justify-content:center;border-top:1px solid var(--line);
 dialog{
  inset:var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
  margin:auto;padding:22px;width:min(440px,calc(100vw - 24px));max-width:calc(100vw - 24px - var(--safe-left) - var(--safe-right));max-height:calc(94dvh - var(--safe-top) - var(--safe-bottom));
- overflow:auto;overscroll-behavior:contain;border:1px solid var(--edge);border-radius:18px;box-shadow:var(--shadow);
+ overflow:auto;overscroll-behavior:contain;border:1px solid var(--edge);border-radius:var(--ui-dialog-radius);box-shadow:var(--shadow);
  background:var(--sheet);color:var(--ink)
 }
 dialog::backdrop{background:#0d203b67}
@@ -230,7 +244,7 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .editor-tools label{display:inline-flex;align-items:center;gap:4px;font-size:.75rem;color:var(--sub);margin-inline:3px;white-space:nowrap}
 .editor-surface{flex:1;min-height:120px;min-width:0;max-width:100%;overflow:auto;overscroll-behavior:contain;background:var(--sheet)}
 .editor,.tiptap,.ProseMirror,.rich{
- user-select:text;-webkit-user-select:text;font-size:1rem;line-height:1.68;overflow-wrap:anywhere;min-width:0;max-width:100%;white-space:pre-wrap;
+ user-select:text;-webkit-user-select:text;font-size:1rem;line-height:var(--ui-reading-leading);overflow-wrap:anywhere;min-width:0;max-width:100%;white-space:pre-wrap;
 }
 .editor,.tiptap,.ProseMirror{min-height:170px;outline:none;padding:18px clamp(14px,5cqw,48px) 40px}
 .tiptap:focus,.ProseMirror:focus{outline:0}
@@ -367,6 +381,9 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
  #menu,.context-menu,.menu-popover{max-width:calc(100vw - 16px - var(--safe-left) - var(--safe-right))}
  dialog{padding:18px;max-height:calc(92dvh - var(--safe-top) - var(--safe-bottom))}
  dialog button{min-height:44px}
+ /* The shared .actions button rule has greater specificity than dialog
+    button. Native modal actions need a real 44px touch target too. */
+ dialog .actions button{min-height:44px;min-width:44px}
  #toast{top:calc(10px + var(--safe-top))}
 }
 @media(max-width:360px){
@@ -393,7 +410,7 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 /* Finder-specific aliases and action sheets. */
 .finder-menu{
  position:fixed;z-index:20000;width:min(270px,calc(100vw - 16px));max-height:calc(100dvh - 16px - var(--safe-top) - var(--safe-bottom));
- overflow:auto;overscroll-behavior:contain;background:var(--glass);color:var(--ink);border:1px solid var(--edge);border-radius:14px;padding:6px;box-shadow:var(--shadow)
+ overflow:auto;overscroll-behavior:contain;background:var(--sheet);color:var(--ink);border:1px solid var(--edge);border-radius:var(--ui-popover-radius);padding:6px;box-shadow:var(--shadow)
 }
 .finder-menu button{width:100%;justify-content:flex-start;text-align:left;min-height:38px;padding:8px 11px}
 .finder-menu button:hover,.finder-menu button:focus-visible{background:var(--active)}
@@ -992,7 +1009,7 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .terms-view .term-scroll{flex:1;min-height:0;overflow:auto;padding:8px 12px 14px}
 .term-list{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;max-width:680px;width:100%;margin:auto}
 .term-date{font-size:.76rem;color:var(--sub);font-weight:600;margin:6px 1px 0}
-.term-card{border:1px solid var(--line);background:var(--base);border-radius:11px;min-width:0;overflow-wrap:anywhere;padding:0;box-shadow:0 2px 7px #00000009}
+.term-card{border:1px solid var(--line);background:var(--base);border-radius:var(--ui-card-radius);min-width:0;overflow-wrap:anywhere;padding:0;box-shadow:0 2px 7px #00000009}
 .term-card-head{display:flex;align-items:start;justify-content:space-between;gap:6px;padding:8px 10px;background:color-mix(in srgb,var(--active) 72%,var(--base));border-radius:10px 10px 0 0}
 .term-card-head h3{margin:2px 0;font-size:1.05rem;font-weight:700;line-height:1.35;min-width:0;overflow-wrap:anywhere}
 .term-card-actions{display:flex;align-items:center;flex:none;gap:2px}
@@ -1020,7 +1037,10 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .term-editor-header:has(.dialog-operation-island){flex-wrap:wrap}
 .term-editor-header h2{margin:0;font-size:1.15rem;font-weight:700}
 .term-editor-header button{min-width:36px;min-height:36px;padding:5px}
-.term-editor-scroll{padding:12px 14px;display:grid;gap:9px;min-height:0;overflow:auto;overscroll-behavior:contain}
+/* The rich formatting toolbar owns its own horizontal scroll. Do not
+   let its intrinsic minimum widen the entire native Terms dialog grid. */
+.term-editor-scroll{padding:12px 14px;display:grid;grid-template-columns:minmax(0,1fr);gap:9px;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain}
+.term-editor-scroll>*{min-width:0}
 .term-input-label{display:flex;flex-direction:column;gap:4px;font-weight:650;font-size:.85rem;min-width:0}
 .term-input-label>span{display:contents;color:#a93838}
 .term-input-label input,.term-input-label textarea{width:100%;min-width:0;padding:8px 9px;line-height:1.45;font-weight:400;font-size:1rem}
@@ -1048,6 +1068,9 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
  .terms-view .term-scroll{padding:6px 7px 12px}
  .term-search input,.term-editor-dialog input,.term-editor-dialog textarea{font-size:16px}
  .term-add,.term-card-actions button,.term-flash-footer>button,.term-info,.term-editor-actions button,.term-lookup button{min-height:44px}
+ /* Match the desktop flip selector's specificity; the generic footer
+    button rule alone cannot override its 40px minimum. */
+ .term-flash-footer .term-flip-button{min-height:44px;min-width:44px}
  .term-card-actions button,.term-flash-footer>button:not(.term-flip-button),.term-info{min-width:44px;padding:5px}
  .term-card-actions{gap:0}
  .term-editor-dialog{width:calc(100% - 14px)!important;max-height:calc(100dvh - 14px)!important}
@@ -1370,5 +1393,95 @@ dialog[data-operation-dialog] .operation-dialog-header:has(.dialog-operation-isl
  .sticky-collection-actions>button:last-child{justify-self:start}
  .sticky-collection-form{scroll-padding-bottom:54px;padding-bottom:54px}
  .sticky-collection-actions{position:sticky;bottom:54px;background:var(--sheet);z-index:1}
+ /* Keep Concept/Flow actions in their natural document flow so the footer
+    never covers labels or formatting controls. The scroll-end clearance lets
+    every action scroll above the closed Dock and compact Island without
+    resizing the window or reserving workspace when the Dock opens. */
+ .study-collection-editor{scroll-padding-bottom:106px;padding-bottom:106px}
 }
 .island-tiny-summary{display:none}
+
+/* Cupertino-informed semantic surfaces. The wallpaper is the visual layer;
+   controls group into quiet chrome, while text-heavy popovers stay opaque.
+   No backdrop filters, animated glass, new toolbar rows, or remote fonts. */
+.window .finder-toolbar,.window .editor-tools:not(.extra-tools),.window .term-editor-header,
+.window .sticky-collection-head{background:var(--ui-chrome);border-color:var(--ui-divider)}
+/* Strong field boundaries rather than relying on nearly invisible hairlines.
+   Scope to labeled forms/search; keep rich document/title & color widgets intact. */
+:is(dialog,.collection-form,.sticky-collection-form,.notes-editor-header,.notes-topic-field,.notes-search,.collection-search,.term-editor-scroll) :is(input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file],[type=hidden]),textarea,select){
+ background-color:var(--ui-field);border-color:var(--ui-field-border)
+}
+.finder-search.row,.deck-search{background:var(--ui-field);border-color:var(--ui-field-border)}
+:is(dialog,.collection-form,.sticky-collection-form,.notes-editor-header,.notes-topic-field,.notes-search,.collection-search,.term-editor-scroll) :is(input,textarea,select):focus,
+.finder-search.row:focus-within,.deck-search:focus-within{border-color:var(--blue)}
+.notes-meta,.notes-excerpt{color:var(--sub);opacity:1}
+.window>header strong,.collection-list-header h2,.collection-editor-header h2,dialog h2{font-weight:var(--ui-heading-weight)}
+#dock-shell #dock{box-shadow:var(--ui-floating-shadow),inset 0 1px 0 #ffffff30}
+#dock-shell:not(.mobile-dock) #dock{box-shadow:var(--ui-floating-shadow),inset 0 1px 0 #ffffff30}
+/* Keep the user's preferred window opacity under ordinary conditions.
+   Accessibility settings take priority for opaque readable chrome. */
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more){
+ :root{--ui-divider:var(--sub);--ui-field-border:var(--sub)}
+ .window,.window>.panel,.window>.panel .panel{background:var(--sheet)}
+ #dock-shell #dock,#dock-shell:not(.mobile-dock) #dock{background:var(--sheet)}
+ #desktop .desktop-actions{background:#17263a}
+ .dynamic-island .island-pill,.dynamic-island .island-panel{background:#182733}
+}
+@media(prefers-contrast:more){
+ :is(dialog,.window) :is(button,a,input,textarea,select):focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+}
+@media(forced-colors:active){
+ :is(dialog,.window,#dock-shell) :is(button,a,input,textarea,select):focus-visible{outline:3px solid Highlight;outline-offset:2px}
+}
+
+/* Cupertino-inspired collection touch targets. Existing desktop compact
+   controls and shell/token styling are not changed. The controls themselves
+   expand, rather than using invisible overlapping hit areas. */
+@media (pointer:coarse){
+ /* Outrank the compact window header rules at <=360px and short landscape
+    (the descendant header also includes the editors, not just the titlebar). */
+ .window :is(.notes-list-toolbar,.notes-detail-toolbar,.notes-editor-header,.collection-list-header,.collection-editor-header) button,
+ .notes-list-toolbar button,.notes-detail-toolbar button,.notes-editor-header button,
+ .term-editor-header button,.term-extra-chips button,.term-lookup button,
+ .flowchart-toolbar button,.flowchart-export-actions button,
+ .collection-list-header button,.collection-editor-header button,
+ .collection-list-controls button,.collection-editor-actions button,.collection-pagination button,
+ .collection-mobile-preview,
+ .sticky-collection-toolbar button,
+ .rich-editor .editor-tools button{
+  min-height:44px;min-width:44px
+ }
+ .term-editor-actions button,.document .document-title{min-height:44px}
+ .notes-editor-header>input,.notes-topic-field input,.notes-search input,
+ .collection-search input,.collection-form input:not([type=checkbox]):not([type=radio]),
+ .sticky-collection-form input,.sticky-collection-form select,.sticky-collection-search input,
+ .term-editor-dialog input:not([type=checkbox]):not([type=radio]),.term-editor-dialog select,
+ .study-file-fields input,.rich-editor .editor-tools select{
+  font-size:1rem;min-height:44px
+ }
+ /* Respect the existing taller editing areas; change text size, not their height. */
+ .collection-form textarea,.term-editor-dialog textarea,.flowchart-source{font-size:1rem}
+ .rich-editor .editor-tools input[type=color]{width:44px;height:44px;min-width:44px;min-height:44px}
+ /* Keep the existing horizontal toolbar scroll on short/narrow displays.
+    An inset focus ring remains visible inside clipped toolbar edges. */
+ .rich-editor .editor-tools :is(button,select,input[type=color]):focus-visible{
+  outline:2px solid var(--blue);outline-offset:-2px
+ }
+}
+
+/* Optional Index Cards appearance. Paper details are content-only;
+   Cupertino chrome remains quiet and all existing controls/geometry intact. */
+:root[data-theme="Index Cards" i] :is(.editor-surface,.term-paper){
+ background-image:linear-gradient(to right,transparent 9px,var(--index-margin) 9px,var(--index-margin) 10px,transparent 10px),repeating-linear-gradient(to bottom,transparent 0,transparent 25px,var(--index-rule) 25px,var(--index-rule) 26px);
+}
+:root[data-theme="Index Cards" i] .editor-surface{background-color:var(--sheet)}
+:root[data-theme="Index Cards" i] .term-paper{background-color:var(--index-front);color:var(--ink)}
+:root[data-theme="Index Cards" i] .term-paper-back{background-color:var(--index-back);border-top-color:var(--blue)}
+:root[data-theme="Index Cards" i] .term-flash-footer .term-flip-button{color:var(--blue)}
+@media(prefers-contrast:more),(prefers-reduced-transparency:reduce),(forced-colors:active){
+ :root[data-theme="Index Cards" i] :is(.editor-surface,.term-paper){background-image:none}
+}
+
+/* Tablet touch follows the existing mobile Island hit-target minimum. */
+@media(pointer:coarse){.island-pill,.island-panel button,.island-panel select{min-height:44px;min-width:44px}.island-panel select{font-size:16px}}
+@media(pointer:coarse){#dock-shell #dock-trigger{min-height:44px}#dock-shell.mobile-dock #dock .dock-heading .dock-dismiss{min-height:44px;min-width:44px;max-width:44px}}
