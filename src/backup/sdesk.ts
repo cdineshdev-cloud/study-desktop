@@ -157,6 +157,7 @@ export function checkZstdFrame(input:Uint8Array,expected:number):void{
   assert(p===input.length,'Trailing or concatenated ZSTD frames are not allowed')
 }
 function initialStats():Progress {return {frames:0,rawBytes:0,archiveBytes:0,counts:countsEmpty(),mediaBytes:0}}
+const yieldTurn=()=>new Promise<void>(resolve=>setTimeout(resolve,0))
 function snapshot(stats:Progress):Progress{return {...stats,counts:{...stats.counts}}}
 function reportProgress(stats:Progress,opts:Options){opts.onProgress?.(snapshot(stats))}
 function statsBounds(stats:Progress,opts:Options){
@@ -221,13 +222,15 @@ async function doExport(source:Source,writer:Writer,opts:Options):Promise<Report
   for(let t=0;t<TABLES.length;t++){
    const table=TABLES[t];let previous='',parts:Uint8Array<ArrayBuffer>[]=[];let length=2
    async function flush(){if(!parts.length)return;const raw=new Uint8Array(length);raw[0]=91;let pos=1;for(let i=0;i<parts.length;i++){if(i)raw[pos++]=44;raw.set(parts[i],pos);pos+=parts[i].length}raw[pos]=93;await frame(RECORD,t,raw,true);parts=[];length=2}
+   let sliceStart=performance.now()
    for await(const value of source.records(table)){
     abortCheck(opts);const row=validateRow(table,value)
     assert(row.id>previous,'Record IDs must be sorted and unique');previous=row.id
     const part=bytes(row);assert(part.length+2<=CHUNK,'Single record exceeds portable chunk limit; no backup emitted')
-    if(length+part.length+(parts.length?1:0)>CHUNK||parts.length>=4096)await flush()
+    if(length+part.length+(parts.length?1:0)>CHUNK||parts.length>=4096){await flush();sliceStart=performance.now()}
     length+=part.length+(parts.length?1:0);parts.push(part);stats.counts[table]++
     assert(stats.counts[table]<=manifest.counts[table],'Source changed during export')
+    if((parts.length&63)===0&&performance.now()-sliceStart>=8){await yieldTurn();abortCheck(opts);sliceStart=performance.now()}
    }
    await flush()
    assert(stats.counts[table]===manifest.counts[table],'Source record count changed during export')
@@ -336,12 +339,20 @@ export async function importSdesk(archive:Blob,stage:Stage,opts:Options={}):Prom
    transcript=await sha(concat(transcript,header))
    if(kind===RECORD){
     table=t
+    let sliceStart=performance.now()
     const value=json(raw);if(!Array.isArray(value)||!value.length||value.length>4096)invalid('Invalid record chunk')
-    const name=TABLES[t]
-    const rows=(value as unknown[]).map(row=>validateRow(name,row))
-    for(const row of rows){assert(row.id>lastIDs[t],'Record identifiers duplicate or out of order');lastIDs[t]=row.id}
+    const list=value as unknown[],name=TABLES[t]
+    if(list.length>256&&performance.now()-sliceStart>=8){await yieldTurn();abortCheck(opts);sliceStart=performance.now()}
+    const rows:Row[]=new Array(list.length)
+    for(let i=0;i<list.length;i++){
+     const row=validateRow(name,list[i])
+     assert(row.id>lastIDs[t],'Record identifiers duplicate or out of order');lastIDs[t]=row.id
+     rows[i]=row
+     if((i&127)===127&&i+1<list.length&&performance.now()-sliceStart>=8){await yieldTurn();abortCheck(opts);sliceStart=performance.now()}
+    }
     stats.counts[name]+=rows.length
     assert(stats.counts[name]<=manifest.counts[name],'Unexpected additional records')
+    if(performance.now()-sliceStart>=8){await yieldTurn();abortCheck(opts)}
     await stage.addRecords(name,rows)
    }else if(kind===ASSET){
     mediaStarted=true;active=assetCheck(json(raw))
@@ -467,6 +478,7 @@ export async function validateStagedWorkspace(manifest:Manifest,store:StagedLook
   assert(assets.bytes===manifest.mediaBytes,'Stored media size does not match manifest')
   for(const table of TABLES){
    let last='',batch:Link[]=[]
+   let valSliceStart=performance.now()
    for await(const value of store.rows(table)){
     check();const row=validateRow(table,value)
     assert(row.id>last,'Staged identifiers must be unique and sorted');last=row.id
@@ -484,6 +496,7 @@ export async function validateStagedWorkspace(manifest:Manifest,store:StagedLook
     }else if(table==='preferences'&&row.custom){
      await queueRef(String(row.custom))
     }
+    if(performance.now()-valSliceStart>=8){await yieldTurn();check();valSliceStart=performance.now()}
    }
    if(batch.length)await validateLinks(batch)
    await flushRefs();await flushMarks()

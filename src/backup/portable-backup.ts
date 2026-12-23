@@ -104,9 +104,15 @@ export async function exportPortable(destination:Destination,signal:AbortSignal,
  * DOM structure and attributes after sanitization; if anything meaningful
  * would change, refuse the portable import instead of silently altering it. */
 export function portableHtmlRefs(html:string):string[]{
- const safe=clean(html),original=document.createElement('template'),sanitized=document.createElement('template')
- original.innerHTML=html;sanitized.innerHTML=safe
- if(safe!==html&&!original.content.isEqualNode(sanitized.content))throw Error('The archive contains unsafe or unsupported rich text. No existing data was changed.')
+ const safe=clean(html)
+ if(safe===html&&!/<figure/i.test(safe))return []
+ const sanitized=document.createElement('template')
+ sanitized.innerHTML=safe
+ if(safe!==html){
+  const original=document.createElement('template')
+  original.innerHTML=html
+  if(!original.content.isEqualNode(sanitized.content))throw Error('The archive contains unsafe or unsupported rich text. No existing data was changed.')
+ }
  const refs:string[]=[]
  for(const f of sanitized.content.querySelectorAll('figure')){
   const asset=f.getAttribute('data-asset'),src=f.getAttribute('data-src')

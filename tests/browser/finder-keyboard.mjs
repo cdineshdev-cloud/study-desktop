@@ -26,8 +26,9 @@ async function createFolder(page,scope,name){
  if(scope===page)await openDesktopActions(page);else{const launch=btn(scope,'Create item');await launch.focus();await launch.press('Enter')}
  const menu=await wait(page.getByRole('menu',{name:'File actions'}))
  await menu.getByRole('menuitem',{name:'New Folder',exact:true}).press('Enter')
- const dlg=await wait(page.locator('dialog[open]'));await dlg.locator('input[name=name]').fill(name)
- await btn(dlg,'Create').click();await dlg.waitFor({state:'hidden'})
+ // Closing a native dialog removes open before its queued close handler restores focus.
+ const dlg=await wait(page.locator('dialog[aria-label="New Folder"]'));await dlg.locator('input[name=name]').fill(name)
+ await btn(dlg,'Create').click();await dlg.waitFor({state:'detached'})
 }
 async function keyboardFinderItems(page,scope,phone){
  await wait(btn(scope,'Finder QA Alpha — Folder'));await wait(btn(scope,'Finder QA Beta — Folder'))
@@ -168,7 +169,7 @@ try{
   const response=await page.goto(url,{waitUntil:'domcontentloaded'});assert.equal(response?.status(),200)
   await wait(page.locator('#desktop .finder-desktop[role="region"]'))
   await createFolder(page,page,'Finder keyboard QA')
-  const tile=await wait(btn(page,'Finder keyboard QA — Folder'));await tile.focus();await page.keyboard.press('Enter')
+  const tile=await wait(btn(page,'Finder keyboard QA — Folder'));await tile.focus();assert.ok(await tile.evaluate(el=>document.activeElement===el),'New Folder tile must retain keyboard focus after dialog cleanup');await page.keyboard.press('Enter')
   await page.waitForFunction(()=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')==='Finder keyboard QA')
   const win=page.locator('.window.active:not([hidden])'),key=await win.getAttribute('data-win'),scope=page.locator('[data-win='+JSON.stringify(key)+']')
   await createFolder(page,scope,'Finder QA Alpha');await createFolder(page,scope,'Finder QA Beta')

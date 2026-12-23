@@ -9,7 +9,7 @@ const PREFIX=LIBRARY_PREFIX
 // at batch limits 16 and 8. Four assets with one reader and single-chunk
 // Blob construction passed the same exact browser fixture. Keep the
 // conservative verified policy; a >8 MiB attachment owns its transaction.
-const ASSET_BATCH_BYTES=8*1024*1024,ASSET_BATCH_COUNT=4,READBACK_PARALLEL=1
+const ASSET_BATCH_BYTES=8*1024*1024,ASSET_BATCH_COUNT=4,READBACK_PARALLEL=1,RECORD_BATCH_COUNT=256
 type CheckedChunk={blob:Blob;digest:Uint8Array<ArrayBuffer>}
 type PendingAsset={meta:AssetHeader;blob:Blob;chunks:CheckedChunk[]}
 const sameBytes=(a:Uint8Array,b:Uint8Array)=>a.length===b.length&&a.every((v,i)=>v===b[i])
@@ -82,9 +82,18 @@ export class IdbSdeskStage implements Stage,StagedLookup {
  }
  async addRecords(table:Table,rows:Row[]){
   assert(this.state==='receiving','Stage is not receiving')
-  await this.write(table,s=>{for(const row of rows)s.add(row)})
-  const saved=await this.read<Row[]>(table,s=>s.getAll(IDBKeyRange.bound(rows[0].id,rows[rows.length-1].id),rows.length+1))
-  assert(JSON.stringify(saved)===JSON.stringify(rows),'Stored record readback differs from verified archive')
+  let sliceStart=performance.now()
+  for(let i=0;i<rows.length;i+=RECORD_BATCH_COUNT){
+   this.options.signal?.throwIfAborted()
+   const chunk=rows.length<=RECORD_BATCH_COUNT?rows:rows.slice(i,i+RECORD_BATCH_COUNT)
+   await this.write(table,s=>{for(const row of chunk)s.add(row)})
+   const saved=await this.read<Row[]>(table,s=>s.getAll(IDBKeyRange.bound(chunk[0].id,chunk[chunk.length-1].id),chunk.length+1))
+   assert(JSON.stringify(saved)===JSON.stringify(chunk),'Stored record readback differs from verified archive')
+   if(i+RECORD_BATCH_COUNT<rows.length&&performance.now()-sliceStart>=8){
+    await new Promise(resolve=>setTimeout(resolve,0))
+    sliceStart=performance.now()
+   }
+  }
  }
  async beginAsset(meta:AssetHeader){
   assert(this.state==='receiving'&&!this.active,'Stage is not ready for asset')

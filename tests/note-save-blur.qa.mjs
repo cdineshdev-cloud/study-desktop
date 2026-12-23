@@ -1,3 +1,4 @@
+import {pngFixture} from './webp-ui-fixture.mjs'
 import {openDesktopActionsDOM} from './desktop-actions-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
@@ -67,7 +68,7 @@ async function selectFile(file){
 async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
 async function backupPanel(){await click('Desktop actions');await menu('Backup & Restore');await until(dialog,'backup panel')}
 try{
- await build({stdin:{contents:"import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import Notes from './src/features/notes/notes-collection';import {init,fresh,put} from './src/storage/store';export * from './src/storage/store';await init();export const owner=fresh('notes','','QA Notes');await put(owner);function App(){const [childId,setChildId]=useState<string>();return <Notes id={owner.id} childId={childId} onOpenChild={setChildId}/>};createRoot(document.getElementById('root')!).render(<App/>);",resolveDir:checkout,loader:'tsx',sourcefile:'qa-note-blur-save.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
+ await build({stdin:{contents:"import Dexie from 'dexie';export const holdTransaction=p=>Dexie.waitFor(p);export {saveCollectionDraft,getCollectionDraftActionsSnapshot} from './src/desktop/collection-routing';export {noteRecoveryOffer,createNotesRecoveryJournal} from './src/recovery/notes-recovery';import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import Notes from './src/features/notes/notes-collection';import {init,fresh,put} from './src/storage/store';export * from './src/storage/store';await init();export const owner=fresh('notes','','QA Notes');await put(owner);function App(){const [childId,setChildId]=useState<string>();return <Notes id={owner.id} childId={childId} onOpenChild={setChildId}/>};let app=createRoot(document.getElementById('root')!);app.render(<App/>);export function reopen(){app.unmount();app=createRoot(document.getElementById('root')!);app.render(<App/>)};",resolveDir:checkout,loader:'tsx',sourcefile:'qa-note-blur-save.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href)
  const ed=()=>document.querySelector('.editor.tiptap')?.editor
  await test('Final editor transaction delivered during Save blur is included in durable note HTML (synthetic composition-like event)',async()=>{
@@ -111,5 +112,53 @@ try{
   assert.equal(delivered,true);assert.equal(module.unsaved(),true);assert.deepEqual(await module.db.entries.get(row.id),before)
   window.confirm=()=>true;await click('Cancel note editing');await until(()=>document.querySelector('.notes-reading'),'cancel reader',5000)
   assert.deepEqual(await module.db.entries.get(row.id),before);assert.equal(module.unsaved(),false);assert.equal(module.kids(module.owner.id).length,1)
+ })
+ await test('Late actual editor transaction during held durable write remains a manual draft',async()=>{
+  const row=module.kids(module.owner.id)[0]
+  await click('Edit note');await until(ed,'editor reopened')
+  const first='<p>First தமிழ் <strong>snapshot</strong></p>',late='<p>Late தமிழ் <em>transaction</em></p>'
+  ed().commands.setContent(first,{emitUpdate:true})
+  let release,entered=false;const gate=new Promise(r=>release=r),put=module.db.entries.put
+  module.db.entries.put=function(...args){entered=true;return module.holdTransaction(gate).then(()=>put.apply(this,args))}
+  const saving=module.saveCollectionDraft(module.owner.id);let result
+  try{await until(()=>entered,'actual held transaction');await until(()=>document.querySelector('.notes-editor-fields')?.hasAttribute('inert'),'editor inert')
+   assert.equal(ed().commands.setContent(late,{emitUpdate:true}),true);assert.equal(ed().getHTML(),late)
+  }finally{module.db.entries.put=put;release();result=await saving}
+  assert.equal((await module.db.entries.get(row.id)).html,first)
+  console.log('NOTE_LATE_RESULT',JSON.stringify({result,unsaved:module.unsaved(),html:ed()?.getHTML()}))
+  assert.equal(result,false,'Later transaction is not durably saved');assert.equal(module.unsaved(),true);assert.equal(ed().getHTML(),late);assert.ok(module.getCollectionDraftActionsSnapshot().find(x=>x.ownerId===module.owner.id))
+  assert.equal((await module.noteRecoveryOffer(module.owner.id))?.restorable,true,'late checkpoint belongs to rebased saved row');module.reopen();await click('Restore recovery draft');await until(ed,'recovered late editor');assert.equal(ed().getHTML(),late);assert.equal(module.unsaved(),true);assert.equal(await module.saveCollectionDraft(module.owner.id),true);await until(()=>document.querySelector('.notes-reading'),'retry reader')
+  assert.equal((await module.db.entries.get(row.id)).html,late);assert.equal(module.unsaved(),false)
+ })
+ await test('Late transaction while a database write fails is retained; Cancel keeps prior committed snapshot',async()=>{
+  const row=module.kids(module.owner.id)[0],before=await module.db.entries.get(row.id)
+  await click('Edit note');await until(ed,'editor reopened')
+  const first='<p>Pending first</p>',late='<p>Late தோல்வி <strong>exact</strong></p>'
+  ed().commands.setContent(first,{emitUpdate:true})
+  let release,entered=false;const gate=new Promise(r=>release=r),put=module.db.entries.put
+  module.db.entries.put=function(){entered=true;return module.holdTransaction(gate).then(()=>{throw Error('Synthetic late durable refusal')})}
+  const saving=module.saveCollectionDraft(module.owner.id);let result
+  try{await until(()=>entered,'held failing put');assert.equal(ed().commands.setContent(late,{emitUpdate:true}),true)}
+  finally{module.db.entries.put=put;release();result=await saving}
+  assert.equal(result,false);assert.equal(ed().getHTML(),late);assert.equal(module.unsaved(),true);assert.deepEqual(await module.db.entries.get(row.id),before)
+  window.confirm=()=>true;await click('Cancel note editing');await until(()=>document.querySelector('.notes-reading'),'cancel reader');assert.deepEqual(await module.db.entries.get(row.id),before);assert.equal(module.unsaved(),false)
+ })
+ await test('New note partial Save rebases staged asset and linked sticky without duplicate inserts on retry',async()=>{
+  const owner=module.owner,dest=module.fresh('stickies','','Late test stickies');await module.put(dest)
+  const row=module.fresh('note',owner.id,'Late note with saved asset'),assetId=module.fresh('note',owner.id,'asset placeholder').id
+  const bytes=pngFixture(),asset={id:assetId,name:'late.png',blob:new Blob([bytes],{type:'image/png'})}
+  const sticky={...module.fresh('note',dest.id,'Once only sticky'),label:module.STICKY_LABEL,trick:module.stickyNoteMarker(row.id),html:'<p>Queued தமிழ்</p>'}
+  const initial='<p>Image body</p><figure data-asset="'+assetId+'" data-media="image"><figcaption>late.png</figcaption></figure>'
+  const journal=module.createNotesRecoveryJournal(owner.id,module.get(owner.id),()=>({row,html:initial,assets:new Map([[assetId,asset]]),queued:[sticky]}),()=>{})
+  assert.equal(await journal.checkpoint(),true);journal.abandon();module.reopen()
+  await click('Restore recovery draft');await until(ed,'staged editor recovered');assert.ok(ed().getHTML().includes(assetId));assert.equal(await module.db.assets.count(),0);assert.equal(module.get(sticky.id),undefined)
+  ed().commands.setContent(ed().getHTML()+'<p>First explicit change</p>',{emitUpdate:true});const first=ed().getHTML()
+  let release,entered=false;const gate=new Promise(r=>release=r),add=module.db.entries.add
+  module.db.entries.add=function(...args){entered=true;return module.holdTransaction(gate).then(()=>add.apply(this,args))}
+  const saving=module.saveCollectionDraft(owner.id);let result,late
+  try{await until(()=>entered,'held initial add');assert.equal(ed().commands.setContent(first+'<p>Late addition தமிழ் <em>exact</em></p>',{emitUpdate:true}),true);late=ed().getHTML();assert.ok(late.includes(assetId))}
+  finally{module.db.entries.add=add;release();result=await saving}
+  assert.equal(result,false);assert.equal(module.unsaved(),true);assert.ok(module.get(sticky.id));assert.equal(await module.db.assets.count(),1);assert.equal(module.get(row.id).html,first);assert.equal((await module.noteRecoveryOffer(owner.id))?.restorable,true)
+  await click('Save note');await until(()=>document.querySelector('.notes-reading'),'rebase retry reader');assert.equal(module.get(row.id).html,late);assert.equal(module.kids(dest.id).length,1);assert.equal(await module.db.assets.count(),1);assert.deepEqual(Buffer.from(await (await module.db.assets.get(assetId)).blob.arrayBuffer()),bytes);assert.equal(module.unsaved(),false)
  })
 }finally{console.log(JSON.stringify(results,null,2));module?.db.close();dom.window.close();await rm(bundleDir,{recursive:true,force:true});process.exit(results.some(r=>r.status==='FAIL')?1:0)}

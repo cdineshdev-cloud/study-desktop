@@ -32,6 +32,8 @@ function ConceptEditor({owner,child,initialTopic,back,saved,recovered,onEditorOp
  const [initial]=useState(()=>recovered?{...recovered.edit.row,html:recovered.edit.html}:child??{...fresh('concept',owner,''),label:initialTopic,html:'',trick:''})
  const d=useManualStudyDraft(owner,initial,child,back,recovered,onEditorOpened,onEditorClosed)
  const [editorReady,setEditorReady]=useState(false)
+ const formRoot=useRef<HTMLFormElement>(null),topicInput=useRef<HTMLInputElement>(null),readHtml=useRef<(()=>string)|undefined>(undefined),normalizedInitial=useRef<string|undefined>(undefined),htmlEdited=useRef(false)
+ const bindEditorSnapshot=(reader:(()=>string)|undefined)=>{readHtml.current=reader;if(reader&&normalizedInitial.current===undefined)normalizedInitial.current=reader()}
  const staged=d.staged
  const storeAttachment=useCallback(async(file:File,image:boolean,quality:'compressed'|'hd'='compressed')=>{const asset=await prepareStagedAttachment(file,image,quality);staged.current.set(asset.id,asset);return asset.id},[staged])
  const resolveAttachment=useCallback(async(id:string)=>staged.current.get(id),[staged])
@@ -74,13 +76,25 @@ function ConceptEditor({owner,child,initialTopic,back,saved,recovered,onEditorOp
   }
   const memory=content.join('\n').trim().slice(0,1500);if(memory)d.change({trick:memory})
  }
- const saveDraft=async()=>{const value=d.currentValue();if(!value.name.trim()){d.showError('Enter a concept title.');titleInput.current?.focus();return false}if(!value.trick?.trim()){d.showError('Memory Trick is required.');memoryInput.current?.focus();return false}if(!editorReady){d.showError('Wait for the editor to finish opening.');return false}return d.commit({name:value.name.trim(),label:value.label?.trim()||'',trick:value.trick?.trim()||''},saved)}
+ const saveDraft=async()=>{
+  if(blocked||!editorReady){d.showError('Wait for the editor to finish opening or saving.');return false}
+  // Island/keyboard Save can arrive while the rich editor is still focused.
+  // Finish that local blur transaction and read the live form before locking.
+  if(document.activeElement instanceof HTMLElement&&formRoot.current?.contains(document.activeElement))document.activeElement.blur()
+  const before=d.currentValue(),fields:Partial<Entry>={},html=readHtml.current?.()
+  if(html!==undefined&&(htmlEdited.current||html!==normalizedInitial.current)&&html!==before.html)fields.html=html
+  const name=titleInput.current?.value??before.name,label=topicInput.current?.value??before.label??'',trick=memoryInput.current?.value??before.trick??''
+  if(name!==before.name)fields.name=name;if(label!==(before.label??''))fields.label=label;if(trick!==(before.trick??''))fields.trick=trick
+  if(Object.keys(fields).length)d.change(fields)
+  const value=d.currentValue();if(!value.name.trim()){d.showError('Enter a concept title.');titleInput.current?.focus();return false}if(!value.trick?.trim()){d.showError('Memory Trick is required.');memoryInput.current?.focus();return false}
+  return d.commit({name:value.name.trim(),label:value.label?.trim()||'',trick:value.trick?.trim()||''},saved)
+ }
  d.saveAction.current=saveDraft
  return <section className="scroll collection-editor study-collection-editor">
   <header className="collection-editor-header"><B label="Back to concepts" disabled={blocked} on={d.cancel}><ArrowLeft/></B><h2>{child?'Edit concept':'Add concept'}</h2><span className="muted" role="status">{d.busy?'Saving…':d.dirty?'Unsaved changes':'Manual save'}</span></header>
-  <form onSubmit={e=>{e.preventDefault();if(!blocked)void saveDraft()}} className="collection-form">
+  <form ref={formRoot} onSubmit={e=>{e.preventDefault();if(!blocked)void saveDraft()}} className="collection-form">
    <fieldset disabled={blocked}><label>Text<input ref={titleInput} aria-label="Concept text" autoFocus value={d.value.name} required maxLength={180} placeholder="Maintain business continuity" onChange={e=>changeText(e.target.value)}/></label>
-   <label>Topic (optional)<input aria-label="Concept topic" value={d.value.label||''} maxLength={180} placeholder="Type a topic or leave blank" list={"concept-topics-"+owner} onChange={e=>d.change({label:e.target.value})}/><datalist id={'concept-topics-'+owner}>{topicOptions.map(t=><option key={t} value={t}/>)}</datalist></label>
+   <label>Topic (optional)<input ref={topicInput} aria-label="Concept topic" value={d.value.label||''} maxLength={180} placeholder="Type a topic or leave blank" list={"concept-topics-"+owner} onChange={e=>d.change({label:e.target.value})}/><datalist id={'concept-topics-'+owner}>{topicOptions.map(t=><option key={t} value={t}/>)}</datalist></label>
    <div className="term-required"><label>Memory Trick <span aria-hidden="true">*</span><textarea ref={memoryInput} aria-label="Concept memory trick" required rows={3} value={d.value.trick||''} placeholder="A short memory hook" onChange={e=>d.change({trick:e.target.value})}/></label><small>This is the only answer on the flashcard.</small></div></fieldset>
    <div className="term-lookup row"><B label="Look up (online)" disabled={!d.value.name.trim()||d.value.name.trim().length>80||looking||blocked} on={()=>void lookUp()}><BookOpen/> {looking?'Looking up…':'Look up (online)'}</B><B label="AI Prompt" disabled={!d.value.name.trim()||blocked} on={()=>void copyPrompt()}><Copy/> AI Prompt</B></div>
    <small className="muted">Look up sends only the Text to the English dictionary service. AI Prompt copies locally.</small>
@@ -90,7 +104,7 @@ function ConceptEditor({owner,child,initialTopic,back,saved,recovered,onEditorOp
    <p className="collection-extra-title">Extra details (rich text, links, images and attachments)</p>
    <div className="term-extra-chips row" aria-label="Insert into Extra">{['Definition','Examples','Synonyms','Antonyms'].map(label=><B key={label} label={'Insert '+label+' in Extra'} disabled={!editorReady||blocked} on={()=>snippet(label)}>{label}</B>)}</div>
    <div ref={extra} className={'collection-rich-editor'+(blocked?' collection-edit-busy':'')} inert={d.busy}>
-    <LazyOutletBoundary label="Concept Extra editor"><Suspense fallback={<p role="status">Opening editor…</p>}><Editor initial={initial.html||''} onChange={html=>d.change({html})} storeAttachment={storeAttachment} resolveAttachment={resolveAttachment} onAttachmentBusy={d.setAttBusy} onPlainTextPaste={pasteMemory} onReady={setEditorReady}/></Suspense></LazyOutletBoundary>
+    <LazyOutletBoundary label="Concept Extra editor"><Suspense fallback={<p role="status">Opening editor…</p>}><Editor initial={initial.html||''} onChange={html=>{htmlEdited.current=true;d.change({html})}} onReadHtml={bindEditorSnapshot} storeAttachment={storeAttachment} resolveAttachment={resolveAttachment} onAttachmentBusy={d.setAttBusy} onPlainTextPaste={pasteMemory} onReady={setEditorReady}/></Suspense></LazyOutletBoundary>
    </div>
    {d.error&&<p className="delete" role="alert">{d.error}</p>}
    {d.recoveryStatus&&<small className="muted" role="status">{d.recoveryStatus}</small>}
