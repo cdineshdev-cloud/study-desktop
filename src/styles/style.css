@@ -1292,19 +1292,15 @@ dialog.wallpaper-dialog>form>label{margin:8px 0 5px}
 }
 
 
-/* Search-only visual workspace controls. Existing New File and Sticky
-   shortcuts remain focusable and accessible, and context-menu creation is
-   unchanged. Reveal a shortcut on focus without shifting workspace content. */
+/* Clean Home: only the genuinely pending update cue may render here.
+   Search and creation stay in the context menu and keyboard shortcuts. */
 #desktop .desktop-actions{left:auto;right:calc(8px + var(--safe-right));top:calc(6px + var(--safe-top));width:auto;height:auto;min-height:0;padding:3px;border:1px solid #ffffff40;border-radius:12px;background:#1c3247b0;gap:0;overflow:visible}
 #desktop .desktop-actions::before{content:none;display:none}
-#desktop .desktop-actions button[aria-label="Spotlight search"]{min-width:36px;min-height:32px;padding:6px;color:white}
-#desktop .desktop-actions button:is([aria-label="Create or manage desktop"],[aria-label="New sticky file"],[aria-label="New sticky note"]){position:absolute;right:100%;top:0;width:1px;height:1px;min-width:0;min-height:0;padding:0;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-#desktop .desktop-actions button:is([aria-label="Create or manage desktop"],[aria-label="New sticky file"],[aria-label="New sticky note"]):focus{right:calc(100% + 4px);width:44px;height:44px;min-width:44px;min-height:44px;padding:8px;clip-path:none;overflow:visible;background:#1c3247e8;color:white;box-shadow:0 2px 8px #0004;border-radius:10px}
+#desktop .desktop-actions:empty{display:none}
 @media(min-width:651px) and (pointer:fine){#desktop{padding-top:calc(46px + var(--safe-top))}}
 @media(max-width:650px),(max-height:480px) and (pointer:coarse){
  #desktop{padding-top:calc(55px + var(--safe-top))}
  #desktop .desktop-actions{top:calc(4px + var(--safe-top));padding:0}
- #desktop .desktop-actions button[aria-label="Spotlight search"]{min-width:44px;min-height:44px;padding:8px}
 }
 
 /* Compact sparse Home keeps stable cell geometry for touch drag. Long names
@@ -1602,3 +1598,7 @@ dialog.image-choice-dialog{width:min(460px,calc(100vw - 24px));max-height:calc(9
 .notes-recovery{border:1px solid var(--line);border-radius:12px;background:var(--sheet);padding:10px;margin-bottom:10px;overflow-wrap:anywhere}
 .notes-recovery p{font-size:.875rem;color:var(--sub);margin:5px 0}
 .notes-recovery button{min-height:44px;min-width:44px}
+
+/* Empty desktop hint is read-only, pointer-transparent and reserves no grid space. */
+.desktop-creation-hint{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(320px,calc(100% - 40px));margin:0;padding:8px;text-align:center;font-size:.82rem;line-height:1.35;color:#fff;text-shadow:0 1px 4px #000,0 0 6px #00112b;pointer-events:none}
+.desktop-creation-hint span{display:block;margin-top:4px;font-size:.72rem}

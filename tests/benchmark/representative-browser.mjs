@@ -1,3 +1,4 @@
+import {openDesktopActions} from '../desktop-actions-helper.mjs'
 /** Opt-in realistic synthetic smart-WebP ingestion + practical backup benchmark; never run on a real profile. */
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
@@ -73,7 +74,7 @@ const button=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const click=async(scope,name)=>button(scope,name).click({timeout:30000})
 const active=p=>p.locator('.window.active:not([hidden])')
 async function snapshotStorage(){return page.evaluate(async()=>({estimate:await navigator.storage.estimate(),heap:performance.memory?{used:performance.memory.usedJSHeapSize,total:performance.memory.totalJSHeapSize,limit:performance.memory.jsHeapSizeLimit}:null}))}
-async function openBackup(){await click(page,'Create or manage desktop');await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click();const dlg=page.locator('dialog[open]').last();await dlg.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}).waitFor();return dlg}
+async function openBackup(){await openDesktopActions(page);await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click();const dlg=page.locator('dialog[open]').last();await dlg.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}).waitFor();return dlg}
 async function usableNote(){
  await button(page,'QA Study Workspace — Folder').dblclick()
  await button(active(page),'QA Topic group 000 — Folder').dblclick()
@@ -105,7 +106,7 @@ try{
   await page.exposeBinding('__studyPhaseEvent',(_source,phase)=>{if(diagnostics.visiblePhaseEvents.length<120)diagnostics.visiblePhaseEvents.push(phase)}).catch(()=>{})
  }
  await launchProfile()
- await page.goto(url,{waitUntil:'domcontentloaded'});await button(page,'Create or manage desktop').waitFor()
+ await page.goto(url,{waitUntil:'domcontentloaded'});await page.locator('#desktop .finder-desktop[role="region"]').waitFor()
  await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000})
  report.environment.userAgent=await page.evaluate(()=>navigator.userAgent)
  report.storageBefore=await snapshotStorage()
@@ -289,11 +290,11 @@ try{
   await launchProfile()
   await context.setOffline(true)
   const rsp=await page.goto(url,{waitUntil:'domcontentloaded'});assert.equal(rsp.status(),200);assert.equal(rsp.fromServiceWorker(),true,'Restart must reopen from verified offline shell')
-  await button(page,'Create or manage desktop').waitFor()
+  await page.locator('#desktop .finder-desktop[role="region"]').waitFor()
   await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000})
   report.measurements.restartAfterIngestMs=ms(reopenStart)
  }else{
-  await page.reload({waitUntil:'domcontentloaded'});await button(page,'Create or manage desktop').waitFor()
+  await page.reload({waitUntil:'domcontentloaded'});await page.locator('#desktop .finder-desktop[role="region"]').waitFor()
  }
  await sampleMemory('after-ingest-reopen-before-timed-export')
  await context.setOffline(true)
@@ -418,7 +419,7 @@ try{
  assert.equal(await button(dlg,'Replace with verified backup').isEnabled(),false);await confirmation.fill('REPLACE')
  startSampling('timed-activation-and-first-usable')
  const activationStart=performance.now(),navigation=page.waitForEvent('framenavigated',{predicate:f=>f===page.mainFrame(),timeout:15*60_000}).then(frame=>{report.measurements.activationNavigationCommitMs=ms(activationStart);return frame})
- await click(dlg,'Replace with verified backup');await navigation;await button(page,'Create or manage desktop').waitFor()
+ await click(dlg,'Replace with verified backup');await navigation;await page.locator('#desktop .finder-desktop[role="region"]').waitFor()
  report.measurements.activateAndReloadMs=ms(activationStart)
  report.phases.activation={navigationCommitMs:report.measurements.activationNavigationCommitMs,firstDesktopVisibleMs:report.measurements.activateAndReloadMs,clock:'Node monotonic elapsed from verified activation click'}
  report.measurements.importVerifyPlusReloadMs=Math.round((report.measurements.importVerifyMs+report.measurements.activateAndReloadMs)*100)/100

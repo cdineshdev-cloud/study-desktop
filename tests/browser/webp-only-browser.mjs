@@ -22,7 +22,7 @@ try{
  context.on('request',r=>{const u=new URL(r.url());if(['http:','https:'].includes(u.protocol)&&u.origin!==origin)offOrigin.push(u.href)})
  const page=context.pages()[0]||await context.newPage();page.setDefaultTimeout(60000);page.on('pageerror',e=>errors.push(e.message))
  const response=await page.goto(url,{waitUntil:'domcontentloaded'});assert.equal(response?.status(),200)
- await btn(page,'Create or manage desktop').waitFor({state:'visible'})
+ await page.locator('#desktop .finder-desktop[role="region"]').waitFor({state:'visible'})
  await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000})
  const name='QA WebP native isolated note';await seedLegacyNote(page,name)
  await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000})

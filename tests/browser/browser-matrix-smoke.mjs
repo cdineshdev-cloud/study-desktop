@@ -1,3 +1,4 @@
+import {openDesktopActions} from '../desktop-actions-helper.mjs'
 /** Actual Playwright Firefox/WebKit/Chromium desktop engines; synthetic local
  * data, disposable on-disk profiles. No real user data or remote app access.
  * Deliberately unsupported capability tests are labeled simulation. */
@@ -20,7 +21,7 @@ const root=await mkdtemp(join(tmpdir(),'study-engine-matrix-')),results=[]
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const active=page=>page.locator('.window.active:not([hidden])')
 async function wait(l){await l.waitFor({state:'visible',timeout:45000});return l}
-async function click(scope,name){const control=await wait(btn(scope,name));if(name==='Create or manage desktop')await control.focus();await control.click()}
+async function click(scope,name){const control=await wait(btn(scope,name));await control.click()}
 // Old standalone notes are no longer exposed by New File. Seed one explicit
 // historical fixture in this disposable synthetic profile, then reload through
 // normal startup. All subsequent editor/media interactions use real UI.
@@ -32,7 +33,7 @@ async function createLegacyNote(page,name){
    await new Promise((resolve,reject)=>{const tx=db.transaction('entries','readwrite');tx.objectStore('entries').add(row);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})
   }finally{db.close()}
  },name)
- await page.reload({waitUntil:'domcontentloaded'});await wait(btn(page,'Create or manage desktop'))
+ await page.reload({waitUntil:'domcontentloaded'});await wait(page.locator('#desktop .finder-desktop[role="region"]'))
  return openNote(page,name)
 }
 async function readCollectionNote(page,collection,name){
@@ -48,7 +49,7 @@ async function readCollectionNote(page,collection,name){
  },{collection,name})
 }
 async function createManualNote(page,collection,name,text){
- await click(page,'Create or manage desktop')
+ await openDesktopActions(page)
  await page.getByRole('menuitem',{name:'New Notes File (.notes)',exact:true}).click()
  const dialog=page.locator('dialog[open]')
  await dialog.locator('input[name=name]').fill(collection);await click(dialog,'Create');await dialog.waitFor({state:'hidden'})
@@ -120,7 +121,7 @@ async function run(name){
   let {context,page}=await launch('actual')
   phase='online initial launch';const nav=await page.goto(url,{waitUntil:'domcontentloaded'});assert.equal(nav?.status(),200)
   actualCapabilities=await capabilities(page);console.log('ENGINE_CAPABILITIES '+JSON.stringify({name,...actualCapabilities}))
-  await wait(btn(page,'Create or manage desktop'));const cached=await offlineReady(page,url)
+  await wait(page.locator('#desktop .finder-desktop[role="region"]'));const cached=await offlineReady(page,url)
   stages.push({name:'actual online shell and verified cache',cached})
   phase='rich text and local save'
   const note='Matrix QA '+name,text='தமிழ் Café offline note '+name
@@ -137,7 +138,7 @@ async function run(name){
   await blocked.context.addInitScript(()=>Object.defineProperty(navigator,'locks',{value:undefined,configurable:true}))
   await blocked.page.goto(url,{waitUntil:'domcontentloaded'})
   await blocked.page.getByText('This browser cannot safely coordinate local writes. Please use a current browser.',{exact:true}).waitFor()
-  assert.equal(await btn(blocked.page,'Create or manage desktop').count(),0)
+  assert.equal(await blocked.page.locator('#desktop .finder-desktop[role="region"]').count(),0)
   await blocked.page.getByText('No local database was cleared during this startup failure.',{exact:true}).waitFor()
   await close(blocked.context);stages.push({name:'simulated missing Web Locks: explicit safe refusal'})
   phase='missing service worker simulation keeps local writes usable'
@@ -145,7 +146,7 @@ async function run(name){
   await nosw.context.addInitScript(()=>Object.defineProperty(navigator,'serviceWorker',{value:undefined,configurable:true}))
   await nosw.page.goto(url,{waitUntil:'domcontentloaded'})
   await nosw.page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='unsupported')
-  await wait(btn(nosw.page,'Create or manage desktop'));const n=await createManualNote(nosw.page,'Local-only collection '+name,'Local-only fallback '+name,'தமிழ் local write');await closeNote(n)
+  await wait(nosw.page.locator('#desktop .finder-desktop[role="region"]'));const n=await createManualNote(nosw.page,'Local-only collection '+name,'Local-only fallback '+name,'தமிழ் local write');await closeNote(n)
   await close(nosw.context);stages.push({name:'simulated missing service worker: truthful unsupported status, local write'})
   phase='actual offline cold browser restart with HTTP origin stopped'
   await stop()
@@ -153,7 +154,7 @@ async function run(name){
   // Server is shut down; no browser-engine-specific fromServiceWorker() API
   // or network-offline emulation is required to prove there is no server path.
   await page.goto(url,{waitUntil:'domcontentloaded',timeout:60000})
-  await wait(btn(page,'Create or manage desktop'));await offlineReady(page,url)
+  await wait(page.locator('#desktop .finder-desktop[role="region"]'));await offlineReady(page,url)
   manual=await openManualNote(page,collection,manualTitle)
   assert.equal((await manual.locator('.notes-reading strong').last().innerText()).trim(),manualText)
   await click(manual,'Edit note');const me=await wait(manual.locator('.editor.tiptap'))
@@ -187,7 +188,7 @@ async function run(name){
   console.log('FORCED_BACKUP_CAPABILITIES '+JSON.stringify({name,...forced}))
   assert.equal(forced.picker,'undefined','native picker was not disabled for fallback test')
   assert.equal(forced.opfs,'undefined','OPFS was not disabled for fallback test')
-  await click(page,'Create or manage desktop');await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click()
+  await openDesktopActions(page);await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click()
   const dlg=page.locator('dialog[open]').last();await wait(dlg.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}))
   const afterOpen=await page.evaluate(()=>({picker:typeof window.showSaveFilePicker,opfs:typeof navigator.storage?.getDirectory,storage:typeof navigator.storage}))
   console.log('FORCED_BACKUP_MODAL '+JSON.stringify({name,...afterOpen,text:(await dlg.innerText()).slice(0,3200)}))
@@ -211,7 +212,7 @@ async function run(name){
   // must retain the unsimulated local database and its offline edit.
   phase='actual offline persistence after second cold restart'
   await close(context);({context,page}=await launch('actual'));if(naturalImages)await installImageWorkerFailure(context);await page.goto(url,{waitUntil:'domcontentloaded',timeout:60000})
-  await wait(btn(page,'Create or manage desktop'));manual=await openManualNote(page,collection,manualTitle);assert.ok((await manual.locator('.notes-reading').innerText()).includes('Offline collection edit'));await closeNote(manual);win=await openNote(page,note);assert.ok((await win.locator('.editor.tiptap').innerText()).includes(offlineText.trim()))
+  await wait(page.locator('#desktop .finder-desktop[role="region"]'));manual=await openManualNote(page,collection,manualTitle);assert.ok((await manual.locator('.notes-reading').innerText()).includes('Offline collection edit'));await closeNote(manual);win=await openNote(page,note);assert.ok((await win.locator('.editor.tiptap').innerText()).includes(offlineText.trim()))
   if(naturalImages){phase='actual image persistence and simulated unavailable optimizer worker';const fallback=await verifySmartImagesAndFallback({page,win,note,engine:name,offlineText,natural:naturalImages});stages.push({name:'actual exact image persistence; simulated unavailable image worker rejected without write',decision:fallback.forced.decision,attempts:fallback.instrumentation.attempts})}
   await close(context);assert.equal(badRequests.length,0,JSON.stringify(badRequests));assert.equal(pageErrors.length,0,JSON.stringify(pageErrors))
   stages.push({name:'actual second offline cold restart and persisted offline edit'})

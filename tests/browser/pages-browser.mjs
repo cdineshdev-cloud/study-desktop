@@ -1,3 +1,4 @@
+import {openDesktopActions} from '../desktop-actions-helper.mjs'
 import {seedLegacyNote} from './legacy-note-fixture.mjs'
 /** Chromium browser E2E against /study-desktop/ using disposable on-disk profiles. */
 import assert from 'node:assert/strict'
@@ -35,7 +36,7 @@ const visible=(scope,selector)=>scope.locator(selector+':visible')
 const active=p=>p.locator('.window.active:not([hidden])')
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const wait=async l=>{await l.waitFor({state:'visible',timeout:30000});return l}
-async function click(scope,name){const control=await wait(btn(scope,name));if(name==='Create or manage desktop')await control.focus();await control.click()}
+async function click(scope,name){const control=await wait(btn(scope,name));await control.click()}
 async function tapOrClick(locator,phone){await wait(locator);if(phone)await locator.tap();else await locator.click()}
 async function openTile(scope,name,phone){
  const tile=await wait(btn(scope,name))
@@ -50,7 +51,7 @@ async function create(page,kind,name,root=false){
   await btn(root?page:active(page),name+' — Note').press('Enter');await activeNamed(page,name);return
  }
  if(kind==='Flashcard File')kind='Terms File (.terms)'
- await click(root?page:active(page),root?'Create or manage desktop':'Create item')
+ if(root)await openDesktopActions(page);else await click(active(page),'Create item')
  await page.getByRole('menuitem',{name:'New '+kind,exact:true}).click()
  const dlg=page.locator('dialog[open]')
  await dlg.locator('input[name=name]').fill(name)
@@ -98,7 +99,7 @@ try{
   const launchStart=performance.now(),{context,page}=await launch(profile,phone),browserLaunchMs=ms(launchStart),navigationStart=performance.now()
   const response=await page.goto(url,{waitUntil:'domcontentloaded'});assert.equal(response.status(),200)
   const navigationMs=ms(navigationStart)
-  await wait(btn(page,'Create or manage desktop'));const firstUIVisibleMs=ms(navigationStart);await noOverflow(page)
+  await wait(page.locator('#desktop .finder-desktop[role="region"]'));const firstUIVisibleMs=ms(navigationStart);await noOverflow(page)
   await offlineReady(page)
   console.log('NAV_SAMPLE '+JSON.stringify({mode:'online-first-open',label,browserLaunchMs,navigationMs,firstUIVisibleMs,offlineReadyMs:ms(navigationStart),viewport:page.viewportSize(),userAgent:await page.evaluate(()=>navigator.userAgent)}))
   await create(page,'Folder',folder,true)
@@ -177,7 +178,7 @@ try{
   await context.setOffline(true);const navigationStart=performance.now()
   const r=await page.goto(url,{waitUntil:'domcontentloaded'});assert.equal(r.status(),200);assert.equal(r.fromServiceWorker(),true)
   const navigationMs=ms(navigationStart)
-  await wait(btn(page,'Create or manage desktop'))
+  await wait(page.locator('#desktop .finder-desktop[role="region"]'))
   console.log('NAV_SAMPLE '+JSON.stringify({mode:'offline-cold-reopen-server-stopped',label:f.label,browserLaunchMs,navigationMs,firstUIVisibleMs:ms(navigationStart),viewport:page.viewportSize()}))
   await openTile(page,f.folder+' — Folder',f.phone)
   const fw=await activeNamed(page,f.folder)

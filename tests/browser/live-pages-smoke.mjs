@@ -1,3 +1,4 @@
+import {openDesktopActions} from '../desktop-actions-helper.mjs'
 /** Post-deployment, read-only public static-host verification.
  * Exact checked-out commit + all deployed asset bytes, then a disposable
  * Chromium local-only synthetic library and two actual offline cold restarts.
@@ -106,7 +107,7 @@ let phase='launch',page
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const active=p=>p.locator('.window.active:not([hidden])')
 async function wait(l){await l.waitFor({state:'visible',timeout:45000});return l}
-async function click(scope,name){const control=await wait(btn(scope,name));if(name==='Create or manage desktop')await control.focus();await control.click()}
+async function click(scope,name){const control=await wait(btn(scope,name));await control.click()}
 async function launch(offline){
  const context=await chromium.launchPersistentContext(profile,{headless:true,viewport:{width:1280,height:800},serviceWorkers:'allow',acceptDownloads:false})
  contexts.add(context)
@@ -131,7 +132,7 @@ async function navigation(p,offline){
  assert.equal(response.url(),base.href,'Live navigation redirected')
  assert.equal(response.request().redirectedFrom(),null,'Unexpected redirect')
  if(offline)assert.equal(response.fromServiceWorker(),true,'Offline cold launch not served by service worker')
- await wait(btn(p,'Create or manage desktop'))
+ await wait(p.locator('#desktop .finder-desktop[role="region"]'))
 }
 async function offlineReady(p,{verifyAll=false}={}){
  await p.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker?.controller,undefined,{timeout:180000})
@@ -190,7 +191,7 @@ try{
  assert.equal(await page.locator('#files .finder-item').count(),0,'Disposable browser profile unexpectedly has existing user records')
  const owner='Synthetic QA '+head.slice(0,12),name='Synthetic deployment note',text='தமிழ் deployment test · '+head.slice(0,8),edit=' · offline edit'
  phase='synthetic local Notes File and manual Note Save'
- await click(page,'Create or manage desktop');await page.getByRole('menuitem',{name:'New Notes File (.notes)',exact:true}).click()
+ await openDesktopActions(page);await page.getByRole('menuitem',{name:'New Notes File (.notes)',exact:true}).click()
  const dialog=page.locator('dialog[open]');await dialog.locator('input[name=name]').fill(owner);await click(dialog,'Create');await dialog.waitFor({state:'hidden'})
  let win=await named(page,owner+'.notes');await click(win,'New note')
  await win.getByRole('textbox',{name:'Note title',exact:true}).fill(name)

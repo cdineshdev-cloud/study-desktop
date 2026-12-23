@@ -1,3 +1,4 @@
+import {openDesktopActionsDOM} from './desktop-actions-helper.mjs'
 /** Actual React Appearance UI and synthetic IndexedDB; no real data or backup operations. */
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
@@ -38,10 +39,10 @@ const dir=await mkdtemp(join(tmpdir(),'study-index-cards-')),checkout=resolve(di
 const wait=ms=>new Promise(r=>setTimeout(r,ms))
 const until=async(fn,label)=>{const end=Date.now()+60000;while(Date.now()<end){const r=fn();if(r)return r;await wait(25)}throw Error('Timeout '+label)}
 const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+label+'"]')
-async function click(label,scope=document){(await until(()=>button(label,scope),label)).click();await wait(50)}
+async function click(label,scope=document){if(label==='Desktop actions'){openDesktopActionsDOM();await new Promise(r=>setTimeout(r,50));return}(await until(()=>button(label,scope),label)).click();await wait(50)}
 const dialog=()=>document.querySelector('dialog[open]')
 async function appearance(){
- await click('Create or manage desktop');(await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent==='Change Wallpaper / Appearance'),'Appearance menu')).click()
+ await click('Desktop actions');(await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent==='Change Wallpaper / Appearance'),'Appearance menu')).click()
  return until(()=>dialog()?.getAttribute('aria-label')==='Appearance'&&dialog(),'Appearance dialog')
 }
 const select=(form,value)=>{form.querySelector('select[name=theme]').value=value;form.querySelector('select[name=theme]').dispatchEvent(new Event('change',{bubbles:true}))}
@@ -49,7 +50,7 @@ async function apply(form){(await until(()=>[...form.querySelectorAll('button')]
 let mod
 try{
  await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-index-cards-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
- mod=await import(pathToFileURL(target).href);await until(()=>button('Create or manage desktop'),'ready');await mod.setPrefs()
+ mod=await import(pathToFileURL(target).href);await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'ready');await mod.setPrefs()
  const before=await mod.db.preferences.get('prefs'),wall=document.body.style.backgroundImage,entries=await mod.db.entries.count(),assets=await mod.db.assets.count()
  assert.equal(before.theme,'System')
  let form=await appearance();assert.deepEqual([...form.querySelector('select[name=theme]').options].map(x=>x.value),['System','Light','Dark','Focus','Retro','Sketch','Notebook','Index Cards'])

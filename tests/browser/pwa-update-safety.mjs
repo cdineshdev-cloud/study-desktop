@@ -1,3 +1,4 @@
+import {openDesktopActions} from '../desktop-actions-helper.mjs'
 /** Actual Chromium A -> interrupted B -> valid B service-worker update safety.
  * Only localhost, synthetic learning content, disposable persistent profile.
  * B uses the exact same built app bytes plus one harmless hashed marker.
@@ -57,12 +58,12 @@ const profile=await mkdtemp(join(tmpdir(),'study-pwa-update-')),contexts=new Set
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const active=p=>p.locator('.window.active:not([hidden])')
 const wait=async l=>{await l.waitFor({state:'visible',timeout:45000});return l}
-const click=async(scope,name)=>{const control=await wait(btn(scope,name));if(name==='Create or manage desktop')await control.focus();await control.click()}
+const click=async(scope,name)=>{const control=await wait(btn(scope,name));await control.click()}
 let phase='initial launch',primary
 function watch(p,label){p.setDefaultTimeout(45000);p.on('pageerror',e=>errors.push({label,error:e.message}));p.on('request',r=>{const u=new URL(r.url());if(/^https?:$/.test(u.protocol)){requests.push(r.url());if(u.origin!==origin||!u.pathname.startsWith(prefix)||r.method()!=='GET')blocked.push({label,url:r.url(),method:r.method()})}})}
 async function launch(){const context=await chromium.launchPersistentContext(profile,{headless:true,viewport:{width:1280,height:800},serviceWorkers:'allow',acceptDownloads:true});contexts.add(context);const page=context.pages()[0]||await context.newPage();watch(page,'primary');primary=page;return {context,page}}
 async function closeContext(context){await context.close();contexts.delete(context)}
-async function navigate(page,offline=false){const r=await page.goto(url,{waitUntil:'domcontentloaded',timeout:90000});assert.equal(r?.status(),200);if(offline)assert.equal(r.fromServiceWorker(),true);await wait(btn(page,'Create or manage desktop'))}
+async function navigate(page,offline=false){const r=await page.goto(url,{waitUntil:'domcontentloaded',timeout:90000});assert.equal(r?.status(),200);if(offline)assert.equal(r.fromServiceWorker(),true);await wait(page.locator('#desktop .finder-desktop[role="region"]'))}
 // Await actual browser evaluation results in Node. A Promise returned by
 // an async waitForFunction predicate can otherwise be treated as truthy before
 // its resolved boolean is true (e.g. waiting worker still installing).
@@ -99,7 +100,7 @@ async function ready(page,version,count){
 }
 async function named(page,name){await page.waitForFunction(n=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')===n,name);return active(page)}
 async function createRoot(page,kind,name,displayName=name){
- await click(page,'Create or manage desktop');await page.getByRole('menuitem',{name:'New '+kind,exact:true}).click()
+ await openDesktopActions(page);await page.getByRole('menuitem',{name:'New '+kind,exact:true}).click()
  const dlg=page.locator('dialog[open]');await dlg.locator('input[name=name]').fill(name);await click(dlg,'Create');await dlg.waitFor({state:'hidden'});return named(page,displayName)
 }
 async function openRoot(page,name,kind){await (await wait(btn(page,name+' — '+kind))).dblclick();return named(page,name)}
@@ -244,9 +245,16 @@ try{
  release='broken-B';await startUpdate(page)
  await page.waitForFunction(()=>window.__studyUpdateStates?.includes('redundant'),undefined,{timeout:180000})
  assert.ok(served.some(r=>r.release==='broken-B'&&r.leaf===markerPath.slice(2)&&r.sha!==entry.sha256),'Corrupt marker was never actually served')
- await pollAwaited('interrupted B cache deletion',()=>page.evaluate(async version=>!(await caches.keys()).includes(version),versionB),Boolean,30000)
- await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready')
+ // Chromium may automatically retry the same corrupt release between a
+ // cache-absence poll and the next shell snapshot. Stop the real HTTP
+ // origin after actual redundant/corrupt-marker proof, so a second attempt
+ // cannot fetch/install B. Any in-flight retry must also fail and clean up.
+ await stopServer();assert.equal(server.listening,false)
+ const quiescent=await pollAwaited('all interrupted B attempts quiescent and A exact',()=>shell(page),s=>s?.installing===null&&s.waiting===null&&s.active==='activated'&&s.unchangedController===true&&s.offlineUI==='ready'&&s.status.version===versionA&&s.status.ready===true&&s.status.expected===assetsA.length&&s.status.cached===assetsA.length&&!s.caches.includes(versionB),60000)
+ assert.ok(!quiescent.caches.includes(versionB),'Interrupted B cache survived')
  const failed=await assertShell(page,versionA,assetsA.length)
+ assert.equal(failed.installing,null,'Broken retry still installing after origin stopped')
+ assert.equal(failed.unchangedController,true,'A controller changed after interrupted B')
  assert.ok(!failed.caches.includes(versionB),'Interrupted B cache survived')
  assert.ok(failed.caches.includes('qa-unrelated-synthetic-cache'))
  assert.equal((await editor.innerText()).trim(),interrupted);await save(win)
@@ -262,7 +270,7 @@ try{
   const observer=new MutationObserver(check);observer.observe(document.body,{subtree:true,childList:true,characterData:true});check()
   window.__waitingCueObserverCleanup=()=>observer.disconnect()
  })
- release='B';await startUpdate(page)
+ release='B';await listen(port);assert.equal(server.listening,true);await startUpdate(page)
  const waiting=await exactWaitingB(page)
  await page.waitForFunction(()=>window.__waitingCueShown===true)
  assert.equal(await page.evaluate(()=>window.__waitingCuePointerEvents),'none','Waiting notice must never intercept editor interaction')
@@ -276,7 +284,7 @@ try{
  const blockedTab=await context.newPage();watch(blockedTab,'second-tab');await blockedTab.goto(url,{waitUntil:'domcontentloaded'})
  await blockedTab.getByText('Study Desktop is open in another tab. Close that tab, then reload.',{exact:true}).waitFor({timeout:45000})
  await blockedTab.getByText('No local database was cleared during this startup failure.',{exact:true}).waitFor()
- assert.equal(await btn(blockedTab,'Create or manage desktop').count(),0)
+ assert.equal(await blockedTab.locator('#desktop .finder-desktop[role="region"]').count(),0)
  await blockedTab.close();await page.bringToFront()
  assert.equal((await editor.innerText()).trim(),finalText);await assertShell(page,versionA,assetsA.length,{waiting:true})
  console.log('PASS_SECOND_TAB_REFUSAL')

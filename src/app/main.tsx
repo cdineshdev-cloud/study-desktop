@@ -436,7 +436,14 @@ function App(){
   if(!delta)return;e.preventDefault();e.stopPropagation();raise(win.key);applyGeometry(win,transformPosition(win.p,'se',delta[0],delta[1],innerWidth,innerHeight))
  }
  const search=useCallback(()=>{void flushAll().catch(()=>{});spotlight(open)},[open]),trash=useCallback(()=>{void flushAll().catch(()=>{});modal('Trash',<TrashDialog/>)},[])
- useEffect(()=>{const key=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&(e.key.toLowerCase()==='k'||e.code==='Space')){e.preventDefault();search()}};window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key)},[open])
+ useEffect(()=>{const key=(e:KeyboardEvent)=>{
+  // Global search is an intentional workspace shortcut, not an editor,
+  // input-method or open-modal keystroke. Preserve existing K/Space aliases.
+  if(!ready||e.defaultPrevented||e.repeat||e.isComposing||e.altKey||e.shiftKey||document.querySelector('dialog[open]'))return
+  const target=e.target instanceof Element?e.target:document.activeElement
+  if(target?.closest('input,textarea,select,[contenteditable]:not([contenteditable=false]),[role="textbox"]'))return
+  if((e.ctrlKey||e.metaKey)&&(e.key.toLowerCase()==='k'||e.code==='Space')){e.preventDefault();search()}
+ };window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key)},[ready,search])
  useEffect(()=>{if(!ready)return;setWins(a=>{const b=a.filter(w=>!w.id||(get(w.id)&&!trashed(w.id)));return a.length===b.length?a:b})},[tick,ready])
  const top=wins.filter(w=>!w.min).sort((a,b)=>b.z-a.z)[0]
  const startDockGesture=(e:React.PointerEvent<HTMLButtonElement>)=>{if(e.button!==0)return;/* A fresh pointer sequence is a new intentional gesture. */suppressDockPointerClick.current=false;dockGesture.current={id:e.pointerId,x:e.clientX,y:e.clientY};try{e.currentTarget.setPointerCapture(e.pointerId)}catch{}}
@@ -461,10 +468,11 @@ function App(){
  ]:[]
  useEffect(()=>{if(dockMenu&&(!dockShown||!menuWin))setDockMenu(null)},[dockMenu,dockShown,menuWin])
  useEffect(()=>{if(!dockOpen)return;const pointer=(e:PointerEvent)=>{if(!(e.target instanceof Element)||!e.target.closest('#dock-shell,.dock-context-menu'))setDockOpen(false)};const escape=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!dockMenu&&!document.querySelector('dialog[open]')){setDockOpen(false);requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock-trigger')?.focus({preventScroll:true}));e.preventDefault()}};window.addEventListener('pointerdown',pointer);window.addEventListener('keydown',escape);return()=>{window.removeEventListener('pointerdown',pointer);window.removeEventListener('keydown',escape)}},[dockOpen,phone,dockMenu])
- if(error)return <div className="startup"><h2>Study Desktop</h2><p>{error}</p><B label="Retry" cls="primary" on={()=>location.reload()}>Retry</B><p>No local database was cleared during this startup failure.</p><LazyOutletBoundary label="Retained library recovery"><Suspense fallback={<p role="status">Opening recovery options…</p>}><StartupLibraryRecovery startup/></Suspense></LazyOutletBoundary></div>
- if(!ready)return <div className="startup" role="status">Opening Study Desktop…</div>
+ if(error)return <div className="startup"><h1>Study Desktop</h1><p>{error}</p><B label="Retry" cls="primary" on={()=>location.reload()}>Retry</B><p>No local database was cleared during this startup failure.</p><LazyOutletBoundary label="Retained library recovery"><Suspense fallback={<p role="status">Opening recovery options…</p>}><StartupLibraryRecovery startup/></Suspense></LazyOutletBoundary></div>
+ if(!ready)return <><h1 className="sr-only">Study Desktop</h1><div className="startup" role="status">Opening Study Desktop…</div></>
  const callbacks={onTrash:trash,onAppearance:preferences,onBackup:backups,onSpotlight:search}
  return <>
+ <h1 className="sr-only">Study Desktop</h1>
  <div id="desktop" inert={!!top&&(phone||top.p.max)}><Finder id="" desktop onOpen={open} onNavigate={open} {...callbacks}/></div>
  <div id="windows">{wins.map(w=>{const x=get(w.id),active=top?.key===w.key,fitted=displayPosition(w.p,viewport.width,viewport.height),back=historyTarget(w.back),forward=historyTarget(w.forward)
   return <section key={w.key} data-win={w.key} data-entry-id={w.id} data-child-id={w.childId} className={'window '+(active?'active':'')+(w.p.max?' maximized':'')+(w.p.snap?' snapped snapped-'+w.p.snap:'')} aria-label={x?displayFileName(x):'Desktop folder'} hidden={w.min||(phone&&!active)} style={{zIndex:w.z,left:w.p.max?0:fitted.x,top:w.p.max?0:fitted.y,width:w.p.max?'100%':fitted.w,height:w.p.max?'100%':fitted.h}} onPointerDown={()=>{if(!active)raise(w.key)}} onFocusCapture={()=>{if(!active&&!phone&&!w.min)raise(w.key)}}>

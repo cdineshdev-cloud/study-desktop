@@ -1,3 +1,4 @@
+import {openDesktopActionsDOM,openDesktopSpotlightDOM} from './desktop-actions-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
@@ -45,7 +46,7 @@ async function test(name,fn){console.log('RUN',name);try{await fn();results.push
 const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+label+'"]')
 const active=()=>document.querySelector('.window.active:not([hidden])')
 const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
-async function click(label,scope=document){const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
+async function click(label,scope=document){if(label==='Desktop actions'){openDesktopActionsDOM();await new Promise(r=>setTimeout(r,50));return}const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
 async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
 const dialog=()=>document.querySelector('dialog[open]')
 function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))}
@@ -53,7 +54,7 @@ async function submit(text){const d=await until(dialog,'dialog');const b=await u
 async function create(kind,name,root=false){
  await sleep(250)
  const parent=root?document:await until(active,'active folder')
- await click(root?'Create or manage desktop':'Create item',parent)
+ await click(root?'Desktop actions':'Create item',parent)
  await menu('New '+kind)
  const input=await until(()=>dialog()?.querySelector('input[name=name]'),'name input')
  setValue(input,name);await submit('Create');await until(()=>!dialog(),'dialog saved')
@@ -64,7 +65,7 @@ async function selectFile(file){
  pick.dispatchEvent(new Event('change',{bubbles:true}));await sleep(60)
 }
 async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
-async function backupPanel(){await click('Create or manage desktop');await menu('Backup & Restore');await until(dialog,'backup panel')}
+async function backupPanel(){await click('Desktop actions');await menu('Backup & Restore');await until(dialog,'backup panel')}
 try{
  console.log('Bundling actual React application and store')
  await build({stdin:{contents:"export * from './src/storage/store';export * from './src/shared/editor/drafts';export const startApp=()=>import('./src/app/main');",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
@@ -78,13 +79,19 @@ try{
  await module.db.open();await module.db.entries.bulkPut([root,hidden,invisible,...rows]);await module.db.preferences.put({...module.prefs});module.db.close()
  await module.startApp()
  await test('Actual cold startup preserves all 228 records across 128-row batches',async()=>{
-  await until(()=>button('Create or manage desktop'),'actual cold startup ready')
+  await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'actual cold startup ready')
   assert.equal(module.items.size,228);assert.equal(module.kids(root.id).length,225);assert.equal(module.kids(hidden.id).length,0)
   assert.deepEqual(module.get('n-211'),rows[211])
+  assert.equal(document.querySelector('.desktop-actions').childElementCount,0)
+  assert.equal(document.querySelector('button[aria-label="Spotlight search"]'),null)
+  assert.match(document.querySelector('#desktop-creation-help').textContent,/Ctrl or Command\+K/)
+
  })
  await test('Actual bounded global Spotlight hides descendants of trash and resolves latest Unicode query',async()=>{
-  const search=await until(()=>button('Spotlight search'),'Spotlight control');search.click()
+  await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'Desktop region');openDesktopSpotlightDOM()
   const input=await until(()=>dialog()?.querySelector('input[aria-label="Search Study Desktop"]'),'Spotlight query')
+  const existingDialog=dialog();input.dispatchEvent(new KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true,cancelable:true}));assert.equal(dialog(),existingDialog);assert.equal(document.querySelectorAll('dialog[open]').length,1)
+
   setValue(input,'Many results');await sleep(25);setValue(input,'CAFÉ'.normalize('NFD'))
   await until(()=>button('Open Fixture 211',dialog()),'latest query matching full content')
   assert.equal(dialog().querySelectorAll('#results button.match').length,1);assert.equal(button('Open Hidden search',dialog()),null)
@@ -100,7 +107,9 @@ try{
   const stale=await module.searchCommittedPage('Many results',null,1,128);assert.ok(stale.next);await module.patch('n-000',{name:'Fixture changed'});await assert.rejects(module.searchCommittedPage('Many results',stale.next),/continuation changed/)
  })
  await test('Spotlight can page beyond first 100 matches without mounting unlimited rows',async()=>{
-  await closeActive();await click('Spotlight search');const input=await until(()=>dialog()?.querySelector('input[aria-label="Search Study Desktop"]'),'Spotlight reopened')
+  const activeInput=await until(()=>active()?.querySelector('input:not([type=hidden])'),'note input');activeInput.focus()
+  const key=new KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true,cancelable:true});activeInput.dispatchEvent(key);assert.equal(key.defaultPrevented,false);assert.equal(dialog(),null)
+  await closeActive();openDesktopActionsDOM();await menu('Search all');const input=await until(()=>dialog()?.querySelector('input[aria-label="Search Study Desktop"]'),'Spotlight reopened')
   setValue(input,'Many results');await until(()=>button('More search results',dialog()),'first 100 ready')
   assert.equal(dialog().querySelectorAll('#results button.match').length,100)
   await click('More search results',dialog());await until(()=>button('First search results',dialog()),'second page ready')

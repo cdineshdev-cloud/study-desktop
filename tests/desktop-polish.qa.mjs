@@ -1,3 +1,4 @@
+import {openDesktopActionsDOM} from './desktop-actions-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
@@ -45,7 +46,7 @@ async function test(name,fn){console.log('RUN',name);try{await fn();results.push
 const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+label+'"]')
 const active=()=>document.querySelector('.window.active:not([hidden])')
 const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
-async function click(label,scope=document){const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
+async function click(label,scope=document){if(label==='Desktop actions'){openDesktopActionsDOM();await new Promise(r=>setTimeout(r,50));return}const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
 async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
 const dialog=()=>document.querySelector('dialog[open]')
 function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))}
@@ -53,7 +54,7 @@ async function submit(text){const d=await until(dialog,'dialog');const b=await u
 async function create(kind,name,root=false){
  await sleep(250)
  const parent=root?document:await until(active,'active folder')
- await click(root?'Create or manage desktop':'Create item',parent)
+ await click(root?'Desktop actions':'Create item',parent)
  await menu('New '+kind)
  const input=await until(()=>dialog()?.querySelector('input[name=name]'),'name input')
  setValue(input,name);await submit('Create');await until(()=>!dialog(),'dialog saved')
@@ -64,14 +65,14 @@ async function selectFile(file){
  pick.dispatchEvent(new Event('change',{bubbles:true}));await sleep(60)
 }
 async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
-async function backupPanel(){await click('Create or manage desktop');await menu('Backup & Restore');await until(dialog,'backup panel')}
+async function backupPanel(){await click('Desktop actions');await menu('Backup & Restore');await until(dialog,'backup panel')}
 try{
  console.log('Bundling actual React application and store')
  if(!process.env.QA_BUNDLE)await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';export {Icon} from './src/shared/common';export {createRoot} from 'react-dom/client';export {createElement} from 'react';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href)
  let folder,note,deck,card
  await test('All original file artworks are recognizable vector types with accessible Finder and Dock names',async()=>{
-  await until(()=>button('Create or manage desktop'),'desktop ready');await create('Folder','Study workspace',true);const root=await until(()=>[...module.items.values()].find(x=>x.name==='Study workspace'),'folder');const tile=await until(()=>button('Study workspace — Folder'),'created workspace tile');tile.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}));await until(()=>active()?.getAttribute('aria-label')==='Study workspace','Finder opened')
+  await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'desktop ready');await create('Folder','Study workspace',true);const root=await until(()=>[...module.items.values()].find(x=>x.name==='Study workspace'),'folder');const tile=await until(()=>button('Study workspace — Folder'),'created workspace tile');tile.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}));await until(()=>active()?.getAttribute('aria-label')==='Study workspace','Finder opened')
   const chapter={...module.fresh('folder',root.id,'Chapter 1'),label:'Chapter',symbol:'1',color:'10'},note=module.fresh('note',root.id,'Notes'),deck=module.fresh('deck',root.id,'Revision cards'),concept=module.fresh('concept',root.id,'Concept'),flow=module.fresh('flowchart',root.id,'Flowchart'),sticky={...module.fresh('note',root.id,'Reminder'),label:'Study Desktop Sticky Note v1'},card=module.fresh('card',deck.id,'Single card');const collections=[module.fresh('notes',root.id,'Notes collection'),module.fresh('concepts',root.id,'Concept collection'),module.fresh('flowcharts',root.id,'Flow collection'),module.fresh('stickies',root.id,'Sticky collection')];await module.put(chapter,note,deck,concept,flow,sticky,card,...collections)
   const items=[['Chapter 1 — Folder','folder'],['Notes — Note','note'],['Revision cards.terms — Terms File','deck'],['Concept — Concept','concept'],['Flowchart — Flowchart','flowchart'],['Reminder — Sticky Note','sticky'],['Notes collection.notes — Notes File','note'],['Concept collection.concept — Concept File','concept'],['Flow collection.flowchart — Flowchart File','flowchart'],['Sticky collection.sticky — Sticky File','sticky']]
   for(const [label,kind] of items){const b=await until(()=>button(label,active()),label),art=b.querySelector('.fileicon');assert.equal(art.getAttribute('aria-hidden'),'true');assert.equal(art.dataset.iconKind,kind);assert.equal(art.querySelector('svg').getAttribute('viewBox'),'0 0 96 82');assert.equal(art.querySelector('svg').getAttribute('focusable'),'false');assert.equal(b.getAttribute('aria-label'),label);assert.equal(art.querySelectorAll('image,use').length,0)}

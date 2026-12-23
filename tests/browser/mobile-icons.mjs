@@ -1,3 +1,4 @@
+import {openDesktopActions} from '../desktop-actions-helper.mjs'
 /** Actual Chromium geometry for compact original mobile icons and Search-only workspace. */
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
@@ -15,7 +16,7 @@ const active=p=>p.locator('.window.active:not([hidden])')
 const menu=(page,text)=>page.getByRole('menuitem',{name:text,exact:true})
 async function create(page,type,name,withinFinder=false){
  if(withinFinder)await btn(active(page),'Create item').click()
- else{const create=btn(page,'Create or manage desktop');await create.focus();await create.click()}
+ else{await openDesktopActions(page)}
  await menu(page,'New '+type).click()
  const d=page.locator('dialog[open]');await d.locator('input[name=name]').fill(name);await d.getByRole('button',{name:'Create',exact:true}).click();await d.waitFor({state:'hidden'})
  if(type!=='Folder'){const close=active(page).locator('button[aria-label="Close window"]:visible');await close.waitFor();await close.click();await active(page).waitFor({state:withinFinder?'visible':'hidden'})}
@@ -45,13 +46,18 @@ async function holdFile(page,tile){
 async function screenshot(page,name){const path=process.env.STUDY_MOBILE_ICON_SCREENSHOTS;if(path){await mkdir(resolve(path),{recursive:true});await page.screenshot({path:join(resolve(path),name+'.png')})}}
 try{
  browser=await chromium.launch({headless:true});context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1,reducedMotion:'reduce'});const page=await context.newPage();page.setDefaultTimeout(45000);await page.goto(url)
- const search=btn(page,'Spotlight search');await search.waitFor();const createShortcut=btn(page,'Create or manage desktop'),sticky=btn(page,'New sticky file')
- const hidden=async l=>l.evaluate(el=>getComputedStyle(el).clipPath!=='none'&&el.getBoundingClientRect().width<=1)
- assert.ok(await hidden(createShortcut));assert.ok(await hidden(sticky));assert.ok((await search.boundingBox()).width>=44)
+ const desktop=page.locator('#desktop .finder-desktop[role="region"]');await desktop.waitFor()
+ assert.equal(await page.locator('.desktop-actions').isVisible(),false);assert.equal(await page.locator('.desktop-actions button').count(),0);assert.equal(await page.getByRole('button',{name:'Spotlight search',exact:true}).count(),0);await page.locator('.desktop-creation-hint').waitFor()
+ assert.equal(await page.getByRole('main').count(),1);assert.equal(await page.getByRole('heading',{name:'Study Desktop',level:1,exact:true}).count(),1)
  // Existing long-press menu must still create from a visually empty Home.
- const grid=page.locator('#files');await grid.dispatchEvent('pointerdown',{pointerType:'touch',button:0,clientX:20,clientY:200});await menu(page,'New Folder').waitFor();await grid.dispatchEvent('pointerup',{pointerType:'touch',button:0,clientX:20,clientY:200});await menu(page,'New Folder').click()
+ const grid=page.locator('#files');const point=await grid.evaluate(el=>{const r=el.getBoundingClientRect(),x=r.left+20,y=Math.min(r.bottom-20,r.top+120),hit=document.elementFromPoint(x,y);return{x,y,ok:!!hit&&el.contains(hit)&&!hit.closest('[data-file-id]')}});assert.ok(point.ok,JSON.stringify(point))
+ const cdp=await page.context().newCDPSession(page);try{await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:point.x,y:point.y}]});await menu(page,'New Folder').waitFor();await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})}finally{await cdp.detach()}
+ await menu(page,'Search all').waitFor();await menu(page,'Search all').tap()
+ await page.getByRole('dialog',{name:'Spotlight'}).waitFor();await page.keyboard.press('Escape');await page.getByRole('dialog',{name:'Spotlight'}).waitFor({state:'hidden'})
+ const hold=await page.context().newCDPSession(page);try{await hold.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:point.x,y:point.y}]});await menu(page,'New Folder').waitFor();await hold.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})}finally{await hold.detach()}
+ await menu(page,'New Folder').waitFor();await menu(page,'New Folder').tap()
  let d=page.locator('dialog[open]');await d.locator('input[name=name]').fill('Folder');await d.getByRole('button',{name:'Create',exact:true}).click();await d.waitFor({state:'hidden'})
- await createShortcut.focus();assert.ok((await createShortcut.boundingBox()).width>=44);await search.focus();assert.ok(await hidden(createShortcut))
+ await openDesktopActions(page);await menu(page,'New Folder').waitFor();await page.keyboard.press('Escape');await desktop.focus();assert.equal(await page.locator('.desktop-creation-hint').count(),0)
  const folderId=await btn(page,'Folder — Folder').evaluate(el=>el.closest('[data-file-id]').getAttribute('data-file-id'));await verifyMobileDesktopIconDrag(page,folderId)
  await page.setViewportSize({width:320,height:844});await page.waitForFunction(()=>innerWidth===320)
  await create(page,'Folder','Tap fixture');const selected=btn(page,'Tap fixture — Folder');await selectedHit(selected);await selected.tap()
