@@ -1,7 +1,7 @@
 import {beginOperationProgress} from '../shared/operation-progress'
 import React,{useEffect,useLayoutEffect,useState,useRef,useMemo,useCallback,lazy,Suspense} from 'react'
 import {createRoot} from 'react-dom/client'
-import {ArrowLeft,ChevronLeft,ChevronRight,Search,Settings,Trash2,FileText,Layers3,Folder,Plus,X,Maximize2,Minus,Copy,Download,Upload,Monitor,ChevronUp} from 'lucide-react'
+import {ArrowLeft,ChevronLeft,ChevronRight,Search,Settings,Trash2,FileText,Layers3,Folder,Plus,X,Maximize2,Minus,Copy,Download,Upload,Monitor} from 'lucide-react'
 import {type Entry,type Position,type StudyChange,isCollection,items,groups,positions,prefs,db,init,get,kids,title,path,chain,searchTitlePreview,searchSelectiveCommittedPage,norm,type SearchCursor,put,fresh,pos,unsaved,toast,warning,changed,trashed,backup,readBackup,exportBackupReceipt,verifyBackupReceipt,clearWorkspace,type BackupReceipt,patch,setPrefs,beginAttachmentIngestion,purge,topIds,tree,link,restoreLocation,restoreNameTaken,restoreTrash,restoreSuggestedName} from '../storage/store'
 import {B,Icon,modal,field,pick,storeFile,wallpaper} from '../shared/common'
 import Finder from '../desktop/finder'
@@ -110,7 +110,7 @@ function WallpaperGallery(){
  },[custom])
  const choices=[...Object.keys(WALLPAPER_PRESETS),...(custom?['Custom']:[])]
  const chosen=choices.includes(prefs.wall)?prefs.wall:'Lake'
- return <fieldset className="wallpaper-gallery"><legend>Change background</legend>
+ return <fieldset className="wallpaper-gallery"><legend>Wallpapers</legend>
   <div className="wallpaper-tiles">{choices.map(name=><label key={name} className="wallpaper-choice">
    <input type="radio" name="wall" value={name} aria-label={name==='Custom'?'Custom wallpaper':name+' wallpaper'} defaultChecked={chosen===name}/>
    <span className="wallpaper-thumb" aria-hidden="true" data-preview={name==='Custom'?(loading?'loading':preview?'ready':'unavailable'):undefined} style={{backgroundImage:name==='Custom'?(preview?'url("'+preview+'")':WALLPAPER_PRESETS.Lake):WALLPAPER_PRESETS[name as keyof typeof WALLPAPER_PRESETS]}}/>
@@ -119,10 +119,19 @@ function WallpaperGallery(){
   {custom&&!loading&&!preview&&<small role="status">Custom image unavailable; the Lake background is used until a supported image is selected.</small>}
  </fieldset>
 }
+const themeChoices=['System','Light','Dark','Focus','Retro','Sketch','Notebook','Index Cards'] as const
+function ThemeGallery(){
+ return <fieldset className="wallpaper-gallery appearance-themes"><legend>Themes</legend>
+  <div className="wallpaper-tiles">{themeChoices.map(name=><label key={name} className="wallpaper-choice">
+   <input type="radio" name="theme" value={name} aria-label={name+' theme'} defaultChecked={prefs.theme===name}/>
+   <span className="theme-thumb" data-theme-preview={name} aria-hidden="true"><span className="theme-mini-card"><i/><i/><i/></span><span className="theme-mini-accent"/></span>
+   <span className="wallpaper-name">{name}<span className="wallpaper-tick" aria-hidden="true">✓</span></span>
+  </label>)}</div>
+ </fieldset>
+}
 function preferences(){
  if(wallpaperUploadInProgress){toast('Wait for the current wallpaper to finish saving.');return}
- modal('Appearance',close=><><WallpaperGallery/><WallpaperUploadButton close={close}/><SvgWallpaperButton close={close}/>
- <label>Theme<select name="theme" defaultValue={prefs.theme}>{['System','Light','Dark','Focus','Retro','Sketch','Notebook','Index Cards'].map(x=><option key={x}>{x}</option>)}</select></label>
+ modal('Appearance',close=><><ThemeGallery/><section className="appearance-wallpapers" aria-label="Wallpapers"><WallpaperGallery/><div className="appearance-wallpaper-buttons"><WallpaperUploadButton close={close}/><SvgWallpaperButton close={close}/></div></section>
  <label>Icon size<input type="range" name="size" min="45" max="100" defaultValue={prefs.size}/></label>
  <label>Grid spacing<input type="range" name="gap" min="4" max="28" defaultValue={prefs.gap}/></label>
  <label>Window opacity<input type="range" name="opacity" min="85" max="100" defaultValue={prefs.opacity}/></label>
@@ -510,14 +519,14 @@ function App(){
  {!phone&&!w.p.max&&!w.p.snap&&resizeEdges.map(edge=>edge==='se'?<button key={edge} type="button" className="resize-handle resize-se" data-resize-edge={edge} aria-label="Resize window with arrow keys" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown" title="Resize window; arrow keys, Shift for fine adjustment" onPointerDown={e=>drag(e,w,edge)} onKeyDown={e=>resizeWithKeyboard(e,w)}/>:<div key={edge} className={'resize-handle resize-'+edge} data-resize-edge={edge} aria-hidden="true" onPointerDown={e=>drag(e,w,edge)}/>)}</section>
  })}</div>
 
- {wins.length>0&&<div id="dock-shell" className={(dockCollapsible?'collapsible ':'')+(phone?'mobile-dock':'')} onPointerEnter={e=>{if(dockCollapsible&&!phone&&e.pointerType==='mouse')setDockOpen(true)}} onPointerLeave={e=>{if(dockCollapsible&&!phone&&!dockMenu&&e.pointerType==='mouse'&&!e.currentTarget.contains(document.activeElement))setDockOpen(false)}}>
+ {wins.length>0&&<div id="dock-shell" className={(dockCollapsible?'collapsible ':'')+(phone?'mobile-dock':'')} onPointerLeave={e=>{if(dockCollapsible&&!phone&&!dockMenu&&e.pointerType==='mouse'&&!e.currentTarget.contains(document.activeElement))setDockOpen(false)}}>
  {dockShown&&(phone||!!top)&&<div className="dock-heading dock-shell-actions" role="group" aria-label="Desktop and window controls">{phone&&<><strong>Open windows</strong><span>{wins.length}</span></>}{top&&<DockHome mobile={phone} onShow={showDesktopFromDock}/>} {phone&&<button type="button" className="dock-dismiss" aria-label="Hide open windows" title="Hide open windows" onClick={()=>{setDockOpen(false);requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock-trigger')?.focus({preventScroll:true}))}}><X/></button>}</div>}
  <nav id="dock" aria-label="Open windows" hidden={!dockShown}>
  <div className="dock-items">
  {wins.map(w=>{const x=get(w.id),label=x?displayFileName(x):'Desktop folder',active=top?.key===w.key;return <DockItem key={w.key} windowKey={w.key} entryId={w.id} label={label} iconKey={iconVersion(x)} active={active} minimized={w.min} expanded={dockMenu?.key===w.key} mobile={phone} onRaise={raise} onFocus={focusActiveWindow} onMenu={showDockMenu}/>})}
  </div></nav>
  {phone&&!dockShown&&<button ref={dockHandleRef} id="dock-trigger" type="button" aria-label="Show open windows" aria-description="Swipe up to open the Dock; swipe left or right to switch windows" title="Show open windows" aria-expanded={false} aria-controls="dock" onPointerDown={startDockGesture} onPointerUp={finishDockGesture} onPointerCancel={cancelDockGesture} onLostPointerCapture={cancelDockGesture} onClick={e=>{setDockOpen(true);if(e.detail===0)requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock .dock-items button')?.focus({preventScroll:true}))}}><span className="dock-handle-dash" aria-hidden="true"/></button>}
- {dockCollapsible&&!phone&&<button id="dock-trigger" type="button" aria-label="Show open windows" title="Show open windows" aria-expanded={dockShown} aria-controls="dock" onClick={e=>{if(e.detail===0)setDockOpen(v=>!v);else setDockOpen(true)}}><ChevronUp/><span>{wins.length}</span></button>}
+ {dockCollapsible&&!phone&&!dockShown&&<button id="dock-trigger" type="button" aria-label="Show open windows" title="Show open windows" aria-expanded={false} aria-controls="dock" onClick={e=>{setDockOpen(true);if(e.detail===0)requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock .dock-items button')?.focus({preventScroll:true}))}}><Layers3 aria-hidden="true"/><span>{wins.length}</span></button>}
 
  </div>}
  {dockMenu&&menuWin&&dockShown&&<DockContextMenu request={dockMenu} label={menuLabel} actions={menuActions} onClose={closeDockMenu}/>}

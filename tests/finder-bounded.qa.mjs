@@ -198,6 +198,20 @@ try{
   assert.deepEqual(module.get('folder-017'),before)
   await click('Clear selection',scoped());await until(()=>!button('Selected item actions',scoped()),'row hidden when selection cleared')
  })
+ await test('Explicit list row action targets one file even inside a prior multiselection',async()=>{
+  await returnToRoot();await click('Switch to list view',scoped());await until(()=>scoped()?.querySelector('.finder-list'),'list view')
+  const a=tile('folder-000'),b=tile('folder-017'),first=structuredClone(module.get('folder-000')),second=structuredClone(module.get('folder-017'))
+  ctrlClick(a);await sleep(50);ctrlClick(b);await until(()=>a.getAttribute('aria-pressed')==='true'&&b.getAttribute('aria-pressed')==='true','two selected records')
+  const action=b.parentElement.querySelector('.file-actions')
+  assert.equal(action.getAttribute('aria-haspopup'),'menu');action.click();await until(()=>document.querySelector('.finder-menu'),'row context menu')
+  assert.equal(a.getAttribute('aria-pressed'),'false');assert.equal(b.getAttribute('aria-pressed'),'true')
+  for(const label of ['Rename','Copy','Cut','Duplicate','Properties','Move to Trash'])assert.ok([...document.querySelectorAll('[role=menuitem]')].some(el=>el.textContent===label),label)
+  await menu('Properties');const d=await until(dialog,'exact properties')
+  assert.equal(d.querySelector('input[name=name]').value,'Folder 017')
+  await click('Cancel',d);await until(()=>!dialog(),'dismiss properties')
+  assert.equal(scoped().getAttribute('aria-label'),'Large folder','explicit action must not open the file')
+  assert.deepEqual(module.get('folder-000'),first);assert.deepEqual(module.get('folder-017'),second)
+ })
 }finally{
  console.log(JSON.stringify({results,passed:results.filter(r=>r.status==='PASS').length,failed:results.filter(r=>r.status==='FAIL').length},null,2))
  dom.window.close();await rm(bundleDir,{recursive:true,force:true});process.exitCode=results.some(r=>r.status==='FAIL')?1:0

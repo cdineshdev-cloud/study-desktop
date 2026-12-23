@@ -17,9 +17,9 @@ import {diagramExamples} from './mermaid-docs-catalog'
 function FlowDocs({useExample,newFile=false,active=true}:{useExample?:(code:string)=>void;newFile?:boolean;active?:boolean}){
  const [query,setQuery]=useState(''),[open,setOpen]=useState(false),[previewName,setPreviewName]=useState('')
  const needle=query.trim().toLowerCase(),filtered=diagramExamples.filter(example=>(example.name+' '+example.syntax+' '+example.description+' '+example.source).toLowerCase().includes(needle))
- return <details className="collection-flow-docs" onToggle={e=>{setOpen(e.currentTarget.open);if(!e.currentTarget.open)setPreviewName('')}}><summary><BookOpen size={17}/> Mermaid documentation (offline)</summary>
+ return <details className="collection-flow-docs" onToggle={e=>{setOpen(e.currentTarget.open);if(!e.currentTarget.open)setPreviewName('')}}><summary><BookOpen size={17}/> Flowchart Documentation (offline)</summary>
   {open&&<><p>Start with a diagram keyword, use descriptive identifiers, and preview before saving. All 30 examples below are verified with this bundled Mermaid renderer. External images, scripts, links and configuration directives are disabled. Split large diagrams to stay within safe local limits.</p>
-  <label className="collection-search"><Search/><input type="search" aria-label="Search Mermaid documentation" placeholder="Search diagram types and syntax" value={query} onChange={e=>{setQuery(e.target.value);setPreviewName('')}}/></label>
+  <label className="collection-search"><Search/><input type="search" aria-label="Search flowchart documentation" placeholder="Search diagram types and syntax" value={query} onChange={e=>{setQuery(e.target.value);setPreviewName('')}}/></label>
   <small role="status" className="muted">{filtered.length} diagram types</small>
   {!filtered.length&&<p>No matching diagram types.</p>}
   <div className="collection-groups">{filtered.map(example=><section className="collection-group" key={example.name}><h3>{example.name}</h3><p>{example.description}</p><pre className="collection-code">{example.source}</pre><div className="row flex-wrap">

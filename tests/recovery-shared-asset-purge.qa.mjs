@@ -55,7 +55,7 @@ try{
  await m.patch(source.id,{trash:Date.now()});assert.equal((await m.studyRecoveryOffer(owner.id)).restorable,true)
  // Actual desktop context menu and permanent delete confirmation: visible
  // failure must preserve recovery and original trashed file, not close silently.
- const trashPanel=await actions('Trash');await click('Permanently delete Source picture',trashPanel)
+ await click('Trash',desktop);const trashPanel=await until(dialog,'Trash dialog');await click('Permanently delete Source picture',trashPanel)
  const confirm=await until(()=>document.querySelector('dialog[aria-label="Permanently delete?"][open]'),'delete confirmation');
  (await until(()=>[...confirm.querySelectorAll('button')].find(x=>x.textContent==='Delete permanently'&&!x.disabled),'permanent confirmation enabled')).click()
  await until(()=>confirm.querySelector('[role=alert]')?.textContent.includes('Restore or explicitly discard Recovery drafts'),'visible fail-closed error')

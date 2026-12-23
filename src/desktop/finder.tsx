@@ -3,7 +3,7 @@ import {createPortal} from 'react-dom'
 import {OfflineUpdateCue} from '../pwa/offline-status'
 import {initialOverlayStyle,placeFixedOverlay} from './safe-area'
 import {desktopSlotPlan,movedDesktopSlots,desktopGridShape,desktopSlotAt,createTrailingClickGate,sparseDesktopTarget} from './desktop-grid'
-import {ArrowLeft,ArrowRight,ChevronRight,Grid2X2,List,Search,Plus,MoreHorizontal,FolderPlus,FileText,Layers3,Check,Star,Trash2,Palette,Download,Copy,Clipboard,Scissors,Info,Folder,Edit3,Move,Settings,ArrowUpDown,X,StickyNote,Lightbulb,GitBranch} from 'lucide-react'
+import {ArrowLeft,ArrowRight,ChevronRight,Grid2X2,List,Search,Plus,MoreHorizontal,FolderPlus,FileText,Layers3,Check,Star,Trash2,Palette,Download,Copy,Clipboard,Scissors,Info,Folder,Edit3,Move,Settings,ArrowUpDown,X,StickyNote,Lightbulb,GitBranch,Keyboard} from 'lucide-react'
 import {Icon,B,modal,field} from '../shared/common'
 import {clipboard as sessionClipboard,copyFiles,pasteFiles} from './clipboard'
 import {flushAll} from '../shared/editor/drafts'
@@ -12,7 +12,7 @@ import {displayFileName,displayPath,collectionInputName,displayKindName} from '.
 import {type Entry,type Kind,type StudyChange,names,isCollection,collectionExtensions,nameTaken,items,prefs,get,kids,chain,path,tree,topIds,trashed,transfer,validParent,fresh,norm,title,uniqueName,put,setPrefs,toast,changed,match} from '../storage/store'
 
 export type FinderProps={id:string,onOpen:(id:string)=>void,onBack?:()=>void,onForward?:()=>void,canBack?:boolean,canForward?:boolean,onNavigate:(id:string)=>void,desktop?:boolean,onTrash?:()=>void,onAppearance?:()=>void,onBackup?:()=>void,onSpotlight?:()=>void}
-type Action={label:string,run:()=>unknown,icon?:React.ReactNode,disabled?:boolean,danger?:boolean}
+type Action={label:string,run:()=>unknown,icon?:React.ReactNode,disabled?:boolean,danger?:boolean,group?:string}
 let dragged:string[]=[]
 let dragCancelled=false
 // Opening on stationary touch pointerup can move a new window underneath
@@ -257,25 +257,50 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
    {label:'Move to Trash',icon:<Trash2/>,run:()=>trash(ids),danger:true}
   ]
  }
+ function showShortcuts(){
+  modal('Shortcuts',<div className="finder-shortcuts"><p className="muted">Finder keyboard commands work when a file or folder is focused, not while typing in an editor.</p><h3>Keyboard</h3><dl>
+   <dt>Search everywhere</dt><dd><kbd>Ctrl / ⌘</kbd> + <kbd>K</kbd> or <kbd>Space</kbd></dd>
+   <dt>New folder</dt><dd><kbd>Ctrl / ⌘</kbd> + <kbd>Shift</kbd> + <kbd>N</kbd></dd>
+   <dt>Open actions</dt><dd><kbd>Shift</kbd> + <kbd>F10</kbd> or <kbd>Context menu</kbd></dd>
+   <dt>Navigate focused files</dt><dd><kbd>Arrow keys</kbd> or <kbd>Home</kbd> / <kbd>End</kbd></dd>
+   <dt>Extend selection</dt><dd><kbd>Shift</kbd> + <kbd>Arrow keys</kbd></dd>
+   <dt>Open focused file</dt><dd><kbd>Enter</kbd></dd>
+   <dt>Toggle selection</dt><dd><kbd>Space</kbd></dd>
+   <dt>Select all</dt><dd><kbd>Ctrl / ⌘</kbd> + <kbd>A</kbd></dd>
+   <dt>Copy / Cut / Paste</dt><dd><kbd>Ctrl / ⌘</kbd> + <kbd>C</kbd> / <kbd>X</kbd> / <kbd>V</kbd></dd>
+   <dt>Rename selected file</dt><dd><kbd>F2</kbd></dd>
+   <dt>Move selection to Trash</dt><dd><kbd>Delete</kbd> (confirmation)</dd>
+   <dt>Clear selection / dismiss menu</dt><dd><kbd>Esc</kbd></dd>
+  </dl><h3>Touch &amp; pointer</h3><dl>
+   <dt>Desktop or file actions</dt><dd>Right-click or touch and hold</dd>
+   <dt>Open a file</dt><dd>Double-click or tap on mobile</dd>
+   <dt>Show open windows</dt><dd>Tap or swipe up on the bottom handle</dd>
+   <dt>Switch windows</dt><dd>Swipe left or right on the bottom handle</dd>
+  </dl></div>)
+ }
  function backgroundActions():Action[]{
+  // Keep frequently-used commands one tap away. Visually and semantically
+  // group desktop creation and settings; folder actions remain unchanged.
+  const files=desktop?'Files':undefined,settings=desktop?'Settings':undefined
   return [
-   {label:'New Folder',icon:<FolderPlus/>,run:()=>newItem('folder')},
-   {label:'New Terms File (.terms)',icon:<Layers3/>,run:()=>newItem('deck')},
-   {label:'New Notes File (.notes)',icon:<FileText/>,run:()=>newItem('notes')},
-   {label:'New Concept File (.concept)',icon:<Lightbulb/>,run:()=>newItem('concepts')},
-   {label:'New Flowchart File (.flowchart)',icon:<GitBranch/>,run:()=>newItem('flowcharts')},
-   {label:'New Sticky File (.sticky)',icon:<StickyNote/>,run:()=>newItem('stickies')},
-   {label:'Paste',icon:<Clipboard/>,run:()=>paste(),disabled:!clipboard?.ids.length},
-   {label:'Arrange by…',icon:<Grid2X2/>,run:()=>modal('Arrange by',<label>Arrange<select name="arrange"><option>Name</option><option>Kind</option><option>Date modified</option></select></label>,'Arrange',f=>arrange(field(f,'arrange') as Sort))},
-   ...(desktop&&sort!=='Manual'?[{label:'Manual icon placement',icon:<Grid2X2/>,run:()=>changeSetting('sort','Manual')}]:[]),
-   {label:'Sort by…',icon:<ArrowUpDown/>,run:()=>modal('Sort by',<label>Sort<select name="sort" defaultValue={sort}>{orderNames.map(s=><option key={s}>{s}</option>)}</select></label>,'Apply',f=>changeSetting('sort',field(f,'sort')))},
+   {label:'New Folder',icon:<FolderPlus/>,run:()=>newItem('folder'),group:files},
+   {label:'New Terms File (.terms)',icon:<Layers3/>,run:()=>newItem('deck'),group:files},
+   {label:'New Notes File (.notes)',icon:<FileText/>,run:()=>newItem('notes'),group:files},
+   {label:'New Concept File (.concept)',icon:<Lightbulb/>,run:()=>newItem('concepts'),group:files},
+   {label:'New Flowchart File (.flowchart)',icon:<GitBranch/>,run:()=>newItem('flowcharts'),group:files},
+   {label:'New Sticky File (.sticky)',icon:<StickyNote/>,run:()=>newItem('stickies'),group:files},
+   {label:'Paste',icon:<Clipboard/>,run:()=>paste(),disabled:!clipboard?.ids.length,group:files},
    {label:selecting?'Exit selection':'Select multiple',icon:<Check/>,run:()=>{setSelecting(s=>!s);setSelection(new Set())}},
    {label:favorites?'Show all items':'Show favourites',icon:<Star/>,run:()=>setFavorites(s=>!s)},
    ...(onSpotlight?[{label:'Search all',icon:<Search/>,run:onSpotlight}]:[]),
-   ...(onAppearance?[{label:desktop?'Change Wallpaper / Appearance':'Appearance',icon:<Palette/>,run:onAppearance}]:[]),
-   ...(onTrash?[{label:'Trash',icon:<Trash2/>,run:onTrash}]:[]),
-   ...(onBackup?[{label:'Backup & Restore',icon:<Download/>,run:onBackup}]:[]),
-   {label:'Properties',icon:<Info/>,run:()=>folder?properties(folder):modal('Desktop properties',<><p>{kids('').length} items on Desktop</p><p className="muted">Stored locally in this browser. No cloud sync. Use Backup & Restore to create a copy.</p></>)}
+   ...(desktop?[{label:'Shortcuts',icon:<Keyboard/>,run:showShortcuts}]:[]),
+   {label:'Arrange by…',icon:<Grid2X2/>,group:settings,run:()=>modal('Arrange by',<label>Arrange<select name="arrange"><option>Name</option><option>Kind</option><option>Date modified</option></select></label>,'Arrange',f=>arrange(field(f,'arrange') as Sort))},
+   ...(desktop&&sort!=='Manual'?[{label:'Manual icon placement',icon:<Grid2X2/>,run:()=>changeSetting('sort','Manual'),group:settings}]:[]),
+   {label:'Sort by…',icon:<ArrowUpDown/>,group:settings,run:()=>modal('Sort by',<label>Sort<select name="sort" defaultValue={sort}>{orderNames.map(s=><option key={s}>{s}</option>)}</select></label>,'Apply',f=>changeSetting('sort',field(f,'sort')))},
+   ...(onAppearance?[{label:desktop?'Change Wallpaper / Appearance':'Appearance',icon:<Palette/>,run:onAppearance,group:settings}]:[]),
+   ...(!desktop&&onTrash?[{label:'Trash',icon:<Trash2/>,run:onTrash}]:[]),
+   ...(onBackup?[{label:'Backup & Restore',icon:<Download/>,run:onBackup,group:settings}]:[]),
+   {label:'Properties',icon:<Info/>,group:settings,run:()=>folder?properties(folder):modal('Desktop properties',<><p>{kids('').length} items on Desktop</p><p className="muted">Stored locally in this browser. No cloud sync. Use Backup &amp; Restore to create a copy.</p></>)}
   ]
  }
  function showMenu(x:number,y:number,actions:Action[]){
@@ -293,10 +318,10 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
   window.addEventListener('pointerdown',outside);window.addEventListener('keydown',escape);window.addEventListener('resize',place)
   return()=>{window.removeEventListener('pointerdown',outside);window.removeEventListener('keydown',escape);window.removeEventListener('resize',place)}
  },[menu])
- function itemMenu(e:React.MouseEvent|undefined,entry:Entry,x?:number,y?:number){
+ function itemMenu(e:React.MouseEvent|undefined,entry:Entry,x?:number,y?:number,exactItem=false){
   e?.preventDefault();e?.stopPropagation()
-  const ids=visibleSelection.has(entry.id)?selected.map(z=>z.id):[entry.id]
-  if(!visibleSelection.has(entry.id)){setSelection(new Set(ids));anchor.current=entry.id}
+  const ids=!exactItem&&visibleSelection.has(entry.id)?selected.map(z=>z.id):[entry.id]
+  if(exactItem||!visibleSelection.has(entry.id)){setSelection(new Set(ids));anchor.current=entry.id}
   showMenu(x??e?.clientX??40,y??e?.clientY??40,itemActions(entry,ids))
  }
  function viaButton(e:React.MouseEvent,actions:Action[]){e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();showMenu(r.left,r.bottom+5,actions)}
@@ -469,20 +494,22 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
  const menuUI=menu&&createPortal(<div ref={menuRef} className="finder-menu" role="menu" aria-label="File actions" style={{...initialOverlayStyle,position:'fixed',zIndex:20000}} onKeyDown={e=>{
   e.stopPropagation();if(e.key==='Escape'||e.key==='Tab'){e.preventDefault();closeMenu();return}
    if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();const controls=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')),i=controls.indexOf(document.activeElement as HTMLButtonElement),n=controls.length;if(n)controls[e.key==='Home'?0:e.key==='End'?n-1:e.key==='ArrowDown'?(i+1+n)%n:(i+n-1)%n]?.focus()}
- }}>{menu.actions.map((a,i)=><button key={i} type="button" role="menuitem" tabIndex={-1} className={a.danger?'delete':''} disabled={a.disabled} onClick={()=>{closeMenu(false);menuReturn.current?.focus({preventScroll:true});asyncAction(a.run)}}>{a.icon}<span>{a.label}</span></button>)}</div>,document.body)
+ }}>{menu.actions.reduce<{group?:string,actions:Action[]}[]>((runs,action)=>{const last=runs.at(-1);if(last&&last.group===action.group)last.actions.push(action);else runs.push({group:action.group,actions:[action]});return runs},[]).map(({group,actions},i)=>{
+  const controls=actions.map(a=><button key={a.label} type="button" role="menuitem" tabIndex={-1} className={a.danger?'delete':''} disabled={a.disabled} onClick={()=>{closeMenu(false);menuReturn.current?.focus({preventScroll:true});asyncAction(a.run)}}>{a.icon}<span>{a.label}</span></button>)
+  return group?<div key={i} role="group" aria-label={group} className="finder-menu-group"><div aria-hidden="true" className="finder-menu-heading">{group}</div>{controls}</div>:<React.Fragment key={i}>{controls}</React.Fragment>
+ })}</div>,document.body)
  return <div ref={container} data-finder-id={id} data-sort={sort} className={'finder '+(desktop?'finder-desktop'+(stickies.length?' has-stickies':''):'finder-window panel')} tabIndex={0} role={desktop?'region':undefined} aria-label={desktop?'Desktop':folder?title(folder):'Desktop'} aria-describedby={desktop?'desktop-creation-help':undefined} aria-keyshortcuts={desktop?'Shift+F10 ContextMenu Control+Shift+N Meta+Shift+N Control+K Meta+K Control+Space Meta+Space':undefined} onKeyDown={keydown}>
   {desktop?<><p id="desktop-creation-help" className={!entries.length&&!stickies.length?'desktop-creation-hint':'sr-only'}>Right-click or touch and hold the desktop to create files or search.<span>Keyboard: Shift+F10 for actions; Ctrl or Command+K to search; Ctrl or Command+Shift+N for a folder.</span></p><div className="desktop-actions">{onAppearance&&<OfflineUpdateCue onOpen={onAppearance}/>}</div></>:<>
-   <div className="path finder-breadcrumb">
+   <div className="path finder-breadcrumb finder-history-bar" role="group" aria-label="Folder history">
     {onBack&&<B label="Back" on={onBack} disabled={!canBack}><ArrowLeft/></B>}{onForward&&<B label="Forward" on={onForward} disabled={!canForward}><ArrowRight/></B>}
-    <button type="button" onClick={()=>onNavigate('')}>Desktop</button>{chain(id).map(x=><React.Fragment key={x.id}><ChevronRight/><button type="button" aria-current={x.id===id?'page':undefined} onClick={()=>onNavigate(x.id)}>{title(x)}</button></React.Fragment>)}
    </div>
    <div className="bar finder-toolbar">
-    <h2>{folder?title(folder):'Desktop'}</h2><div className="grow"/>
-    <B label="Create item" cls="primary" on={e=>viaButton(e,backgroundActions().filter(a=>a.label.startsWith('New ')))}><Plus/>New</B>
+    <h2 className="sr-only">{folder?title(folder):'Desktop'}</h2><div className="grow"/>
+    <B label="Create item" cls="finder-new" on={e=>viaButton(e,backgroundActions().filter(a=>a.label.startsWith('New ')))}><Plus aria-hidden="true"/></B>
     <B label={view==='grid'?'Switch to list view':'Switch to grid view'} on={()=>asyncAction(()=>changeSetting('view',view==='grid'?'list':'grid'))}>{view==='grid'?<List/>:<Grid2X2/>}</B>
     <B label="Folder actions" on={e=>viaButton(e,backgroundActions())}><MoreHorizontal/></B>
    </div>
-   <div className="finder-search row"><Search/><input aria-label="Search this folder" value={q} onChange={e=>setQ(e.target.value)} placeholder="Search this folder"/>{q&&<B label="Clear search" on={()=>setQ('')}><X/></B>}</div>
+   <div className="finder-search row"><Search/><input aria-label="Search this folder" value={q} onChange={e=>setQ(e.target.value)} placeholder="Search"/>{q&&<B label="Clear search" on={()=>setQ('')}><X/></B>}</div>
   </>}
   {/* Mobile grid tiles deliberately keep their secondary action off the open hit target.
       A selected item inside a Finder window therefore needs an independent, visible
@@ -496,14 +523,18 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
      e.stopPropagation();if(trailingClick.consume(e.detail,performance.now()))return
      activateTile(entry,e,mobile()||e.detail===0)
     }} onDoubleClick={e=>{e.preventDefault();if(!selecting&&!mobile())open(entry)}}><FinderIcon x={entry}/><span className="file-name">{displayFileName(entry)}</span>{view==='list'&&<small>{isSticky(entry)?'Sticky Note':entry.type==='concept'?names.concept+(entry.label?' · '+entry.label:''):entry.label||displayKindName(entry.type)}</small>}{selecting&&visibleSelection.has(entry.id)&&<span className="finder-check"><Check/></span>}</button>
-    <button type="button" className="more file-actions" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} title={'Actions for '+displayFileName(entry)} aria-label={'Actions for '+displayFileName(entry)} onClick={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();itemMenu(undefined,entry,r.left,r.bottom)}}><MoreHorizontal/></button>
+    <button type="button" className="more file-actions" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} title={'Actions for '+displayFileName(entry)} aria-label={'Actions for '+displayFileName(entry)} aria-haspopup="menu" onContextMenu={e=>itemMenu(e,entry,undefined,undefined,true)} onClick={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();itemMenu(undefined,entry,r.left,r.bottom,true)}}><MoreHorizontal/></button>
    </div>)}
    {searching&&<div className="finder-empty empty finder-searching" role="status"><Search/><b>Searching this folder…</b><p>Results appear when the search is complete.</p></div>}
-   {!searching&&!filtered.length&&!desktop&&<div className="finder-empty empty"><Folder/><b>{q?'No matching items':favorites?'No favourites':'This folder is empty'}</b><p>{q?'Try a different search.':favorites?'Star an item from its menu.':'Create a folder or a .terms, .notes, .concept, .flowchart or .sticky file.'}</p>{!q&&!favorites&&<B label="Create an item" cls="primary" on={e=>viaButton(e,backgroundActions().filter(a=>a.label.startsWith('New ')))}><Plus/>New</B>}</div>}
+   {!searching&&!filtered.length&&!desktop&&<div className="finder-empty empty"><Folder/><b>{q?'No matching items':favorites?'No favourites':'This folder is empty'}</b><p>{q?'Try a different search.':favorites?'Star an item from its menu.':'Create a folder or a .terms, .notes, .concept, .flowchart or .sticky file.'}</p>{!q&&!favorites&&<B label="Create an item" cls="finder-empty-create" on={e=>viaButton(e,backgroundActions().filter(a=>a.label.startsWith('New ')))}><Plus aria-hidden="true"/></B>}</div>}
   </div>
   {lastPage>0&&<div className="finder-pagination row"><B label="Previous page" disabled={pageIndex===0} on={()=>setPage(p=>Math.max(0,p-1))}><ArrowLeft/></B><span role="status">Page {pageIndex+1} of {lastPage+1} <small>({pageIndex*pageSize+1}–{Math.min(filtered.length,(pageIndex+1)*pageSize)} of {filtered.length})</small></span><B label="Next page" disabled={pageIndex===lastPage} on={()=>setPage(p=>Math.min(lastPage,p+1))}><ArrowRight/></B></div>}
-  {!desktop&&<footer>{searching?'Searching…':filtered.length+' '+(filtered.length===1?'item':'items')}{ids.length>0?' · '+ids.length+' selected':''}</footer>}
+  {!desktop&&<>
+   <nav className="path finder-path-bar" aria-label="Folder path">{id?<button type="button" onClick={()=>onNavigate('')}>Desktop</button>:<span className="finder-path-current" aria-current="page">Desktop</span>}{chain(id).map(x=><React.Fragment key={x.id}><ChevronRight aria-hidden="true"/>{x.id===id?<span className="finder-path-current" aria-current="page" title={title(x)}>{title(x)}</span>:<button type="button" title={title(x)} onClick={()=>onNavigate(x.id)}>{title(x)}</button>}</React.Fragment>)}</nav>
+   <footer>{searching?'Searching…':filtered.length+' '+(filtered.length===1?'item':'items')}{ids.length>0?' · '+ids.length+' selected':''}</footer>
+  </>}
   {touchGhost&&createPortal(<div ref={ghostRef} className="desktop-icon-drag-ghost" aria-hidden style={{transform:'translate3d('+touchGhost.x+'px,'+touchGhost.y+'px,0)'}}><Icon x={touchGhost.entry}/><span>{displayFileName(touchGhost.entry)}</span></div>,document.body)}
+  {desktop&&onTrash&&<button className="desktop-trash-shortcut" type="button" aria-label="Trash" title="Open Trash" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onTrash()}}><span className="desktop-trash-art" aria-hidden="true"><Trash2 strokeWidth={1.65}/></span><span>Trash</span></button>}
   {menuUI}
  </div>
 }

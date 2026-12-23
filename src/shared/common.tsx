@@ -19,14 +19,17 @@ export function Icon({x}:{x:Entry}){
  {visual==='folder'?<>
   <svg className="folder fileicon-art" viewBox="0 0 96 82" focusable="false" style={Number(x.color)?{filter:'hue-rotate('+Number(x.color)+'deg)'}:undefined}>
    <defs>
-    <linearGradient id={gradientId('back')} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#a6dbf9"/><stop offset="1" stopColor="#3989c9"/></linearGradient>
-    <linearGradient id={gradientId('front')} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#a7dcf9"/><stop offset=".53" stopColor="#76baf1"/><stop offset="1" stopColor="#459be2"/></linearGradient>
+    <linearGradient id={gradientId('back')} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#66c6f4"/><stop offset="1" stopColor="#2384c3"/></linearGradient>
+    <linearGradient id={gradientId('front')} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#83d9fa"/><stop offset=".38" stopColor="#57baf0"/><stop offset="1" stopColor="#288fda"/></linearGradient>
    </defs>
-   <path d="M5 17a7 7 0 0 1 7-7h22a7 7 0 0 1 5 2.5l5 5.5h40a7 7 0 0 1 7 7v42a7 7 0 0 1-7 7H12a7 7 0 0 1-7-7Z" fill={grad('back')} stroke="#298add" strokeWidth=".7"/>
-   <path d="M9 25a5 5 0 0 1 5-5h68a5 5 0 0 1 5 5v30H9Z" fill="#e8f5ff"/><path d="M14 23h67" stroke="#b5dcef" strokeWidth="1.2"/>
-   <rect x="4.5" y="26" width="87" height="48" rx="7" fill={grad('front')} stroke="#278fdf" strokeWidth=".7"/>
-   <path d="M5.5 33a6 6 0 0 1 6-6h73a6 6 0 0 1 6 6" fill="none" stroke="#ddf7ff" strokeOpacity=".8" strokeWidth="1.25"/>
-   <path d="M14 73H82" fill="none" stroke="#1679bf" strokeOpacity=".25"/>
+   {/* Original two-piece empty folder: a distinct integral tab and visible
+       back flap, shallow front lip and a tactile, rounded blue front. */}
+   <path data-folder-flap="" d="M5 19a7 7 0 0 1 7-7h23a7 7 0 0 1 5 2.3l5 6.7h38a8 8 0 0 1 8 8v37a8 8 0 0 1-8 8H13a8 8 0 0 1-8-8Z" fill={grad('back')} stroke="#237fba" strokeWidth=".85" strokeLinejoin="round"/>
+   <path d="M13 20h22l7 7h40" fill="none" stroke="#a7e4ff" strokeOpacity=".8" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/>
+   <path d="M7 28H89v12H7Z" fill="#268dc9" opacity=".52"/>
+   <path data-folder-front="" d="M12 27h72a8 8 0 0 1 8 8v31a9 9 0 0 1-9 9H13a9 9 0 0 1-9-9V35a8 8 0 0 1 8-8Z" fill={grad('front')} stroke="#267fbe" strokeWidth=".8" strokeLinejoin="round"/>
+   <path d="M5.5 35a7 7 0 0 1 7-7h71a7 7 0 0 1 7 7" fill="none" stroke="#d4f5ff" strokeOpacity=".8" strokeWidth="1.4"/>
+   <path d="M15 74h66" fill="none" stroke="#146da9" strokeOpacity=".35" strokeWidth="1.2" strokeLinecap="round"/>
   </svg>
   {!!x.symbol&&<b>{x.symbol}</b>}
  </>:sticky?<svg className="fileicon-art" viewBox="0 0 96 82" focusable="false"><path d="M19 8h58v43L56 75H19z" fill="#ffe589" stroke="#cfad48" strokeLinejoin="round"/><path d="M56 75V53h21" fill="#f4c65a" stroke="#cfad48" strokeLinejoin="round"/><path d="M29 24h37M29 34h33M29 44h25" stroke="#a67d24" strokeWidth="2.4" strokeLinecap="round"/></svg>:visual==='note'?
@@ -39,13 +42,14 @@ export function Icon({x}:{x:Entry}){
   </svg>:visual==='deck'?
   <svg className="fileicon-art" viewBox="0 0 96 82" focusable="false">
    <defs><linearGradient id={gradientId('deck')} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#fff"/><stop offset="1" stopColor="#f4f1f9"/></linearGradient></defs>
-   {/* Landscape, ruled paper index cards, visibly stacked (not a database or app logo). */}
-   <rect x="21" y="7" width="66" height="51" rx="5" fill="#c6bedc" stroke="#a292c3"/>
-   <rect x="16" y="13" width="68" height="53" rx="5" fill="#e6e0f1" stroke="#b4a7cb"/>
-   <rect x="9" y="20" width="72" height="53" rx="5" fill={grad('deck')} stroke="#a69bbd"/>
-   <path d="M16 34h58" stroke="#9f8bc4" strokeWidth="3" strokeLinecap="round"/>
-   <path d="M16 44h58M16 53h58M16 63h42" stroke="#acbdd1" strokeWidth="2.2" strokeLinecap="round"/>
-   <path d="M26 26v41" stroke="#d8b2b5" strokeWidth="1.6"/>
+   {/* Vocabulary front/back index cards. The letterforms are drawn with
+       original vector strokes: no tiny font-dependent or imported artwork. */}
+   <rect x="24" y="8" width="63" height="46" rx="5" fill="#a9a0ce" stroke="#766aaf"/>
+   <rect x="17" y="14" width="67" height="49" rx="5" fill="#ddd7f2" stroke="#a69bc9"/>
+   <rect data-terms-front="" x="9" y="22" width="72" height="52" rx="5" fill={grad('deck')} stroke="#a69bbd"/>
+   <path data-terms-letter="A" d="M20 53 29 32l9 21M23.5 45h11" fill="none" stroke="#50428f" strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round"/>
+   <path data-terms-letter="a" d="M62 45c0-4.9-3.1-8-7.4-8s-7.5 3.8-7.5 8 3.2 8 7.5 8c4.1 0 7.4-3.3 7.4-8Zm0-8v16" fill="none" stroke="#50428f" strokeWidth="3.3" strokeLinecap="round" strokeLinejoin="round"/>
+   <path d="M19 63h29M54 63h14" stroke="#9caacd" strokeWidth="2.2" strokeLinecap="round"/>
   </svg>:visual==='concept'?
   <svg className="fileicon-art" viewBox="0 0 96 82" focusable="false">
    <defs><linearGradient id={gradientId('concept')} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#fff8df"/><stop offset="1" stopColor="#ffdaa0"/></linearGradient></defs>

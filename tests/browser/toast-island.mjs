@@ -25,10 +25,10 @@ async function check(page,phase,expanded){
   const t=document.getElementById('toast'),i=document.querySelector('.dynamic-island'),p=i.querySelector('.island-pill'),shell=document.getElementById('dock-shell')
   const rect=e=>{const r=e?.getBoundingClientRect();return r?{left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height}:null}
   const pill=rect(p),hit=document.elementFromPoint(pill.left+pill.width/2,pill.top+pill.height/2)
-  return{t:rect(t),i:rect(i),dock:rect(shell),safe:[18,12,20,10],viewport:{width:innerWidth,height:innerHeight},role:t.getAttribute('role'),pointer:getComputedStyle(t).pointerEvents,expanded:p.getAttribute('aria-expanded')==='true',hit:!!p.contains(hit)}
+  return{pill, t:rect(t),i:rect(i),dock:rect(shell),safe:[18,12,20,10],viewport:{width:innerWidth,height:innerHeight},role:t.getAttribute('role'),pointer:getComputedStyle(t).pointerEvents,expanded:p.getAttribute('aria-expanded')==='true',hit:!!p.contains(hit)}
  })
  const overlap=(a,b)=>!!(a&&b&&Math.min(a.right,b.right)-Math.max(a.left,b.left)>0.5&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>0.5)
- assert.equal(d.role,'status');assert.equal(d.pointer,'none');assert.equal(d.expanded,expanded,JSON.stringify(d));assert.ok(d.hit,JSON.stringify(d))
+ assert.equal(d.role,'status');assert.equal(d.pointer,'none');assert.equal(d.expanded,expanded,JSON.stringify(d));assert.ok(d.hit,JSON.stringify(d));if(phase!=='Home collapsed taller pill 1280')assert.ok(d.pill.width/d.pill.height>=1.6,'unchanged capsule shape through toast '+JSON.stringify(d))
  assert.ok(d.t.width>0&&d.t.height>0&&d.t.left>=10&&d.t.right<=d.viewport.width-12&&d.t.top>=18&&d.t.bottom<=d.viewport.height-20,JSON.stringify(d))
  assert.ok(!overlap(d.t,d.i),phase+' toast intersects Island '+JSON.stringify(d));if(d.dock)assert.ok(!overlap(d.t,d.dock),phase+' toast intersects Dock '+JSON.stringify(d))
  cases.push({phase,viewport:d.viewport,toast:d.t,island:d.i});console.log('PASS',phase,JSON.stringify(d))

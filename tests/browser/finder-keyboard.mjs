@@ -158,11 +158,47 @@ async function keyboardFinderItems(page,scope,phone){
  console.log('PASS actual trusted keyboard Finder selection, sparse focus, menu Tab/Shift+Tab escape, Home/End, and exact Properties cancellation')
 }
 
+
+/** Regression: the visible row ellipsis occupies its own non-overlapping cell,
+ * including Android Desktop-site mode (wide layout but coarse touch pointer).
+ * Use trusted coordinate events, not locators touching the center by default. */
+async function nativeListActionHitTest(page,scope,touch){
+ const toggle=btn(scope,'Switch to list view')
+ if(await toggle.isVisible()){if(touch)await toggle.tap();else await toggle.click()}
+ await wait(scope.locator('.finder-list'))
+ const alpha=await wait(btn(scope,'Finder QA Alpha — Folder')),beta=await wait(btn(scope,'Finder QA Beta — Folder'))
+ const target=btn(scope,'Actions for Finder QA Beta')
+ const parentId=await scope.getAttribute('data-entry-id'),betaId=await beta.evaluate(el=>el.closest('[data-file-id]').dataset.fileId)
+ const tapAt=async(x,y)=>{if(touch)await page.touchscreen.tap(x,y);else await page.mouse.click(x,y)}
+ const bounds=await target.evaluate(el=>{const r=el.getBoundingClientRect(),t=el.previousElementSibling.getBoundingClientRect(),row=el.parentElement.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,tileRight:t.right,rowRight:row.right}})
+ assert.ok(bounds.width>=(touch?56:38)-1&&bounds.height>=(touch?48:36)-1,'row actions must keep an accessible independent target')
+ assert.ok(bounds.tileRight<=bounds.left+1&&Math.abs(bounds.rowRight-bounds.right)<2,'action cell must not overlay the open tile or leave a dead strip')
+ const edge={x:Math.min(bounds.right-2,page.viewportSize().width-2),y:(bounds.top+bounds.bottom)/2}
+ assert.ok(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest('.file-actions')?.getAttribute('aria-label')==='Actions for Finder QA Beta',edge),'far-right touch hit must resolve to the file action, not tile')
+ await tapAt(edge.x,edge.y)
+ const menu=await wait(page.getByRole('menu',{name:'File actions'}))
+ assert.equal(await scope.getAttribute('data-entry-id'),parentId,'ellipsis must not open the folder')
+ for(const name of ['Rename','Copy','Cut','Duplicate','Move to Trash'])assert.ok(await menu.getByRole('menuitem',{name,exact:true}).isVisible(),name+' missing from exact item actions')
+ assert.equal(await alpha.getAttribute('aria-pressed'),'false');assert.equal(await beta.getAttribute('aria-pressed'),'true')
+ const properties=menu.getByRole('menuitem',{name:'Properties',exact:true});if(touch)await properties.tap();else await properties.click()
+ const info=await wait(page.getByRole('dialog',{name:'Properties',exact:true}));assert.equal(await info.locator('input[name=name]').inputValue(),'Finder QA Beta')
+ await page.keyboard.press('Escape');await info.waitFor({state:'hidden'})
+ // Fresh open gesture: same row remains an ordinary tile, never intercepted by the action.
+ const tile=await beta.boundingBox();assert.ok(tile)
+ const center={x:tile.x+tile.width/2,y:tile.y+tile.height/2}
+ assert.ok(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest('.file-tile')?.getAttribute('aria-label')==='Finder QA Beta — Folder',center))
+ if(touch)await tapAt(center.x,center.y);else await page.mouse.dblclick(center.x,center.y)
+ await page.waitForFunction(id=>document.querySelector('.window.active:not([hidden])')?.getAttribute('data-entry-id')===id,betaId)
+ assert.equal(await page.locator('[data-win]').count(),1,'fresh file tile opening retains one Finder window')
+ console.log('PASS trusted list action edge and fresh tile open '+JSON.stringify({viewport:page.viewportSize(),touch,actionWidth:bounds.width,actionHeight:bounds.height}))
+}
+
 let browser,context
 try{
  browser=await chromium.launch({headless:true})
- for(const phone of [false,true]){
-  context=await browser.newContext({viewport:phone?{width:390,height:844}:{width:1280,height:800},isMobile:phone,hasTouch:phone,deviceScaleFactor:phone?2:1,reducedMotion:'reduce',serviceWorkers:'allow'})
+ for(const mode of ['desktop','phone','desktop-site-touch']){
+  const phone=mode==='phone',touch=mode!=='desktop'
+  context=await browser.newContext({viewport:phone?{width:390,height:844}:touch?{width:980,height:844}:{width:1280,height:800},isMobile:touch,hasTouch:touch,deviceScaleFactor:touch?2:1,reducedMotion:'reduce',serviceWorkers:'allow'})
   const page=await context.newPage(),errors=[],unexpectedRequests=[];page.setDefaultTimeout(30000)
   page.on('pageerror',e=>errors.push(e.message))
   page.on('request',r=>{const u=new URL(r.url());if(/^https?:$/.test(u.protocol)&&(u.origin!==origin||!u.pathname.startsWith(prefix)))unexpectedRequests.push(r.url())})
@@ -174,10 +210,13 @@ try{
   const win=page.locator('.window.active:not([hidden])'),key=await win.getAttribute('data-win'),scope=page.locator('[data-win='+JSON.stringify(key)+']')
   await createFolder(page,scope,'Finder QA Alpha');await createFolder(page,scope,'Finder QA Beta')
   assert.equal(await page.locator('[data-win]').count(),1,'opening folder fixtures must not open other windows')
-  await keyboardFinderItems(page,scope,phone)
-  assert.equal(await scope.getAttribute('data-win'),key);assert.equal(await page.locator('[data-win]').count(),1)
+  if(mode!=='desktop-site-touch'){
+   await keyboardFinderItems(page,scope,phone)
+   assert.equal(await scope.getAttribute('data-win'),key);assert.equal(await page.locator('[data-win]').count(),1)
+   console.log('FINDER_KEYBOARD_VERIFIED '+JSON.stringify({viewport:page.viewportSize(),phone,trustedKeyboard:true,recordsUnchanged:true,focusEscapes:true}))
+  }
+  await nativeListActionHitTest(page,scope,touch)
   assert.deepEqual(errors,[]);assert.deepEqual(unexpectedRequests,[])
-  console.log('FINDER_KEYBOARD_VERIFIED '+JSON.stringify({viewport:page.viewportSize(),phone,trustedKeyboard:true,recordsUnchanged:true,focusEscapes:true}))
   await context.close();context=undefined
  }
 }finally{

@@ -197,16 +197,16 @@ try{
   await click('Open flowcharts');await until(()=>button('Create flowchart',active()),'flowchart list')
  })
  await test('Flowchart valid local Mermaid preview required, manual Save creates only one diagram and Copy source works',async()=>{
-  const openDocs=async()=>{const details=active().querySelector('.collection-flow-docs');details.open=true;details.dispatchEvent(new Event('toggle'));await until(()=>control('Search Mermaid documentation'),'offline docs opened')}
+  const openDocs=async()=>{const details=active().querySelector('.collection-flow-docs');details.open=true;details.dispatchEvent(new Event('toggle'));await until(()=>control('Search flowchart documentation'),'offline docs opened')}
   await openDocs();assert.ok(active().textContent.includes('30 diagram types'))
-  await field('Search Mermaid documentation','sequence diagram');await until(()=>button('Copy example: Sequence diagram',active()),'searched example');assert.equal(button('Copy example: Gantt chart',active()),null)
+  await field('Search flowchart documentation','sequence diagram');await until(()=>button('Copy example: Sequence diagram',active()),'searched example');assert.equal(button('Copy example: Gantt chart',active()),null)
   await click('Copy example: Sequence diagram',active());assert.match(clipboard,/sequenceDiagram/)
   await click('Preview example: Sequence diagram',active());await until(()=>active().querySelector('.collection-flow-docs .flowchart-diagram'),'local docs example preview')
   await click('Use example: Sequence diagram',active());await until(()=>control('Flowchart code'),'new example draft');assert.match(control('Flowchart code').value,/sequenceDiagram/);assert.equal(module.kids(f.id).length,0)
   await click('Cancel flowchart edit',active());await until(()=>button('Create flowchart',active()),'example discarded');assert.equal(module.kids(f.id).length,0)
   await click('Create flowchart',active());await field('Flowchart title','QA chart')
   const initialSource=control('Flowchart code').value
-  await openDocs();await field('Search Mermaid documentation','pie chart');await until(()=>button('Use example: Pie chart',active()),'searched pie')
+  await openDocs();await field('Search flowchart documentation','pie chart');await until(()=>button('Use example: Pie chart',active()),'searched pie')
   allowDiscard=false;await click('Use example: Pie chart',active());assert.equal(control('Flowchart code').value,initialSource)
   allowDiscard=true;await click('Use example: Pie chart',active());assert.match(control('Flowchart code').value,/pie title/);assert.equal(module.kids(f.id).length,0)
   active().querySelector('.collection-flow-docs').open=false;active().querySelector('.collection-flow-docs').dispatchEvent(new Event('toggle'))

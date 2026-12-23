@@ -52,7 +52,10 @@ try{
  // Existing long-press menu must still create from a visually empty Home.
  const grid=page.locator('#files');const point=await grid.evaluate(el=>{const r=el.getBoundingClientRect(),x=r.left+20,y=Math.min(r.bottom-20,r.top+120),hit=document.elementFromPoint(x,y);return{x,y,ok:!!hit&&el.contains(hit)&&!hit.closest('[data-file-id]')}});assert.ok(point.ok,JSON.stringify(point))
  const cdp=await page.context().newCDPSession(page);try{await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:point.x,y:point.y}]});await menu(page,'New Folder').waitFor();await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})}finally{await cdp.detach()}
- await menu(page,'Search all').waitFor();await menu(page,'Search all').tap()
+ const grouped=page.getByRole('menu',{name:'File actions'});await grouped.getByRole('group',{name:'Files'}).getByRole('menuitem',{name:'New Folder'}).waitFor();assert.equal(await grouped.getByRole('group',{name:'Settings'}).getByRole('menuitem',{name:'Change Wallpaper / Appearance'}).count(),1);assert.equal(await grouped.getByRole('menuitem',{name:'Trash',exact:true}).count(),0)
+ await grouped.getByRole('menuitem',{name:'Shortcuts',exact:true}).tap();const shortcuts=page.getByRole('dialog',{name:'Shortcuts'});await shortcuts.waitFor();assert.ok((await shortcuts.innerText()).includes('Switch windows'));await shortcuts.getByRole('button',{name:'Close dialog'}).tap();await shortcuts.waitFor({state:'hidden'})
+ const trash=desktop.getByRole('button',{name:'Trash',exact:true});await trash.waitFor();assert.ok(await trash.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return r.width>=44&&r.height>=44&&!el.closest('[data-file-id]')&&el.contains(hit)}));await trash.tap();const trashDialog=page.getByRole('dialog',{name:'Trash'});await trashDialog.waitFor();await trashDialog.getByRole('button',{name:'Close dialog'}).tap();await trashDialog.waitFor({state:'hidden'})
+ await openDesktopActions(page);await menu(page,'Search all').waitFor();await menu(page,'Search all').tap()
  await page.getByRole('dialog',{name:'Spotlight'}).waitFor();await page.keyboard.press('Escape');await page.getByRole('dialog',{name:'Spotlight'}).waitFor({state:'hidden'})
  const hold=await page.context().newCDPSession(page);try{await hold.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:point.x,y:point.y}]});await menu(page,'New Folder').waitFor();await hold.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})}finally{await hold.detach()}
  await menu(page,'New Folder').waitFor();await menu(page,'New Folder').tap()
@@ -76,6 +79,12 @@ try{
  
  for(const [type,name] of fixtures)await create(page,type,name,true)
  const nested=finder.locator('.finder-grid');validate(await rects(nested),390);await screenshot(page,'finder-390')
+ const folderArt=btn(finder,'Nested — Folder').locator('.fileicon'),termsArt=btn(finder,'Terms.terms — Terms File').locator('.fileicon')
+ assert.equal(await folderArt.locator('[data-folder-flap]').count(),1);assert.equal(await folderArt.locator('[data-folder-front]').count(),1)
+ assert.deepEqual(await termsArt.locator('[data-terms-letter]').evaluateAll(els=>els.map(e=>e.getAttribute('data-terms-letter'))),['A','a'])
+ assert.equal((await btn(finder,'Create item').innerText()).trim(),'')
+ const pathBar=finder.getByRole('navigation',{name:'Folder path'});assert.equal(await pathBar.locator('[aria-current=page]').innerText(),'Folder');assert.ok(await btn(pathBar,'Desktop').isVisible())
+
  // A newly created/selected nested file must expose actions without touching
  // the hidden overlapping icon button, even when only ONE file is selected.
  // Exercise real touch selection, the separate visible action target and
@@ -89,7 +98,14 @@ try{
   assert.ok(await actions.isVisible());assert.equal((await actions.innerText()).trim(),'Actions')
   const hit=await actions.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {w:r.width,h:r.height,within:!!hit&&el.contains(hit)}})
   assert.ok(hit.w>=44&&hit.h>=44&&hit.within,JSON.stringify(hit))
+  await screenshot(page,'finder-'+width+'-selected')
   await actions.tap()
+  if(width===320){
+   await menu(page,'Add to favourites').tap();const fav=terms.locator('.fileicon > svg.fav');await fav.waitFor({state:'visible'});
+   const badge=await fav.evaluate(el=>{const r=el.getBoundingClientRect(),a=el.parentElement.getBoundingClientRect(),css=getComputedStyle(el);return {w:r.width,h:r.height,artWidth:a.width,artHeight:a.height,bg:css.backgroundImage,p:css.padding}});
+   assert.ok(badge.w<=13&&badge.h<=13&&badge.w<badge.artWidth/3&&badge.h<badge.artHeight/3,JSON.stringify(badge));assert.equal(badge.bg,'none');assert.equal(badge.p,'0px');await screenshot(page,'finder-320-favourite');await actions.tap();await menu(page,'Remove from favourites').tap();await fav.waitFor({state:'detached'});await actions.tap()
+  }
+  await screenshot(page,'finder-'+width+'-actions')
   for(const label of ['Rename','Copy','Cut','Duplicate','Move to…','Move to Trash'])await menu(page,label).waitFor({state:'visible'})
   await menu(page,'Copy').tap()
   await btn(finder,'Folder actions').tap();assert.ok(await menu(page,'Paste').isEnabled());await page.keyboard.press('Escape')
@@ -108,5 +124,9 @@ try{
   }
   await btn(finder,'Clear selection').tap();assert.equal(await actions.count(),0)
  }
+ // Browser chrome/short landscape cannot reduce the content row to zero.
+ await page.setViewportSize({width:390,height:220});await page.waitForFunction(()=>innerHeight===220)
+ const shortGrid=await nested.boundingBox();assert.ok(shortGrid.height>=88,'short Finder must retain a scrollable file region')
+ await page.setViewportSize({width:390,height:844});await page.waitForFunction(()=>innerHeight===844)
  assert.ok(await btn(finder,'Create item').isVisible());assert.ok(await finder.getByRole('textbox',{name:'Search this folder'}).isVisible());console.log('MOBILE_ICONS_VERIFIED '+JSON.stringify({widths:[320,360,390,430],squareIcons:true,touchTargets:true,selectedFileTap:true,focusedAction44:true,longPressFileActions:true,searchOnly:true,focusNew:true,longPressNew:true,finder:true}))
 }finally{await context?.close();await browser?.close();server.closeAllConnections?.();await new Promise(ok=>server.close(ok))}

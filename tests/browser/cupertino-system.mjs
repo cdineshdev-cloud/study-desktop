@@ -2,7 +2,7 @@ import {openDesktopActions} from '../desktop-actions-helper.mjs'
 /** Actual Cupertino-inspired field/chrome/opacity gate. Synthetic data only. */
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
-import {readFile,stat} from 'node:fs/promises'
+import {readFile,stat,mkdir} from 'node:fs/promises'
 import {resolve,join,extname} from 'node:path'
 import {createRequire} from 'node:module'
 const require=createRequire(import.meta.url),{chromium}=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
@@ -13,7 +13,7 @@ let browser,context
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true}),active=p=>p.locator('.window.active:not([hidden])')
 async function action(page,name){await openDesktopActions(page);await page.getByRole('menuitem',{name,exact:true}).click()}
 async function create(page,kind,name){await action(page,'New '+kind);const d=page.locator('dialog[open]');await d.locator('input[name=name]').fill(name);await btn(d,'Create').click();await d.waitFor({state:'hidden'})}
-async function theme(page,value){await action(page,'Change Wallpaper / Appearance');const d=page.locator('dialog[open]');await d.locator('select[name=theme]').selectOption(value);await btn(d,'Apply').click();await d.waitFor({state:'hidden'});await page.waitForFunction(v=>document.documentElement.dataset.theme===v,value)}
+async function theme(page,value){await action(page,'Change Wallpaper / Appearance');const d=page.locator('dialog[open]');await d.locator('input[name=theme][value='+JSON.stringify(value)+']').check();await btn(d,'Apply').click();await d.waitFor({state:'hidden'});await page.waitForFunction(v=>document.documentElement.dataset.theme===v,value)}
 function luminance(rgb){return rgb.map(n=>n/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((s,v,i)=>s+v*[.2126,.7152,.0722][i],0)}
 const contrast=(a,b)=>{const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)}
 async function probe(locator){return locator.evaluate(el=>{
@@ -43,6 +43,28 @@ try{
   const header=win.locator(':scope>header'),before=await win.boundingBox()
   const search=win.locator('.finder-search');await search.waitFor();const wrapped=await probe(search)
   assert.ok(contrast(rgb(wrapped.border),rgb(wrapped.background))>=3,JSON.stringify({name,wrapped}))
+  // The genuine current path sits below content; the top chrome is
+  // one title and one command row at ordinary widths (two at 320px).
+  const history=await probe(win.locator('.finder-breadcrumb')),toolbar=await probe(win.locator('.finder-toolbar')),grid=await probe(win.locator('.finder-grid')),pathBar=await probe(win.locator('.finder-path-bar')),title=await probe(header),semanticHeading=await probe(win.locator('.finder-toolbar h2')),newControl=btn(win,'Create item'),newButton=await probe(newControl)
+  const chromeHeight=grid.rect.y-before.y
+  assert.ok(title.height<=50&&history.height<=50&&chromeHeight<=151,JSON.stringify({name,width,chromeHeight,title,history,toolbar,wrapped,grid}))
+  assert.ok(Math.abs(toolbar.rect.y+toolbar.height/2-history.rect.y-history.height/2)<=4&&toolbar.rect.x>=history.rect.x+history.width-1,'History and file commands share a row')
+  if(width>=390)assert.ok(Math.abs(toolbar.rect.y+toolbar.height/2-wrapped.rect.y-wrapped.height/2)<=3&&toolbar.rect.x+toolbar.width<=wrapped.rect.x+1,'Search fits in the compact command row')
+  else assert.ok(wrapped.rect.y>=toolbar.rect.y+toolbar.height-1,'Narrow phone search stacks without overlapping touch controls')
+  assert.ok(semanticHeading.width<=1&&semanticHeading.height<=1&&!(await newControl.innerText()).trim()&&await newControl.locator('svg').count()===1,'No duplicate large heading; New is the single plus icon')
+  assert.ok(pathBar.rect.y>=grid.rect.y+grid.height-1,'Genuine path bar should be below the file content')
+  const path=win.getByRole('navigation',{name:'Folder path'})
+  assert.equal(await path.locator('[aria-current=page]').innerText(),'தமிழ் QA')
+  assert.ok(await btn(path,'Desktop').isVisible()&&await btn(path,'Desktop').isEnabled())
+  assert.equal(await win.locator('.finder-breadcrumb').getByText('தமிழ் QA',{exact:true}).count(),0)
+  for(const control of [newControl,btn(win,'Switch to list view'),btn(win,'Folder actions'),btn(path,'Desktop'),win.getByRole('textbox',{name:'Search this folder'})]){
+   const box=await probe(control),hit=await control.evaluate(e=>{const r=e.getBoundingClientRect(),h=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return !!h&&(h===e||e.contains(h))})
+   assert.ok(box.width>=44&&box.height>=44&&hit,JSON.stringify({name,width,box,hit}))
+  }
+  const chrome=await probe(win.locator('.finder-window'))
+  assert.ok(contrast(rgb(newButton.color),rgb(chrome.background))>=4.5,JSON.stringify({name,chrome,newButton}))
+  if(name==='Dark'||name==='Light')assert.ok(Math.max(...rgb(grid.background))-Math.min(...rgb(grid.background))<=3,'Finder file canvas should use neutral gray/white tones')
+  if(process.env.STUDY_CUPERTINO_SCREENSHOTS){const out=resolve(process.env.STUDY_CUPERTINO_SCREENSHOTS);await mkdir(out,{recursive:true});await page.screenshot({path:join(out,'finder-'+name.toLowerCase().replaceAll(' ','-')+'-'+width+'.png')})}
   await page.emulateMedia({contrast:'more',reducedMotion:'reduce'})
   const panel=await probe(win.locator(':scope>.panel'));assert.equal(panel.background[3],255)
   await btn(page,'Show open windows').click();const dock=page.locator('#dock');await dock.waitFor();const tray=await probe(dock)
@@ -50,7 +72,7 @@ try{
   await btn(page.locator('#dock-shell'),'Hide open windows').click();await page.emulateMedia({contrast:'no-preference',reducedMotion:'reduce'})
   await win.locator('header button[aria-label="Close window"]:visible').click();await win.waitFor({state:'hidden'})
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
-  results.push({name,width,fieldRatio,buttonRatio,opaqueContrast:true,tamil:true})
+  results.push({name,width,fieldRatio,buttonRatio,finderChromeHeight:chromeHeight,compactFinder:true,opaqueContrast:true,tamil:true})
  }
  // Index Cards has original paper details and retained manual Terms workflow.
  await create(page,'Terms File (.terms)','Index QA');const terms=active(page);await terms.waitFor()

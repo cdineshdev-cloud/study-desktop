@@ -124,7 +124,7 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
  const operationText=progress?(progress.kind==='save'?(taskCount>1?'Saving…':'Saving · '+(progress.fileName||'file')):progress.kind==='prepare'?'Preparing · '+(progress.fileName||'highlights'):progress.percent===null?operationLabel+'…':measurableLabel+' '+Math.round(progress.percent)+'%'):''
  const compactText=progress?operationText:rows.length?rows.length+' unsaved':timerActive?(complete?'Done':timerLabel(left)):'Focus'
  const tinyText=progress?(progress.kind==='save'?'Save':progress.kind==='prepare'?'Prep':progress.percent===null?'…':Math.round(progress.percent)+'%'):rows.length?String(rows.length):timerActive?(complete?'Done':timerLabel(left)):''
- const activityAnnouncement=taskCount>1?taskCount+' active tasks':progress?.savingFiles?.length?'Saving '+progress.savingFiles.join(', '):progress?.preparingFiles?.length?'Preparing highlights: '+progress.preparingFiles.join(', '):''
+ const activityAnnouncement=taskCount>1?taskCount+' active tasks':progress?.savingFiles?.length?'Saving '+progress.savingFiles.join(', '):progress?.preparingFiles?.length?'Preparing highlights: '+progress.preparingFiles.join(', '):progress?(progress.phase?operationLabel+': '+progress.phase:operationLabel||'Activity'):''
  const CompactIcon=progress?progress.kind==='import'?Upload:progress.kind==='export'?Download:progress.kind==='save'?Save:progress.kind==='prepare'?Clock:Image:rows.length?Save:Clock
  return <div ref={host} className={'dynamic-island'+(expanded?' expanded':'')+(!progress&&!rows.length&&!timerActive?' idle':'')}>
   <span className="sr-only" role="status" aria-live="polite">{activityAnnouncement}</span>

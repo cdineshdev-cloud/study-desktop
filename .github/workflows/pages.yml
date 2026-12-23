@@ -96,6 +96,8 @@ jobs:
       - name: Desktop Finder and Dock polish regression
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
+        env:
+          STUDY_DESKTOP_POLISH_SCREENSHOTS: ${{ runner.temp }}/study-finder-qa/desktop-polish
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/desktop-polish.mjs dist
       - name: Actual Finder keyboard selection and menu accessibility
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
@@ -119,6 +121,8 @@ jobs:
       - name: Compact mobile Home and Finder icons, wallpaper shortcuts and trusted drag
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
+        env:
+          STUDY_MOBILE_ICON_SCREENSHOTS: ${{ runner.temp }}/study-finder-qa/mobile-icons
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/mobile-icons.mjs dist
       - name: Trusted desktop icon placement and cancelled/sorted drop protection
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
@@ -138,6 +142,8 @@ jobs:
       - name: Dynamic Island actual browser manual-save, timer, progress and safe-area geometry
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
+        env:
+          STUDY_ISLAND_SCREENSHOTS: ${{ runner.temp }}/study-finder-qa/dynamic-island
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/dynamic-island.mjs dist
       - name: Local Pomodoro clock model regression
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
@@ -145,11 +151,21 @@ jobs:
       - name: Cupertino shell visual accessibility, themes and offline appearance
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
+        env:
+          STUDY_CUPERTINO_SCREENSHOTS: ${{ runner.temp }}/study-finder-qa/cupertino-system
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/cupertino-system.mjs dist
       - name: Cupertino collection touch targets and actual editor geometry
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/cupertino-collection-targets.mjs dist
+      - name: Upload synthetic Finder screenshots for PR visual review
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.browser_tooling.outcome == 'success' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: study-finder-synthetic-qa
+          path: ${{ runner.temp }}/study-finder-qa/**/*.png
+          retention-days: 1
+          if-no-files-found: warn
       - name: Verify GitHub Pages asset paths
         run: node scripts/verify-pages.mjs
       - name: Upload verified Pages artifact

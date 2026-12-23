@@ -101,7 +101,7 @@ try{
  module=await import(pathToFileURL(target).href);allModules.push(module)
  const openAppearance=async()=>{await click('Desktop actions');await menu('Change Wallpaper / Appearance');return until(()=>dialog()?.getAttribute('aria-label')==='Appearance'&&dialog(),'appearance dialog')}
  const select=(input,value)=>{input.value=value;input.dispatchEvent(new Event('change',{bubbles:true}))}
- const applyAppearance=async({wall,theme}={})=>{const d=await openAppearance();if(wall)d.querySelector('input[name=wall][value='+JSON.stringify(wall)+']').click();if(theme)select(d.querySelector('select[name=theme]'),theme);await submit('Apply');await until(()=>!d.isConnected,'appearance saved')}
+ const applyAppearance=async({wall,theme}={})=>{const d=await openAppearance();if(wall)d.querySelector('input[name=wall][value='+JSON.stringify(wall)+']').click();if(theme)d.querySelector('input[name=theme][value='+JSON.stringify(theme)+']').click();await submit('Apply');await until(()=>!d.isConnected,'appearance saved')}
  const currentUrl=()=>[...blobs.keys()].find(url=>document.body.style.backgroundImage.includes(url))
  let wallpaperId,wallpaperBlob
  await test('Gallery shows preset radio previews; selecting and Cancel leaves persisted and visible wallpaper unchanged',async()=>{
