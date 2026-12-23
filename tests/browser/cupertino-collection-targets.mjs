@@ -110,20 +110,20 @@ async function shellGeometry(win,label,v){
   await dock.waitFor()
  }
  await page.waitForFunction(()=>{
-  const dock=document.querySelector('#dock:not([hidden])'),pill=document.querySelector('.island-pill'),island=document.querySelector('.dynamic-island')
+  const dock=document.querySelector('#dock-shell:has(#dock:not([hidden]))'),pill=document.querySelector('.island-pill'),island=document.querySelector('.dynamic-island')
   if(!dock||!pill||!island)return false
   const d=dock.getBoundingClientRect(),p=pill.getBoundingClientRect()
   return parseFloat(getComputedStyle(island).getPropertyValue('--island-dock-height'))>=d.height-1&&p.bottom<=d.top-6
  },null,{timeout:10000})
  await measure(pill,label+' Island with Dock')
- const d=await dock.boundingBox(),is=await pill.boundingBox()
+ const shell=page.locator('#dock-shell'),d=await shell.boundingBox(),is=await pill.boundingBox()
  assert.ok(!intersects(d,is)&&is.y+is.height<=d.y-6,label+' Dock intersects Island')
  assert.equal(await win.getAttribute('data-win'),key,label+' Dock changed window identity')
  assert.deepEqual(await win.boundingBox(),original,label+' Dock resized window')
- const dockHits=await dock.evaluate(el=>{const d=el.getBoundingClientRect();return [...el.querySelectorAll('button')].flatMap(b=>{const r=b.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;if(!r.width||!r.height||getComputedStyle(b).visibility==='hidden'||x<d.left||x>d.right||y<d.top||y>d.bottom)return [];const hit=document.elementFromPoint(x,y);return [{label:b.getAttribute('aria-label')||b.textContent,width:r.width,height:r.height,hit:!!hit&&(hit===b||b.contains(hit))}]})})
+ const dockHits=await shell.evaluate(el=>{const d=el.getBoundingClientRect();return [...el.querySelectorAll('button')].flatMap(b=>{const r=b.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;if(!r.width||!r.height||getComputedStyle(b).visibility==='hidden'||x<d.left||x>d.right||y<d.top||y>d.bottom)return [];const hit=document.elementFromPoint(x,y);return [{label:b.getAttribute('aria-label')||b.textContent,width:r.width,height:r.height,hit:!!hit&&(hit===b||b.contains(hit))}]})})
  assert.ok(dockHits.length>0,label+' no visible Dock controls')
  for(const hit of dockHits)assert.ok(hit.hit&&hit.width>=43.9&&hit.height>=43.9,label+' Dock target '+JSON.stringify(hit))
- if(!wasOpen)await btn(dock,'Hide open windows').click()
+ if(!wasOpen)await btn(page.locator('#dock-shell'),'Hide open windows').click()
  assert.equal(await win.getAttribute('data-win'),key,label+' closing Dock changed window identity')
  assert.deepEqual(await win.boundingBox(),original,label+' closing Dock resized window')
 }

@@ -2,6 +2,7 @@
 // it never includes user records, external links, or the worker itself.
 const version='study-desktop-shell-REVISION', root=new URL('./',self.location.href);
 const assets=ASSETS.map(entry=>({...entry,url:new URL(entry.path,root).href}));
+const packs=PACKS;
 const index=new URL('./index.html',root).href;
 const assetByPath=new Map(assets.map(asset=>[new URL(asset.url).pathname,asset]));
 const offlineError=()=>new Response('<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Study Desktop · Offline setup</title><h1>Study Desktop</h1><p>Offline app files are incomplete. Reconnect and open Study Desktop again until offline preparation finishes. Do not clear browser data; your saved files have not been changed.</p></html>',{status:503,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; base-uri 'none'"}});
@@ -30,6 +31,61 @@ async function fill(cache,list){
     if(fail)throw fail.reason;
   }
 }
+const PACK_RAW_LIMIT=512*1024,PACK_WIRE_LIMIT=576*1024;
+const mimeByExtension={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',mjs:'text/javascript; charset=utf-8',svg:'image/svg+xml',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',avif:'image/avif',ico:'image/x-icon',webmanifest:'application/manifest+json',wasm:'application/wasm',woff:'font/woff',woff2:'font/woff2',json:'application/json',bin:'application/octet-stream',txt:'text/plain; charset=utf-8'};
+const packAssetByName=new Map(assets.map(asset=>[asset.path,asset]));
+function validatedPacks(){
+  if(!Array.isArray(packs))throw Error('Invalid pack manifest');
+  const seen=new Set(),names=new Set();
+  for(const p of packs){
+    if(!p||!Array.isArray(p.entries)||!p.entries.length||!Number.isSafeInteger(p.bytes)||p.bytes<=0||p.bytes>PACK_WIRE_LIMIT||!Number.isSafeInteger(p.rawBytes)||p.rawBytes<=0||p.rawBytes>PACK_RAW_LIMIT||!/^[a-f0-9]{64}$/.test(p.sha256)||p.path!=='./offline-pack-'+p.sha256.slice(0,24)+'.bin'||names.has(p.path)||packAssetByName.has(p.path))throw Error('Invalid offline pack descriptor');
+    names.add(p.path);let raw=0;
+    for(const name of p.entries){const a=packAssetByName.get(name);if(!a||seen.has(name)||!Number.isSafeInteger(a.bytes)||a.bytes<0||!mimeByExtension[name.split('.').pop().toLowerCase()]||/^\.\/(?:index\.html|style\.css|manifest\.webmanifest|app\.js|[^/]+-worker\.js)$/.test(name))throw Error('Invalid offline pack entry');seen.add(name);raw+=a.bytes}
+    if(raw!==p.rawBytes)throw Error('Offline pack size mismatch');
+  }
+  return seen;
+}
+async function readExact(stream,expected){
+  if(!stream)throw Error('Offline pack body absent');
+  const reader=stream.getReader(),out=new Uint8Array(expected);let offset=0,finished=false;
+  try{
+    for(;;){const {value,done}=await reader.read();if(done){finished=true;break}if(!(value instanceof Uint8Array)||value.byteLength>expected-offset)throw Error('Offline pack length exceeded');out.set(value,offset);offset+=value.byteLength}
+    if(offset!==expected)throw Error('Offline pack truncated');return out;
+  }finally{if(!finished)await reader.cancel().catch(()=>{});reader.releaseLock()}
+}
+function packedHeaders(headers,name){
+  const h=new Headers({'Content-Type':mimeByExtension[name.split('.').pop().toLowerCase()],'X-Content-Type-Options':'nosniff'});
+  for(const key of ['Content-Security-Policy','X-Frame-Options','Referrer-Policy','Cross-Origin-Resource-Policy','Cross-Origin-Embedder-Policy','Cross-Origin-Opener-Policy','Permissions-Policy']){const value=headers.get(key);if(value!==null)h.set(key,value)}
+  return h;
+}
+async function cachePack(cache,p){
+  if(self.navigator?.onLine===false)throw Error('Offline app files unavailable');
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
+  try{
+    const response=await fetch(new Request(new URL(p.path,root),{cache:'reload',credentials:'same-origin',signal:controller.signal}));
+    if(!response.ok||response.redirected||response.type==='opaque')throw Error('Offline pack unavailable');
+    const packed=await readExact(response.body,p.bytes);
+    if(hex(await crypto.subtle.digest('SHA-256',packed))!==p.sha256)throw Error('Offline pack changed');
+    const raw=await readExact(new Response(packed).body.pipeThrough(new DecompressionStream('gzip')),p.rawBytes);
+    let offset=0;
+    for(const name of p.entries){const a=packAssetByName.get(name),data=raw.subarray(offset,offset+a.bytes);offset+=a.bytes;if(hex(await crypto.subtle.digest('SHA-256',data))!==a.sha256)throw Error('Offline pack entry changed')}
+    if(offset!==raw.byteLength)throw Error('Offline pack trailing bytes');
+    offset=0;
+    for(const name of p.entries){const a=packAssetByName.get(name),data=raw.subarray(offset,offset+a.bytes);offset+=a.bytes;await cache.put(a.url,new Response(data,{headers:packedHeaders(response.headers,name)}))}
+  }finally{clearTimeout(timer)}
+}
+async function installVerified(cache){
+  if(typeof DecompressionStream==='function'&&packs.length){
+    try{
+      const packedNames=validatedPacks(),direct=assets.filter(a=>!packedNames.has(a.path));
+      await fill(cache,direct);
+      for(const p of packs)await cachePack(cache,p);
+      if((await missing(cache)).length)throw Error('Offline installation incomplete');
+      return;
+    }catch{/* Fall back to verified original URLs, never trust mixed/unverified bytes. */}
+  }
+  await fill(cache,assets);
+}
 async function shellStatus(){
   const cache=await caches.open(version), left=await missing(cache);
   return {type:'study-shell-status',version,ready:left.length===0,expected:assets.length,cached:assets.length-left.length};
@@ -39,7 +95,7 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
     if(!assets.some(asset=>asset.url===index))throw Error('Offline index missing from build');
     const cache=await caches.open(version);
     // Always verify the release bytes, not stale HTTP-cache copies.
-    await fill(cache,assets);
+    await installVerified(cache);
   }catch(error){
     // This version never becomes active on an incomplete install.
     await caches.delete(version).catch(()=>{});

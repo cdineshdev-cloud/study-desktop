@@ -49,7 +49,7 @@ async function click(scope,name){const l=btn(scope,name);await reach(l,name);awa
 async function layout(page,phase){
  const result=await page.evaluate(()=>{
   const rect=el=>{if(!el)return null;const r=el.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height}}
-  const a=document.querySelector('.window.active:not([hidden])'),dialog=document.querySelector('dialog[open]'),dock=document.querySelector('#dock:not([hidden])')
+  const a=document.querySelector('.window.active:not([hidden])'),dialog=document.querySelector('dialog[open]'),dock=document.querySelector('#dock-shell:has(#dock:not([hidden]))')
   const visible=el=>!!el&&el.getClientRects().length>0&&getComputedStyle(el).visibility!=='hidden'
   return {viewport:{width:innerWidth,height:innerHeight},root:document.documentElement.scrollWidth,body:document.body.scrollWidth,active:rect(a),dialog:rect(dialog),dock:visible(dock)?rect(dock):null,focus:document.activeElement?.getAttribute('aria-label')||document.activeElement?.tagName}
  })

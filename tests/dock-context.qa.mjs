@@ -93,14 +93,14 @@ try{
   rightclick(icon('Beta'));await until(context,'Beta menu');ctxItem('Close window').click();await until(()=>document.querySelectorAll('[data-win]').length===1,'only Beta closed');assert.equal(active().getAttribute('aria-label'),'Alpha')
   // Reopen Beta and preserve both logical windows on Desktop action.
   button('Beta — Note').dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}));await until(()=>active()?.getAttribute('aria-label')==='Beta','beta reopened');assert.match((await until(editor,'beta editor')).getHTML(),/தமிழ் draft/)
-  await click('Show desktop',dock());assert.equal(active(),null);assert.equal(document.querySelectorAll('[data-win]').length,2);assert.equal(dock().hidden,false)
+  await click('Show desktop',document.querySelector('#dock-shell'));assert.equal(active(),null);assert.equal(document.querySelectorAll('[data-win]').length,2);assert.equal(dock().hidden,false)
   await click('Show Beta',dock());assert.equal(active().getAttribute('aria-label'),'Beta');assert.equal(document.querySelectorAll('[data-win]').length,2)
   phoneMode=true;set('innerWidth',390);set('innerHeight',844);window.dispatchEvent(new Event('resize'));await sleep(50);await click('Show open windows',document.querySelector('#dock-shell'))
   const synth=(el,type,x,y)=>{const ev=new MouseEvent(type,{bubbles:true,cancelable:true,clientX:x,clientY:y,button:0});Object.defineProperties(ev,{pointerId:{value:7},pointerType:{value:'touch'},isPrimary:{value:true}});el.dispatchEvent(ev)}
   let a=icon('Alpha');synth(a,'pointerdown',30,800);synth(a,'pointermove',65,800);await sleep(600);assert.equal(context(),null);synth(a,'pointercancel',65,800)
   synth(a,'pointerdown',30,800);await until(context,'long press menu');assert.equal(context().getAttribute('aria-label'),'Window actions for Alpha');assert.equal(ctxItem('Maximize window'),undefined);synth(a,'pointerup',30,800);a.click();await sleep(45);assert.equal(active().getAttribute('aria-label'),'Beta')
   document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await until(()=>!context(),'mobile menu dismissed');assert.equal(document.activeElement,a);assert.equal(document.querySelector('.dock-tooltip'),null)
-  await click('Show desktop',dock());assert.equal(active(),null);assert.equal(document.querySelectorAll('[data-win]').length,2);assert.equal(dock().hidden,false);await click('Show Alpha',dock());assert.equal(active().getAttribute('aria-label'),'Alpha')
+  await click('Show desktop',document.querySelector('#dock-shell'));assert.equal(active(),null);assert.equal(document.querySelectorAll('[data-win]').length,2);assert.equal(dock().hidden,false);await click('Show Alpha',dock());assert.equal(active().getAttribute('aria-label'),'Alpha')
  })
 }finally{
  module?.db.close();dom.window.close();await rm(bundleDir,{recursive:true,force:true})

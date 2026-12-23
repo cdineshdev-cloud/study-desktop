@@ -5,6 +5,7 @@ import {openDesktopActions} from '../desktop-actions-helper.mjs'
  * No account, credentials, server writes, real user library, or external URLs.
  * This gate does not deploy or roll back a release. */
 import assert from 'node:assert/strict'
+import {parseOfflinePacks,verifyPackBytes} from '../../scripts/offline-packs.mjs'
 import {createHash} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
 import {readFile,lstat,readdir,mkdtemp,rm} from 'node:fs/promises'
@@ -50,6 +51,7 @@ assert.ok(start>=0&&end>start,'Missing built worker asset manifest')
 const assets=JSON.parse(workerText.slice(start+'const assets='.length,end))
 const version=workerText.match(/const version='(study-desktop-shell-[0-9a-f]{24})'/)?.[1]
 assert.ok(version&&Array.isArray(assets)&&assets.length>0&&assets.length<=4096,'Invalid local release manifest')
+const transport=parseOfflinePacks(workerText,assets)
 const permitted=new Map()
 for(const asset of assets){
  validateAssetPath(asset.path);assert.match(asset.sha256,/^[0-9a-f]{64}$/)
@@ -62,6 +64,11 @@ for(const asset of assets){
  const data=await localFile(asset.path);assert.equal(data.length,asset.bytes);assert.equal(sha(data),asset.sha256)
  permitted.set(url.href,{path:asset.path,bytes:asset.bytes,sha256:asset.sha256})
 }
+for(const pack of transport.packs){
+ const data=await localFile(pack.path);verifyPackBytes(pack,data,transport.byName)
+ const url=new URL(pack.path,base);assert.ok(url.origin===base.origin&&url.pathname.startsWith(base.pathname)&&!permitted.has(url.href))
+ permitted.set(url.href,{path:pack.path,bytes:pack.bytes,sha256:pack.sha256})
+}
 for(const file of await walk(dist)){const name='./'+relative(dist,file).split(sep).join('/');if(name!=='./sw.js')assert.ok(permitted.has(new URL(name,base).href),'Built artifact absent from worker manifest: '+name)}
 for(const req of ['./index.html','./app.js','./style.css','./manifest.webmanifest','./flow-worker.js','./backup-worker.js','./opfs-writer-worker.js','./image-optimizer-worker.js'])assert.ok(permitted.has(new URL(req,base).href),'Runtime asset missing '+req)
 permitted.set(new URL('./sw.js',base).href,{path:'./sw.js',bytes:worker.length,sha256:sha(worker)})
@@ -69,7 +76,7 @@ permitted.set(base.href,{path:'./ (navigation)',bytes:index.length,sha256:sha(in
 const manifest=JSON.parse((await localFile('./manifest.webmanifest')).toString('utf8'))
 for(const key of ['scope','start_url','id'])assert.equal(new URL(manifest[key],base).href,base.href,'Manifest scope escapes canonical project')
 for(const icon of manifest.icons)assert.ok(permitted.has(new URL(icon.src,base).href),'Manifest icon not in expected release')
-console.log('EXPECTED_RELEASE '+JSON.stringify({commit:head,base:base.href,version,files:assets.length+1,indexSha256:sha(index),workerSha256:sha(worker)}))
+console.log('EXPECTED_RELEASE '+JSON.stringify({commit:head,base:base.href,version,files:assets.length+transport.packs.length+1,indexSha256:sha(index),workerSha256:sha(worker)}))
 // Only exact known static assets; no redirects, cookies, authentication or
 // arbitrary URLs. Stop on malformed/oversized bodies, bounded retry for Pages
 // edge propagation. The verified hashes refer to decoded transfer bytes.

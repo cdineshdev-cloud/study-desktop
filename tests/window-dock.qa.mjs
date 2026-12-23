@@ -95,7 +95,7 @@ try{
   assert.equal(document.querySelector('#dock').hidden,false);assert.equal(w.getAttribute('style'),geometry)
   window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await sleep(40)
   assert.equal(document.querySelector('#dock').hidden,true);assert.equal(w.getAttribute('style'),geometry)
-  await click('Show open windows',document.querySelector('#dock-shell'));await click('Show desktop',document.querySelector('#dock'))
+  await click('Show open windows',document.querySelector('#dock-shell'));await click('Show desktop',document.querySelector('#dock-shell'))
   assert.equal(active(),null);assert.equal(document.querySelectorAll('[data-win]').length,1)
  })
  await test('Mobile Back and explicit Minimize reveal desktop while preserving an open draft',async()=>{
@@ -103,7 +103,7 @@ try{
   await click('Show Alpha',document.querySelector('#dock'));const a=await until(active,'alpha restored');assert.equal(a.getAttribute('aria-label'),'Alpha')
   assert.equal(document.querySelector('#dock').hidden,true)
   await click('Show open windows',document.querySelector('#dock-shell'));assert.equal(document.querySelector('#dock').hidden,false)
-  await click('Hide open windows',document.querySelector('#dock'));assert.equal(document.querySelector('#dock').hidden,true)
+  await click('Hide open windows',document.querySelector('#dock-shell'));assert.equal(document.querySelector('#dock').hidden,true)
   await click('Back',a.querySelector('header'));assert.equal(active(),null);assert.equal(document.querySelectorAll('[data-win]').length,1)
   await click('Show Alpha',document.querySelector('#dock'));const restored=await until(active,'alpha restored');assert.match((await until(editor,'alpha editor')).getHTML(),/தமிழ் alpha draft/)
   const min=restored.querySelector('.phone-minimize');assert.ok(min);min.click();await sleep(50);assert.equal(active(),null);assert.equal(document.querySelectorAll('[data-win]').length,1)

@@ -71,6 +71,22 @@ try{
  module=await import(pathToFileURL(target).href)
  const pill=()=>document.querySelector('.island-pill'),icon=(name)=>document.querySelector('button[aria-label="'+name+'"]')
  let owner
+ await test('Real toast status updates only transient Island clearance, uses latest wrapped height and clears on hidden',async()=>{
+  await until(pill,'island ready')
+  const toastEl=document.getElementById('toast'),island=document.querySelector('.dynamic-island'),original=toastEl.getBoundingClientRect
+  let h=40
+  toastEl.getBoundingClientRect=()=>new DOMRect(80,56,220,h)
+  try{
+   module.toast('Saved locally.')
+   await until(()=>island.style.getPropertyValue('--island-toast-height')==='40px','toast exact height')
+   h=88;module.toast('Longer wrapped synthetic status')
+   await until(()=>island.style.getPropertyValue('--island-toast-height')==='88px','replacement height')
+   assert.equal(toastEl.textContent,'Longer wrapped synthetic status')
+   toastEl.hidden=true
+   await until(()=>!island.style.getPropertyValue('--island-toast-height')&&!toastEl.style.getPropertyValue('--toast-dock-offset'),'toast clearance removed')
+   assert.ok(!island.classList.contains('expanded'))
+  }finally{toastEl.hidden=true;toastEl.getBoundingClientRect=original}
+ })
  await test('Real measured progress updates own pill, unknown stage stays indeterminate',async()=>{
   await until(pill,'island ready')
   const op=module.beginOperationProgress('export','Exporting media');await until(()=>pill().textContent.includes('Export…'),'indeterminate export')

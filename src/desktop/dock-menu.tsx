@@ -10,9 +10,9 @@ function useDockTooltip(label:string,mobile:boolean,hidden=false){
  const tooltip=show?createPortal(<div ref={bubble} className="dock-tooltip" style={initialOverlayStyle} aria-hidden="true">{label}</div>,document.body):null
  return {anchor,tooltip,onFocus:()=>setFocused(true),onBlur:()=>setFocused(false),onPointerEnter:(e:React.PointerEvent)=>{if(e.pointerType==='mouse')setHover(true)},onPointerLeave:()=>setHover(false)}
 }
-export function DockDesktopButton({mobile,onShow,children}:{mobile:boolean;onShow:()=>void;children:React.ReactNode}){
+export function DockDesktopButton({mobile,onShow,children}:{mobile:boolean;onShow:(keyboard:boolean)=>void;children:React.ReactNode}){
  const {anchor,tooltip,...events}=useDockTooltip('Show desktop',mobile)
- return <button ref={anchor} {...events} type="button" className="dock-desktop" aria-label="Show desktop" onClick={onShow}>{children}{tooltip}</button>
+ return <button ref={anchor} {...events} type="button" className="dock-desktop" aria-label="Show desktop" onClick={e=>onShow(e.detail===0)}>{children}{tooltip}</button>
 }
 export function DockWindowButton({windowKey,label,active,minimized,expanded,mobile,onShow,onMenu,children}:{windowKey:string;label:string;active:boolean;minimized:boolean;expanded:boolean;mobile:boolean;onShow:(keyboard:boolean)=>void;onMenu:(request:DockMenuRequest)=>void;children:React.ReactNode}){
  const {anchor,tooltip,onPointerLeave,...tooltipEvents}=useDockTooltip(label,mobile,expanded)
