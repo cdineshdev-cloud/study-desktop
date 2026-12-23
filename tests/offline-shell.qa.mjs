@@ -20,7 +20,7 @@ for(const entry of assets)lookup.set(new URL(entry.path,root).href,await fs.read
 
 const packLookup=new Map();for(const p of packs){const bytes=await fs.readFile(path.join(dist,p.path));verifyPackBytes(p,bytes,transport.byName);packLookup.set(new URL(p.path,root).href,bytes)}
 function harness({streams=true,securityHeaders=()=>({'Content-Security-Policy':"default-src 'self'"})}={}){
- const events={},maps=new Map(),network=[],removed=[],state={online:true,claimed:false},stale=new Set()
+ const events={},maps=new Map(),network=[],removed=[],state={online:true,claimed:false,navigatorOnline:undefined,hintAfterRequests:undefined,hang:false,aborts:0,timers:[]},stale=new Set()
  const key=req=>new URL(typeof req==='string'?req:req.url,root).href
  const caches={
   keys:async()=>[...maps.keys()],
@@ -33,12 +33,13 @@ function harness({streams=true,securityHeaders=()=>({'Content-Security-Policy':"
  }
  const fetcher=async req=>{
   const url=key(req);network.push({url,cache:req.cache})
+  if(state.hang)return new Promise((resolve,reject)=>{const onAbort=()=>{state.aborts++;reject(Error('Fetch aborted'))};if(req.signal.aborted)onAbort();else req.signal.addEventListener('abort',onAbort,{once:true})})
   if(!state.online)throw Error('Offline')
   const bytes=lookup.get(url)??packLookup.get(url);if(!bytes)return new Response('Missing',{status:404})
   return new Response(stale.has(url)?Buffer.from('stale release bytes'):bytes,{headers:{...(packLookup.has(url)?{'Referrer-Policy':'no-referrer'}:{}),'Content-Type':url.endsWith('.html')?'text/html':url.endsWith('.js')?'application/javascript':'application/octet-stream',...securityHeaders(new URL(url).pathname.split('/').pop())}})
  }
- const self={location:{href:root+'sw.js',origin},navigator:{get onLine(){return state.online}},addEventListener:(event,fn)=>events[event]=fn,clients:{claim:async()=>{state.claimed=true}}}
- vm.runInNewContext(worker,{URL,Request,Response,Headers,DecompressionStream:streams?DecompressionStream:undefined,AbortController,setTimeout,clearTimeout,crypto:webcrypto,self,caches,fetch:fetcher,Uint8Array,Promise,Map,Error})
+ const self={location:{href:root+'sw.js',origin},navigator:{get onLine(){return state.navigatorOnline??(state.hintAfterRequests!==undefined&&network.length>=state.hintAfterRequests?false:state.online)}},addEventListener:(event,fn)=>events[event]=fn,clients:{claim:async()=>{state.claimed=true}}}
+ vm.runInNewContext(worker,{URL,Request,Response,Headers,DecompressionStream:streams?DecompressionStream:undefined,AbortController,setTimeout:(callback,ms)=>{state.timers.push(ms);return setTimeout(callback,state.hang&&ms===15000?1:ms)},clearTimeout,crypto:webcrypto,self,caches,fetch:fetcher,Uint8Array,Promise,Map,Error})
  const lifecycle=async name=>{let task;events[name]({waitUntil:p=>task=p});await task}
  const handle=(url,mode='navigate',method='GET',headers={})=>{
   let response;events.fetch({request:{url:key(url),mode,method,headers:new Headers(headers)},respondWith:p=>response=p});return response
@@ -115,4 +116,37 @@ test('Vercel HTTP frame-denial and original security headers survive verified co
   for(const [url,bytes] of lookup){const response=await h.handle(url,'cors');assert.deepEqual(Buffer.from(await response.arrayBuffer()),bytes,url);assertVercelFrameHeaders(Object.fromEntries(response.headers))}
   assert.equal(h.network.length,before)
  }
+})
+
+test('False navigator offline hint cannot prevent reachable verified install, including packs and security headers',async()=>{
+ for(const streams of [true,false]){
+  const h=harness({streams,securityHeaders:vercelFixtureHeaders});await h.seed('study-desktop-shell-old',index,'previous');h.state.navigatorOnline=false
+  await h.lifecycle('install');assert.equal((await h.status()).ready,true);assert.ok(h.maps.has('study-desktop-shell-old'))
+  assert.equal(h.network.length,streams?transport.installRequests:assets.length);assert.ok(h.network.every(x=>x.cache==='reload'))
+  for(const [url,bytes] of lookup){const response=await h.maps.get(version).get(url);assert.deepEqual(Buffer.from(await response.arrayBuffer()),bytes,url);assertVercelFrameHeaders(Object.fromEntries(response.headers))}
+ }
+})
+test('False offline hint specifically during packed transport does not block valid gzip pack fetch',async()=>{
+ const h=harness();await h.seed('study-desktop-shell-old',index,'previous')
+ h.state.hintAfterRequests=assets.length-transport.covered.size
+ await h.lifecycle('install');assert.equal((await h.status()).ready,true);assert.equal(h.network.length,transport.installRequests);assert.ok(h.network.some(x=>packLookup.has(x.url)));assert.ok(h.maps.has('study-desktop-shell-old'))
+})
+test('False offline hint repairs missing cache only by exact reachable bytes, stale bytes remain rejected',async()=>{
+ const h=harness({securityHeaders:vercelFixtureHeaders});await h.lifecycle('install');const app=root+'app.js';h.maps.get(version).delete(app);h.state.navigatorOnline=false;h.stale.add(app)
+ const first=await h.handle(root);assert.equal(first.status,503);assert.equal(h.maps.get(version).has(app),false)
+ h.stale.clear();const second=await h.handle(root)
+ assert.deepEqual(Buffer.from(await second.arrayBuffer()),lookup.get(index));assertVercelFrameHeaders(Object.fromEntries(second.headers));assert.equal((await h.status()).ready,true)
+})
+test('Actual offline install refuses candidate, old/user cache stays; partial repair fails visibly',async()=>{
+ const h=harness();await h.seed('study-desktop-shell-old',index,'previous');await h.seed('user-cache',root+'synthetic','user');h.state.online=false
+ await assert.rejects(h.lifecycle('install'));assert.equal(h.maps.has(version),false);assert.ok(h.maps.has('study-desktop-shell-old'));assert.ok(h.maps.has('user-cache'));assert.equal(h.state.claimed,false)
+ assert.ok(h.network.length>0&&h.network.length<=6)
+ const r=harness();await r.lifecycle('install');r.maps.get(version).delete(root+'app.js');r.state.online=false
+ const old=r.network.length,res=await r.handle(root);assert.equal(res.status,503);assert.match(await res.text(),/Offline app files are incomplete/);assert.equal(r.maps.get(version).has(root+'app.js'),false)
+ assert.equal(r.network.length-old,1)
+})
+test('Unreachable hanging request obeys original 15-second abort deadline and preserves old shell',async()=>{
+ const h=harness();await h.seed('study-desktop-shell-old',index,'previous');h.state.navigatorOnline=false;h.state.hang=true
+ await assert.rejects(h.lifecycle('install'));assert.equal(h.maps.has(version),false);assert.ok(h.maps.has('study-desktop-shell-old'));assert.equal(h.state.claimed,false)
+ assert.ok(h.network.length>0&&h.network.length<=6);assert.equal(h.state.aborts,h.network.length);assert.equal(h.state.timers.length,h.network.length);assert.ok(h.state.timers.every(ms=>ms===15000))
 })

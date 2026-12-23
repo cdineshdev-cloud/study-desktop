@@ -8,7 +8,6 @@ const assetByPath=new Map(assets.map(asset=>[new URL(asset.url).pathname,asset])
 const offlineError=()=>new Response('<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Study Desktop · Offline setup</title><h1>Study Desktop</h1><p>Offline app files are incomplete. Reconnect and open Study Desktop again until offline preparation finishes. Do not clear browser data; your saved files have not been changed.</p></html>',{status:503,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; base-uri 'none'"}});
 function hex(bytes){return [...new Uint8Array(bytes)].map(b=>b.toString(16).padStart(2,'0')).join('')}
 async function verifiedFetch(asset){
-  if(self.navigator?.onLine===false)throw Error('Offline app files unavailable');
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
   try{
     const request=new Request(asset.url,{cache:'reload',credentials:'same-origin',signal:controller.signal});
@@ -59,7 +58,6 @@ function packedHeaders(headers,name){
   return h;
 }
 async function cachePack(cache,p){
-  if(self.navigator?.onLine===false)throw Error('Offline app files unavailable');
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
   try{
     const response=await fetch(new Request(new URL(p.path,root),{cache:'reload',credentials:'same-origin',signal:controller.signal}));
