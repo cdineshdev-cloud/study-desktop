@@ -57,6 +57,10 @@ jobs:
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 15
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/pages-browser.mjs dist
+      - name: Native optional session body search and capability fallback
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_BODY_INDEX_RUN=YES STUDY_BODY_INDEX_RECORDS=5000 STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/body-index-browser.mjs dist
       - name: Native WebP-only image conversion and 300 KB guard
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5

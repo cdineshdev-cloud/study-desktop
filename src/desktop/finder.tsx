@@ -38,6 +38,7 @@ function suppressDirectTouchClick(e:React.PointerEvent<HTMLButtonElement>){
  directTouchClickCleanup=clear;document.addEventListener('pointerdown',clear,true);document.addEventListener('pointercancel',clear,true);document.addEventListener('click',click,true);timer=window.setTimeout(clear,800)
 }
 const mime='application/x-study-desktop-entries'
+const FinderIcon=React.memo(Icon)
 const pageSize=144
 const searchBatch=128
 const sameEntries=(a:Entry[],b:Entry[])=>a.length===b.length&&a.every((x,i)=>x===b[i])
@@ -491,7 +492,7 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
     <button type="button" className="tile file-tile" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} aria-label={displayFileName(entry)+' — '+(isSticky(entry)?'Sticky Note':displayKindName(entry.type))} aria-pressed={visibleSelection.has(entry.id)} draggable onDragStart={e=>dragStart(e,entry)} onDragEnd={()=>{dragged=[];dragCancelled=true;setDropTarget(null)}} onPointerDown={e=>touchStart(e,entry)} onPointerMove={touchMove} onPointerUp={e=>touchEnd(e)} onPointerCancel={e=>touchEnd(e,true)} onLostPointerCapture={e=>{if(touchDrag.current?.pointer===e.pointerId)touchEnd(e,true)}} onClick={e=>{
      e.stopPropagation();if(trailingClick.consume(e.detail,performance.now()))return
      activateTile(entry,e,mobile()||e.detail===0)
-    }} onDoubleClick={e=>{e.preventDefault();if(!selecting&&!mobile())open(entry)}}><Icon x={entry}/><span className="file-name">{displayFileName(entry)}</span>{view==='list'&&<small>{isSticky(entry)?'Sticky Note':entry.type==='concept'?names.concept+(entry.label?' · '+entry.label:''):entry.label||displayKindName(entry.type)}</small>}{selecting&&visibleSelection.has(entry.id)&&<span className="finder-check"><Check/></span>}</button>
+    }} onDoubleClick={e=>{e.preventDefault();if(!selecting&&!mobile())open(entry)}}><FinderIcon x={entry}/><span className="file-name">{displayFileName(entry)}</span>{view==='list'&&<small>{isSticky(entry)?'Sticky Note':entry.type==='concept'?names.concept+(entry.label?' · '+entry.label:''):entry.label||displayKindName(entry.type)}</small>}{selecting&&visibleSelection.has(entry.id)&&<span className="finder-check"><Check/></span>}</button>
     <button type="button" className="more file-actions" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} title={'Actions for '+displayFileName(entry)} aria-label={'Actions for '+displayFileName(entry)} onClick={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();itemMenu(undefined,entry,r.left,r.bottom)}}><MoreHorizontal/></button>
    </div>)}
    {searching&&<div className="finder-empty empty finder-searching" role="status"><Search/><b>Searching this folder…</b><p>Results appear when the search is complete.</p></div>}

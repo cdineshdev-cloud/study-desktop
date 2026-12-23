@@ -1,3 +1,4 @@
+import {buildBodyWorker,queryBodyWorker,dropBodyWorker,bodyWorkerVersion,bodyIndexCapabilityAllows} from './body-index-client'
 import {rasterIdentity,exactStoredRaster} from './asset-dedup'
 import Dexie,{type Table} from 'dexie'
 import DOMPurify from 'dompurify'
@@ -76,11 +77,11 @@ export function markDraftPending(id:string){pendingDraftIds.add(id)}
 export function markManualDraftPending(id:string){manualLegacyDraftIds.add(id);markDraftPending(id)}
 export function markDraftSaved(id:string){pendingDraftIds.delete(id);manualLegacyDraftIds.delete(id);if(!unsaved()){const w=document.getElementById('warning');if(w)w.hidden=true}}
 const recoverableEntries=new Map<string,Entry>(),recoverablePatches=new Map<string,Partial<Entry>>()
-let queue:Promise<void>=Promise.resolve()
+let queue:Promise<void>=Promise.resolve(),bodyWriteSerial=0
 /** Surface persistence errors; callers may await or independently catch their operation. */
 export const safe=(p:PromiseLike<unknown>)=>{pending++;return Promise.resolve(p).catch(e=>{warning('Local save failed. Keep this tab open and export a backup.');throw e}).finally(()=>pending--)}
 function enqueue<T>(op:()=>Promise<T>):Promise<T>{
- queued++;const result=queue.then(op).finally(()=>{queued--;if(!unsaved()){const w=document.getElementById('warning');if(w)w.hidden=true}});queue=result.then(()=>{},()=>{});return result
+ bodyWriteSerial++;if(bodyBuilding||bodyBuildTimer)stopBodyIndex();queued++;const result=queue.then(op).finally(()=>{queued--;if(!unsaved()){const w=document.getElementById('warning');if(w)w.hidden=true}});queue=result.then(()=>{},()=>{});return result
 }
 function assertNoFailedWrites(){if(attachmentIngestions)throw Error('Wait for attachments to finish saving.');if(recoverableEntries.size||recoverablePatches.size||prefsDirty||dirtyPositions.size||pendingDraftIds.size)throw Error('A local edit is unsaved. Retry saving it or export a backup before changing files.')}
 export async function flushWrites(){await queue;assertNoFailedWrites()}
@@ -109,7 +110,7 @@ export async function freezePortableSnapshot(){
  assertWrite();await flushWrites();assertWrite()
  if(unsaved()||document.querySelector('[data-attachment-busy]'))throw Error('Wait for all edits and attachments to finish before backing up.')
  const token=Symbol('portable snapshot'),expected=activeSelectionRaw,connection=db.backendDB()
- portableFreeze=token
+ if(bodyBuilding||bodyBuildTimer)stopBodyIndex();portableFreeze=token
  const check=()=>{if(!locked||restoring||portableFreeze!==token||selectionRaw()!==expected||unsaved()||document.querySelector('[data-attachment-busy]'))throw Error('Workspace changed during backup. Existing data was not changed.')}
  const release=()=>{if(portableFreeze===token)portableFreeze=null}
  return {connection,expected,check,release}
@@ -176,7 +177,7 @@ export async function recoverLibraryAtStartup(name:string){
 }
 export type StudyChange={kind:'entries'|'progress',parents:string[],ids:string[],structure:boolean,linkedNotes?:string[]}
 let queryRevision=0
-export const changed=(detail?:StudyChange)=>{if(!detail||detail.kind==='entries')queryRevision++;return window.dispatchEvent(detail?new CustomEvent('study-change',{detail}):new Event('study-change'))}
+export const changed=(detail?:StudyChange)=>{if(!detail||detail.kind==='entries'){queryRevision++;if(!detail)stopBodyIndex();else if(bodyReady){for(const id of detail.ids)bodyDirty.add(id);if(bodyDirty.size>256)stopBodyIndex()}}return window.dispatchEvent(detail?new CustomEvent('study-change',{detail}):new Event('study-change'))}
 function affectedLinkNotes(x:Entry|undefined,out:Set<string>){if(!x)return;const target=stickyLinkedNoteId(x);if(target)out.add(target);if(stickyNoteIndex.has(x.id))out.add(x.id)}
 function entryChange(entries:readonly Entry[]):StudyChange{
  const parents=new Set<string>(),related=new Set<string>();let structure=false
@@ -344,6 +345,69 @@ export async function searchCommittedPage(query:string,after:SearchCursor|null,l
  }
  check();return {rows,next:more&&last!==undefined?{query:q,last,revision}:null,scanned}
 }
+/** Session-only optional body accelerator. The existing cursor is always the fallback; no derived bytes are stored in library or backup. */
+type BodyReady={workspace:WorkspaceDb,scope:string|null,version:number}
+let bodyReady:BodyReady|undefined,bodyBuildTimer=0,bodyBuilding:symbol|undefined,bodyFailedRevision=-1
+const bodyDirty=new Set<string>()
+function stopBodyIndex(){clearTimeout(bodyBuildTimer);bodyBuildTimer=0;bodyReady=undefined;bodyBuilding=undefined;bodyDirty.clear();dropBodyWorker()}
+function bodyIdle(){try{return locked&&!restoring&&!portableFreeze&&!queued&&!pending&&selectionRaw()===activeSelectionRaw}catch{return false}}
+function bodyBuildAllowed(){try{return typeof Worker==='function'&&bodyIndexCapabilityAllows(items.size,(navigator as Navigator & {deviceMemory?:number}).deviceMemory,navigator.hardwareConcurrency,document.visibilityState==='visible')}catch{return false}}
+function scheduleBodyIndex(){
+ if(bodyBuildTimer||bodyBuilding||bodyFailedRevision===queryRevision||!bodyBuildAllowed()||!bodyIdle())return
+ bodyBuildTimer=window.setTimeout(async()=>{
+  bodyBuildTimer=0;if(!bodyIdle()||!bodyBuildAllowed())return
+  const workspace=db,scope=activeSelectionRaw,revision=queryRevision,serial=bodyWriteSerial,version=bodyWorkerVersion()
+  const job=Symbol('body build');bodyBuilding=job
+  const result=await buildBodyWorker(workspace.name,items.size)
+  if(bodyBuilding!==job)return
+  bodyBuilding=undefined
+  if(bodyWorkerVersion()!==version||!result||!bodyIdle()||db!==workspace||activeSelectionRaw!==scope||queryRevision!==revision||bodyWriteSerial!==serial||!bodyBuildAllowed()){bodyFailedRevision=revision;stopBodyIndex();return}
+  bodyDirty.clear();bodyReady={workspace,scope,version}
+ },1800)
+}
+window.addEventListener('pagehide',stopBodyIndex)
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible'&&(bodyBuilding||bodyBuildTimer))stopBodyIndex()})
+window.addEventListener('study-library-replaced',stopBodyIndex)
+window.addEventListener('storage',()=>{try{if(selectionRaw()!==activeSelectionRaw)stopBodyIndex()}catch{stopBodyIndex()}})
+/** Same durable ID-key order and exact search predicate as normal pager. */
+export async function searchSelectiveCommittedPage(query:string,after:SearchCursor|null,limit=50,budget=96,signal?:AbortSignal,beforeFallback?:()=>Promise<void>):Promise<SearchPage>{
+ // Spotlight may preflight a ready selective index immediately after title
+ // preview. Keep its existing debounce before any full durable cursor scan.
+ const fallback=async()=>{if(!signal?.aborted&&beforeFallback)await beforeFallback();return searchCommittedPage(query,after,limit,budget,signal)}
+ const q=norm(query)
+ if(q.length<3||q.length>4096||!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(budget)||budget<1||budget>256)return fallback()
+ if(!bodyReady||bodyReady.version!==bodyWorkerVersion()){if(bodyReady)stopBodyIndex();scheduleBodyIndex();return fallback()}
+ if(!bodyIdle()||signal?.aborted)return fallback()
+ const ready=bodyReady,revision=queryRevision,serial=bodyWriteSerial
+ if(after&&(after.query!==q||after.revision!==revision||typeof after.last!=='string'))return fallback()
+ const valid=()=>!signal?.aborted&&bodyIdle()&&bodyReady===ready&&ready.version===bodyWorkerVersion()&&db===ready.workspace&&activeSelectionRaw===ready.scope&&queryRevision===revision&&serial===bodyWriteSerial
+ try{
+  const ids=await queryBodyWorker(q,[...bodyDirty],signal);if(!ids||!valid())return fallback()
+  const candidates=ids.filter(id=>after===null||id>after.last)
+  const rows:Entry[]=[],visible=searchVisibleMemo();let scanned=0,last=after?.last
+  const units=(x:Entry)=>Object.values(x).reduce<number>((n,v)=>typeof v==='string'?n+v.length:v!==null&&typeof v==='object'?Infinity:n,128)
+  while(scanned<candidates.length&&scanned<budget&&rows.length<limit){
+   if(!valid())return fallback()
+   let total=0,end=scanned
+   while(end<Math.min(candidates.length,scanned+32,budget)){const known=get(candidates[end]),u=known?units(known):0;if(end>scanned&&total+u>128*1024)break;total+=u;end++;if(total>128*1024)break}
+   const ids=candidates.slice(scanned,end),values=await ready.workspace.entries.bulkGet(ids);if(!valid())return fallback()
+   let start=performance.now()
+   for(let i=0;i<ids.length;i++){
+    const id=ids[i],entry=values[i],committed=get(id)
+    if(!valid())return fallback()
+    if(!entry){if(committed||!bodyDirty.has(id))return fallback()}
+    else{if(!committed||entry.id!==id||entry.parentId!==committed.parentId||entry.trash!==committed.trash)return fallback()
+     if(!entry.trash&&visible(committed)&&content(entry).includes(q)){const {html:_,answer:__,trick:___,...summary}=entry;rows.push(summary)}
+    }
+    scanned++;last=id;if(rows.length===limit||scanned===budget)break
+    if(performance.now()-start>=4){await new Promise(r=>setTimeout(r,0));if(!valid())return fallback();start=performance.now()}
+   }
+  }
+  if(!valid())return fallback()
+  return {rows,next:scanned<candidates.length&&last!==undefined?{query:q,last,revision}:null,scanned}
+ }catch{return fallback()}
+}
+
 /** Preserve complete synchronous maps until all UI callers are migrated, but
  * avoid the additional full-array allocation of entries/progress/positions. */
 async function hydratePages<T extends {id:string}>(table:Table<T,string>,accept:(value:T)=>void){
