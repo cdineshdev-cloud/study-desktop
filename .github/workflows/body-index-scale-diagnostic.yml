@@ -1,0 +1,33 @@
+name: Isolated body-index application scale timing
+on:
+  push:
+    branches: [qa-body-index-scale-25k, qa-body-index-scale-100k]
+permissions:
+  contents: read
+concurrency:
+  group: study-body-index-app-scale
+  cancel-in-progress: false
+jobs:
+  scale:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm ci --prefix qa/browser
+      - run: npm run typecheck && npm run build && node scripts/verify-pages.mjs
+      - run: qa/browser/node_modules/.bin/playwright install --with-deps chromium
+      - name: Synthetic native app cold/warm timing and full ordered oracle
+        timeout-minutes: 35
+        env:
+          STUDY_PLAYWRIGHT_MODULE: ${{ github.workspace }}/qa/browser/node_modules/playwright
+          STUDY_BODY_SCALE_RUN: 'YES'
+          STUDY_BODY_SCALE_RECORDS: ${{ github.ref_name == 'qa-body-index-scale-100k' && '98500' || '25000' }}
+          STUDY_BODY_SCALE_SAMPLES: '3'
+          STUDY_BODY_SCALE_REPORT: ${{ runner.temp }}/body-index-scale-report.json
+        run: node tests/benchmark/body-index-scale-browser.mjs dist
