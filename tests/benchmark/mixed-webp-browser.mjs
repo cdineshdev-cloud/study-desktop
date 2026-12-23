@@ -111,6 +111,10 @@ async function usableNote(){
  const win=active(page)
  await win.locator('.editor.tiptap').getByText('தமிழ் குறிப்புகள் 0',{exact:false}).waitFor({state:'visible',timeout:60000})
  const image=win.locator('img[alt="qa-image-0000.webp"]');await image.waitFor({state:'visible',timeout:60000});await image.evaluate(img=>img.decode());assert.equal(await image.evaluate(img=>img.naturalWidth),1280)
+ // PR15 legacy notes are explicit-save/recovery-gated. A restored saved file
+ // must actually become editable, but viewing it must NOT create a draft.
+ await page.waitForFunction(()=>{const win=document.querySelector('.window.active:not([hidden])'),title=win?.querySelector('input[aria-label="Note title"]'),editor=win?.querySelector('.editor.tiptap');return !!title&&!title.disabled&&!!editor&&!editor.closest('[inert]')},undefined,{timeout:60000})
+ const actions=win.locator('[aria-label="Manual file editing"]');await actions.waitFor({state:'visible'});assert.equal(await actions.getByRole('button',{name:'Save',exact:true}).isEnabled(),false);assert.equal(await actions.getByRole('button',{name:'Cancel',exact:true}).isEnabled(),false)
 }
 try{
  if(report.availableFreeDiskBytes<required)throw Error('Insufficient free disk for safe fixture, backup and staged import (need '+required+' bytes)')
@@ -176,7 +180,7 @@ try{
     worker.onmessage=e=>{if(e.data?.id===id)finish(e.data.result)}
     worker.onerror=()=>finish({kind:'keep',reason:'codec-unavailable'},true)
     worker.onmessageerror=()=>finish({kind:'keep',reason:'codec-unavailable'},true)
-    try{worker.postMessage({id,blob,mime:blob.type})}catch{finish({kind:'keep',reason:'codec-unavailable'},true)}
+    try{worker.postMessage({id,blob,mime:blob.type,quality:'compressed'})}catch{finish({kind:'keep',reason:'codec-unavailable'},true)}
    })
   }
   const nativePixels=async(blob,targetWidth,targetHeight,colorSpaceConversion='none')=>{
@@ -367,6 +371,11 @@ try{
  assert.equal(expected.assets.length,count)
  assert.ok(workers.some(u=>u.endsWith('/image-optimizer-worker.js')),'Actual browser image optimizer worker not observed')
  const originalMediaBytes=expected.originalStats.reduce((n,a)=>n+a.size,0)
+ const manifestHash=rows=>createHash('sha256').update(JSON.stringify(rows)).digest('hex')
+ report.fixture.originalUniqueHashes=new Set(expected.originalStats.map(a=>a.sha256)).size;report.fixture.storedUniqueHashes=new Set(expected.assets.map(a=>a.hash)).size
+ assert.equal(report.fixture.originalUniqueHashes,count);assert.equal(report.fixture.storedUniqueHashes,count)
+ report.fixture.originalManifestSha256=manifestHash(expected.originalStats.map(({id,name,mime,size,sha256,category})=>({id,name,mime,size,sha256,category})))
+ report.fixture.storedManifestSha256=manifestHash(expected.assets.map(({id,name,mime,size,hash})=>({id,name,mime,size,hash})))
  report.ingestion={...expected.ingestion,originalMediaBytes,storedMediaBytes:expected.mediaBytes,mediaSavingsBytes:originalMediaBytes-expected.mediaBytes,mediaSavingsPercent:Math.round((1-expected.mediaBytes/originalMediaBytes)*1e6)/1e4,originalMinImageBytes:Math.min(...expected.originalStats.map(a=>a.size)),originalMaxImageBytes:Math.max(...expected.originalStats.map(a=>a.size)),categories:expected.decisionGroups, independentRenderedRGBAVerificationSamples:expected.pixelSamples}
  console.log('REPRESENTATIVE_INGESTION '+JSON.stringify(report.ingestion))
 
@@ -417,7 +426,11 @@ try{
   Object.defineProperty(window,'showSaveFilePicker',{value:undefined,configurable:true})
   let active='',last=''
   const clock=()=>Math.round(performance.now()*100)/100
-  const state={traceEnabled:enabled,operations:{},fallbacks:[],markerObservationIntervalMs:200}
+  const state={traceEnabled:enabled,operations:{},fallbacks:[],markerObservationIntervalMs:200,responsiveness:{supported:PerformanceObserver.supportedEntryTypes??[],operations:{},overflow:false}}
+ // Synthetic timed UI diagnostics only; no geometry/layout reads.
+ const perfObservers=[];const perfRecord=(type,entries)=>{for(const e of entries){const operation=Object.keys(state.operations).find(k=>{const x=state.operations[k];return e.startTime+e.duration>x.start&&e.startTime<(x.end??Infinity)});if(!operation)continue;const entry=state.responsiveness.operations[operation]??={longTasks:[],loafs:[]},list=type==='longtask'?entry.longTasks:entry.loafs;if(list.length>=500){state.responsiveness.overflow=true;continue}list.push({startMs:Math.round((e.startTime-state.operations[operation].start)*100)/100,durationMs:e.duration,blockingMs:e.blockingDuration??null})}}
+ for(const type of ['longtask','long-animation-frame'])if(state.responsiveness.supported.includes(type)){const observer=new PerformanceObserver(list=>perfRecord(type,list.getEntries()));observer.observe({type,buffered:false});perfObservers.push({type,observer})}
+ window.__studyBenchPerfEnd=operation=>{if(state.operations[operation]&&state.operations[operation].end===undefined)state.operations[operation].end=clock();for(const {type,observer} of perfObservers)perfRecord(type,observer.takeRecords())}
   window.__studyBenchTrace=state
   window.__benchFallback=state.fallbacks
   const stamp=(event,more={})=>{
@@ -475,6 +488,7 @@ try{
  report.measurements.downloadPathAvailableMs=ms(exportStart)
  await dlg.getByText(/Temporary backup prepared\. Download offered/).waitFor({state:'visible',timeout:15*60_000})
  report.measurements.exportMs=ms(exportStart)
+ await page.evaluate(async()=>{window.__studyBenchPerfEnd('export');await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));window.__studyBenchPerfEnd('export')})
  stopSampling();diagnosticPhase='post-export';await sampleMemory('export-complete') // unchanged click-to-completed download + success UI gate
  report.measurements.downloadTransferAfterEventMs=Math.round((report.measurements.downloadCompletedMs-report.measurements.downloadEventMs)*100)/100
  const archive=await stat(downloadPath);report.archive={bytes:archive.size,sha256:await hashFile(downloadPath)}
@@ -505,12 +519,17 @@ try{
  report.measurements.importFileSelectedMs=ms(importStart)
  await dlg.getByText('Backup verified.',{exact:true}).waitFor({state:'visible',timeout:15*60_000})
  report.measurements.importVerifyMs=ms(importStart)
+ await page.evaluate(async()=>{window.__studyBenchPerfEnd('import');await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));window.__studyBenchPerfEnd('import')})
  stopSampling();diagnosticPhase='verified-staging';await sampleMemory('import-verified')
  const importTrace=await page.evaluate(()=>window.__studyBenchTrace)
  assert.ok(importTrace.operations.import,'Import trusted click instrumentation missing')
  report.phases.operations.import=importTrace.operations.import;report.phases.fallbacks=importTrace.fallbacks
+ report.responsiveness={...importTrace.responsiveness,scope:'Observed timed export/download and import verification document; activation new-document interval reported separately, no physical device or universal smoothness guarantee'}
  assert.ok(workers.slice(importWorkerStart).some(u=>u.endsWith('/backup-worker.js')),'No browser backup worker observed during import')
  assert.deepEqual(await page.evaluate(()=>window.__benchFallback),[],'Backup worker switched to compatibility compression')
+ // New-document responsiveness after verified activation is separate from
+ // the old-page export/import intervals. No synchronous geometry reads.
+ await context.addInitScript(()=>{const perf={supported:PerformanceObserver.supportedEntryTypes??[],longTasks:[],loafs:[],overflow:false};window.__studyActivationPerf=perf;const observers=[];const record=(type,entries)=>{const list=type==='longtask'?perf.longTasks:perf.loafs;for(const e of entries){if(list.length>=500){perf.overflow=true;break}list.push({startMs:e.startTime,durationMs:e.duration,blockingMs:e.blockingDuration??null})}};for(const type of ['longtask','long-animation-frame'])if(perf.supported.includes(type)){const observer=new PerformanceObserver(list=>record(type,list.getEntries()));observer.observe({type,buffered:true});observers.push({type,observer})}window.__studyActivationPerfEnd=()=>{for(const {type,observer} of observers){record(type,observer.takeRecords());observer.disconnect()}return perf}})
  const confirmation=dlg.getByRole('textbox',{name:'Confirm verified backup replacement',exact:true})
  assert.equal(await button(dlg,'Replace with verified backup').isEnabled(),false);await confirmation.fill('REPLACE')
  startSampling('timed-activation-and-first-usable')
@@ -521,6 +540,7 @@ try{
  report.measurements.importVerifyPlusReloadMs=Math.round((report.measurements.importVerifyMs+report.measurements.activateAndReloadMs)*100)/100
  await usableNote()
  report.measurements.firstRestoredNoteUsableMs=ms(activationStart)
+ report.responsiveness.activationNewDocument=await page.evaluate(async()=>{const end=performance.now();await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const perf=window.__studyActivationPerfEnd?.();if(!perf)return {supported:[],scope:'unavailable'};return {...perf,longTasks:perf.longTasks.filter(e=>e.startMs<end),loafs:perf.loafs.filter(e=>e.startMs<end),firstUsableDocumentMs:end,scope:'New document navigation through first restored usable note; excludes old document before navigation'}})
  stopSampling();diagnosticPhase='post-restore';await sampleMemory('first-restored-image-usable')
  report.phases.activation.firstRestoredNoteAndImageUsableMs=report.measurements.firstRestoredNoteUsableMs
  report.measurements.importVerifyPlusFirstUsableMs=Math.round((report.measurements.importVerifyMs+report.measurements.firstRestoredNoteUsableMs)*100)/100
@@ -549,7 +569,9 @@ try{
  if(stress3200)report.budget.stress3200={requestedImages:3200,actualOriginalMediaBytes:originalMediaBytes,actualOriginalTotalBytes:report.originalInputBaseline.totalBytes,actualArchiveBytes:archive.size,atLeast1GBOriginalMedia:originalMediaBytes>=1_000_000_000,archiveAtMost300MB:archive.size<=300_000_000,all3200StoredImagesVerified:actual.assets.length===3200,allRecordFieldsExact:true}
  report.measurements.exportMBps=Math.round(expected.mediaBytes/(report.measurements.exportMs/1000)/1e6*100)/100
  report.measurements.importMBps=Math.round(expected.mediaBytes/(report.measurements.importVerifyPlusFirstUsableMs/1000)/1e6*100)/100
+ if(stress3200)report.budget.strictTargetMet=report.budget.export10s&&report.budget.import30s&&report.budget.stress3200.atLeast1GBOriginalMedia&&report.budget.stress3200.archiveAtMost300MB&&report.budget.stress3200.all3200StoredImagesVerified&&report.budget.stress3200.allRecordFieldsExact
  report.status='completed';console.log('PRACTICAL_BENCH_RESULT '+JSON.stringify(report))
+ if(stress3200&&!report.budget.strictTargetMet)process.exitCode=1
  if(count>=1000&&(!report.budget.export10s||!report.budget.import30s))console.log('USER TIME TARGET NOT MET in this run; do not claim pass')
  if(stress3200&&(!report.budget.stress3200.atLeast1GBOriginalMedia||!report.budget.stress3200.archiveAtMost300MB))console.log('USER 1GB→300MB SIZE TARGET NOT MET in this run; report actual bytes')
 }catch(e){stopSampling();diagnostics.failureCgroup=await cgroupSnapshot();diagnostics.failureChromiumProcesses=await procSnapshot();await sampleMemory('caught-failure',false);if(page&&!page.isClosed())try{const trace=await page.evaluate(()=>window.__studyBenchTrace);if(trace)report.partialPhaseTrace=trace}catch{};report.status='failed';report.error=e.stack||String(e);console.error(report.error);process.exitCode=1}
