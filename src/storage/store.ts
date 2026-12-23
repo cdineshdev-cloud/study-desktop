@@ -23,6 +23,14 @@ let activeSelectionRaw:string|null=null
 let portableFreeze:symbol|null=null
 export const items=new Map<string,Entry>(),groups=new Map<string,Set<string>>(),progress=new Map<string,Progress>(),positions=new Map<string,Position>()
 export const uid=()=>crypto.randomUUID(),root='',get=(id:string)=>items.get(id),title=(x:Entry)=>x.name.trim()||('Untitled '+names[x.type].toLowerCase()),norm=(s:string)=>s.normalize().trim().toLowerCase()
+// Bounded title-only keys, incrementally kept with committed metadata; no rich body index.
+const titleExact=new Map<string,Set<string>>(),titleIndexed=new Map<string,string[]>()
+let titleUnits=0
+const titleRows=100000,titleUnitLimit=2*1024*1024
+const titleKeys=(x:Entry)=>x.name.length>4096?[]:[...new Set([norm(x.name),norm(collectionFilename(x.name,x.type))])].filter(Boolean)
+function removeTitle(id:string){const old=titleIndexed.get(id);if(!old)return;for(const k of old){titleUnits-=k.length;const ids=titleExact.get(k)!;ids.delete(id);if(!ids.size)titleExact.delete(k)}titleIndexed.delete(id)}
+function addTitle(x:Entry){removeTitle(x.id);const keys=titleKeys(x),n=keys.reduce((a,k)=>a+k.length,0);if(!keys.length||titleIndexed.size>=titleRows||titleUnits+n>titleUnitLimit)return;titleIndexed.set(x.id,keys);titleUnits+=n;for(const k of keys){const ids=titleExact.get(k)??new Set<string>();ids.add(x.id);titleExact.set(k,ids)}}
+function clearTitles(){titleExact.clear();titleIndexed.clear();titleUnits=0}
 /** Optional relation metadata uses an existing string field on sticky notes
  * only. Unknown legacy trick text is not interpreted or silently rewritten. */
 const stickyLinkPrefix='study-note-link:v1:',stickyNoteIndex=new Map<string,Set<string>>()
@@ -207,6 +215,21 @@ export function match(x:Entry,q:string){
 export function find(query:string,limit=100){const q=norm(query),out:Entry[]=[];for(const x of items.values()){if(!trashed(x.id)&&match(x,q)){out.push(x);if(out.length>=limit)break}}return out}
 export type SearchCursor={query:string,last:string,revision:number}
 export type SearchPage={rows:Entry[],next:SearchCursor|null,scanned:number}
+/** Show bounded exact-title hits before the full durable cursor scan finishes.
+ * Verify candidate metadata against durable storage; no draft or body data in the preview. */
+export async function searchTitlePreview(query:string,signal?:AbortSignal):Promise<Entry[]>{
+ const q=norm(query),revision=queryRevision,selected=db,expected=activeSelectionRaw
+ const aborted=()=>new DOMException('Search cancelled','AbortError')
+ const check=()=>{if(signal?.aborted||restoring||db!==selected||selectionRaw()!==expected||queryRevision!==revision)throw aborted()}
+ check();if(!q)return []
+ const ids:string[]=[];let scanned=0
+ for(const id of titleExact.get(q)??[]){if(++scanned>256)break;if(!trashed(id)&&get(id))ids.push(id);if(ids.length===20)break}
+ if(!ids.length)return []
+ const durable=await selected.entries.bulkGet(ids);check()
+ const out:Entry[]=[]
+ for(const x of durable){if(!x)continue;const current=get(x.id);if(!current||current.name!==x.name||current.type!==x.type||current.parentId!==x.parentId||current.trash!==x.trash||x.trash||trashed(x.id)||!titleKeys(x).includes(q))continue;const {html:_,answer:__,trick:___,...summary}=x;out.push(summary)}
+ return out
+}
 export async function searchCommittedPage(query:string,after:SearchCursor|null,limit=50,budget=96,signal?:AbortSignal):Promise<SearchPage>{
  const q=norm(query)
  if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(budget)||budget<1||budget>256)throw Error('Invalid search page')
@@ -255,7 +278,7 @@ async function hydratePages<T extends {id:string}>(table:Table<T,string>,accept:
   after=page[page.length-1].id
  }
 }
-function add(x:Entry){const old=get(x.id);if(stickyLinkedNoteId(old)!==stickyLinkedNoteId(x)){removeStickyIndex(old);addStickyIndex(x)}if(old&&old.parentId!==x.parentId)groups.get(old.parentId)?.delete(x.id)
+function add(x:Entry){const old=get(x.id);if(!old||old.name!==x.name||old.type!==x.type)addTitle(x);if(stickyLinkedNoteId(old)!==stickyLinkedNoteId(x)){removeStickyIndex(old);addStickyIndex(x)}if(old&&old.parentId!==x.parentId)groups.get(old.parentId)?.delete(x.id)
  items.set(x.id,x);if(!groups.has(x.parentId))groups.set(x.parentId,new Set());groups.get(x.parentId)!.add(x.id)}
 const validId=(value:unknown):value is string=>typeof value==='string'&&/^[\w-]{1,100}$/.test(value)
 const stringFields=['answer','html','trick','label','symbol','color','view','sort','session','mode'] as const
@@ -512,7 +535,7 @@ export async function purge(id:string){assertWrite();return enqueue(async()=>{
   assertNoFailedWrites();await db.entries.bulkDelete(ids);await db.progress.bulkDelete(ids);await db.positions.bulkDelete(ids);await db.history.where('card').anyOf(ids).delete();await db.assets.bulkDelete([...dead])
  }))
  const parents=[...new Set(ids.map(k=>get(k)?.parentId).filter((x):x is string=>x!==undefined))],related=new Set<string>();for(const k of ids)affectedLinkNotes(get(k),related)
- for(const k of ids){pendingDraftIds.delete(k);const x=get(k);if(!x)continue;removeStickyIndex(x);index(x,true);groups.get(x.parentId)?.delete(k);items.delete(k);groups.delete(k);progress.delete(k);positions.delete(k);recoverableEntries.delete(k);recoverablePatches.delete(k);dirtyPositions.delete(k)}changed({kind:'entries',parents,ids,structure:true,...(related.size?{linkedNotes:[...related]}:{})})
+ for(const k of ids){pendingDraftIds.delete(k);const x=get(k);if(!x)continue;removeStickyIndex(x);index(x,true);groups.get(x.parentId)?.delete(k);removeTitle(k);items.delete(k);groups.delete(k);progress.delete(k);positions.delete(k);recoverableEntries.delete(k);recoverablePatches.delete(k);dirtyPositions.delete(k)}changed({kind:'entries',parents,ids,structure:true,...(related.size?{linkedNotes:[...related]}:{})})
  })}
 type LegacyAsset={id:string,name:string,mime:string,data:string}
 /** V1 notes may contain embedded raster data URLs. Convert supported image
@@ -583,8 +606,8 @@ async function initialize(){
   if(converted){data=converted.entries;validateUpdates(data);const ids=new Set(migratedAssets.map(a=>a.id));if(ids.size!==migratedAssets.length||data.some(x=>assetRefs(x.html||'').some(id=>!ids.has(id))))throw Error('The old backup contains unavailable attachments. Existing data was not changed.');Object.assign(prefs,converted.prefs)}
   await db.transaction('rw',[db.entries,db.progress,db.preferences,db.assets],async()=>{await db.entries.bulkAdd(data);await db.progress.bulkAdd(converted?.progress??[]);await db.assets.bulkAdd(migratedAssets);await db.preferences.put({...prefs})})
  }
- items.clear();groups.clear();stickyNoteIndex.clear();progress.clear();positions.clear();textCache.clear();textUnits=0
- await hydratePages(db.entries,add);await hydratePages(db.progress,p=>progress.set(p.id,p));await hydratePages(db.positions,p=>positions.set(p.id,p));if(selectionRaw()!==raw)throw Error('The local library selection changed while opening.')}catch(e){items.clear();groups.clear();stickyNoteIndex.clear();progress.clear();positions.clear();textCache.clear();textUnits=0;db.close();releaseWorkspace();throw e}
+ items.clear();groups.clear();stickyNoteIndex.clear();clearTitles();progress.clear();positions.clear();textCache.clear();textUnits=0
+ await hydratePages(db.entries,add);await hydratePages(db.progress,p=>progress.set(p.id,p));await hydratePages(db.positions,p=>positions.set(p.id,p));if(selectionRaw()!==raw)throw Error('The local library selection changed while opening.')}catch(e){items.clear();groups.clear();stickyNoteIndex.clear();clearTitles();progress.clear();positions.clear();textCache.clear();textUnits=0;db.close();releaseWorkspace();throw e}
 }
 export function encode(blob:Blob):Promise<string>{return new Promise((res,rej)=>{const r=new FileReader();r.onerror=rej;r.onload=()=>res(String(r.result).split(',')[1]);r.readAsDataURL(blob)})}
 async function snapshotRecords(){
@@ -648,7 +671,7 @@ export async function clearWorkspace(verified:VerifiedBackupReceipt){
     // Keep migration marker. The older V1 localStorage is deliberately untouched.
     await db.preferences.put({...defaults,migrated:true})
    })
-   items.clear();groups.clear();stickyNoteIndex.clear();progress.clear();positions.clear();textCache.clear();textUnits=0
+   items.clear();groups.clear();stickyNoteIndex.clear();clearTitles();progress.clear();positions.clear();textCache.clear();textUnits=0
    recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();prefsDirty=false;Object.assign(prefs,defaults)
    receipts.delete(receipt)
   })

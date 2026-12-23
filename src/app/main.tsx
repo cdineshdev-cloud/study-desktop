@@ -2,7 +2,7 @@ import {beginOperationProgress} from '../shared/operation-progress'
 import React,{useEffect,useState,useRef,useMemo,useCallback,lazy,Suspense} from 'react'
 import {createRoot} from 'react-dom/client'
 import {ArrowLeft,ChevronLeft,ChevronRight,Search,Settings,Trash2,FileText,Layers3,Folder,Plus,X,Maximize2,Minus,Copy,Download,Upload,Monitor,ChevronUp} from 'lucide-react'
-import {type Entry,type Position,type StudyChange,isCollection,items,groups,positions,prefs,db,init,get,kids,title,path,chain,searchCommittedPage,norm,type SearchCursor,put,fresh,pos,unsaved,toast,warning,changed,trashed,backup,readBackup,exportBackupReceipt,verifyBackupReceipt,clearWorkspace,type BackupReceipt,patch,setPrefs,beginAttachmentIngestion,purge,topIds,tree,link,restoreLocation,restoreNameTaken,restoreTrash,restoreSuggestedName} from '../storage/store'
+import {type Entry,type Position,type StudyChange,isCollection,items,groups,positions,prefs,db,init,get,kids,title,path,chain,searchTitlePreview,searchCommittedPage,norm,type SearchCursor,put,fresh,pos,unsaved,toast,warning,changed,trashed,backup,readBackup,exportBackupReceipt,verifyBackupReceipt,clearWorkspace,type BackupReceipt,patch,setPrefs,beginAttachmentIngestion,purge,topIds,tree,link,restoreLocation,restoreNameTaken,restoreTrash,restoreSuggestedName} from '../storage/store'
 import {B,Icon,modal,field,pick,storeFile,wallpaper} from '../shared/common'
 import Finder from '../desktop/finder'
 import {useEntrySnapshot} from '../storage/entry-subscription'
@@ -176,28 +176,35 @@ function TrashDialog(){
 }
 function spotlight(open:(id:string)=>void){
  function Results({close}:{close:()=>void}){
-  const [q,setQ]=useState(''),[revision,setRevision]=useState(0),[cursor,setCursor]=useState<SearchCursor|null>(null),[result,setResult]=useState<{query:string,revision:number,cursor:SearchCursor|null,rows:Entry[],next:SearchCursor|null,error:string}|null>(null)
+  const [q,setQ]=useState(''),[revision,setRevision]=useState(0),[cursor,setCursor]=useState<SearchCursor|null>(null),[result,setResult]=useState<{query:string,revision:number,cursor:SearchCursor|null,rows:Entry[],pinned:Entry[],next:SearchCursor|null,error:string,done:boolean}|null>(null)
   const query=norm(q)
   useEffect(()=>{const change=(event:Event)=>{if((event as CustomEvent).detail?.kind==='progress')return;setRevision(n=>n+1);setCursor(null)};window.addEventListener('study-change',change);return()=>window.removeEventListener('study-change',change)},[])
   useEffect(()=>{
    if(!query){setResult(null);return}
    const controller=new AbortController(),rows:Entry[]=[]
    const timer=window.setTimeout(async()=>{
-    let next=cursor;try{
-     do{const page=await searchCommittedPage(query,next,100-rows.length,96,controller.signal);rows.push(...page.rows);next=page.next
+    let next=cursor,pinned:Entry[]=[],lastPublishedRows=0,lastPublishAt=0
+    const publish=(done:boolean,error='')=>{if(!controller.signal.aborted)setResult({query,revision,cursor,rows:rows.slice(),pinned:cursor?[]:pinned,next:done?next:null,error,done})}
+    try{
+     pinned=await searchTitlePreview(query,controller.signal);if(controller.signal.aborted)return
+     const omit=new Set(pinned.map(x=>x.id)),capacity=100-(cursor?0:pinned.length)
+     if(pinned.length&&!cursor)publish(false)
+     do{const page=await searchCommittedPage(query,next,capacity-rows.length,96,controller.signal);rows.push(...page.rows.filter(x=>!omit.has(x.id)));next=page.next
       if(controller.signal.aborted)return
-      if(next&&rows.length<100)await new Promise(r=>setTimeout(r,0))
-     }while(next&&rows.length<100)
-     if(!controller.signal.aborted)setResult({query,revision,cursor,rows,next,error:''})
-    }catch(e){if(!controller.signal.aborted)setResult({query,revision,cursor,rows:[],next:null,error:e instanceof Error?e.message:'Search unavailable'})}
+      if(rows.length>lastPublishedRows&&next&&rows.length<capacity&&(lastPublishedRows===0||performance.now()-lastPublishAt>=80)){lastPublishedRows=rows.length;lastPublishAt=performance.now();publish(false)}
+      if(next&&rows.length<capacity)await new Promise(r=>setTimeout(r,0))
+     }while(next&&rows.length<capacity)
+     publish(true)
+    }catch(e){if(!controller.signal.aborted){next=null;publish(true,e instanceof Error?e.message:'Search unavailable')}}
    },110)
    return()=>{window.clearTimeout(timer);controller.abort()}
   },[query,revision,cursor])
   const shown=result?.query===query&&result.revision===revision&&result.cursor===cursor?result:null
-  return <><input type="search" autoFocus value={q} placeholder="Search folders and study files" aria-label="Search Study Desktop" onChange={e=>{setQ(e.target.value);setCursor(null)}}/><div id="results" aria-busy={!!query&&!shown}>{shown?.rows.map(x=><B key={x.id} cls="match" label={'Open '+displayFileName(x)} on={()=>{if(!get(x.id)||trashed(x.id)){toast('This item is no longer available.');return}close();open(x.id)}}><Icon x={x}/><span><strong>{displayFileName(x)}</strong><small>{displayPath(x.parentId)}</small></span></B>)}
-   {query&&!shown&&<p className="muted" role="status">Searching…</p>}{shown?.error&&<p role="alert">{shown.error} <button type="button" onClick={()=>setRevision(n=>n+1)}>Retry</button></p>}
-   {shown&&!shown.error&&!shown.rows.length&&<p className="muted">{cursor?'No further matching items.':'No matching items.'}</p>}
-   {shown?.next&&<B label="More search results" on={()=>setCursor(shown.next)}>More results</B>}{cursor&&shown&&<B label="First search results" on={()=>setCursor(null)}>First results</B>}
+  const render=(x:Entry)=><B key={x.id} cls="match" label={'Open '+displayFileName(x)} on={()=>{if(!get(x.id)||trashed(x.id)){toast('This item is no longer available.');return}close();open(x.id)}}><Icon x={x}/><span><strong>{displayFileName(x)}</strong><small>{displayPath(x.parentId)}</small></span></B>
+  return <><input type="search" autoFocus value={q} placeholder="Search folders and study files" aria-label="Search Study Desktop" onChange={e=>{setQ(e.target.value);setCursor(null)}}/><div id="results" data-search-complete={shown?.done?"true":"false"}>{shown?.pinned.map(render)}{shown?.rows.map(render)}
+   {query&&(!shown||!shown.done)&&<p className="muted" role="status">{shown?.pinned.length||shown?.rows.length?'Searching other records…':'Searching…'}</p>}{shown?.error&&<p role="alert">{shown.error} <button type="button" onClick={()=>setRevision(n=>n+1)}>Retry</button></p>}
+   {shown?.done&&!shown.error&&!shown.rows.length&&!shown.pinned.length&&<p className="muted">{cursor?'No further matching items.':'No matching items.'}</p>}
+   {shown?.done&&shown.next&&<B label="More search results" on={()=>setCursor(shown.next)}>More results</B>}{cursor&&shown?.done&&<B label="First search results" on={()=>setCursor(null)}>First results</B>}
   </div></>
  }
 

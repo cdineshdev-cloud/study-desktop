@@ -1,0 +1,48 @@
+name: Manual synthetic Spotlight interaction benchmark
+on:
+  push:
+    branches: ['spotlight-benchmark-25k', 'spotlight-benchmark-100k']
+  workflow_dispatch:
+    inputs:
+      records:
+        description: "Disposable synthetic rich-text records (not actual user data)"
+        required: true
+        default: '25000'
+        type: choice
+        options: ['25000', '100000']
+permissions:
+  contents: read
+concurrency:
+  group: study-spotlight-benchmark
+  cancel-in-progress: false
+jobs:
+  spotlight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - run: npm ci && npm run build
+      - name: Pinned Chromium tooling
+        run: |
+          npm ci --prefix qa/browser
+          qa/browser/node_modules/.bin/playwright install --with-deps chromium
+      - name: Real isolated search interaction measurement
+        timeout-minutes: 23
+        env:
+          STUDY_PLAYWRIGHT_MODULE: ${{ github.workspace }}/qa/browser/node_modules/playwright
+          STUDY_SPOTLIGHT_RUN: 'YES'
+          STUDY_SPOTLIGHT_RECORDS: ${{ inputs.records || (github.ref_name == 'spotlight-benchmark-100k' && '100000' || '25000') }}
+          STUDY_SPOTLIGHT_SAMPLES: '5'
+          STUDY_SPOTLIGHT_REPORT: ${{ runner.temp }}/study-spotlight-report.json
+        run: node tests/benchmark/spotlight-browser.mjs dist
+      - name: Show report (including target failures)
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/study-spotlight-report.json"; then
+            cat "$RUNNER_TEMP/study-spotlight-report.json"
+          fi
