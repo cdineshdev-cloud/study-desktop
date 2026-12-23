@@ -80,7 +80,7 @@ try{
  module=await import(pathToFileURL(target).href);await until(()=>button('Create or manage desktop'),'ready')
  const folder=module.fresh('folder','','Study');await module.put(folder)
  const notes=module.fresh('notes',folder.id,'Selected Notes');await module.put(notes)
- const note={...module.fresh('note',notes.id,'Selection QA'),html:'<p>Networking தமிழ் text</p>'};await module.put(note)
+ const note={...module.fresh('note',notes.id,'Selection QA'),html:'<p>Networking தமிழ் text</p><pre><code>Networking</code></pre>'};await module.put(note)
  const terms=module.fresh('deck',folder.id,'Selected Terms');await module.put(terms)
  const before=await module.db.entries.get(note.id)
  const open=async(label,scope=document)=>{const b=await until(()=>button(label,scope),label);b.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}));await sleep(100)}
@@ -103,7 +103,7 @@ try{
  const term=module.kids(terms.id)[0];assert.equal(term.name,'Networking');assert.equal(term.answer,'பிணையம்');assert.equal(term.trick,'Network together');assert.deepEqual(await module.db.entries.get(note.id),before)
  console.log('PASS selection, existing destination, actual manual Cancel/Save, unchanged original note')
  await click('Show Selected Notes.notes',document.querySelector('#dock'))
- const source=await until(()=>document.querySelector('.notes-reading .rich p')?.firstChild,'read source again')
+ const source=await until(()=>document.querySelector('.notes-reading .rich p')?.firstChild,'read source again');await sleep(400);assert.equal(document.querySelector('.notes-reading .rich pre code')?.textContent,'Networking','zero-relevance syntax never removes authored code')
  Object.defineProperty(document,'caretPositionFromPoint',{configurable:true,value:()=>({offsetNode:source,offset:3})})
  const preview=await until(()=>{const e=new MouseEvent('pointermove',{bubbles:true,clientX:100,clientY:100});Object.defineProperty(e,'pointerType',{value:'mouse'});source.parentElement.dispatchEvent(e);return document.querySelector('.saved-term-preview')},'committed term preview')
  assert.match(preview.textContent,/பிணையம்/);assert.match(preview.textContent,/Network together/);assert.match(preview.textContent,/Selected Terms/)

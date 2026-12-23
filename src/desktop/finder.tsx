@@ -15,6 +15,28 @@ type Action={label:string,run:()=>unknown,icon?:React.ReactNode,disabled?:boolea
 type ClipboardState={ids:string[],cut:boolean}
 let fileClipboard:ClipboardState|undefined
 let dragged:string[]=[]
+// Opening on stationary touch pointerup can move a new window underneath
+// the browser's trailing compatibility click. Guard that one trusted touch
+// click at document capture, including if the original Finder is unmounted.
+// Any fresh pointer gesture or timeout clears the token; keyboard and known
+// mouse clicks are not consumed.
+let directTouchClickCleanup:(()=>void)|undefined
+function suppressDirectTouchClick(e:React.PointerEvent<HTMLButtonElement>){
+ if(!e.nativeEvent.isTrusted||e.pointerType!=='touch')return
+ directTouchClickCleanup?.()
+ const x=e.clientX,y=e.clientY,deadline=performance.now()+800
+ let timer:number
+ const clear=()=>{window.clearTimeout(timer);document.removeEventListener('pointerdown',clear,true);document.removeEventListener('pointercancel',clear,true);document.removeEventListener('click',click,true);if(directTouchClickCleanup===clear)directTouchClickCleanup=undefined}
+ const click=(c:MouseEvent)=>{
+  if(!c.isTrusted||c.detail===0)return
+  if(performance.now()>deadline){clear();return}
+  const p=c as PointerEvent,cap=(c as MouseEvent&{sourceCapabilities?:{firesTouchEvents?:boolean}|null}).sourceCapabilities?.firesTouchEvents
+  const same=Math.hypot(c.clientX-x,c.clientY-y)<=12,touch=p.pointerType==='touch'||cap===true||(!p.pointerType&&cap==null)
+  if(!same||!touch)return
+  clear();c.preventDefault();c.stopImmediatePropagation()
+ }
+ directTouchClickCleanup=clear;document.addEventListener('pointerdown',clear,true);document.addEventListener('pointercancel',clear,true);document.addEventListener('click',click,true);timer=window.setTimeout(clear,800)
+}
 const mime='application/x-study-desktop-entries'
 const pageSize=144
 const searchBatch=128
@@ -335,7 +357,7 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
   // already an activation. Do not double-activate if a click does follow.
   const hit=document.elementFromPoint(e.clientX,e.clientY)
   if(Math.hypot(e.clientX-g.x,e.clientY-g.y)<=10&&hit&&e.currentTarget.contains(hit)){
-   const x=get(g.entry);if(x&&!trashed(x.id))activateTile(x,e,true)
+   const x=get(g.entry);if(x&&!trashed(x.id)){if(!selecting&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey)suppressDirectTouchClick(e);activateTile(x,e,true)}
   }
  }
  function dragStart(e:React.DragEvent,entry:Entry){

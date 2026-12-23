@@ -78,10 +78,12 @@ try{
  // Flashcard mode is the existing per-window view toggle, not a stored
  // preference for newly created Terms files. It resets on a cold mount.
  // Prove the durable card first, then choose its flashcard view offline.
+ await page.evaluate(()=>{window.__coldTermsTrace=[];for(const type of ['pointerdown','pointerup','click'])document.addEventListener(type,e=>{if(window.__coldTermsTrace.length<30)window.__coldTermsTrace.push({type,trusted:e.isTrusted,pointerType:e.pointerType,pointerId:e.pointerId,detail:e.detail,x:e.clientX,y:e.clientY,touch:e.sourceCapabilities?.firesTouchEvents,target:e.target?.closest('button')?.getAttribute('aria-label')??e.target?.tagName})},true)})
  await btn(page,'Index QA.terms — Terms File').tap()
  const coldTerms=page.locator('.window.active:not([hidden])[aria-label="Index QA.terms"]');await coldTerms.waitFor()
  await coldTerms.getByRole('heading',{name:'தமிழ் வினா',exact:true}).waitFor()
- const coldMode=coldTerms.getByRole('switch',{name:'Flashcard mode'});await coldMode.waitFor();if(!await coldMode.isChecked())await coldMode.check()
+ const trace=await page.evaluate(()=>({events:window.__coldTermsTrace,dialogs:[...document.querySelectorAll('dialog[open]')].map(d=>d.getAttribute('aria-label'))}));console.log('COLD_TERMS_TAP_TRACE '+JSON.stringify(trace));assert.deepEqual(trace.dialogs,[],'Opening a file must not activate a control inside it')
+ const coldMode=coldTerms.getByRole('switch',{name:'Flashcard mode'});await coldMode.waitFor();if(!await coldMode.isChecked())await coldMode.check();assert.equal(await page.locator('dialog[open]').count(),0)
  const coldFront=coldTerms.locator('.term-paper[data-side=question]');await coldFront.waitFor()
  assert.equal((await coldFront.locator('h3').innerText()).trim(),'தமிழ் வினா');const coldFg=await probe(coldFront);assert.deepEqual(rgb(coldFg.background),[255,243,198]);assert.ok(contrast(rgb(coldFg.color),rgb(coldFg.background))>=4.5)
  const coldFlip=btn(coldTerms,'Tap here to flip தமிழ் வினா');await checkFlip(coldFlip,'cold front');await coldFlip.tap()

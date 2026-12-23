@@ -239,6 +239,11 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .editor-tools,.tools{display:flex;align-items:center;gap:3px;border-bottom:1px solid var(--line);background:var(--glass);padding:5px 10px;flex:none;min-width:0;overflow-x:auto;overscroll-behavior-inline:contain;scrollbar-width:thin}
 .editor-tools{flex-wrap:wrap;overflow:visible;position:sticky;top:0;z-index:3}
 .editor-tools.extra-tools{position:static;flex-wrap:wrap;z-index:2}
+/* Expanded formatting is one scrollable set of controls, not two overlapping
+   layers. A narrow floating window can wrap the primary toolbar into several
+   rows even on a tablet. Let both rows flow while More is open; the collapsed
+   primary toolbar remains sticky for ordinary document editing. */
+.rich-editor:has(>.editor-tools.extra-tools)>.editor-tools:not(.extra-tools){position:static;z-index:auto}
 .editor-tools button{flex:none;min-height:34px;min-width:34px;padding:6px 8px;font-size:.8125rem}
 .editor-tools select{max-width:150px;width:auto;min-height:33px;padding:5px 24px 5px 8px;font-size:.8125rem}
 .editor-tools label{display:inline-flex;align-items:center;gap:4px;font-size:.75rem;color:var(--sub);margin-inline:3px;white-space:nowrap}
