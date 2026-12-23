@@ -59,7 +59,7 @@ function FlowEditor({owner,child,active,initialSource,back,saved,recovered,onEdi
  const [initial]=useState(()=>recovered?recovered.edit.row:child??{...fresh('flowchart',owner,''),answer:initialSource??DEFAULT_FLOW})
  const d=useManualStudyDraft(owner,initial,child,back,recovered,onEditorOpened,onEditorClosed),[validSource,setValidSource]=useState<string|null>(null),[showPreview,setShowPreview]=useState(false)
  const source=d.value.answer??'',valid=validSource===source,columns=useRef<HTMLDivElement>(null)
- const sourceInput=useRef<HTMLTextAreaElement>(null),draftRef=useRef(d),activeRef=useRef(active);draftRef.current=d;activeRef.current=active
+ const formRoot=useRef<HTMLFormElement>(null),titleInput=useRef<HTMLInputElement>(null),sourceInput=useRef<HTMLTextAreaElement>(null),draftRef=useRef(d),activeRef=useRef(active);draftRef.current=d;activeRef.current=active
  useEffect(()=>{const element=sourceInput.current;if(!element)return
   return registerManualPasteTarget({element,accepts:['text'],label:()=>element.closest('.window')?.getAttribute('aria-label')||'Flowchart editor',available:()=>activeRef.current&&!draftRef.current.busy&&!element.disabled,insert:async(clip,guard)=>{
    if(clip.kind!=='text')return false;guard();const draft=draftRef.current,current=draft.currentValue().answer??''
@@ -71,12 +71,20 @@ function FlowEditor({owner,child,active,initialSource,back,saved,recovered,onEdi
  },[owner,initial.id])
  useEffect(()=>{notifyClipboardTarget()},[active,d.busy,showPreview])
 
- const saveDraft=async()=>{const value=d.currentValue();if(!value.name.trim()){d.showError('Enter a flowchart title.');return false}if(validSource!==(value.answer??'')){d.showError('Valid preview required to save. Open this flowchart and verify its preview.');return false}return d.commit({name:value.name.trim()},saved)}
+ const saveDraft=async()=>{
+  if(d.busy)return false
+  // A final composition can change source on blur. Never save it under the
+  // previous preview's validation. Capture it, then require a fresh preview.
+  if(document.activeElement instanceof HTMLElement&&formRoot.current?.contains(document.activeElement))document.activeElement.blur()
+  const before=d.currentValue(),fields:Partial<Entry>={},name=titleInput.current?.value??before.name,answer=sourceInput.current?.value??before.answer??''
+  if(name!==before.name)fields.name=name;if(answer!==(before.answer??''))fields.answer=answer;if(Object.keys(fields).length)d.change(fields)
+  const value=d.currentValue();if(!value.name.trim()){d.showError('Enter a flowchart title.');return false}if(validSource!==(value.answer??'')){d.showError('Valid preview required to save. Open this flowchart and verify its preview.');return false}return d.commit({name:value.name.trim()},saved)
+ }
  d.saveAction.current=saveDraft
  return <section className="collection-editor scroll study-collection-editor flow-collection-editor">
   <header className="collection-editor-header"><B label="Back to flowcharts" disabled={d.busy} on={d.cancel}><ArrowLeft/></B><h2>{child?'Edit flowchart':'Create flowchart'}</h2><span className="muted" role="status">{d.busy?'Saving…':d.dirty?'Unsaved changes':'Manual save'}</span></header>
-  <form className="collection-form" onSubmit={e=>{e.preventDefault();if(!d.busy)void saveDraft()}}>
-   <label>Title<input autoFocus aria-label="Flowchart title" maxLength={180} required value={d.value.name} disabled={d.busy} onChange={e=>d.change({name:e.target.value})}/></label>
+  <form ref={formRoot} className="collection-form" onSubmit={e=>{e.preventDefault();if(!d.busy)void saveDraft()}}>
+   <label>Title<input ref={titleInput} autoFocus aria-label="Flowchart title" maxLength={180} required value={d.value.name} disabled={d.busy} onChange={e=>d.change({name:e.target.value})}/></label>
    <FlowDocs active={active} useExample={d.busy?undefined:code=>{if(source.trim()&&source!==code&&!window.confirm('Replace the current Mermaid draft with this example?'))return;d.change({answer:code})}}/>
    <div ref={columns} className={'collection-flow-columns'+(showPreview?' showing-preview':'')}>
     <section className="collection-flow-code"><label>Mermaid code<textarea ref={sourceInput} className="flowchart-source" aria-label="Flowchart code" spellCheck={false} autoCapitalize="off" rows={9} maxLength={32000} disabled={d.busy} value={source} onChange={e=>d.change({answer:e.target.value})}/></label><B label="Copy Mermaid code" on={e=>void copySource(source,e.nativeEvent.isTrusted)}><Copy/> Copy code</B></section>

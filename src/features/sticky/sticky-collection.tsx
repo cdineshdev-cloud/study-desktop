@@ -26,7 +26,7 @@ function simpleHTML(html:string){
  return Array.from(t.content.querySelectorAll('*')).every(el=>['P','BR','B','STRONG','I','EM','U','MARK'].includes(el.tagName)&&
   Array.from(el.attributes).every(a=>el.tagName==='MARK'&&['style','data-color'].includes(a.name)))
 }
-export function StickyFormat({initial,onChange,disabled}:{initial:string;onChange:(html:string)=>void;disabled:boolean}){
+export function StickyFormat({initial,onChange,disabled,onReadHtml}:{initial:string;onChange:(html:string)=>void;disabled:boolean;onReadHtml?:(read:(()=>string)|undefined)=>void}){
  const host=useRef<HTMLDivElement>(null),editor=useRef<Editor|null>(null),change=useRef(onChange);change.current=onChange
  const [ready,setReady]=useState(false),[marks,setMarks]=useState<string[]>([])
  useEffect(()=>{
@@ -40,7 +40,7 @@ export function StickyFormat({initial,onChange,disabled}:{initial:string;onChang
    if(clip.kind!=='text')return false;guard()
    const lines=clip.text.split(/\r\n?|\n/),content=lines.length===1?{type:'text',text:clip.text}:lines.map(text=>({type:'paragraph',content:text?[{type:'text',text}]:[]}))
    return ed.commands.insertContentAt(ed.state.selection.to,content)
-  }});sync(ed);setReady(true);return()=>{unregister();editor.current=null;ed.destroy()}
+  }});sync(ed);onReadHtml?.(()=>ed.getHTML());setReady(true);return()=>{unregister();onReadHtml?.(undefined);editor.current=null;ed.destroy()}
  },[])
  useEffect(()=>{editor.current?.setEditable(!disabled,false);notifyClipboardTarget()},[disabled])
  const controls=[{mark:'bold',label:'Bold',Icon:Bold},{mark:'italic',label:'Italic',Icon:Italic},{mark:'underline',label:'Underline',Icon:Underline},{mark:'highlight',label:'Highlight',Icon:Highlighter}]
@@ -53,6 +53,8 @@ const buildStickyExportRow:CollectionExportBuilder=async(row,{signal})=>{signal.
 export default function StickyCollection({id,childId,onOpenChild,onOpenFile}:Props){
  const [revision,setRevision]=useState(0),[query,setQuery]=useState(''),[page,setPage]=useState(0),[form,setForm]=useState<Form|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('')
  const running=useRef(false),route=useRef<string|undefined>(undefined),formRef=useRef<Form|null>(null),dirtyRef=useRef(false),saveRef=useRef<()=>Promise<boolean>>(async()=>false)
+ const formRoot=useRef<HTMLFormElement>(null),titleInput=useRef<HTMLInputElement>(null),readHtml=useRef<(()=>string)|undefined>(undefined),normalizedInitial=useRef<string|undefined>(undefined)
+ const bindEditorSnapshot=(reader:(()=>string)|undefined)=>{readHtml.current=reader;normalizedInitial.current=reader?.()}
  const recovery=useCollectionRecovery(id),blockedRecovery=!recovery.ready||!!recovery.offer||recovery.busy
  const journal=useRef<ReturnType<typeof createStudyRecoveryJournal>|null>(null),[recoveryStatus,setRecoveryStatus]=useState(''),mounted=useRef(true)
  function beginJournal(restored?:RestoredCollectionDraft){
@@ -98,10 +100,18 @@ export default function StickyCollection({id,childId,onOpenChild,onOpenFile}:Pro
  // Form and Island invoke the same explicit atomic Save. No cleanup or
  // minimize path calls this function. Always read the latest in-memory form.
  async function saveSticky():Promise<boolean>{
-  const current=formRef.current;if(running.current||!current)return false
-  const html=clean(current.entry.html||'');if(!textOf(html).trim()&&simpleHTML(html)){setError('Enter sticky text.');return false}
+  if(running.current||!formRef.current)return false
+  // Resolve the final local rich/field transaction before taking the durable
+  // snapshot. Later edits during the transaction are still kept by the guard below.
   running.current=true;setBusy(true);setError('')
   try{
+   if(document.activeElement instanceof HTMLElement&&formRoot.current?.contains(document.activeElement))document.activeElement.blur()
+   const before=formRef.current;if(!before)return false
+   const fields:Partial<Entry>={},name=titleInput.current?.value??before.entry.name,liveHtml=readHtml.current?.()
+   if(name!==before.entry.name)fields.name=name;if(liveHtml!==undefined&&liveHtml!==normalizedInitial.current&&liveHtml!==before.entry.html)fields.html=liveHtml
+   if(Object.keys(fields).length)update(fields)
+   const current=formRef.current;if(!current)return false
+   const html=clean(current.entry.html||'');if(!textOf(html).trim()&&simpleHTML(html)){setError('Enter sticky text.');return false}
    const entry={...current.entry,html,name:current.entry.name.trim()||textOf(html).trim().split('\n')[0].slice(0,100)||'Sticky note',updated:Date.now()}
    const committed=await saveCollectionItemWithProgress(entry,[],current.original)
    let recoveryCleared=true;try{await finishJournal()}catch{journal.current?.abandon();journal.current=null;recoveryCleared=false;toast('Sticky saved. Old recovery cleanup failed; it cannot overwrite saved data.')}
@@ -134,11 +144,11 @@ export default function StickyCollection({id,childId,onOpenChild,onOpenFile}:Pro
  if(form){
   const entry=form.entry,simple=simpleHTML(form.original?.html||'')
   return <section className="sticky-collection panel" aria-label="Sticky editor"><div className="row sticky-collection-head"><strong>{form.original?'Edit sticky':'Add sticky'}</strong><small className="muted">{dirty?'Unsaved draft':'Saved only when you choose Save'}</small></div>
-  <form className="sticky-collection-form scroll" onSubmit={submit}>
-   <label>Title (optional)<input aria-label="Sticky title" value={entry.name} onChange={e=>update({name:e.target.value})} maxLength={160} disabled={busy}/></label>
+  <form ref={formRoot} className="sticky-collection-form scroll" onSubmit={submit}>
+   <label>Title (optional)<input ref={titleInput} aria-label="Sticky title" value={entry.name} onChange={e=>update({name:e.target.value})} maxLength={160} disabled={busy}/></label>
    <div role="group" aria-label="Sticky colour" className="sticky-collection-colours"><span>Colour</span>{colours.map(c=><button key={c} type="button" data-colour={c} aria-label={c+' sticky colour'} aria-pressed={colour(entry.color)===c} disabled={busy} onClick={()=>update({color:c})}>{colour(entry.color)===c?'✓':''}</button>)}</div>
    <OptionalStickyNoteLink entry={entry} disabled={busy} onChange={trick=>update({trick})}/>
-   {simple?<StickyFormat key={entry.id} initial={entry.html||''} onChange={html=>update({html})} disabled={busy}/>:<><p className="muted">This existing sticky contains content beyond the small sticky editor. Its original text and attachments will be preserved unchanged.</p><div className="sticky-collection-preview" dangerouslySetInnerHTML={{__html:clean(entry.html||'')}}/></>}
+   {simple?<StickyFormat key={entry.id} initial={entry.html||''} onChange={html=>update({html})} disabled={busy} onReadHtml={bindEditorSnapshot}/>:<><p className="muted">This existing sticky contains content beyond the small sticky editor. Its original text and attachments will be preserved unchanged.</p><div className="sticky-collection-preview" dangerouslySetInnerHTML={{__html:clean(entry.html||'')}}/></>}
    {error&&<p role="alert" className="delete">{error}</p>}
    {recoveryStatus&&<small className="muted" role="status">{recoveryStatus}</small>}
    <div className="row sticky-collection-actions"><B label="Cancel sticky" disabled={busy} on={cancel}>Cancel</B><button type="submit" className="primary" disabled={busy}>{busy?'Saving…':'Save sticky'}</button></div>

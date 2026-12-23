@@ -94,6 +94,12 @@ function activeBase(r:Pick<Record,'ownerId'|'childId'|'ownerBase'|'childBase'|'r
  for(const row of r.queued){const dest=get(row.parentId);if(!validId(row.id)||used.has(row.id)||row.type!=='note'||row.label!==STICKY_LABEL||row.trash||stickyLinkedNoteId(row)!==r.childId||get(row.id)||dest?.type!=='stickies'||trashed(dest.id))throw Error('A queued sticky destination changed or its ID is already used.');used.add(row.id)}
  return child
 }
+async function validateSavedAttachmentRefs(html:string,assets:readonly Asset[]){
+ if(!/data-asset/i.test(html))return
+ const template=document.createElement('template');template.innerHTML=html
+ const staged=new Set(assets.map(a=>a.id)),refs=[...new Set(Array.from(template.content.querySelectorAll<HTMLElement>('figure[data-asset]'),f=>f.dataset.asset??'').filter(a=>!staged.has(a)))]
+ if(refs.length&&(await db.assets.bulkGet(refs)).some(x=>!x))throw Error('A referenced saved attachment is missing.')
+}
 async function validateRecord(r:Record,s:RecoveryScope){
  if(!r||r.version!==1||r.scope!==s.scope||r.key!==keyFor(s.scope,r.ownerId)||!validId(r.ownerId)||!Number.isSafeInteger(r.revision)||r.revision<1||typeof r.ownerBase!=='string'||r.childBase!==undefined&&typeof r.childBase!=='string'||snapshotBytes(r)!==r.bytes)throw Error('Recovery record is invalid or outside this library.')
  activeBase(r)
@@ -116,9 +122,7 @@ async function validateRecord(r:Record,s:RecoveryScope){
  // whole-record budget and raster integrity checks.
  if(legacy&&r.assets.some(a=>a.blob.size>300000)&&r.assets.reduce((n,a)=>n+a.blob.size,0)>12*1024*1024)throw Error('HD recovery attachments exceed the safe draft budget.')
  for(const asset of r.assets){if(legacy&&asset.blob.type!=='image/webp'||!inspectRaster(new Uint8Array(await asset.blob.arrayBuffer()),asset.blob.type,true).eligible)throw Error('A recovery attachment is damaged or unsupported. No partial restore was made.')}
- const template=document.createElement('template');template.innerHTML=r.html
- const staged=new Set(r.assets.map(a=>a.id)),refs=[...new Set(Array.from(template.content.querySelectorAll<HTMLElement>('figure[data-asset]'),f=>f.dataset.asset??'').filter(a=>!staged.has(a)))]
- if(refs.length&&(await db.assets.bulkGet(refs)).some(x=>!x))throw Error('A referenced saved attachment is missing.')
+ await validateSavedAttachmentRefs(r.html,r.assets)
  await assertScope(s);return activeBase(r)
 }
 let tail=Promise.resolve()
@@ -162,6 +166,10 @@ export function createNotesRecoveryJournal(ownerId:string,owner:Entry,read:()=>R
    assertWrite();const s=await capturedScope();await assertScope(s);if(!current())return false
    const database=journalDb(),key=keyFor(s.scope,ownerId)
    activeBase({...data,ownerId,childId:data.row.id})
+   // The recovery queue is also the saved-asset purge fence. If a checkpoint
+   // was queued after deletion, refuse a missing saved ref rather than replace
+   // the previous valid checkpoint with an unrestorable one.
+   await validateSavedAttachmentRefs(data.html,data.assets);await assertScope(s);if(!current())return false
    let committedRevision:number|undefined
    await database.transaction('rw',[database.drafts,database.summaries,database.epochs],async()=>{
     if(!current())return
@@ -266,17 +274,21 @@ export async function currentRecoverySummaries(){assertWrite();const s=await sco
  * and its own exclusive/frozen guard is held. Refuse unresolved drafts.
  * Same-DB clear/legacy restore increments this recovery-only epoch before
  * touching content; a failed content transaction leaves no recovery removed. */
-export async function prepareRecoveryReplacement(expectedRaw:string|null,bumpEpoch:boolean){
+export async function prepareRecoveryReplacement(expectedRaw:string|null,bumpEpoch:boolean,guardedAssetDelete?:()=>Promise<void>){
+ if(bumpEpoch&&guardedAssetDelete)throw Error('An asset deletion cannot replace a recovery scope.')
  return serialize(async()=>{
   if(selectionRaw()!==expectedRaw)throw Error('The active library changed before replacement.')
   const database=journalDb();let i:Identity
-  try{i=identity(expectedRaw)}catch(e){if(await database.summaries.count()||await database.drafts.count())throw Error('Unresolved recovery drafts exist; the library identity is unreadable. Preserve them before recovery.');if(bumpEpoch)throw e;return}
+  try{i=identity(expectedRaw)}catch(e){if(await database.summaries.count()||await database.drafts.count())throw Error('Unresolved recovery drafts exist; the library identity is unreadable. Preserve them before recovery.');if(bumpEpoch||guardedAssetDelete)throw e;return}
   await database.transaction('rw',[database.epochs,database.summaries,database.drafts],async()=>{
    checkIdentity(i);const epoch=(await database.epochs.get(i.key))?.value??0,scope=JSON.stringify([i.key,epoch])
    if(!Number.isSafeInteger(epoch)||epoch<0)throw Error('Recovery epoch is invalid.')
    if(await database.summaries.where('scope').equals(scope).count()||await database.drafts.where('scope').equals(scope).count())throw Error('Restore or explicitly discard unresolved Recovery drafts before replacing or clearing the library.')
    if(bumpEpoch){if(epoch>=Number.MAX_SAFE_INTEGER)throw Error('Recovery epoch is exhausted.');await database.epochs.put({id:i.key,value:epoch+1})}
   })
+  // Hold the serialized recovery fence until the separate content transaction
+  // commits. Journal checkpoint/restore/discard cannot interleave.
+  if(guardedAssetDelete){checkIdentity(i);await guardedAssetDelete()}
  })
 }
 

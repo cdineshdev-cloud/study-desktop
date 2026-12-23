@@ -95,7 +95,7 @@ export default function NotesCollection({id,childId,onOpenChild,onOpenFile,activ
  const resolvePreview=useCallback(async (asset:string)=>editRef.current?.assets.get(asset),[])
  const [saving,setSaving]=useState(false),busyRef=useRef(false),[attachmentBusy,setAttachmentBusy]=useState(false),attachmentRef=useRef(false),[ready,setReady]=useState(false),[error,setError]=useState('')
  const listId=useId(),root=useRef<HTMLElement>(null),readyRef=useRef(false),saveRef=useRef<()=>Promise<boolean>>(async()=>false)
- const readHtml=useRef<(()=>string)|undefined>(undefined),normalizedInitial=useRef<string|undefined>(undefined),htmlEdited=useRef(false)
+ const readHtml=useRef<(()=>string)|undefined>(undefined),normalizedInitial=useRef<string|undefined>(undefined),htmlEdited=useRef(false),committingNote=useRef(false)
  const resetEditorSnapshot=()=>{readHtml.current=undefined;normalizedInitial.current=undefined;htmlEdited.current=false}
  const bindEditorSnapshot=(read:(()=>string)|undefined)=>{readHtml.current=read;if(read&&normalizedInitial.current===undefined)normalizedInitial.current=read()}
 
@@ -162,7 +162,7 @@ export default function NotesCollection({id,childId,onOpenChild,onOpenFile,activ
  useEffect(()=>{setLimit(48);setCollapsed(new Set())},[query])
  const start=(base?:Entry,topic='')=>{if(recoveryChecking.current||offerRef.current||busyRef.current)return;resetEditorSnapshot();setPreview(false);setError('');setRecoveryStatus('');editorReady(false);beginJournal();update({base,row:base?{...base}:{...fresh('note',id,''),label:topic},html:base?.html??'',assets:new Map(),queued:[]})}
  const updateField=(fields:Partial<Entry>)=>{const draft=editRef.current;if(draft&&!busyRef.current)update({...draft,row:{...draft.row,...fields}})}
- const updateHtml=(html:string)=>{const draft=editRef.current;if(draft){htmlEdited.current=true;if(!busyRef.current)update({...draft,html})}}
+ const updateHtml=(html:string)=>{const draft=editRef.current;if(draft){htmlEdited.current=true;if(!busyRef.current||committingNote.current)update({...draft,html})}}
  async function stage(f:File,image:boolean,quality:'compressed'|'hd'='compressed'){
   const draft=editRef.current;if(!draft||busyRef.current)throw Error('The note editor is not available.')
   const asset=await prepareStagedAttachment(f,image,quality)
@@ -191,7 +191,7 @@ export default function NotesCollection({id,childId,onOpenChild,onOpenFile,activ
   if(editRef.current?.linkedOnly)return saveLinked()
   const draft=editRef.current;if(!draft||busyRef.current||attachmentRef.current||!readyRef.current){setError('Wait until the note and its attachments are ready, then retry.');return false}
   if(draft.queueOpen){setError('Add or cancel the open sticky draft before saving this note.');return false}
-  busyRef.current=true;setSaving(true);setError('');if(document.activeElement instanceof HTMLElement&&root.current?.contains(document.activeElement))document.activeElement.blur();syncGuard()
+  busyRef.current=true;committingNote.current=true;setSaving(true);setError('');if(document.activeElement instanceof HTMLElement&&root.current?.contains(document.activeElement))document.activeElement.blur();syncGuard()
   try{
    // Save may itself blur a focused field (e.g. Island/keyboard Save).
    // Read the live editor after that synchronous final transaction, not the
@@ -203,10 +203,27 @@ export default function NotesCollection({id,childId,onOpenChild,onOpenFile,activ
    if(html!==draft.html||name!==draft.row.name||label!==(draft.row.label??''))update(latest)
    if(!name.trim()){setError('Enter a note title.');titleInput?.focus();return false}
    const row=await saveCollectionItemWithProgress({...latest.row,name:name.trim(),label:label.trim(),html:latest.html,updated:Date.now()},[...latest.assets.values()],latest.base,latest.queued)
-   toast('Saved locally.');try{await finishRecovery();setRecoveryStatus('')}catch{journal.current?.abandon();journal.current=null;setRecoveryStatus('Note saved. Old recovery cleanup failed; it cannot overwrite the saved note.')}
+   let recoveryClean=true
+   try{await finishRecovery();setRecoveryStatus('')}catch{recoveryClean=false;journal.current?.abandon();journal.current=null;setRecoveryStatus('Note saved. Old recovery cleanup failed; it cannot overwrite the saved note.')}
+   // Inert prevents new user interaction, but a delayed editor transaction
+   // can still land while the immutable save snapshot is being committed.
+   // Retain it against the committed row, not the stale pre-save base.
+   const pending=editRef.current
+   if(pending&&pending.html!==latest.html){
+    const savedMedia=document.createElement('template');savedMedia.innerHTML=row.html??''
+    const assets=new Map(pending.assets)
+    for(const figure of savedMedia.content.querySelectorAll<HTMLElement>('figure[data-asset]'))assets.delete(figure.dataset.asset!)
+    const rebased={...pending,base:row,row:{...row},assets,queued:[],reservation:undefined}
+    if(recoveryClean)beginJournal()
+    update(rebased)
+    setError('Earlier changes saved locally. Newer changes remain unsaved; choose Save again.')
+    if(recoveryClean)checkpoint()
+    return false
+   }
+   toast('Saved locally.')
    busyRef.current=false;clear();setQuery('');setCollapsed(new Set());onOpenChild(row.id);void noteRecoveryOffer(id).then(setRecoveryOffer).catch(()=>{});return true
   }catch(e){setError(e instanceof Error?e.message:'Unable to save note. Your draft is still here.');return false}
-  finally{busyRef.current=false;setSaving(false);syncGuard()}
+  finally{committingNote.current=false;busyRef.current=false;setSaving(false);syncGuard()}
  }
  saveRef.current=save
  async function remove(row:Entry){

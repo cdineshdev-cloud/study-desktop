@@ -347,12 +347,13 @@ export async function searchCommittedPage(query:string,after:SearchCursor|null,l
 /** Preserve complete synchronous maps until all UI callers are migrated, but
  * avoid the additional full-array allocation of entries/progress/positions. */
 async function hydratePages<T extends {id:string}>(table:Table<T,string>,accept:(value:T)=>void){
- let after:string|undefined
+ let after:string|undefined,sliceStart=performance.now()
  for(;;){
   const page:T[]=await (after===undefined?table.orderBy('id'):table.where('id').above(after)).limit(128).toArray()
   for(const value of page)accept(value)
   if(page.length<128)return
   after=page[page.length-1].id
+  if(performance.now()-sliceStart>=8){await new Promise(resolve=>setTimeout(resolve,0));sliceStart=performance.now()}
  }
 }
 function add(x:Entry){const old=get(x.id);if(!old||old.name!==x.name||old.type!==x.type)addTitle(x);if(stickyLinkedNoteId(old)!==stickyLinkedNoteId(x)){removeStickyIndex(old);addStickyIndex(x)}if(old&&old.parentId!==x.parentId)groups.get(old.parentId)?.delete(x.id)
@@ -629,9 +630,17 @@ export async function purge(id:string){assertWrite();return enqueue(async()=>{
  for(const x of items.values())if(!gone.has(x.id))for(const a of assetRefs(x.html||''))refs.add(a)
  for(const x of recoverableEntries.values())if(!gone.has(x.id))for(const a of assetRefs(x.html||''))refs.add(a);for(const [id,x] of recoverablePatches)if(!gone.has(id))for(const a of assetRefs(x.html||''))refs.add(a)
  const dead=new Set<string>();for(const k of ids)for(const a of assetRefs(get(k)?.html||''))if(!refs.has(a))dead.add(a)
- await safe(db.transaction('rw',[db.entries,db.assets,db.history,db.progress,db.positions],async()=>{
-  assertNoFailedWrites();await db.entries.bulkDelete(ids);await db.progress.bulkDelete(ids);await db.positions.bulkDelete(ids);await db.history.where('card').anyOf(ids).delete();await db.assets.bulkDelete([...dead])
+ // The recovery queue must stay fenced through the atomic content delete.
+ // A checkpoint can contain a shared saved-image reference without a staged
+ // copy; never let it arrive between a clean journal check and asset removal.
+ const deleteRows=()=>safe(db.transaction('rw',[db.entries,db.assets,db.history,db.progress,db.positions],async()=>{
+  assertWrite();assertNoFailedWrites();await db.entries.bulkDelete(ids);await db.progress.bulkDelete(ids);await db.positions.bulkDelete(ids);await db.history.where('card').anyOf(ids).delete();await db.assets.bulkDelete([...dead])
  }))
+ if(dead.size){
+  let checked=false
+  try{await (await import('../recovery/notes-recovery')).prepareRecoveryReplacement(activeSelectionRaw,false,async()=>{checked=true;assertWrite();assertNoFailedWrites();await deleteRows()})}
+  catch(e){if(checked)throw e;throw Error('Restore or explicitly discard Recovery drafts before permanently deleting saved attachments. No files or attachments were deleted.',{cause:e})}
+ }else await deleteRows()
  const parents=[...new Set(ids.map(k=>get(k)?.parentId).filter((x):x is string=>x!==undefined))],related=new Set<string>();for(const k of ids)affectedLinkNotes(get(k),related)
  for(const k of ids){pendingDraftIds.delete(k);manualLegacyDraftIds.delete(k);const x=get(k);if(!x)continue;removeStickyIndex(x);index(x,true);groups.get(x.parentId)?.delete(k);removeTitle(k);items.delete(k);groups.delete(k);progress.delete(k);positions.delete(k);recoverableEntries.delete(k);recoverablePatches.delete(k);dirtyPositions.delete(k)}changed({kind:'entries',parents,ids,structure:true,...(related.size?{linkedNotes:[...related]}:{})})
  })}
