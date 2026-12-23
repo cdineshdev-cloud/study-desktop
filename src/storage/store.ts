@@ -333,7 +333,7 @@ export async function searchCommittedPage(query:string,after:SearchCursor|null,l
    }catch(e){fail(e)}}
   }catch(e){fail(e)}
  })
- while(scanned<budget&&rows.length<limit){check();const page=await batch(last,Math.min(32,budget-scanned));check();if(!page.values.length){more=false;break}
+ while(scanned<budget&&rows.length<limit){check();const page=await batch(last,Math.min(256,budget-scanned));check();if(!page.values.length){more=false;break}
   let processed=0,start=performance.now()
   for(const entry of page.values){check();const committed=get(entry.id);if(!committed)throw Error('Workspace changed during search. Try again.')
    scanned++;processed++;last=entry.id
@@ -370,10 +370,10 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState!==
 window.addEventListener('study-library-replaced',stopBodyIndex)
 window.addEventListener('storage',()=>{try{if(selectionRaw()!==activeSelectionRaw)stopBodyIndex()}catch{stopBodyIndex()}})
 /** Same durable ID-key order and exact search predicate as normal pager. */
-export async function searchSelectiveCommittedPage(query:string,after:SearchCursor|null,limit=50,budget=96,signal?:AbortSignal,beforeFallback?:()=>Promise<void>):Promise<SearchPage>{
+export async function searchSelectiveCommittedPage(query:string,after:SearchCursor|null,limit=50,budget=96,signal?:AbortSignal,beforeFallback?:()=>Promise<void>,fallbackBudget=budget):Promise<SearchPage>{
  // Spotlight may preflight a ready selective index immediately after title
  // preview. Keep its existing debounce before any full durable cursor scan.
- const fallback=async()=>{if(!signal?.aborted&&beforeFallback)await beforeFallback();return searchCommittedPage(query,after,limit,budget,signal)}
+ const fallback=async()=>{if(!signal?.aborted&&beforeFallback)await beforeFallback();return searchCommittedPage(query,after,limit,Number.isSafeInteger(budget)&&budget>=1&&budget<=256?fallbackBudget:budget,signal)}
  const q=norm(query)
  if(q.length<3||q.length>4096||!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(budget)||budget<1||budget>256)return fallback()
  if(!bodyReady||bodyReady.version!==bodyWorkerVersion()){if(bodyReady)stopBodyIndex();scheduleBodyIndex();return fallback()}
