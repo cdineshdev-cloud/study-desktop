@@ -1,3 +1,4 @@
+import {LINKED_FLOWCHART_SELECTOR,mountLinkedFlowchart} from '../features/flowcharts/linked-flowchart'
 import {beginOperationProgress,subscribeOperationProgress,getOperationProgress,getServerOperationProgress} from './operation-progress'
 import React,{useEffect,useState} from 'react'
 import {type Entry,type Asset,uid,db,toast,link,clean,assertWrite,saveUploadedAsset,beginAttachmentIngestion} from '../storage/store'
@@ -73,16 +74,16 @@ export function B({label,children,on,cls='',disabled=false}:{label:string,childr
 export function DialogOperationPill(){
  const progress=React.useSyncExternalStore(subscribeOperationProgress,getOperationProgress,getServerOperationProgress)
  if(!progress)return null
- const kind=progress.kind==='import'?'Import':progress.kind==='export'?'Export':'Compress'
+ const kind=progress.kind==='import'?'Import':progress.kind==='export'?'Export':progress.kind==='save'?'Saving':progress.kind==='prepare'?'Preparing':'Compress'
  return <div className="dialog-operation-island" role="status" aria-label="Operation progress">
-  <span><strong>{kind}</strong><span className="dialog-operation-phase"> · {progress.phase}</span></span>
+  <span><strong>{kind}</strong><span className="dialog-operation-phase"> · {progress.phase}{progress.fileName?' · '+progress.fileName:''}</span>{progress.savingFiles?.length&&(progress.kind!=='save'||progress.savingFiles.length>1)?<small> Saving {progress.savingFiles.join(', ')}</small>:null}{progress.preparingFiles?.length&&progress.kind!=='prepare'?<small> Preparing highlights {progress.preparingFiles.join(', ')}</small>:null}</span>
   <span className="dialog-operation-percent">{progress.percent===null?'Working…':Math.round(progress.percent)+'%'}</span>
   <progress aria-label={progress.phase} max={100} value={progress.percent===null?undefined:progress.percent}/>
  </div>
 }
 type Body=React.ReactNode|((close:()=>void)=>React.ReactNode)
-export function modal(name:string,body:Body,submit?:string,action?:(data:FormData)=>unknown,danger=false,cls=''){
- const el=document.createElement('dialog'),root=createRoot(el);el.className=cls;const operationDialog=['Backups & storage','Replace this desktop?','Appearance'].includes(name);if(operationDialog)el.dataset.operationDialog='';document.body.append(el);el.setAttribute('aria-label',name)
+export function modal(name:string,body:Body,submit?:string,action?:(data:FormData)=>unknown,danger=false,cls='',allowAccidentalClose?:()=>boolean){
+ const el=document.createElement('dialog'),root=createRoot(el);el.className=cls;const operationDialog=['Backups & storage','Replace this desktop?','Appearance','Add linked sticky'].includes(name);if(operationDialog)el.dataset.operationDialog='';document.body.append(el);el.setAttribute('aria-label',name)
  const previous=document.activeElement instanceof HTMLElement?document.activeElement:null
  let closed=false
  const close=()=>{if(el.open)el.close()}
@@ -90,9 +91,9 @@ export function modal(name:string,body:Body,submit?:string,action?:(data:FormDat
   const [msg,error]=useState(''),[busy,set]=useState(false)
   const running=React.useRef(false)
   useEffect(()=>{el.showModal();el.querySelector<HTMLInputElement>('input:not([type=hidden]),textarea')?.focus()},[])
-  useEffect(()=>{const cancel=(e:Event)=>{if(running.current)e.preventDefault()};el.addEventListener('cancel',cancel);return ()=>el.removeEventListener('cancel',cancel)},[])
+  useEffect(()=>{const cancel=(e:Event)=>{if(running.current||allowAccidentalClose&&!allowAccidentalClose())e.preventDefault()};el.addEventListener('cancel',cancel);return ()=>el.removeEventListener('cancel',cancel)},[])
   return <form onSubmit={async e=>{e.preventDefault();if(running.current||!submit)return;running.current=true;set(true);try{await action?.(new FormData(e.currentTarget));close()}catch(e){if(!closed){error((e as Error).message||'Unable to complete this action.');set(false)}running.current=false}}}>
-  <div className={'row justify-between mb-3'+(operationDialog?' operation-dialog-header':'')}><h2>{name}</h2><B label="Close dialog" disabled={busy} on={close}><X/></B>{operationDialog&&<DialogOperationPill/>}</div>
+  <div className={'row justify-between mb-3'+(operationDialog?' operation-dialog-header':'')}><h2>{name}</h2><B label="Close dialog" disabled={busy} on={()=>{if(!allowAccidentalClose||allowAccidentalClose())close()}}><X/></B>{operationDialog&&<DialogOperationPill/>}</div>
   {typeof body==='function'?body(close):body}<div role="alert" className="delete">{msg}</div>
   {submit&&<div className="actions"><B label="Cancel" disabled={busy} on={close}>Cancel</B><button disabled={busy} className={danger?'danger':'primary'}>{busy?'Working…':submit}</button></div>}</form>
  }
@@ -268,12 +269,13 @@ export function mountMedia(el:HTMLElement,a:MediaAttrs,edit?:(data:MediaAttrs)=>
  return ()=>{live=false;observer?.disconnect();stopPreview();el.querySelectorAll('audio,video').forEach(p=>(p as HTMLMediaElement).pause());if(url)URL.revokeObjectURL(url)}
 }
 export function videoId(src:string){try{const u=new URL(src);if(!/^(www\.|m\.)?(youtu\.be|youtube\.com|youtube-nocookie\.com)$/.test(u.hostname))return '';const id=u.searchParams.get('v')||u.pathname.split('/').pop()||'';return /^[a-zA-Z0-9_-]{11}$/.test(id)?id:''}catch{return ''}}
-export function Rich({html}:{html:string}){
+export function Rich({html,resolveAttachment}:{html:string;resolveAttachment?:(id:string)=>Promise<Asset|undefined>}){
  const ref=React.useRef<HTMLDivElement>(null)
  useEffect(()=>{const root=ref.current!;root.innerHTML=clean(html)
  let alive=true
- const dispose=Array.from(root.querySelectorAll('figure'),el=>mountMedia(el,{...el.dataset}))
+ const dispose=Array.from(root.querySelectorAll<HTMLElement>('figure[data-asset],figure[data-src]'),el=>mountMedia(el,{...el.dataset},undefined,undefined,resolveAttachment))
+ dispose.push(...Array.from(root.querySelectorAll<HTMLElement>(LINKED_FLOWCHART_SELECTOR),el=>mountLinkedFlowchart(el,el.getAttribute('data-flowchart')||'')))
  if(root.querySelector('pre'))import('./editor/syntax').then(m=>{if(alive)root.querySelectorAll('pre').forEach(el=>{if((el.textContent?.length||0)<50000)m.paint(el)})}).catch(()=>{})
- return ()=>{alive=false;dispose.forEach(fn=>fn())}},[html])
+ return ()=>{alive=false;dispose.forEach(fn=>fn())}},[html,resolveAttachment])
  return <div className="rich" ref={ref}/>
 }

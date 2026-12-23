@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {beginOperationProgress,getOperationProgress,getServerOperationProgress,subscribeOperationProgress,reportPortableProgress} from '../src/shared/operation-progress.ts'
+import {beginDelayedOperationProgress,beginOperationProgress,getOperationProgress,getServerOperationProgress,subscribeOperationProgress,reportPortableProgress} from '../src/shared/operation-progress.ts'
 
 test('phase-specific measured progress, no invented denominator or completion',()=>{
  assert.equal(getOperationProgress(),null);assert.equal(getServerOperationProgress(),null)
@@ -52,4 +52,19 @@ test('overlapping compression and backup are scoped; late updates and failures n
   finally{other.end()}
  }finally{a.end();b.end();backup.end();off();bad()}
  assert.equal(getOperationProgress(),null);assert.ok(notifications>=5)
+})
+
+test('delayed saving/preparing show only actual pending operations, with filenames and existing backup priority',async()=>{
+ const sleep=ms=>new Promise(r=>setTimeout(r,ms)),notifications=[]
+ const off=subscribeOperationProgress(()=>notifications.push(getOperationProgress()))
+ const fast=beginDelayedOperationProgress('save','Saving locally','Fast.notes',15);fast.end()
+ await sleep(30);assert.equal(getOperationProgress(),null);assert.deepEqual(notifications,[])
+ const a=beginDelayedOperationProgress('save','Saving locally','One.notes',15),b=beginDelayedOperationProgress('save','Saving locally','Two.terms',15),prep=beginDelayedOperationProgress('prepare','Preparing highlights','Three.terms',15)
+ try{
+  assert.equal(getOperationProgress(),null);await sleep(30)
+  assert.equal(getOperationProgress().kind,'save');assert.equal(getOperationProgress().percent,null);assert.deepEqual(getOperationProgress().savingFiles,['One.notes','Two.terms']);assert.deepEqual(getOperationProgress().preparingFiles,['Three.terms'])
+  const backup=beginOperationProgress('export','Exporting media');try{assert.equal(getOperationProgress().kind,'export');assert.deepEqual(getOperationProgress().savingFiles,['One.notes','Two.terms'])}finally{backup.end()}
+  a.end();assert.deepEqual(getOperationProgress().savingFiles,['Two.terms']);b.end();assert.equal(getOperationProgress().kind,'prepare');assert.equal(getOperationProgress().fileName,'Three.terms')
+ }finally{a.end();b.end();prep.end();off()}
+ assert.equal(getOperationProgress(),null)
 })

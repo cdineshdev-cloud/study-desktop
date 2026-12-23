@@ -1,5 +1,6 @@
+import {saveCollectionItemWithProgress} from './manual-save-progress'
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
-import {get,kids,match,norm,put,markDraftPending,markDraftSaved,saveCollectionItemManual,toast,type Asset,type Entry,type Kind,type StudyChange} from '../storage/store'
+import {get,kids,match,norm,put,markDraftPending,markDraftSaved,toast,type Asset,type Entry,type Kind,type StudyChange} from '../storage/store'
 import {COLLECTION_NEW_ITEM,displayFileName,notifyCollectionDraftActions,registerCollectionDraftActions,registerCollectionGuard} from '../desktop/collection-routing'
 export type StudyCollectionProps={id:string;childId?:string;onOpenChild:(id?:string)=>void;active?:boolean}
 export function useStudyCollectionRows(id:string,kind:Kind,query:string){
@@ -40,7 +41,7 @@ export function useManualStudyDraft(owner:string,initial:Entry,expected:Entry|un
    const snapshot={...current.current,...fields,updated:Date.now()}
    if(!snapshot.name.trim())throw Error('Enter a title.')
    // A clean existing edit is only a close, not a gratuitous rewrite.
-   const shouldWrite=!originalExpected||dirtyRef.current;const saved=shouldWrite?await saveCollectionItemManual(snapshot,[...staged.current.values()],originalExpected):originalExpected!
+   const shouldWrite=!originalExpected||dirtyRef.current;const saved=shouldWrite?await saveCollectionItemWithProgress(snapshot,[...staged.current.values()],originalExpected):originalExpected!
    clear();busyRef.current=false;setBusy(false);after?.(saved);return shouldWrite
   }catch(e){setError(e instanceof Error?e.message:'Could not save. Your draft is still open.');busyRef.current=false;setBusy(false);return false}
  }

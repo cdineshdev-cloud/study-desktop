@@ -2,7 +2,7 @@
  * Never persisted as document data. */
 import {get,chain,title,names,trashed,isCollection,collectionItemKind,collectionExtensions,collectionFilename,STICKY_LABEL,type Entry} from '../storage/store'
 export const COLLECTION_NEW_ITEM='@new'
-export type CollectionViewProps={id:string,childId?:string,onOpenChild:(id?:string)=>void,active?:boolean,onMinimize?:()=>void}
+export type CollectionViewProps={id:string,childId?:string,onOpenChild:(id?:string)=>void,active?:boolean,onMinimize?:()=>void,onOpenFile?:(id:string)=>void}
 type Guard={canLeave:()=>boolean|Promise<boolean>,handleBack:()=>boolean|Promise<boolean>}
 const guards=new Map<string,Guard>(),leaving=new Map<string,Promise<boolean>>()
 export function registerCollectionGuard(ownerId:string,guard:Guard){

@@ -139,6 +139,19 @@ try{
   await click('Add concept',active());await until(()=>control('Concept text'),'new concept editor')
   assert.equal(draftRow(c.id),undefined);await field('Concept text','Temporary name');await until(()=>draftRow(c.id)?.childName==='Temporary name','island draft name');await field('Concept text','தமிழ் concept');assert.equal(draftRow(c.id)?.name,'QA Concepts.concept');assert.equal(draftRow(c.id)?.childName,'தமிழ் concept');await field('Concept topic','இணையம்');await field('Concept memory trick','Memory phrase')
   const ed=await until(editor,'rich concept extra');ed.commands.setContent('<p><strong>தமிழ்</strong> Extra</p>',{emitUpdate:true})
+  assert.equal(control('Meaning'),null);assert.equal(control('Tamil Meaning'),null)
+  const fetchBefore=globalThis.fetch,calls=[]
+  globalThis.fetch=async(url,opts)=>{calls.push({url:String(url),opts});return {ok:true,json:async()=>[{meanings:[{definitions:[{definition:'Synthetic concept definition',example:'Example concept',synonyms:['idea'],antonyms:['nonexample']}]}]}]}}
+  try{
+   assert.equal(calls.length,0);await click('AI Prompt',active());assert.match(clipboard,/Concept: தமிழ் concept/);assert.match(clipboard,/Memory Trick:/);assert.match(clipboard,/Extra:/);assert.equal(calls.length,0)
+   await click('Look up (online)',active());await until(()=>active().textContent.includes('Synthetic concept definition'),'explicit lookup suggestion')
+   assert.equal(calls.length,1);assert.equal(calls[0].url,'https://api.dictionaryapi.dev/api/v2/entries/en/'+encodeURIComponent('தமிழ் concept'));assert.equal(calls[0].opts.credentials,'omit');assert.equal(calls[0].opts.referrerPolicy,'no-referrer');assert.doesNotMatch(ed.getHTML(),/Synthetic concept definition/)
+   await click('Add dictionary details to Extra',active());await until(()=>ed.getHTML().includes('Synthetic concept definition'),'explicit insertion');
+   assert.match(ed.getHTML(),/<strong>தமிழ்<\/strong>/);assert.equal(control('Concept memory trick').value,'Memory phrase');assert.equal(await module.db.assets.count(),0);assert.equal(module.kids(c.id).length,0)
+   assert.equal(button('Add dictionary details to Extra',active()).disabled,true)
+   await field('Concept text','Different');assert.equal(button('Add dictionary details to Extra',active()),null);await field('Concept text','தமிழ் concept')
+  }finally{globalThis.fetch=fetchBefore}
+
   const before=editor().getHTML();await click('Insert image',active());await selectFile(new File(['not raster'],'example.png',{type:'image/png'}));await until(()=>document.querySelector('#toast')?.textContent.includes('Choose a supported raster image'),'nonraster rejection');assert.equal(editor().getHTML(),before);assert.equal(await module.db.assets.count(),0)
   await click('Insert image',active());await selectFile(new File([png],'qa-original.png',{type:'image/png'}))
   await until(()=>/figure data-asset/.test(editor().getHTML()),'staged attachment visible')
@@ -147,11 +160,20 @@ try{
   concept=module.kids(c.id)[0];assert.equal(concept.name,'தமிழ் concept');assert.equal(concept.label,'இணையம்');assert.equal(concept.trick,'Memory phrase');assert.match(concept.html,/<strong>தமிழ்<\/strong>/)
   asset=(await module.db.assets.toArray())[0];assert.ok(asset);await assertWebp(asset.blob);assert.ok(concept.html.includes(asset.id));html=concept.html
  })
- await test('Flashcard front hides answer, back shows full details; edit retains exact rich HTML; optional topic',async()=>{
-  await click('Flashcard',active());await until(()=>!active().textContent.includes('Memory phrase'),'front hides details')
+ await test('Flashcard front hides answer, back shows Memory Trick only; Info shows Extra; edit retains exact rich HTML',async()=>{
+  const spoken=[],localVoice={localService:true,lang:'ta-IN'},cloudVoice={localService:false,lang:'ta-IN'}
+  const speech={getVoices:()=>[cloudVoice,localVoice],cancel(){},speak:u=>spoken.push(u)}
+  set('speechSynthesis',speech);Object.defineProperty(dom.window,'speechSynthesis',{value:speech,configurable:true});set('SpeechSynthesisUtterance',class{constructor(text){this.text=text}})
+  await click('Pronounce தமிழ் concept',active());assert.equal(spoken.length,1);assert.equal(spoken[0].voice,localVoice);assert.equal(spoken[0].text,'தமிழ் concept')
+  speech.getVoices=()=>[cloudVoice];await click('Pronounce தமிழ் concept',active());assert.equal(spoken.length,1)
+  await click('Flashcard',active());await until(()=>!active().textContent.includes('Memory phrase'),'front hides details');assert.equal(button('Concept details: தமிழ் concept',active()),null)
   await click('Flip to details: தமிழ் concept',active());await until(()=>active().textContent.includes('Memory phrase'),'back memory')
-  assert.ok(active().textContent.includes('தமிழ் Extra'))
-  await click('Edit தமிழ் concept',active());await field('Concept topic','')
+  assert.ok(!active().textContent.includes('தமிழ் Extra'))
+  const info=button('Concept details: தமிழ் concept',active());assert.ok(info);info.focus();await click('Concept details: தமிழ் concept',active());await until(()=>dialog()?.getAttribute('aria-label')==='Concept details','concept details dialog')
+  const region=dialog().querySelector('[aria-label="Extra details"]');assert.match(region.textContent,/தமிழ் Extra/);assert.ok(region.querySelector('strong'));assert.ok(region.querySelector('[data-asset]'));assert.doesNotMatch(region.textContent,/Memory phrase/)
+  assert.equal(draftRow(c.id),undefined);assert.equal(module.get(concept.id).html,html);assert.equal(await module.db.assets.count(),1)
+  await click('Close dialog',dialog());await until(()=>!dialog(),'details closed');assert.equal(document.activeElement,info);assert.ok(active().textContent.includes('Memory phrase'))
+  await click('Flashcard',active());await click('Open concept: தமிழ் concept',active());await field('Concept topic','')
   await until(editor,'existing rich extra');await save();await until(()=>module.get(concept.id).label==='','optional topic saved')
   assert.equal(module.get(concept.id).html,html);assert.equal(await module.db.assets.count(),1);await until(()=>active().textContent.includes('No topic'),'ungrouped concept')
  })
@@ -168,12 +190,24 @@ try{
   allowDiscard=false;await click('Shell Back');await sleep(80);assert.equal(control('Concept text').value,'Do not persist')
   await click('Toggle active');await sleep(70);assert.equal(control('Concept text').value,'Do not persist');await click('Toggle active')
   await click('Open flowcharts');await sleep(80);assert.equal(control('Concept text').value,'Do not persist')
-  assert.deepEqual(savedCounts(),{concepts:1,flows:0});await field('Concept text','');assert.equal(await saveFromIsland(c.id),false);assert.ok(draftRow(c.id));await until(()=>active().textContent.includes('Enter a concept title'),'invalid concept title error');allowDiscard=true;await click('Cancel concept edit',active());await until(()=>button('Add concept',active()),'discard returned list')
+  assert.deepEqual(savedCounts(),{concepts:1,flows:0});assert.equal(await saveFromIsland(c.id),false);await until(()=>active().textContent.includes('Memory Trick is required.'),'required memory validation');assert.equal(module.kids(c.id).length,1);await field('Concept text','');assert.equal(await saveFromIsland(c.id),false);assert.ok(draftRow(c.id));await until(()=>active().textContent.includes('Enter a concept title'),'invalid concept title error');allowDiscard=true;await click('Cancel concept edit',active());await until(()=>button('Add concept',active()),'discard returned list')
   assert.deepEqual(savedCounts(),{concepts:1,flows:0});assert.equal(draftRow(c.id),undefined);assert.equal(await module.db.assets.count(),1)
   await click('Open flowcharts');await until(()=>button('Create flowchart',active()),'flowchart list')
  })
  await test('Flowchart valid local Mermaid preview required, manual Save creates only one diagram and Copy source works',async()=>{
+  const openDocs=async()=>{const details=active().querySelector('.collection-flow-docs');details.open=true;details.dispatchEvent(new Event('toggle'));await until(()=>control('Search Mermaid documentation'),'offline docs opened')}
+  await openDocs();assert.ok(active().textContent.includes('30 diagram types'))
+  await field('Search Mermaid documentation','sequence diagram');await until(()=>button('Copy example: Sequence diagram',active()),'searched example');assert.equal(button('Copy example: Gantt chart',active()),null)
+  await click('Copy example: Sequence diagram',active());assert.match(clipboard,/sequenceDiagram/)
+  await click('Preview example: Sequence diagram',active());await until(()=>active().querySelector('.collection-flow-docs .flowchart-diagram'),'local docs example preview')
+  await click('Use example: Sequence diagram',active());await until(()=>control('Flowchart code'),'new example draft');assert.match(control('Flowchart code').value,/sequenceDiagram/);assert.equal(module.kids(f.id).length,0)
+  await click('Cancel flowchart edit',active());await until(()=>button('Create flowchart',active()),'example discarded');assert.equal(module.kids(f.id).length,0)
   await click('Create flowchart',active());await field('Flowchart title','QA chart')
+  const initialSource=control('Flowchart code').value
+  await openDocs();await field('Search Mermaid documentation','pie chart');await until(()=>button('Use example: Pie chart',active()),'searched pie')
+  allowDiscard=false;await click('Use example: Pie chart',active());assert.equal(control('Flowchart code').value,initialSource)
+  allowDiscard=true;await click('Use example: Pie chart',active());assert.match(control('Flowchart code').value,/pie title/);assert.equal(module.kids(f.id).length,0)
+  active().querySelector('.collection-flow-docs').open=false;active().querySelector('.collection-flow-docs').dispatchEvent(new Event('toggle'))
   await field('Flowchart code','%%{init:{}}%%\nflowchart LR\n A-->B')
   await until(()=>active().textContent.includes('disabled'),'unsafe source rejected');assert.equal(saveButton().disabled,true);assert.equal(module.kids(f.id).length,0);assert.equal(await saveFromIsland(f.id),false);assert.ok(draftRow(f.id));await until(()=>active().textContent.includes('Valid preview required'),'invalid flowchart error')
   const code='flowchart LR\n A[தமிழ் concept] --> B[Review]'

@@ -6,9 +6,11 @@ import {type Entry,type Position,type StudyChange,isCollection,items,groups,posi
 import {B,Icon,modal,field,pick,storeFile,wallpaper} from '../shared/common'
 import Finder from '../desktop/finder'
 import {useEntrySnapshot} from '../storage/entry-subscription'
-import {displayFileName,displayPath,resolveWindowTarget,availableCollectionRoute,canLeaveCollection,handleCollectionBack,type CollectionViewProps} from '../desktop/collection-routing'
+import {COLLECTION_NEW_ITEM,displayFileName,displayPath,resolveWindowTarget,availableCollectionRoute,canLeaveCollection,handleCollectionBack,type CollectionViewProps} from '../desktop/collection-routing'
 import Deck from '../features/terms/deck'
 import DynamicIsland from '../desktop/dynamic-island'
+import SelectionTerms from '../desktop/selection-terms'
+import TermPreview from '../desktop/term-preview'
 import {ConceptDocument,FlowchartDocument} from '../features/legacy/study-files'
 import {draft,schedule,saveDraft,flushAll} from '../shared/editor/drafts'
 import SaveStatus from '../shared/editor/save-status'
@@ -25,7 +27,7 @@ const StickyCollection=lazy(()=>import('../features/sticky/sticky-collection'))
 const PortableBackupPanel=lazy(()=>import('../backup/portable-backup-panel').then(m=>({default:m.PortableBackupPanel})))
 const StartupLibraryRecovery=lazy(()=>import('../backup/portable-backup-panel').then(m=>({default:m.LibraryRecovery})))
 const mobile=()=>matchMedia('(max-width:650px), (max-height:480px) and (pointer:coarse)').matches
-type Win={key:string,id:string,childId?:string,back:string[],forward:string[],min:boolean,p:Position,z:number}
+type Win={key:string,id:string,childId?:string,termPrefill?:string,back:string[],forward:string[],min:boolean,p:Position,z:number}
 let serial=10
 function initialPos(key:string,i:number):Position{
  const old=positions.get(key),w=Math.min(innerWidth-24,Math.max(340,Math.min(880,innerWidth*.72))),h=Math.min(innerHeight-90,Math.max(310,innerHeight*.76))
@@ -212,8 +214,8 @@ function Document({id}:{id:string}){
  <SaveStatus id={id} detail={isCard&&!name.trim()?'Untitled draft (not included in study)':'This browser only'}/></article>
 }
 type NavKind='direct'|'back'|'forward'
-type WindowContentProps={id:string,childId?:string,windowKey:string,flowActive:boolean,collectionActive:boolean,back:string|undefined,forward:string|undefined,onOpen:(id:string)=>void,onNav:(key:string,to:string,kind?:NavKind)=>void,onChild:(key:string,childId?:string)=>void,onMinimize:(key:string)=>void,onTrash:()=>void,onAppearance:()=>void,onBackup:()=>void,onSpotlight:()=>void}
-const WindowContent=React.memo(function WindowContent({id,childId,windowKey,flowActive,collectionActive,back,forward,onOpen,onNav,onChild,onMinimize,onTrash,onAppearance,onBackup,onSpotlight}:WindowContentProps){
+type WindowContentProps={id:string,childId?:string,termPrefill?:string,windowKey:string,flowActive:boolean,collectionActive:boolean,back:string|undefined,forward:string|undefined,onOpen:(id:string)=>void,onNav:(key:string,to:string,kind?:NavKind)=>void,onChild:(key:string,childId?:string)=>void,onMinimize:(key:string)=>void,onTrash:()=>void,onAppearance:()=>void,onBackup:()=>void,onSpotlight:()=>void}
+const WindowContent=React.memo(function WindowContent({id,childId,termPrefill,windowKey,flowActive,collectionActive,back,forward,onOpen,onNav,onChild,onMinimize,onTrash,onAppearance,onBackup,onSpotlight}:WindowContentProps){
  const x=useEntrySnapshot(id)
  const navigate=useCallback((to:string)=>onNav(windowKey,to),[windowKey,onNav])
  const goBack=useCallback(()=>{if(back!==undefined)onNav(windowKey,back,'back')},[windowKey,onNav,back])
@@ -223,8 +225,8 @@ const WindowContent=React.memo(function WindowContent({id,childId,windowKey,flow
  if(id&&!x)return null
  if(!x||x.type==='folder')return <Finder key={id} id={id} onOpen={onOpen} onNavigate={navigate} onBack={goBack} onForward={goForward} canBack={back!==undefined} canForward={forward!==undefined} onTrash={onTrash} onAppearance={onAppearance} onBackup={onBackup} onSpotlight={onSpotlight}/>
  if(isCollection(x.type)){
-  const props:CollectionViewProps={id,childId,onOpenChild,active:collectionActive,onMinimize:minimizeOwner}
-  if(x.type==='deck')return <Deck key={id} {...props}/>
+  const props:CollectionViewProps={id,childId,onOpenChild,active:collectionActive,onMinimize:minimizeOwner,onOpenFile:onOpen}
+  if(x.type==='deck')return <Deck key={id} {...props} termPrefill={termPrefill}/>
   const Collection=x.type==='notes'?NotesCollection:x.type==='concepts'?ConceptsCollection:x.type==='flowcharts'?FlowchartsCollection:StickyCollection
   return <LazyOutletBoundary label={displayFileName(x)}><Suspense fallback={<p className="muted" role="status">Opening file…</p>}><Collection key={id} {...props}/></Suspense></LazyOutletBoundary>
  }
@@ -289,7 +291,7 @@ function App(){
    try{
     if(!await flushWindow(w)||!sameWindow(w))return
     if(!availableCollectionRoute(w.id,childId)){toast('This item is no longer available.');return}
-    setWins(a=>a.map(x=>x.key===key&&x.id===w.id&&x.childId===w.childId?{...x,childId}:x))
+    setWins(a=>a.map(x=>x.key===key&&x.id===w.id&&x.childId===w.childId?{...x,childId,termPrefill:undefined}:x))
    }catch(e){toast(e instanceof Error?e.message:'Keep the draft open and retry.')}
    finally{routeLocks.current.delete(key)}
   })()
@@ -311,6 +313,18 @@ function App(){
    return [...a,{key:crypto.randomUUID(),id:owner,childId,back:[],forward:[],min:false,z:++serial,p:initialPos(owner||'desktop',a.length)}]
   })
  },[raise,onChild])
+ const openSelectedTerm=useCallback((id:string,text:string)=>{
+  const target=get(id);if(!target||target.type!=='deck'||trashed(id))throw Error('Choose an available Terms file.')
+  const existing=latest.current.find(w=>w.id===id)
+  if(existing&&(existing.childId!==undefined||routeLocks.current.has(existing.key)))throw Error('Finish or cancel the open term in that file first. Your selected text is unchanged.')
+  // Let the destination chooser close and restore prior focus first. Do not
+  // flush or close the source editor: its draft remains open.
+  setTimeout(()=>{if(get(id)?.type!=='deck'||trashed(id)){toast('Terms file no longer available.');return}
+   setDockOpen(false);setWins(a=>{const found=a.find(w=>w.id===id);if(found){if(found.childId!==undefined||routeLocks.current.has(found.key))return a;return a.map(w=>w.key===found.key?{...w,min:false,z:++serial,childId:COLLECTION_NEW_ITEM,termPrefill:text}:w)}
+    return [...a,{key:crypto.randomUUID(),id,childId:COLLECTION_NEW_ITEM,termPrefill:text,back:[],forward:[],min:false,z:++serial,p:initialPos(id,a.length)}]
+   })
+  },0)
+ },[])
  const nav=useCallback((key:string,to:string,kind:NavKind='direct')=>{
   if(document.querySelector('[data-win="'+key+'"] [data-attachment-busy]')){toast('Wait for the attachment to finish.');return}
   const current=latest.current.find(w=>w.key===key)
@@ -452,7 +466,7 @@ function App(){
  <B cls="phone" label="Back" on={()=>backFromWindow(w,back)}><ChevronLeft/></B>
  <strong className="truncate">{x?displayFileName(x):'Desktop'}</strong><B cls="phone phone-minimize" label="Minimize window" on={showDesktop}><Minus/></B><B cls="phone" label="Close window" on={()=>close(w.key)}><X/></B></header>
  <div className="panel">
- {<WindowContent key={w.id} id={w.id} childId={w.childId} windowKey={w.key} flowActive={x?.type==='flowchart'&&active} collectionActive={isCollection(x?.type)&&active} back={back} forward={forward} onOpen={open} onNav={nav} onChild={onChild} onMinimize={minimize} {...callbacks}/>}</div>
+ {<WindowContent key={w.id} id={w.id} childId={w.childId} termPrefill={w.termPrefill} windowKey={w.key} flowActive={x?.type==='flowchart'&&active} collectionActive={isCollection(x?.type)&&active} back={back} forward={forward} onOpen={open} onNav={nav} onChild={onChild} onMinimize={minimize} {...callbacks}/>}</div>
  {!phone&&!w.p.max&&!w.p.snap&&resizeEdges.map(edge=>edge==='se'?<button key={edge} type="button" className="resize-handle resize-se" data-resize-edge={edge} aria-label="Resize window with arrow keys" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown" title="Resize window; arrow keys, Shift for fine adjustment" onPointerDown={e=>drag(e,w,edge)} onKeyDown={e=>resizeWithKeyboard(e,w)}/>:<div key={edge} className={'resize-handle resize-'+edge} data-resize-edge={edge} aria-hidden="true" onPointerDown={e=>drag(e,w,edge)}/>)}</section>
  })}</div>
 
@@ -469,6 +483,8 @@ function App(){
  </div>}
  {dockMenu&&menuWin&&dockShown&&<DockContextMenu request={dockMenu} label={menuLabel} actions={menuActions} onClose={closeDockMenu}/>}
  <DynamicIsland dockVisible={dockShown&&wins.length>0}/>
+ <SelectionTerms onOpen={openSelectedTerm}/>
+ <TermPreview onOpen={open}/>
  <OfflineUpdateAnnouncement/>
  </>
 }

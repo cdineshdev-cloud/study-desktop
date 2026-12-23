@@ -111,7 +111,25 @@ try{
    assert.equal(calls.length,1);assert.equal(calls[0].url,'https://api.dictionaryapi.dev/api/v2/entries/en/test%20term');assert.equal(calls[0].opts.credentials,'omit')
    assert.equal(dialog().querySelector('[aria-label=Meaning]').value,'Original meaning');await formAction('Use definition in Meaning');assert.equal(dialog().querySelector('[aria-label=Meaning]').value,'Synthetic dictionary definition')
    assert.equal(await module.db.entries.count(),4);assert.equal(await module.db.assets.count(),0)
-   await formAction('AI Prompt');assert.equal(calls.length,1)
+   const ed=dialog().querySelector('.editor.tiptap').editor;ed.commands.setContent('<p>Keep my Tamil தமிழ் content</p>',{emitUpdate:true})
+   await formAction('Add dictionary details to Extra')
+   assert.match(ed.getHTML(),/Keep my Tamil தமிழ் content/);assert.match(ed.getHTML(),/A test example/);assert.match(ed.getHTML(),/sample/);assert.match(ed.getHTML(),/real/)
+   assert.ok([...dialog().querySelectorAll('button')].find(b=>b.textContent==='Details added')?.disabled)
+   const before=ed.getHTML();await formAction('Examples');assert.equal(ed.getHTML(),before,'Existing chip heading should focus, not append duplicate')
+   await formAction('Antonyms');assert.equal(ed.getHTML(),before)
+   let prompt='';Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>{prompt=value}},configurable:true})
+   await formAction('AI Prompt');assert.equal(calls.length,1);assert.match(prompt,/Word: test term/);assert.match(prompt,/Automatically correct spelling mistakes/);assert.match(prompt,/One simple English sentence with its Tamil translation/);assert.match(prompt,/Synonyms: 3–4 words/);assert.match(prompt,/Antonyms: 2–3 words/)
+   assert.equal(await module.db.entries.count(),4,'Explicit extra insertion is still only a draft')
+   let release;const stale=[]
+   globalThis.fetch=(url,opts)=>{stale.push(opts.signal);return new Promise(r=>{release=()=>r({ok:true,json:async()=>[{meanings:[{definitions:[{definition:'Do not show stale meaning'}]}]}]})})}
+   fill('Text','old term');await formAction('Look up (online)');await until(()=>release,'lookup request')
+   fill('Text','new term');await sleep(50);assert.equal(stale[0].aborted,true);release();await sleep(70)
+   assert.ok(!dialog().querySelector('.term-lookup-result'),'Delayed response for old term cannot attach to new term')
+   assert.equal(dialog().querySelector('[aria-label=Meaning]').value,'Synthetic dictionary definition')
+   const paste=()=>{const e=new Event('paste',{bubbles:true,cancelable:true});Object.defineProperty(e,'clipboardData',{value:{files:[],getData:type=>type==='text/plain'?'Tamil: தமிழ்\nMemory trick: Paste hook தமிழ்\nAntonyms: no':''}});dialog().querySelector('.editor.tiptap').dispatchEvent(e)}
+   paste();await sleep(50);assert.equal(dialog().querySelector('[aria-label="Memory Trick"]').value,'Hook','Paste must not overwrite a user memory trick')
+   fill('Memory Trick','');await sleep(40);paste();await until(()=>dialog().querySelector('[aria-label="Memory Trick"]').value==='Paste hook தமிழ்','Paste extracts only explicit Memory Trick')
+   assert.equal(await module.db.entries.count(),4)
    await formAction('Cancel');await formAction('Discard');await until(()=>!dialog(),'discarded')
   }finally{globalThis.fetch=original}
  })

@@ -3,7 +3,7 @@ import Dexie,{type Table} from 'dexie'
 import DOMPurify from 'dompurify'
 import {DEFAULT_LIBRARY,CONTENT_SCHEMA,PORTABLE_SCHEMA,parseSelection,selectionRaw,switchSelection,inspectExistingLibrary,hasVerifiedPortableLibrary,discoverRetainedLibraries} from './library-pointer'
 import type {IdbSdeskStage} from '../backup/idb-stage'
-import {types,names,allowedParent,isCollection,collectionFilename,type Kind} from './entry-model'
+import {types,names,allowedParent,isCollection,collectionFilename,STICKY_LABEL,type Kind} from './entry-model'
 export * from './entry-model'
 export type Entry={id:string,parentId:string,type:Kind,name:string,updated:number,order:number,slot?:number,trash?:number,star?:boolean,color?:string,symbol?:string,label?:string,html?:string,answer?:string,trick?:string,session?:string,mode?:string,sort?:string,view?:string}
 export const states=['New','Learning','Difficult','Remembered','Mastered'] as const
@@ -23,6 +23,17 @@ let activeSelectionRaw:string|null=null
 let portableFreeze:symbol|null=null
 export const items=new Map<string,Entry>(),groups=new Map<string,Set<string>>(),progress=new Map<string,Progress>(),positions=new Map<string,Position>()
 export const uid=()=>crypto.randomUUID(),root='',get=(id:string)=>items.get(id),title=(x:Entry)=>x.name.trim()||('Untitled '+names[x.type].toLowerCase()),norm=(s:string)=>s.normalize().trim().toLowerCase()
+/** Optional relation metadata uses an existing string field on sticky notes
+ * only. Unknown legacy trick text is not interpreted or silently rewritten. */
+const stickyLinkPrefix='study-note-link:v1:',stickyNoteIndex=new Map<string,Set<string>>()
+export function stickyLinkedNoteId(x:Entry|undefined){if(x?.type!=='note'||x.label!==STICKY_LABEL)return undefined;return /^study-note-link:v1:([\w-]{1,100})$/.exec(x.trick??'')?.[1]}
+export const isLinkableNote=(x:Entry|undefined):x is Entry=>!!x&&x.type==='note'&&x.label!==STICKY_LABEL
+export function stickyNoteMarker(id:string){if(!/^[\w-]{1,100}$/.test(id))throw Error('Choose a valid saved note.');return stickyLinkPrefix+id}
+export function linkedNote(x:Entry){const id=stickyLinkedNoteId(x),note=id?get(id):undefined;return id&&isLinkableNote(note)&&!trashed(id)?note:undefined}
+export function linkedStickyRows(noteId:string){return Array.from(stickyNoteIndex.get(noteId)??[],get).filter((x):x is Entry=>!!x&&!trashed(x.id)&&stickyLinkedNoteId(x)===noteId).sort((a,b)=>b.updated-a.updated||a.id.localeCompare(b.id))}
+function removeStickyIndex(x:Entry|undefined){const id=stickyLinkedNoteId(x);if(!id||!x)return;const ids=stickyNoteIndex.get(id);ids?.delete(x.id);if(!ids?.size)stickyNoteIndex.delete(id)}
+function addStickyIndex(x:Entry){const id=stickyLinkedNoteId(x);if(!id)return;const ids=stickyNoteIndex.get(id)??new Set<string>();ids.add(x.id);stickyNoteIndex.set(id,ids)}
+
 export const kids=(id:string)=>trashed(id)?[]:Array.from(groups.get(id)||[],k=>get(k)!).filter(x=>x&&!x.trash)
 export function chain(id:string){const a:Entry[]=[];let e=get(id);const seen=new Set<string>();while(e&&!seen.has(e.id)){seen.add(e.id);a.push(e);e=get(e.parentId)}return a.reverse()}
 export function path(id:string){return ['Desktop',...chain(id).map(title)].join(' / ')}
@@ -132,14 +143,19 @@ export async function recoverLibraryAtStartup(name:string){
   restoring=true;return selected
  }catch(e){releaseWorkspace();throw e}
 }
-export type StudyChange={kind:'entries'|'progress',parents:string[],ids:string[],structure:boolean}
+export type StudyChange={kind:'entries'|'progress',parents:string[],ids:string[],structure:boolean,linkedNotes?:string[]}
 let queryRevision=0
 export const changed=(detail?:StudyChange)=>{if(!detail||detail.kind==='entries')queryRevision++;return window.dispatchEvent(detail?new CustomEvent('study-change',{detail}):new Event('study-change'))}
+function affectedLinkNotes(x:Entry|undefined,out:Set<string>){if(!x)return;const target=stickyLinkedNoteId(x);if(target)out.add(target);if(stickyNoteIndex.has(x.id))out.add(x.id)}
 function entryChange(entries:readonly Entry[]):StudyChange{
- const parents=new Set<string>();let structure=false
+ const parents=new Set<string>(),related=new Set<string>();let structure=false
  for(const x of entries){const old=get(x.id);parents.add(x.parentId);if(old)parents.add(old.parentId)
+  affectedLinkNotes(old,related);affectedLinkNotes(x,related)
+  // A folder/collection Trash or restore changes visibility of descendant
+  // notes and sticky cards even though their own rows are unchanged.
+  if(stickyNoteIndex.size&&old&&old.trash!==x.trash)for(const id of tree([x.id]))affectedLinkNotes(get(id),related)
   if(!old||old.parentId!==x.parentId||old.type!==x.type||old.order!==x.order||old.trash!==x.trash)structure=true}
- return {kind:'entries',parents:[...parents],ids:entries.map(x=>x.id),structure}
+ return {kind:'entries',parents:[...parents],ids:entries.map(x=>x.id),structure,...(related.size?{linkedNotes:[...related]}:{})}
 }
 export async function saveAsset(asset:Asset){assertWrite();if(!asset||!validId(asset.id)||typeof asset.name!=='string'||!(asset.blob instanceof Blob))throw Error('Invalid attachment.');const snapshot={...asset};await enqueue(async()=>{await safe(db.assets.add(snapshot))})}
 /** New uploads only. The exclusive workspace lock and mutation queue serialize
@@ -239,7 +255,7 @@ async function hydratePages<T extends {id:string}>(table:Table<T,string>,accept:
   after=page[page.length-1].id
  }
 }
-function add(x:Entry){const old=get(x.id);if(old&&old.parentId!==x.parentId)groups.get(old.parentId)?.delete(x.id)
+function add(x:Entry){const old=get(x.id);if(stickyLinkedNoteId(old)!==stickyLinkedNoteId(x)){removeStickyIndex(old);addStickyIndex(x)}if(old&&old.parentId!==x.parentId)groups.get(old.parentId)?.delete(x.id)
  items.set(x.id,x);if(!groups.has(x.parentId))groups.set(x.parentId,new Set());groups.get(x.parentId)!.add(x.id)}
 const validId=(value:unknown):value is string=>typeof value==='string'&&/^[\w-]{1,100}$/.test(value)
 const stringFields=['answer','html','trick','label','symbol','color','view','sort','session','mode'] as const
@@ -305,9 +321,9 @@ export function put(...a:Entry[]){
  * transaction; discard unreferenced ones by releasing caller-owned references.
  * The caller must retain its draft on errors and clear draft state only on save
  * success or deliberate cancel. Existing assets are never overwritten. */
-export function saveCollectionItemManual(entry:Entry,assets:readonly Asset[]=[],expected?:Entry):Promise<Entry>{
+export function saveCollectionItemManual(entry:Entry,assets:readonly Asset[]=[],expected?:Entry,queuedStickies:readonly Entry[]=[]):Promise<Entry>{
  assertWrite()
- const snapshot=sanitizeEntry(entry)
+ const snapshot=sanitizeEntry(entry),queued=queuedStickies.map(sanitizeEntry)
  const staged=new Map<string,Asset>()
  for(const a of assets){
   if(!a||!validId(a.id)||typeof a.name!=='string'||!(a.blob instanceof Blob)||staged.has(a.id))throw Error('Invalid staged attachment.')
@@ -323,12 +339,32 @@ export function saveCollectionItemManual(entry:Entry,assets:readonly Asset[]=[],
   const supported=new Set(['id','parentId','type','name','updated','order','slot','trash','star',...stringFields])
   if(Object.keys(snapshot).some(k=>!supported.has(k)))throw Error('Unsupported collection item field.')
   if(recoverableEntries.has(snapshot.id)||recoverablePatches.has(snapshot.id))throw Error('Retry the existing unsaved edit before saving this item.')
-  validateUpdates([snapshot])
+  if(queued.length&&(!isLinkableNote(snapshot)||parent?.type!=='notes'))throw Error('Queued stickies require a Notes collection item.')
+  for(const sticky of queued){
+   if(Object.keys(sticky).some(k=>!supported.has(k))||stickyLinkedNoteId(sticky)!==snapshot.id||sticky.trash||get(sticky.id)||recoverableEntries.has(sticky.id)||recoverablePatches.has(sticky.id))throw Error('Invalid or already saved queued sticky.')
+   const destination=get(sticky.parentId)
+   if(!destination||destination.type!=='stickies'||trashed(destination.id)||assetRefs(sticky.html||'').length)throw Error('Choose an available sticky file for each queued sticky.')
+  }
+  validateUpdates([snapshot,...queued])
+  const nextLink=stickyLinkedNoteId(snapshot),previousLink=stickyLinkedNoteId(expected)
+  if(expected?.type==='note'&&expected.label===STICKY_LABEL&&expected.trick&&!previousLink&&expected.trick!==snapshot.trick)throw Error('This sticky has existing legacy metadata. It cannot be replaced by a note link.')
+  const newLinkedNote=nextLink!==previousLink&&nextLink?linkedNote(snapshot):undefined
+  if(nextLink&&nextLink!==previousLink&&!newLinkedNote)throw Error('Choose an existing saved note outside Trash.')
   const refs=[...new Set(assetRefs(snapshot.html||''))]
   await safe(db.transaction('rw',[db.entries,db.assets],async()=>{
    // Check database existence as well as committed map (e.g. imported collision).
    const current=await db.entries.get(snapshot.id)
    if(Boolean(current)!==Boolean(expected)||current&&expected&&[...new Set([...Object.keys(current),...Object.keys(expected)])].some(key=>!Object.is(current[key as keyof Entry],expected[key as keyof Entry])))throw Error('This item changed while saving. Reopen it before saving.')
+   if(newLinkedNote){
+    let at=newLinkedNote.id;const seen=new Set<string>()
+    while(at){const durable=await db.entries.get(at),known=get(at);if(!durable||!known||durable.trash||durable.parentId!==known.parentId||durable.type!==known.type||seen.has(at)||at===newLinkedNote.id&&!isLinkableNote(durable))throw Error('The linked note is no longer available. Nothing was saved.');seen.add(at);at=durable.parentId}
+   }
+   for(const sticky of queued){
+    if(await db.entries.get(sticky.id))throw Error('A queued sticky ID already exists. Nothing was saved.')
+    // Verify the destination and its ancestry from the durable transaction.
+    let at=sticky.parentId;const seen=new Set<string>()
+    while(at){const durable=await db.entries.get(at),known=get(at);if(!durable||!known||durable.trash||durable.parentId!==known.parentId||durable.type!==known.type||seen.has(at))throw Error('A sticky destination changed. Nothing was saved.');seen.add(at);at=durable.parentId}
+   }
    const found=await db.assets.bulkGet(refs),additions:Asset[]=[]
    for(let i=0;i<refs.length;i++){
     const candidate=staged.get(refs[i])
@@ -337,8 +373,9 @@ export function saveCollectionItemManual(entry:Entry,assets:readonly Asset[]=[],
    }
    if(additions.length)await db.assets.bulkAdd(additions)
    if(expected)await db.entries.put(snapshot);else await db.entries.add(snapshot)
+   if(queued.length)await db.entries.bulkAdd(queued)
   }))
-  const detail=entryChange([snapshot]);add(snapshot);index(snapshot);changed(detail)
+  const detail=entryChange([snapshot,...queued]);for(const row of [snapshot,...queued]){add(row);index(row)}changed(detail)
   return snapshot
  })
 }
@@ -435,9 +472,9 @@ export function restoreTrash(id:string,choice:{name?:string;destination?:string}
 export async function transfer(ids:string[],to:string,copy=false){
  assertWrite();return enqueue(async()=>{
  assertNoFailedWrites();const roots=topIds([...ids]);if(!roots.length||roots.some(id=>trashed(id)||!validParent(get(id)!,to)))throw Error('Choose another destination outside the selection.')
- const out:Entry[]=[],used=indexedNames(kids(to).filter(x=>copy||!roots.includes(x.id)))
+ const out:Entry[]=[],copiedIds=new Map<string,string>(),used=indexedNames(kids(to).filter(x=>copy||!roots.includes(x.id)))
  for(const id of roots){
-  const x=get(id)!,map=new Map<string,string>()
+  const x=get(id)!,map=copy?copiedIds:new Map<string,string>()
   for(const k of copy?tree([id]):[id]){
    const old=get(k)!;if(k!==id&&(old.trash||!map.has(old.parentId)))continue
    const y={...old,id:copy?uid():k,parentId:k===id?to:map.get(old.parentId)!,trash:undefined,slot:undefined}
@@ -448,6 +485,9 @@ export async function transfer(ids:string[],to:string,copy=false){
    out.push(y)
   }
  }
+ // The same copy may include the linked note in a different selected root.
+ // Remap only recognized associations whose actual saved note was copied.
+ if(copy)for(const row of out){const target=stickyLinkedNoteId(row),mapped=target?copiedIds.get(target):undefined;if(target&&mapped&&isLinkableNote(get(target)))row.trick=stickyNoteMarker(mapped)}
  validateUpdates(out);await safe(db.transaction('rw',[db.entries,db.assets],async()=>{await validateNewAssetRefs(out);await db.entries.bulkPut(out)}))
  const detail=entryChange(out);for(const x of out){add(x);index(x);recoverableEntries.delete(x.id)}changed(detail);return out
  })
@@ -471,8 +511,8 @@ export async function purge(id:string){assertWrite();return enqueue(async()=>{
  await safe(db.transaction('rw',[db.entries,db.assets,db.history,db.progress,db.positions],async()=>{
   assertNoFailedWrites();await db.entries.bulkDelete(ids);await db.progress.bulkDelete(ids);await db.positions.bulkDelete(ids);await db.history.where('card').anyOf(ids).delete();await db.assets.bulkDelete([...dead])
  }))
- const parents=[...new Set(ids.map(k=>get(k)?.parentId).filter((x):x is string=>x!==undefined))];
- for(const k of ids){pendingDraftIds.delete(k);const x=get(k);if(!x)continue;index(x,true);groups.get(x.parentId)?.delete(k);items.delete(k);groups.delete(k);progress.delete(k);positions.delete(k);recoverableEntries.delete(k);recoverablePatches.delete(k);dirtyPositions.delete(k)}changed({kind:'entries',parents,ids,structure:true})
+ const parents=[...new Set(ids.map(k=>get(k)?.parentId).filter((x):x is string=>x!==undefined))],related=new Set<string>();for(const k of ids)affectedLinkNotes(get(k),related)
+ for(const k of ids){pendingDraftIds.delete(k);const x=get(k);if(!x)continue;removeStickyIndex(x);index(x,true);groups.get(x.parentId)?.delete(k);items.delete(k);groups.delete(k);progress.delete(k);positions.delete(k);recoverableEntries.delete(k);recoverablePatches.delete(k);dirtyPositions.delete(k)}changed({kind:'entries',parents,ids,structure:true,...(related.size?{linkedNotes:[...related]}:{})})
  })}
 type LegacyAsset={id:string,name:string,mime:string,data:string}
 /** V1 notes may contain embedded raster data URLs. Convert supported image
@@ -543,8 +583,8 @@ async function initialize(){
   if(converted){data=converted.entries;validateUpdates(data);const ids=new Set(migratedAssets.map(a=>a.id));if(ids.size!==migratedAssets.length||data.some(x=>assetRefs(x.html||'').some(id=>!ids.has(id))))throw Error('The old backup contains unavailable attachments. Existing data was not changed.');Object.assign(prefs,converted.prefs)}
   await db.transaction('rw',[db.entries,db.progress,db.preferences,db.assets],async()=>{await db.entries.bulkAdd(data);await db.progress.bulkAdd(converted?.progress??[]);await db.assets.bulkAdd(migratedAssets);await db.preferences.put({...prefs})})
  }
- items.clear();groups.clear();progress.clear();positions.clear();textCache.clear();textUnits=0
- await hydratePages(db.entries,add);await hydratePages(db.progress,p=>progress.set(p.id,p));await hydratePages(db.positions,p=>positions.set(p.id,p));if(selectionRaw()!==raw)throw Error('The local library selection changed while opening.')}catch(e){items.clear();groups.clear();progress.clear();positions.clear();textCache.clear();textUnits=0;db.close();releaseWorkspace();throw e}
+ items.clear();groups.clear();stickyNoteIndex.clear();progress.clear();positions.clear();textCache.clear();textUnits=0
+ await hydratePages(db.entries,add);await hydratePages(db.progress,p=>progress.set(p.id,p));await hydratePages(db.positions,p=>positions.set(p.id,p));if(selectionRaw()!==raw)throw Error('The local library selection changed while opening.')}catch(e){items.clear();groups.clear();stickyNoteIndex.clear();progress.clear();positions.clear();textCache.clear();textUnits=0;db.close();releaseWorkspace();throw e}
 }
 export function encode(blob:Blob):Promise<string>{return new Promise((res,rej)=>{const r=new FileReader();r.onerror=rej;r.onload=()=>res(String(r.result).split(',')[1]);r.readAsDataURL(blob)})}
 async function snapshotRecords(){
@@ -608,7 +648,7 @@ export async function clearWorkspace(verified:VerifiedBackupReceipt){
     // Keep migration marker. The older V1 localStorage is deliberately untouched.
     await db.preferences.put({...defaults,migrated:true})
    })
-   items.clear();groups.clear();progress.clear();positions.clear();textCache.clear();textUnits=0
+   items.clear();groups.clear();stickyNoteIndex.clear();progress.clear();positions.clear();textCache.clear();textUnits=0
    recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();prefsDirty=false;Object.assign(prefs,defaults)
    receipts.delete(receipt)
   })

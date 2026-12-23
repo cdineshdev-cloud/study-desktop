@@ -5,6 +5,8 @@ import {get,groups,items,match,norm,path,put,title,toast,transfer,trashed,type E
 import {flushAll} from '../../shared/editor/drafts'
 import {collectDeckIds} from './deck-scale'
 import {TermEditor} from './term-editor'
+import {buildTermExportRow} from './term-export'
+import {CollectionExportButton} from '../../shared/collection-export-button'
 import {COLLECTION_NEW_ITEM} from '../../desktop/collection-routing'
 const PAGE=24,EMPTY:string[]=[]
 const visibleText=(s?:string)=>!!s?.trim()
@@ -40,7 +42,7 @@ const TermCard=React.memo(function TermCard({x,flash,flipped,onFlip,onEdit,onMor
       <div className="term-flash-footer"><B label={'Pronounce '+name} disabled={!visibleText(x.name)} on={()=>say(x.name)}><Volume2/></B><button type="button" className="term-flip-button" aria-label={(flipped?'Flip to text for ':'Tap here to flip ')+name} aria-pressed={flipped} aria-controls={'term-face-'+x.id} onClick={()=>onFlip(x.id)}><RotateCcw/>{flipped?'Flip to text':'Tap here to flip'}</button><B label={'Edit '+name} on={()=>onEdit(x.id)}><Edit3/></B></div></>}
  </article>
 })
-export default function Deck({id,childId,onOpenChild,active=true,onMinimize}:{id:string,childId?:string,onOpenChild:(id?:string)=>void,active?:boolean,onMinimize?:()=>void}){
+export default function Deck({id,childId,onOpenChild,active=true,onMinimize,termPrefill}:{id:string,childId?:string,termPrefill?:string,onOpenChild:(id?:string)=>void,active?:boolean,onMinimize?:()=>void}){
  const [revision,setRevision]=useState(0),[query,setQuery]=useState(''),[page,setPage]=useState(0),[flash,setFlash]=useState(()=>get(id)?.mode==='flashcard'),[flipped,setFlipped]=useState<Set<string>>(new Set())
  const [result,setResult]=useState<{source:readonly string[],token:string,ids:string[],total:number,error?:string}|null>(null),[busy,setBusy]=useState(false)
  const scroll=useRef<HTMLDivElement>(null),running=useRef(false)
@@ -62,7 +64,7 @@ export default function Deck({id,childId,onOpenChild,active=true,onMinimize}:{id
  }
  return <div className="deck-view panel terms-view" aria-label="Terms collection">
   <div className="term-toolbar"><div className="term-search"><Search/><input type="search" aria-label="Search terms" placeholder="Search" value={query} onChange={e=>{setQuery(e.target.value);setPage(0);setFlipped(new Set());scroll.current?.scrollTo({top:0})}}/></div>
-   <B label="Add term" cls="primary term-add" disabled={busy} on={()=>onOpenChild(COLLECTION_NEW_ITEM)}><Plus/><span>Add term</span></B>
+   <CollectionExportButton ownerId={id} buildRow={buildTermExportRow}/><B label="Add term" cls="primary term-add" disabled={busy} on={()=>onOpenChild(COLLECTION_NEW_ITEM)}><Plus/><span>Add term</span></B>
   </div>
   <div className="term-status-row"><small aria-live="polite">{ready?(query?ids.length+' matches · '+result!.total+' terms':result!.total+' terms'):'Loading terms…'}</small><label className="term-switch">Flashcard <input type="checkbox" role="switch" aria-label="Flashcard mode" checked={flash} onChange={changeMode}/></label></div>
   <div className="deck-scroll scroll term-scroll" ref={scroll} aria-busy={!ready}>
@@ -70,6 +72,6 @@ export default function Deck({id,childId,onOpenChild,active=true,onMinimize}:{id
    <div className="term-list deck-list">{rows.map((x,i)=><React.Fragment key={x.id}>{(i===0||dateKey(rows[i-1].updated)!==dateKey(x.updated))&&<h4 className="term-date">{dateLabel(x.updated)}</h4>}<TermCard x={x} flash={flash} flipped={flipped.has(x.id)} onFlip={flip} onEdit={onOpenChild} onMore={more}/></React.Fragment>)}</div>}
   </div>
   {ready&&pages>1&&<footer className="term-pagination"><B label="Previous results page" disabled={currentPage===0} on={()=>changePage(currentPage-1)}><ArrowLeft/></B><small>{currentPage*PAGE+1}–{Math.min(ids.length,(currentPage+1)*PAGE)} of {ids.length}</small><form key={currentPage} onSubmit={e=>{e.preventDefault();const n=Number(new FormData(e.currentTarget).get('page'));if(Number.isInteger(n)&&n>=1&&n<=pages)changePage(n-1)}}><input type="number" name="page" aria-label="Go to terms page" min={1} max={pages} defaultValue={currentPage+1}/><button type="submit" aria-label="Jump to page">Go</button></form><B label="Next results page" disabled={currentPage>=pages-1} on={()=>changePage(currentPage+1)}><ArrowRight/></B></footer>}
-  {childId&&<TermEditor key={childId} ownerId={id} childId={childId} active={active} onMinimize={onMinimize} onClose={()=>onOpenChild(undefined)}/>}
+  {childId&&<TermEditor key={childId} ownerId={id} childId={childId} initialText={termPrefill} active={active} onMinimize={onMinimize} onClose={()=>onOpenChild(undefined)}/>}
  </div>
 }

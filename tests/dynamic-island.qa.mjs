@@ -66,7 +66,7 @@ async function selectFile(file){
 async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
 async function backupPanel(){await click('Create or manage desktop');await menu('Backup & Restore');await until(dialog,'backup panel')}
 try{
- await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';export * from './src/shared/operation-progress';export * from './src/desktop/collection-routing';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-island-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
+ await build({stdin:{contents:"import './src/app/main';import Dexie from 'dexie';export const holdTransaction=promise=>Dexie.waitFor(promise);export * from './src/shared/manual-save-progress';export * from './src/storage/store';export * from './src/shared/editor/drafts';export * from './src/shared/operation-progress';export * from './src/desktop/collection-routing';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-island-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href)
  const pill=()=>document.querySelector('.island-pill'),icon=(name)=>document.querySelector('button[aria-label="'+name+'"]')
  let owner
@@ -116,9 +116,45 @@ try{
   await until(()=>module.getCollectionDraftActionsSnapshot()[0]?.childName==='QA Tamil','draft renamed')
   // Changing title by typing outside panel does not necessarily dispatch pointerdown in JSDOM.
   if(!document.querySelector('.island-panel'))pill().click()
-  await click('Save selected file');await until(()=>module.kids(owner.id).some(x=>x.name==='QA Tamil'),'saved via island')
+  const other=module.fresh('deck','','Concurrent save');await module.put(other)
+  let release,entered=false;const gate=new Promise(resolve=>release=resolve),add=module.db.entries.add
+  module.db.entries.add=function(...args){entered=true;return module.holdTransaction(gate).then(()=>add.apply(this,args))}
+  let second
+  try{
+   await click('Save selected file');await until(()=>entered,'actual held IDB Save')
+   assert.equal(module.kids(owner.id).length,0)
+   await until(()=>module.getOperationProgress()?.savingFiles?.includes('QA Island.notes'),'delayed actual filename')
+   assert.match(pill().getAttribute('aria-label'),/Saving · QA Island.notes/)
+   assert.equal(module.getOperationProgress().percent,null)
+   second=module.saveCollectionItemWithProgress({...module.fresh('card',other.id,'Concurrent term'),trick:'Hook'})
+   await until(()=>module.getOperationProgress()?.savingFiles?.length===2,'two real Save promises pending')
+   assert.deepEqual(module.getOperationProgress().savingFiles,['QA Island.notes','Concurrent save.terms'])
+   assert.match(pill().getAttribute('aria-label'),/Saving · 2 files/)
+   if(!document.querySelector('.island-panel'))pill().click()
+   await until(()=>document.querySelector('[aria-label="Files being saved"]')?.textContent.includes('Concurrent save.terms'),'expanded saving filenames')
+   assert.equal(document.querySelector('.island-operation progress').hasAttribute('value'),false)
+  }finally{release();if(second)await second;module.db.entries.add=add}
+  await until(()=>module.kids(owner.id).some(x=>x.name==='QA Tamil'),'saved via island')
+  await until(()=>!module.getOperationProgress(),'save progress cleared')
+  assert.equal(module.kids(other.id).length,1)
   await until(()=>module.getCollectionDraftActionsSnapshot().length===0,'draft cleared')
   assert.match((await module.db.entries.get(module.kids(owner.id)[0].id)).html,/தமிழ் unsaved/)
   assert.equal(module.unsaved(),false)
+ })
+ await test('Actual delayed failure clears filename and preserves no-write error; quick operation never flashes',async()=>{
+  const before=module.kids(owner.id).length,add=module.db.entries.add
+  let rejectGate,entered=false;const gate=new Promise((_,reject)=>rejectGate=reject)
+  module.db.entries.add=function(){entered=true;return module.holdTransaction(gate)}
+  const failed=module.saveCollectionItemWithProgress(module.fresh('note',owner.id,'Failed note'))
+  // Attach rejection observer before releasing the injected transaction.
+  const outcome=assert.rejects(failed,/synthetic delayed failure/)
+  try{
+   await until(()=>entered,'failed save entered actual transaction');await until(()=>module.getOperationProgress()?.savingFiles?.includes('QA Island.notes'),'failure is still genuinely saving')
+   rejectGate(Error('synthetic delayed failure'));await outcome
+   await until(()=>!module.getOperationProgress(),'failed save cleared')
+   assert.equal(module.kids(owner.id).length,before);assert.equal((await module.db.entries.toArray()).filter(row=>row.name==='Failed note').length,0)
+  }finally{module.db.entries.add=add}
+  const seen=[],off=module.subscribeOperationProgress(()=>seen.push(module.getOperationProgress()))
+  try{const instant=module.beginDelayedOperationProgress('save','Saving locally','Fast.notes',30);instant.end();await sleep(60);assert.deepEqual(seen,[])}finally{off()}
  })
 }finally{console.log(JSON.stringify(results,null,2));dom.window.close();await rm(bundleDir,{recursive:true,force:true});process.exit(results.some(r=>r.status==='FAIL')?1:0)}
