@@ -2,7 +2,7 @@ import {openDesktopActions} from '../desktop-actions-helper.mjs'
 /** Actual Chromium safe-area overlay and manual-save gate, synthetic data only. */
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
-import {readFile,stat} from 'node:fs/promises'
+import {readFile,stat,mkdir} from 'node:fs/promises'
 import {resolve,join,extname} from 'node:path'
 import {createRequire} from 'node:module'
 const require=createRequire(import.meta.url),{chromium}=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
@@ -13,6 +13,93 @@ let browser,context
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const bounds=async locator=>{await locator.waitFor();const r=await locator.boundingBox();assert.ok(r);return r}
 const intersect=(a,b)=>a.x<b.x+b.width&&a.x+a.width>b.x&&a.y<b.y+b.height&&a.y+a.height>b.y
+// The normal control must look like a horizontal, legible themed capsule
+// instead of the previous idle mobile circle. Tight inline editors are tested
+// separately below, where the hit target stays 44px but the visible shape is
+// inset vertically.
+async function islandScreenshot(page,label){
+ const dir=process.env.STUDY_ISLAND_SCREENSHOTS
+ if(!dir)return
+ const path=resolve(dir);await mkdir(path,{recursive:true})
+ await page.screenshot({path:join(path,'island-'+label+'.png')})
+}
+async function assertCapsule(pill,phase){
+ const visual=await pill.evaluate(el=>{
+  const r=el.getBoundingClientRect(),style=getComputedStyle(el),summary=el.querySelector('.island-summary')
+  const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)
+  return {width:r.width,height:r.height,bg:style.backgroundColor,color:style.color,radius:style.borderTopLeftRadius,summary:summary?.textContent,summaryVisible:summary&&getComputedStyle(summary).display!=='none',hit:!!hit&&el.contains(hit),chevrons:el.querySelectorAll('.island-chevron').length}
+ })
+ assert.ok(visual.width/visual.height>=1.6&&visual.hit&&visual.summaryVisible&&visual.chevrons===0,phase+' capsule '+JSON.stringify(visual))
+ const rgb=value=>value.match(/\d+/g)?.slice(0,3).map(Number)||[]
+ const bg=rgb(visual.bg),ink=rgb(visual.color)
+ const luminance=([r,g,b])=>[r,g,b].map(n=>n/255).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0)
+ assert.ok(bg.length===3,phase+' opaque capsule '+JSON.stringify(visual))
+ assert.ok((Math.max(luminance(ink),luminance(bg))+.05)/(Math.min(luminance(ink),luminance(bg))+.05)>=4.5,phase+' legibility '+JSON.stringify(visual))
+ assert.ok(parseFloat(visual.radius)>=visual.height/2,phase+' rounded capsule '+JSON.stringify(visual))
+}
+async function assertIntegratedIsland(page,phase){
+ const layout=await page.evaluate(()=>{
+  const host=document.querySelector('.dynamic-island.expanded'),pill=host.querySelector('.island-pill'),panel=host.querySelector('.island-panel')
+  const read=el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height,bg:s.backgroundColor,shadow:s.boxShadow,radius:parseFloat(s.borderTopLeftRadius)}}
+  return {host:read(host),pill:read(pill),panel:read(panel),gap:parseFloat(getComputedStyle(host).gap),direction:getComputedStyle(host).flexDirection,viewport:{width:innerWidth,height:innerHeight}}
+ })
+ const {host,pill,panel}=layout
+ assert.ok(host.radius>=20&&layout.gap===0&&host.shadow!=='none',phase+' one shell '+JSON.stringify(layout))
+ assert.ok([pill,panel].every(x=>x.bg==='rgba(0, 0, 0, 0)'&&x.shadow==='none'&&Math.abs(x.x-host.x)<=1&&Math.abs(x.right-host.right)<=1),phase+' no separate box '+JSON.stringify(layout))
+ const adjacent=layout.direction==='column-reverse'?Math.abs(panel.bottom-pill.y):Math.abs(pill.bottom-panel.y)
+ assert.ok(adjacent<=1&&host.x>=0&&host.right<=layout.viewport.width+1&&host.y>=-1&&host.bottom<=layout.viewport.height+1,phase+' continuous safe extent '+JSON.stringify(layout))
+ return layout
+}
+// Use the actual Appearance dialog, not synthetic CSS overrides. The default
+// System theme must follow both color schemes; all seven named themes must
+// give the capsule, panel, active mode and Start button one coherent palette.
+async function assertIslandThemes(page,pill){
+ const themes=[
+  ['System','light','#f2f2f5','#fafafa','#285d93'],
+  ['System','dark','#151517','#1c1c1e','#285d93'],
+  ['Light','light','#f2f2f5','#fafafa','#285d93'],
+  ['Dark','dark','#151517','#1c1c1e','#285d93'],
+  ['Focus','dark','#292923','#22221e','#f3d36c'],
+  ['Retro','light','#fff3de','#fff9e8','#f8cc69'],
+  ['Sketch','light','#f4f4f2','#fff','#202020'],
+  ['Notebook','light','#f7edda','#fffdf4','#995125'],
+  ['Index Cards','light','#f4eee1','#fffdf4','#31588c']
+ ]
+ const rgb=value=>value.match(/\d+/g)?.slice(0,3).map(Number)||[]
+ const expected=value=>{let h=value.slice(1);if(h.length===3)h=[...h].map(c=>c+c).join('');return [0,2,4].map(i=>parseInt(h.slice(i,i+2),16))}
+ const lum=rgb=>rgb.map(n=>n/255).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0)
+ const ratio=(a,b)=>{const x=lum(rgb(a)),y=lum(rgb(b));return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)}
+ const panel=page.getByRole('region',{name:'Activity and focus timer'})
+ async function selectTheme(name){
+  await openDesktopActions(page);await page.getByRole('menuitem',{name:'Change Wallpaper / Appearance',exact:true}).click()
+  const dialog=page.locator('dialog[open]'),radio=dialog.locator('input[name=theme][value='+JSON.stringify(name)+']')
+  if(await radio.count())await radio.check();else await dialog.locator('select[name=theme]').selectOption(name)
+  await btn(dialog,'Apply').click();await dialog.waitFor({state:'hidden'});await page.waitForFunction(v=>document.documentElement.dataset.theme===v,name)
+ }
+ await page.setViewportSize({width:390,height:844})
+ for(const [name,scheme,surface,material,accent] of themes){
+  await page.emulateMedia({colorScheme:scheme});await selectTheme(name);await assertCapsule(pill,name+' '+scheme+' idle')
+  await pill.tap();await panel.waitFor();await assertIntegratedIsland(page,name+' Home integrated')
+  const styles=await page.evaluate(()=>{
+   const read=el=>{const s=getComputedStyle(el);return {fg:s.color,bg:s.backgroundColor,border:s.borderTopColor}}
+   const panel=document.querySelector('.island-panel'),pill=document.querySelector('.island-pill')
+   return {pill:read(pill),surface:read(document.querySelector('.dynamic-island.expanded')),muted:read(panel.querySelector('.island-unsaved p')),active:read(panel.querySelector('.island-modes button[aria-pressed=true]')),start:read(panel.querySelector('button[aria-label="Start timer"]')),count:read(panel.querySelector('.island-count')),field:read(panel.querySelector('.island-modes'))}
+  })
+  assert.deepEqual(rgb(styles.surface.bg),expected(material),name+' panel material '+JSON.stringify(styles))
+  assert.deepEqual(rgb(styles.start.bg),expected(accent),name+' start accent '+JSON.stringify(styles))
+  assert.deepEqual(rgb(styles.active.bg),expected(accent),name+' active mode accent '+JSON.stringify(styles))
+  // A touch tap can leave hover active, so check the resting capsule after
+  // pointer movement, or use the identical theme token for the normal state.
+  const surfaceToken=await pill.evaluate(el=>getComputedStyle(el).getPropertyValue('--island-surface').trim())
+  assert.equal(surfaceToken.toLowerCase(),surface,name+' capsule palette')
+  const ratios=[ratio(styles.pill.fg,styles.surface.bg),ratio(styles.surface.fg,styles.surface.bg),ratio(styles.muted.fg,styles.surface.bg),ratio(styles.start.fg,styles.start.bg),ratio(styles.active.fg,styles.active.bg),ratio(styles.count.fg,styles.count.bg)]
+  assert.ok(Math.min(...ratios)>=4.5,name+' themed Island contrast '+JSON.stringify({styles,ratios}))
+  if(['Retro','Dark','Notebook'].includes(name))await islandScreenshot(page,'390-theme-'+name.toLowerCase())
+  console.log('ISLAND_THEME_VERIFIED '+JSON.stringify({name,scheme,minimumTextContrast:Math.min(...ratios),styles}))
+  await pill.tap();await panel.waitFor({state:'hidden'})
+ }
+ await page.emulateMedia({colorScheme:'light'});await selectTheme('System');await page.setViewportSize({width:320,height:780})
+}
 async function assertReachable(control,phase){
  await control.scrollIntoViewIfNeeded()
  const hit=await control.evaluate(el=>{
@@ -53,15 +140,15 @@ try{
  browser=await chromium.launch({headless:true})
  context=await browser.newContext({viewport:{width:320,height:780},isMobile:true,hasTouch:true,deviceScaleFactor:1,reducedMotion:'reduce',acceptDownloads:true})
  await context.addInitScript(()=>Object.defineProperty(window,'showSaveFilePicker',{value:undefined,configurable:true}));const page=await context.newPage();page.setDefaultTimeout(45000);await page.goto(url)
- const pill=page.locator('.island-pill');await pill.waitFor();const homePill=await bounds(pill);assert.ok(homePill.height>=44);assert.ok(Math.abs(homePill.x+homePill.width/2-160)<=1,'mobile Home pill not centered');assert.ok(homePill.y<16)
+ const pill=page.locator('.island-pill');await pill.waitFor();const homePill=await bounds(pill);assert.ok(homePill.height>=44);assert.ok(Math.abs(homePill.x+homePill.width/2-160)<=1,'mobile Home pill not centered');assert.ok(homePill.y<16);await assertCapsule(pill,'mobile Home idle');assert.equal(await pill.locator('.island-task-count').count(),0);await islandScreenshot(page,'320-home-idle');await assertIslandThemes(page,pill)
  await openDesktopActions(page);await page.getByRole('menuitem',{name:'New Notes File (.notes)',exact:true}).click()
  const dialog=page.locator('dialog[open]');await dialog.locator('input[name=name]').fill('Island QA');await btn(dialog,'Create').click();await dialog.waitFor({state:'hidden'})
  const win=page.locator('.window.active:not([hidden])');await win.waitFor();const windowBefore=await bounds(win),before=await bounds(pill)
- await assertHeaderClear(win,pill,'mobile idle')
+ await assertHeaderClear(win,pill,'mobile idle');await assertCapsule(pill,'mobile window idle');await islandScreenshot(page,'320-window-idle')
  await btn(win,'New note').click();await win.getByRole('textbox',{name:'Note title',exact:true}).fill('தமிழ் draft')
  await win.locator('.editor.tiptap').fill('தமிழ் local draft')
  await page.waitForFunction(()=>document.querySelector('.island-pill')?.textContent.includes('1 unsaved'))
- await assertHeaderClear(win,pill,'mobile dirty');await assertReachable(btn(win,'Save note'),'Notes Save');await assertReachable(btn(win,'Cancel note editing'),'Notes Cancel')
+ await assertHeaderClear(win,pill,'mobile dirty');await assertCapsule(pill,'mobile window dirty');await assertReachable(btn(win,'Save note'),'Notes Save');await assertReachable(btn(win,'Cancel note editing'),'Notes Cancel')
  const dockHandle=btn(page,'Show open windows');await assertReachable(dockHandle,'center Dock handle');assert.ok(!intersect(await bounds(pill),await bounds(dockHandle)))
  await dockHandle.click();const dock=page.locator('#dock');await dock.waitFor();await assertDockClear(page,'portrait open Dock')
  await page.setViewportSize({width:568,height:320});await page.evaluate(()=>{for(const [side,value] of Object.entries({left:110,right:8,top:12,bottom:22}))document.documentElement.style.setProperty('--safe-'+side,value+'px')})
@@ -69,22 +156,22 @@ try{
  await btn(page.locator('#dock-shell'),'Hide open windows').click()
  await page.setViewportSize({width:320,height:780});await page.evaluate(()=>{for(const side of ['left','right','top','bottom'])document.documentElement.style.setProperty('--safe-'+side,'0px')})
  await page.waitForFunction(()=>innerWidth===320);await assertReachable(btn(win,'Save note'),'Notes Save after rotation')
- await pill.click();const panel=page.getByRole('region',{name:'Activity and focus timer'});const panelRect=await bounds(panel);assert.ok(panelRect.x>=0&&panelRect.x+panelRect.width<=320+1);assert.deepEqual(await bounds(win),windowBefore)
+ await pill.click();const panel=page.getByRole('region',{name:'Activity and focus timer'});const panelRect=await bounds(panel);assert.ok(panelRect.x>=0&&panelRect.x+panelRect.width<=320+1);assert.deepEqual(await bounds(win),windowBefore);await assertIntegratedIsland(page,'mobile active window');await islandScreenshot(page,'320-expanded-unsaved')
  await btn(panel,'Save selected file').click();await win.getByRole('button',{name:'Edit note',exact:true}).waitFor();assert.match(await win.locator('.notes-reading').innerText(),/தமிழ் local draft/)
  await page.waitForFunction(()=>document.querySelector('.island-unsaved')?.textContent.includes('No unsaved files'))
- await btn(panel,'Start timer').click();await btn(panel,'Pause timer').waitFor();await btn(panel,'Pause timer').click();await btn(panel,'Start timer').waitFor()
+ await btn(panel,'Start timer').click();await btn(panel,'Pause timer').waitFor();assert.equal(await pill.locator('.island-task-count').count(),0);await islandScreenshot(page,'320-expanded-timer');await btn(panel,'Pause timer').click();await btn(panel,'Start timer').waitFor()
  await btn(panel,'Reset timer').click();assert.equal(await panel.locator('.island-time').innerText(),'25:00')
  for(const [width,height,L,R,T,B] of [[390,844,0,0,0,0],[568,320,110,8,12,22],[1280,800,0,0,0,0]]){
   await page.setViewportSize({width,height});await page.evaluate(({L,R,T,B})=>{for(const [key,value] of Object.entries({left:L,right:R,top:T,bottom:B}))document.documentElement.style.setProperty('--safe-'+key,value+'px')},{L,R,T,B})
   await page.waitForFunction(w=>innerWidth===w,width)
-  const rect=await bounds(panel);assert.ok(rect.x>=L-1&&rect.x+rect.width<=width-R+1&&rect.y>=T-1&&rect.y+rect.height<=height-B+1,JSON.stringify({rect,width,height,L,R,T,B}))
+  await assertIntegratedIsland(page,'active '+width+'x'+height);if(width===390)await islandScreenshot(page,'390-expanded');if(width===1280)await islandScreenshot(page,'1280-expanded');const rect=await bounds(panel);assert.ok(rect.x>=L-1&&rect.x+rect.width<=width-R+1&&rect.y>=T-1&&rect.y+rect.height<=height-B+1,JSON.stringify({rect,width,height,L,R,T,B}))
  }
  // Desktop idle and running timer cannot intercept a maximized titlebar.
- await pill.click();await assertHeaderClear(win,pill,'desktop idle')
+ await pill.click();await assertHeaderClear(win,pill,'desktop idle');await assertCapsule(pill,'desktop idle');await islandScreenshot(page,'1280-window-idle')
  await btn(win,'Maximize / restore window').click();await page.waitForFunction(()=>document.querySelector('.window.active')?.classList.contains('maximized'))
  await assertHeaderClear(win,pill,'maximized desktop idle')
  await pill.click();await btn(panel,'Start timer').click();await btn(panel,'Pause timer').waitFor();await pill.click()
- await assertHeaderClear(win,pill,'maximized desktop running timer')
+ await assertHeaderClear(win,pill,'maximized desktop running timer');await assertCapsule(pill,'desktop running timer')
  await win.locator('header strong').dblclick();await page.waitForFunction(()=>!document.querySelector('.window.active')?.classList.contains('maximized'))
  await assertHeaderClear(win,pill,'restored desktop running timer')
  await pill.click();await btn(panel,'Reset timer').click()
@@ -100,6 +187,8 @@ try{
  await page.waitForFunction(()=>document.querySelector('.island-pill')?.textContent.includes('1 unsaved'))
  await assertReachable(btn(win,'Save sticky'),'Sticky Save, narrow short viewport');await assertReachable(btn(win,'Cancel sticky'),'Sticky Cancel, narrow short viewport')
  const leftPill=await bounds(pill);assert.ok(leftPill.x<12&&leftPill.width===44&&leftPill.height>=44,'footer action mode must retain a compact accessible left pill')
+ const inset=await pill.evaluate(el=>{const p=getComputedStyle(el,'::before');return {shape:p.content,top:parseFloat(p.top),bottom:parseFloat(p.bottom),radius:parseFloat(p.borderTopLeftRadius),pointer:p.pointerEvents}})
+ assert.ok(inset.shape==='""'&&inset.top>=6&&inset.bottom>=6&&inset.radius>=22&&inset.pointer==='none',JSON.stringify(inset))
  for(const [width,height,L,R,T,B] of [[568,320,110,8,12,22],[390,844,0,0,0,0],[320,420,0,0,0,0]]){
   await page.setViewportSize({width,height});await page.evaluate(({L,R,T,B})=>{for(const [side,value] of Object.entries({left:L,right:R,top:T,bottom:B}))document.documentElement.style.setProperty('--safe-'+side,value+'px')},{L,R,T,B})
   await page.waitForFunction(w=>innerWidth===w,width)

@@ -95,12 +95,13 @@ try{
  })
  await test('Real measured progress updates own pill, unknown stage stays indeterminate',async()=>{
   await until(pill,'island ready')
-  const op=module.beginOperationProgress('export','Exporting media');await until(()=>pill().textContent.includes('Export…'),'indeterminate export')
+  const announcement=()=>document.querySelector('.dynamic-island > [aria-live="polite"]')?.textContent
+  const op=module.beginOperationProgress('export','Exporting media');await until(()=>pill().textContent.includes('Export…'),'indeterminate export');assert.equal(announcement(),'Export: Exporting media')
   pill().click();await until(()=>document.querySelector('.island-operation progress'),'expanded progress')
   assert.equal(document.querySelector('.island-operation progress').hasAttribute('value'),false)
   op.update('Exporting media',1,4);await until(()=>pill().textContent.includes('Media 25%'),'true byte progress')
-  assert.equal(document.querySelector('.island-operation progress').value,25)
-  op.update('Finalizing archive');await until(()=>!document.querySelector('.island-operation progress').hasAttribute('value'),'indeterminate seal')
+  assert.equal(document.querySelector('.island-operation progress').value,25);assert.equal(announcement(),'Export: Exporting media','do not announce each percentage')
+  op.update('Finalizing archive');await until(()=>!document.querySelector('.island-operation progress').hasAttribute('value'),'indeterminate seal');assert.equal(announcement(),'Export: Finalizing archive')
   op.end();await until(()=>!document.querySelector('.island-operation'),'operation ended')
   pill().click()
  })

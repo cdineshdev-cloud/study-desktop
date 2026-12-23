@@ -77,16 +77,18 @@ try{
  await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href)
  let folder,note,deck,card
- await test('Search-only empty desktop, real main/H1, context actions and keyboard create, no dock',async()=>{
+ await test('Clean desktop with system Trash, grouped context actions, shortcuts and no dock',async()=>{
   await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'desktop ready')
   assert.equal(document.querySelector('#dock'),null)
   assert.equal(module.items.size,0);assert.equal(document.querySelector('main#root h1.sr-only')?.textContent,'Study Desktop')
   assert.equal(button('Create or manage desktop'),null);assert.equal(button('New sticky file'),null)
   const root=document.querySelector('#desktop .finder-desktop[role="region"]');assert.ok(root);assert.equal(root.getAttribute('aria-describedby'),'desktop-creation-help')
   assert.match(document.querySelector('.desktop-creation-hint').textContent,/Right-click.*touch and hold.*Shift\+F10/)
-  const assertCreationMenu=async()=>{await until(()=>document.querySelector('[role=menu]'),'desktop context');for(const name of ['New Folder','New Sticky File (.sticky)'])assert.ok([...document.querySelectorAll('[role=menuitem]')].some(x=>x.textContent===name));document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await until(()=>!document.querySelector('[role=menu]'),'menu dismissed')}
+  const assertCreationMenu=async()=>{await until(()=>document.querySelector('[role=menu]'),'desktop context');const files=document.querySelector('[role=group][aria-label=Files]'),settings=document.querySelector('[role=group][aria-label=Settings]');assert.ok(files&&settings);for(const name of ['New Folder','New Sticky File (.sticky)'])assert.ok([...files.querySelectorAll('[role=menuitem]')].some(x=>x.textContent===name));for(const name of ['Change Wallpaper / Appearance','Backup & Restore','Sort by…'])assert.ok([...settings.querySelectorAll('[role=menuitem]')].some(x=>x.textContent===name));assert.ok(![...document.querySelectorAll('[role=menuitem]')].some(x=>x.textContent==='Trash'));document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await until(()=>!document.querySelector('[role=menu]'),'menu dismissed')}
   openDesktopActionsDOM();await assertCreationMenu()
   document.querySelector('#files').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:20,clientY:200}));await assertCreationMenu()
+  openDesktopActionsDOM();await menu('Shortcuts');await until(dialog,'shortcuts dialog');assert.equal(dialog().getAttribute('aria-label'),'Shortcuts');assert.match(dialog().textContent,/Search everywhere.*New folder.*Move selection to Trash.*Touch & pointer.*Switch windows/s);await click('Close dialog',dialog());await until(()=>!dialog(),'shortcuts dismissed')
+  const trash=button('Trash',root);assert.ok(trash&&trash.classList.contains('desktop-trash-shortcut'));assert.equal(trash.closest('[data-file-id]'),null);assert.equal(trash.draggable,false);await click('Trash',root);await until(dialog,'Trash dialog');assert.equal(dialog().getAttribute('aria-label'),'Trash');await click('Close dialog',dialog());await until(()=>!dialog(),'trash dismissed');assert.equal(module.items.size,0)
   root.focus();root.dispatchEvent(new KeyboardEvent('keydown',{key:'n',ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true}));await until(dialog,'keyboard New Folder');assert.equal(dialog().getAttribute('aria-label'),'New Folder');await click('Close dialog',dialog());await until(()=>!dialog(),'cancelled create')
   assert.equal(module.items.size,0)
  })

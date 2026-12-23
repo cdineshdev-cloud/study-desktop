@@ -45,7 +45,7 @@ async function appearance(){
  await click('Desktop actions');(await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent==='Change Wallpaper / Appearance'),'Appearance menu')).click()
  return until(()=>dialog()?.getAttribute('aria-label')==='Appearance'&&dialog(),'Appearance dialog')
 }
-const select=(form,value)=>{form.querySelector('select[name=theme]').value=value;form.querySelector('select[name=theme]').dispatchEvent(new Event('change',{bubbles:true}))}
+const select=(form,value)=>form.querySelector('input[name=theme][value='+JSON.stringify(value)+']').click()
 async function apply(form){(await until(()=>[...form.querySelectorAll('button')].find(x=>x.textContent==='Apply'&&!x.disabled),'Apply')).click();await until(()=>!form.isConnected,'applied')}
 let mod
 try{
@@ -53,12 +53,12 @@ try{
  mod=await import(pathToFileURL(target).href);await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'ready');await mod.setPrefs()
  const before=await mod.db.preferences.get('prefs'),wall=document.body.style.backgroundImage,entries=await mod.db.entries.count(),assets=await mod.db.assets.count()
  assert.equal(before.theme,'System')
- let form=await appearance();assert.deepEqual([...form.querySelector('select[name=theme]').options].map(x=>x.value),['System','Light','Dark','Focus','Retro','Sketch','Notebook','Index Cards'])
+ let form=await appearance();assert.deepEqual([...form.querySelectorAll('input[name=theme]')].map(x=>x.value),['System','Light','Dark','Focus','Retro','Sketch','Notebook','Index Cards'])
  select(form,'Index Cards');assert.deepEqual(await mod.db.preferences.get('prefs'),before);assert.equal(document.documentElement.dataset.theme,'System')
  await click('Cancel',form);await until(()=>!form.isConnected,'canceled');assert.deepEqual(await mod.db.preferences.get('prefs'),before)
  form=await appearance();select(form,'Index Cards');await apply(form)
  assert.deepEqual(await mod.db.preferences.get('prefs'),{...before,theme:'Index Cards'});assert.equal(document.documentElement.dataset.theme,'Index Cards');assert.equal(document.body.style.backgroundImage,wall);assert.equal(document.documentElement.classList.contains('dark'),false)
- form=await appearance();assert.equal(form.querySelector('select[name=theme]').value,'Index Cards');select(form,'System');await apply(form)
+ form=await appearance();assert.equal(form.querySelector('input[name=theme]:checked').value,'Index Cards');select(form,'System');await apply(form)
  assert.deepEqual(await mod.db.preferences.get('prefs'),before);assert.equal(await mod.db.entries.count(),entries);assert.equal(await mod.db.assets.count(),assets);assert.equal(document.body.style.backgroundImage,wall)
  console.log('PASS optional Index Cards explicit theme-only Apply, Cancel, reopening and System restore; no record or asset changes')
 }finally{try{mod?.db.close()}catch{};dom.window.close();await rm(dir,{recursive:true,force:true})}

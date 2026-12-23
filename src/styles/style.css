@@ -715,10 +715,10 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
  .mobile-dock #dock .dock-desktop::before{display:none}
  .mobile-dock #dock .dock-items>button .fileicon{height:31px;width:34px}
  .mobile-dock #dock .dock-items>button .dock-system-icon{height:32px;width:32px}
- .window header .phone[aria-label="Back"]{min-width:42px}
+ .window header .phone[aria-label="Back"]{min-width:44px}
 }
 @media(max-width:650px),(max-height:480px) and (pointer:coarse){
- .window header .phone-minimize,.window header .phone[aria-label="Close window"],.window header .phone[aria-label="Back"]{min-width:40px;padding:4px}
+ .window header .phone-minimize,.window header .phone[aria-label="Close window"],.window header .phone[aria-label="Back"]{min-width:44px;padding:4px}
  .window header .phone-minimize svg,.window header .phone[aria-label="Close window"] svg,.window header .phone[aria-label="Back"] svg{width:19px;height:19px}
 }
 .mobile-dock #dock-trigger{min-height:44px;min-width:62px;max-width:none;padding:6px 12px}
@@ -1652,7 +1652,479 @@ body:has(#toast:not([hidden])) #root:has(.window.active:not([hidden])) .dynamic-
 .sticky-inline-actions button:last-child{font-weight:650;background:#68532322}
 @media(max-width:650px),(pointer:coarse){.sticky-inline-actions button{min-height:44px;min-width:48px}}
 
+/* Finder, not a web dashboard: one quiet title, a navigation path, a compact
+   file toolbar, and a paper-like content surface. Scope the neutral palette
+   to Finder windows; the Home, documents, and five study themes keep their
+   identity. No blurred layers, new assets, or per-icon JS. */
+.window:has(>.panel>.finder-window){
+ --finder-chrome:var(--ui-chrome);
+ color:var(--ink)
+}
+:root[data-theme="Dark" i] .window:has(>.panel>.finder-window),
+:root.dark[data-theme="System" i] .window:has(>.panel>.finder-window){
+ --ink:#f4f4f6;--sub:#b6b6bd;--sheet:#1d1d1f;--base:#2b2b2e;--glass:#2a2a2df5;
+ --line:#ffffff20;--soft:#35353a;--active:#294c77;--blue:#92bdff;--edge:#ffffff30;
+ --ui-chrome:#28282b;--ui-field:#303034;--ui-field-border:#909096;--ui-divider:#ffffff26
+}
+:root[data-theme="Light" i] .window:has(>.panel>.finder-window),
+:root:not(.dark)[data-theme="System" i] .window:has(>.panel>.finder-window),
+:root:not([data-theme]) .window:has(>.panel>.finder-window){
+ --ink:#252528;--sub:#57575f;--sheet:#fff;--base:#fff;--glass:#f3f3f5f5;
+ --line:#24242822;--soft:#ededf0;--active:#dce8fa;--blue:#175bb3;--edge:#ffffffa3;
+ --ui-chrome:#f5f5f7;--ui-field:#f1f1f3;--ui-field-border:#83838c;--ui-divider:#2424282b
+}
+.window:has(>.panel>.finder-window)>header{background:var(--finder-chrome)}
+/* History and essential commands belong above content. The real path
+   belongs below, and every ancestor stays a genuine navigation button. */
+.finder-window>.finder-history-bar{background:var(--finder-chrome);gap:0}
+.finder-window>.finder-history-bar:empty{display:none}
+.finder-window>.finder-path-bar{
+ display:flex;align-items:center;gap:1px;overflow:auto;scrollbar-width:none;
+ min-width:0;flex:none;padding:0 8px;border-top:1px solid var(--ui-divider);border-bottom:0;
+ background:var(--finder-chrome);color:var(--sub)
+}
+.finder-window>.finder-path-bar button{color:var(--blue);font-size:.75rem}
+.finder-window>.finder-path-bar button:focus-visible{outline-offset:-3px}
+.finder-window .finder-path-current{
+ color:var(--ink);font-weight:600;font-size:.75rem;flex:none;white-space:nowrap;
+ overflow:hidden;text-overflow:ellipsis;max-width:180px;padding:4px 6px
+}
+.window .finder-window>.finder-toolbar .finder-new{
+ color:var(--blue);background:transparent;font-weight:650;white-space:nowrap
+}
+.window .finder-window>.finder-toolbar .finder-new:not(:disabled):is(:hover,:focus-visible){background:var(--soft)}
+.finder-window>.finder-grid>.finder-item.selected>.file-tile{background:transparent}
+.finder-window>.finder-grid>.finder-item.selected .fileicon{
+ outline:1px solid var(--ui-field-border);outline-offset:2px
+}
+.finder-window>.finder-grid .file-name{padding:2px 4px;border-radius:4px}
+.finder-window>.finder-grid>.finder-item.selected .file-name{background:var(--active);color:var(--ink)}
+.finder-window>.finder-selection{background:var(--finder-chrome);color:var(--sub)}
+.finder-window>.finder-selection>button{color:var(--ink)}
+.finder-window>.finder-selection>button[aria-label="Selected item actions"]{color:var(--blue);background:var(--soft)}
+.finder-window>footer{background:var(--finder-chrome)}
+.finder-window>.finder-list .finder-item{border-color:var(--line)}
+.finder-window>.finder-list .file-tile{border-radius:6px}
+@media(min-width:651px) and (pointer:fine){
+ .window .finder-window.panel{
+  display:grid;grid-template-columns:minmax(60px,1fr) max-content minmax(100px,220px);
+  grid-template-rows:auto auto auto minmax(0,1fr) auto auto auto;align-items:start
+ }
+ .finder-window>.finder-history-bar{grid-column:1;grid-row:1;align-self:center;border-bottom:0;min-height:35px;padding-inline:8px;background:transparent}
+ .finder-window>.finder-toolbar{grid-column:2;grid-row:1;align-self:center;border-bottom:0;min-height:35px;padding-inline:4px;background:transparent}
+ .finder-window>.finder-search.row{grid-column:3;grid-row:1;align-self:center;margin:3px 8px 3px 4px}
+ .finder-window>.finder-selection{grid-column:1/-1;grid-row:2}
+ .finder-window>.finder-selection+.finder-selection{grid-row:3}
+ .finder-window>.scroll{grid-column:1/-1;grid-row:4;align-self:stretch;border-top:1px solid var(--line);width:100%}
+ .finder-window>.finder-pagination{grid-column:1/-1;grid-row:5}
+ .finder-window>.finder-path-bar{grid-column:1/-1;grid-row:6;min-height:26px}
+ .finder-window>.finder-path-bar button{min-height:26px;padding:3px 5px;font-size:.75rem}
+ .finder-window>footer{grid-column:1/-1;grid-row:7}
+}
+@media(max-width:650px),(max-height:480px) and (pointer:coarse){
+ .window:has(>.panel>.finder-window)>header{min-height:48px;padding:2px 6px;gap:2px;border-bottom:0}
+ .window:has(>.panel>.finder-window)>header>strong{text-align:start;font-size:1rem;letter-spacing:-.018em}
+ .window:has(>.panel>.finder-window)>header>button.phone{min-width:44px;min-height:44px;padding:9px;color:var(--sub)}
+ .window:has(>.panel>.finder-window)>header>button.phone[aria-label="Back"]{color:var(--blue)}
+ /* One control row at ordinary phone widths, two at the narrowest
+    widths. The second row never has a redundant folder heading. */
+ .window .finder-window.panel{
+  display:grid;grid-template-columns:max-content max-content minmax(0,1fr);
+  grid-template-rows:auto auto auto auto minmax(0,1fr) auto auto auto;
+  background:var(--finder-chrome);align-items:stretch
+ }
+ .finder-window>.finder-history-bar{
+  grid-column:1;grid-row:1;padding:0 3px;min-height:44px;border:0;overflow:hidden
+ }
+ .finder-window>.finder-history-bar button,.finder-window>.finder-path-bar button{
+  min-height:44px;min-width:44px;padding:4px 8px;font-size:.76rem
+ }
+ .finder-window>.finder-history-bar svg{width:17px;height:17px;stroke-width:2}
+ .finder-window>.finder-path-bar svg{width:10px;height:10px}
+ .window .finder-window>.finder-toolbar{
+  grid-column:2/-1;grid-row:1;min-height:49px;padding:2px 3px 2px 5px;
+  gap:0;flex-wrap:nowrap;justify-content:flex-end;border:0;background:transparent
+ }
+ .finder-window>.finder-toolbar>.grow{display:none}
+ .finder-window>.finder-toolbar button{min-height:44px;min-width:44px;padding:7px;border-radius:9px;font-size:.78rem}
+ .finder-window>.finder-toolbar button svg{width:20px;height:20px;stroke-width:1.8}
+ .window .finder-window>.finder-search.row{
+  grid-column:1/-1;grid-row:2;min-height:44px;align-self:center;
+  margin:2px 8px 4px;padding:0 7px;gap:3px;border-radius:10px
+ }
+ .finder-window>.finder-search svg{width:16px;height:16px}
+ .finder-window>.finder-search input{font-size:16px;min-height:44px;padding:4px 1px;min-width:0}
+ .finder-window>.finder-search button{min-width:44px;min-height:44px;padding:3px;margin-right:-5px}
+ @container(min-width:365px){
+  .window .finder-window>.finder-toolbar{grid-column:2;justify-content:flex-start}
+  .window .finder-window>.finder-search.row{grid-column:3;grid-row:1;margin:2px 7px 2px 1px}
+ }
+ .finder-window>.finder-selection{grid-column:1/-1;grid-row:3;padding:2px 8px;gap:4px;font-size:.76rem;border-top:1px solid var(--line);border-bottom:0}
+ .finder-window>.finder-selection+.finder-selection{grid-row:4}
+ .finder-window>.finder-selection button{min-width:44px;min-height:44px;padding:4px 7px}
+ .finder-window>.scroll{grid-column:1/-1;grid-row:5;min-height:0;min-width:0;padding:8px;background:var(--sheet);border-top:1px solid var(--ui-divider)}
+ .finder-window>.finder-pagination{grid-column:1/-1;grid-row:6;padding:3px 8px}
+ .finder-window>.finder-path-bar{grid-column:1/-1;grid-row:7;min-height:44px;padding:0 6px;margin-right:54px}
+ .finder-window>footer{grid-column:1/-1;grid-row:8;min-height:31px;padding:4px 8px;font-size:.75rem}
+ /* The device Home keeps squircle app icons. Inside a Finder folder,
+    the same original file artwork looks like actual documents instead. */
+ .finder-window>.finder-grid .fileicon[data-icon-kind]{background:none;box-shadow:none;padding:1px;filter:drop-shadow(0 1px 2px #0003)}
+ .finder-window>.finder-grid .fileicon.folder>b{font-size:calc(var(--mobile-icon-unit) * .21)}
+ .finder-window>.finder-grid .file-tile{gap:3px;font-weight:500}
+ .finder-window>.finder-grid>.finder-item.selected .fileicon{outline-offset:1px}
+ .finder-window>.finder-grid>.finder-empty{gap:8px}
+ .finder-window .finder-empty>svg{width:38px;height:38px;color:var(--sub)}
+ .finder-window .finder-empty p{max-width:27ch;font-size:.83rem}
+ .finder-window .finder-empty-create{min-height:44px;min-width:44px;padding:8px;color:var(--blue);background:var(--soft)}
+}
+@media(prefers-contrast:more),(prefers-reduced-transparency:reduce){
+ .window:has(>.panel>.finder-window){--ui-field-border:var(--sub);--ui-divider:var(--sub)}
+}
+@media(forced-colors:active){
+ .finder-window>.finder-grid>.finder-item.selected .fileicon{outline-color:Highlight}
+ .finder-window>.finder-grid>.finder-item.selected .file-name{background:Highlight;color:HighlightText}
+}
+/* Larger touch tablets can still use the desktop window manager; keep the
+   Finder operations comfortable without enlarging fine-pointer controls. */
+@media(pointer:coarse){
+ .finder-window>.finder-history-bar button,.finder-window>.finder-path-bar button,
+ .finder-window>.finder-toolbar button,.finder-window>.finder-selection button,
+ .finder-window>.finder-search button{min-width:44px;min-height:44px}
+ .finder-window>.finder-search input{min-height:44px;font-size:16px}
+}
+/* In landscape or when browser chrome leaves a very short touch viewport,
+   never let the file region collapse to zero height. Scroll the Finder
+   surface only in this constrained case, retaining every real control. */
+@media(max-height:330px) and (pointer:coarse){
+ .window .finder-window.panel{
+  grid-template-rows:auto auto auto auto minmax(88px,1fr) auto auto auto;
+  overflow-y:auto;overscroll-behavior:contain;scroll-padding-bottom:48px
+ }
+}
+
+/* Dynamic Island is a small, opaque status capsule rather than a floating
+   web-style action circle. Keep the measured safe-area/Dock placement and
+   actual operation content; no backdrop filter or continuously animated layer. */
+.dynamic-island .island-pill{
+ min-width:100px;min-height:34px;padding:6px 13px;gap:7px;
+ background:#151517;color:#fafafa;border:1px solid #55555a;
+ border-radius:999px;box-shadow:0 3px 8px #0004;line-height:1.15;
+}
+.dynamic-island .island-pill:not(:disabled):hover{background:#272729;color:#fff}
+.dynamic-island .island-pill:focus-visible{outline:3px solid #91c6ff;outline-offset:2px}
+.dynamic-island .island-pill>svg{width:15px;height:15px;color:#d0d0d5}
+.dynamic-island .island-summary{display:block}
+.dynamic-island .island-panel{
+ background:#1c1c1e;color:#fafafa;border-color:#55555a;border-radius:24px;
+ box-shadow:0 6px 20px #0005;
+}
+.dynamic-island .island-panel p,.dynamic-island .island-select-label{color:#c7c7cc}
+.dynamic-island .island-modes{background:#101012;border-radius:11px}
+.dynamic-island .island-panel button{border-radius:10px}
+.dynamic-island .island-panel button[aria-pressed=true],.dynamic-island .island-panel button.primary{
+ background:#285d93;color:#fff
+}
+.dynamic-island .island-panel button.primary:hover:not(:disabled){background:#316aa5}
+.dynamic-island .island-panel select{background-color:#303033;border-color:#77777c;color:#fafafa}
+.dialog-operation-island{background:#1c1c1e;color:#fafafa;border-radius:18px}
+.dialog-operation-phase{color:#d1d1d6}
+@media(pointer:coarse){.dynamic-island .island-pill{min-height:44px}}
+@media(max-width:650px),(max-height:480px) and (pointer:coarse){
+ .dynamic-island .island-pill{
+  min-width:max(44px,min(96px,calc(100vw - var(--safe-left) - var(--safe-right) - 146px)));
+  min-height:44px;padding:6px 10px;gap:6px
+ }
+ .dynamic-island.idle .island-summary{display:block}
+ /* In an inline editor there is only a 44px independent safe corner. Keep
+    the full touch target, but draw a short horizontal capsule inside it,
+    not a round button or an oversized obstruction of Save/Cancel. */
+ #root:has(.window.active:not([hidden]) :is(.collection-editor-actions,.sticky-collection-actions)) .dynamic-island .island-pill{
+  isolation:isolate;background:transparent;border-color:transparent;box-shadow:none
+ }
+ #root:has(.window.active:not([hidden]) :is(.collection-editor-actions,.sticky-collection-actions)) .dynamic-island .island-pill::before{
+  content:"";position:absolute;inset:7px 0;z-index:-1;
+  background:#151517;border:1px solid #55555a;border-radius:999px;pointer-events:none
+ }
+ #root:has(.window.active:not([hidden]) :is(.collection-editor-actions,.sticky-collection-actions)) .dynamic-island .island-pill:not(:disabled):hover{
+  background:transparent
+ }
+ #root:has(.window.active:not([hidden]) :is(.collection-editor-actions,.sticky-collection-actions)) .dynamic-island .island-pill:not(:disabled):hover::before{
+  background:#272729
+ }
+ #root:has(.window.active:not([hidden]) :is(.collection-editor-actions,.sticky-collection-actions)) .dynamic-island .island-pill .island-summary{display:none}
+}
+@media(forced-colors:active){
+ .dynamic-island .island-pill,.dynamic-island .island-panel,.dialog-operation-island{
+  background:Canvas;color:CanvasText;border-color:CanvasText
+ }
+ .dynamic-island .island-pill>svg,.dynamic-island .island-panel p,.dynamic-island .island-select-label,.dialog-operation-phase{color:CanvasText}
+ .dynamic-island .island-pill:focus-visible{outline-color:Highlight}
+ #root:has(.window.active:not([hidden]) :is(.collection-editor-actions,.sticky-collection-actions)) .dynamic-island .island-pill::before{
+  background:Canvas;border-color:CanvasText
+ }
+}
+
+/* Favourite marker is a small corner badge, not a second document plate. */
+.fileicon[data-icon-kind]>svg.fav{position:absolute;right:1px;bottom:1px;width:12px;height:12px;min-width:0;min-height:0;padding:0;background:none;border:0;border-radius:0;box-shadow:none;color:#b97715;stroke:#fff;stroke-width:1.5;pointer-events:none}
+
 /* Single-selection actions are for touch. On fine-pointer desktop the existing
    file ellipsis/context menu remains, avoiding grid movement between the two
    clicks of a desktop double-click. Explicit multi-select still shows its bar. */
 @media(min-width:651px) and (pointer:fine){.finder-window>.finder-selection.single-selection{display:none}}
+/* One floating Dock surface; the desktop utility and the real window nav stay
+   separate semantics but share the capsule. A desktop-sized touch viewport is
+   still desktop here; do not put its controls into a vertical toolbar. */
+:root[data-theme="Dark" i] #dock-shell,
+:root.dark[data-theme="System" i] #dock-shell{
+ --ink:#f4f4f6;--sub:#b6b6bd;--glass:#2a2a2df5;--sheet:#2a2a2d;
+ --line:#ffffff29;--edge:#ffffff30;--active:#ffffff18;
+ --ui-floating-shadow:0 5px 18px #0005,0 1px 2px #0003
+}
+:root[data-theme="Light" i] #dock-shell,
+:root:not(.dark)[data-theme="System" i] #dock-shell,
+:root:not([data-theme]) #dock-shell{
+ --ink:#252528;--sub:#57575f;--glass:#f3f3f5f5;--sheet:#f3f3f5;
+ --line:#24242826;--edge:#ffffffa3;--active:#24242812;
+ --ui-floating-shadow:0 5px 18px #0003,0 1px 2px #0002
+}
+#dock-shell:has(>#dock:not([hidden])){
+ padding:4px;gap:3px;background:var(--glass);color:var(--ink);
+ border:1px solid var(--edge);border-radius:17px;
+ box-shadow:var(--ui-floating-shadow),inset 0 1px 0 #ffffff30;
+ backdrop-filter:none;-webkit-backdrop-filter:none
+}
+#dock-shell:has(>#dock:not([hidden]))>#dock,
+#dock-shell:has(>#dock:not([hidden]))>.dock-shell-actions{
+ border:0;border-radius:0;box-shadow:none;background:transparent;
+ backdrop-filter:none;-webkit-backdrop-filter:none;padding:0
+}
+#dock-shell:not(.mobile-dock):has(>#dock:not([hidden])){
+ flex-direction:row;flex-wrap:nowrap;align-items:center;gap:5px;
+ max-width:calc(100% - 16px - var(--safe-left) - var(--safe-right))
+}
+#dock-shell:not(.mobile-dock):has(>#dock:not([hidden]))>.dock-shell-actions{
+ flex:0 0 auto;padding-right:5px;
+ border-right:1px solid var(--line);align-self:stretch
+}
+#dock-shell:not(.mobile-dock)>#dock{flex:0 1 auto;min-width:0}
+#dock-shell:not(.mobile-dock) #dock .dock-items{
+ display:flex;flex-wrap:nowrap;gap:2px;padding:1px 2px 3px;
+ overflow-x:auto;overflow-y:hidden;min-width:0;overscroll-behavior-x:contain
+}
+#dock-shell:not(.mobile-dock) #dock .dock-items>button{
+ flex:0 0 44px;width:44px;min-width:44px;max-width:44px;
+ min-height:44px;padding:3px 3px 8px;border-radius:8px
+}
+#dock-shell:not(.mobile-dock) #dock .dock-items>button .fileicon{
+ width:32px;height:32px;padding:2px
+}
+#dock-shell:not(.mobile-dock) #dock .dock-items>button .dock-system-icon{
+ width:32px;height:32px
+}
+#dock-shell:not(.mobile-dock) #dock .dock-window:after{
+ width:4px;height:4px;left:calc(50% - 2px);bottom:3px
+}
+#dock-shell:not(.mobile-dock) #dock .dock-window.current:after{
+ background:var(--ink)
+}
+#dock-shell:not(.mobile-dock)>#dock-trigger{
+ display:flex;align-items:center;justify-content:center;gap:6px;
+ min-width:44px;min-height:44px;padding:5px 11px;border-radius:13px
+}
+#dock-shell.mobile-dock:has(>#dock:not([hidden])){padding:4px 6px;gap:2px}
+#dock-shell.mobile-dock:has(>#dock:not([hidden]))>.dock-shell-actions{
+ width:100%;padding:0 2px;border-bottom:1px solid var(--line);min-height:44px
+}
+#dock-shell.mobile-dock:has(>#dock:not([hidden]))>#dock{min-width:0}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more){
+ #dock-shell:has(>#dock:not([hidden])),
+ #dock-shell:has(>#dock:not([hidden]))>#dock,
+ #dock-shell:has(>#dock:not([hidden]))>.dock-shell-actions{background:var(--sheet)}
+}
+
+/* Desktop command categories and a system Trash shortcut: no stored fake
+   entry, no extra grid column or draggable item, and no permanent toolbar. */
+.finder-menu-group + .finder-menu-group,.finder-menu-group:not(:first-child){border-top:1px solid var(--line);margin-top:4px;padding-top:4px}
+.finder-menu-heading{padding:5px 11px 2px;color:var(--sub);font-weight:650;font-size:.72rem;pointer-events:none}
+.finder-shortcuts{display:grid;gap:8px}
+.finder-shortcuts h3{font-size:.91rem;margin:6px 0 0}
+.finder-shortcuts dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 10px;margin:0}
+.finder-shortcuts dt,.finder-shortcuts dd{margin:0;padding:8px 0;border-bottom:1px solid var(--line);font-size:.82rem;overflow-wrap:anywhere;min-width:0}
+.finder-shortcuts dd{color:var(--sub)}
+.finder-shortcuts kbd{display:inline-block;background:var(--soft);color:var(--ink);border:1px solid var(--edge);border-radius:5px;padding:2px 4px;font:inherit;font-size:.74rem;line-height:1.1}
+#desktop .desktop-trash-shortcut{position:fixed;left:calc(10px + var(--safe-left));bottom:calc(10px + var(--safe-bottom));z-index:3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-width:60px;min-height:62px;max-width:76px;border:0;border-radius:9px;padding:4px;background:transparent;color:white;font-size:.75rem;font-weight:600;line-height:1.2;text-shadow:0 1px 4px #000,0 0 7px #00112b9a;touch-action:manipulation}
+#desktop .desktop-trash-shortcut:hover,#desktop .desktop-trash-shortcut:focus-visible{background:#1c324780}
+.desktop-trash-art{width:44px;height:44px;border-radius:10px;display:grid;place-items:center;background:linear-gradient(155deg,#f8f9fb,#adb5bd);box-shadow:0 2px 5px #0005;color:#39404a;text-shadow:none}
+.desktop-trash-art svg{width:29px;height:29px}
+/* Reserve scroll clearance so the fixed system target cannot make the last
+   file impossible to reach. Grid columns and saved slot placement stay intact. */
+#root #desktop:has(.desktop-trash-shortcut){padding-bottom:max(calc(86px + var(--safe-bottom)),calc(78px + var(--safe-bottom)));scroll-padding-bottom:calc(86px + var(--safe-bottom))}
+@media(max-width:650px),(max-height:480px) and (pointer:coarse){
+ #desktop .desktop-trash-shortcut{left:calc(6px + var(--safe-left));bottom:calc(6px + var(--safe-bottom));min-width:54px;min-height:58px;font-size:.70rem}
+ .desktop-trash-art{width:40px;height:40px}
+ .desktop-trash-art svg{width:26px;height:26px}
+}
+@media(forced-colors:active){.desktop-trash-art,#desktop .desktop-trash-shortcut{color:ButtonText;background:ButtonFace;border:1px solid ButtonText;text-shadow:none}}
+
+
+/* Appearance: actual theme palettes, lightweight previews, native radio selection. */
+dialog.wallpaper-dialog .appearance-themes{margin-bottom:18px}
+dialog.wallpaper-dialog .appearance-wallpapers{border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:13px 0;margin-bottom:12px}
+.appearance-wallpaper-buttons{display:flex;flex-wrap:wrap;gap:6px}
+.theme-thumb{--mini-bg:#e9eff6;--mini-card:#fff;--mini-ink:#17243a;--mini-accent:#1463cd;display:grid;grid-template-columns:1fr 24%;align-content:center;gap:6%;padding:10%;aspect-ratio:16/9;background:var(--mini-bg);border-radius:5px;overflow:hidden}
+.theme-thumb[data-theme-preview="System"]{background:linear-gradient(115deg,#e9eff6 50%,#303d52 50%)}
+.theme-thumb[data-theme-preview="Dark"]{--mini-bg:#303d52;--mini-card:#192131;--mini-ink:#f1f4fa;--mini-accent:#91c6ff}
+.theme-thumb[data-theme-preview="Focus"]{--mini-bg:#373731;--mini-card:#222221;--mini-ink:#f8f7ef;--mini-accent:#f3d36c}
+.theme-thumb[data-theme-preview="Retro"]{--mini-bg:#f5e0c8;--mini-card:#fff3de;--mini-ink:#322421;--mini-accent:#f8cc69}
+.theme-thumb[data-theme-preview="Sketch"]{--mini-bg:#eaeaea;--mini-card:#fff;--mini-ink:#202020;--mini-accent:#202020}
+.theme-thumb[data-theme-preview="Notebook"]{--mini-bg:#e5eef3;--mini-card:#fffdf4;--mini-ink:#29364d;--mini-accent:#995125}
+.theme-thumb[data-theme-preview="Index Cards"]{--mini-bg:#e4effc;--mini-card:#fff3c6;--mini-ink:#243652;--mini-accent:#31588c}
+.theme-mini-card{display:grid;gap:4px;padding:6px;background:var(--mini-card);border-radius:4px;border:1px solid color-mix(in srgb,var(--mini-ink) 20%,transparent);min-height:30px}
+.theme-mini-card i{height:2px;background:var(--mini-ink);opacity:.55;border-radius:2px}
+.theme-mini-card i:first-child{width:60%;opacity:.9}.theme-mini-card i:last-child{width:75%}
+.theme-mini-accent{background:var(--mini-accent);align-self:end;height:35%;min-height:7px;border-radius:3px}
+
+/* Finder row actions own their entire right-edge cell instead of floating above
+   the open-file button. Match pointer capability, not just CSS viewport width:
+   Android “Desktop site” has a wide viewport but still uses touch. */
+.finder-window>.finder-list>.finder-item{
+ display:grid;grid-template-columns:minmax(0,1fr) 38px;align-items:stretch;gap:0
+}
+.finder-window>.finder-list>.finder-item>.file-tile{min-width:0;padding-right:6px}
+.finder-window>.finder-list>.finder-item>.file-actions{
+ position:static;inset:auto;transform:none;opacity:1;pointer-events:auto;
+ min-width:0;width:100%;min-height:36px;align-self:stretch;
+ display:flex;align-items:center;justify-content:center;padding:0;
+ touch-action:manipulation
+}
+@media(pointer:coarse){
+ .finder-window>.finder-list>.finder-item{grid-template-columns:minmax(0,1fr) 56px}
+ .finder-window>.finder-list>.finder-item>.file-actions{min-height:48px}
+}
+
+/* Island materials follow the selected workspace theme, including the native
+   modal's real task list. Keep the capsule, spacing and safe-area geometry
+   identical; changes are color only, with one coherent accent per theme. */
+:root{
+ --island-surface:#f2f2f5;--island-panel-surface:#fafafa;--island-ink:#252528;
+ --island-muted:#57575f;--island-edge:#808086;--island-hover:#e3e3e7;--island-field:#e8e8eb;
+ --island-accent:#285d93;--island-on-accent:#fff;--island-accent-hover:#204d7b;--island-focus:#285d93
+}
+:root[data-theme="Dark" i],:root.dark[data-theme="System" i]{
+ --island-surface:#151517;--island-panel-surface:#1c1c1e;--island-ink:#fafafa;
+ --island-muted:#c7c7cc;--island-edge:#808086;--island-hover:#303033;--island-field:#303033;
+ --island-accent:#285d93;--island-on-accent:#fff;--island-accent-hover:#204d7b;--island-focus:#91c6ff
+}
+:root.focus,:root[data-theme="Focus" i]{
+ --island-surface:#292923;--island-panel-surface:#22221e;--island-ink:#f8f7ef;
+ --island-muted:#c1bfae;--island-edge:#8e8d7b;--island-hover:#373731;--island-field:#373731;
+ --island-accent:#f3d36c;--island-on-accent:#272218;--island-accent-hover:#ffe08a;--island-focus:#f3d36c
+}
+:root.retro,:root[data-theme="Retro" i]{
+ --island-surface:#fff3de;--island-panel-surface:#fff9e8;--island-ink:#322421;
+ --island-muted:#6f534c;--island-edge:#927365;--island-hover:#f4e1cb;--island-field:#f5e0c8;
+ --island-accent:#f8cc69;--island-on-accent:#322421;--island-accent-hover:#edba55;--island-focus:#8f2a58
+}
+:root.sketch,:root[data-theme="Sketch" i]{
+ --island-surface:#f4f4f2;--island-panel-surface:#fff;--island-ink:#202020;
+ --island-muted:#565656;--island-edge:#777;--island-hover:#e5e5e5;--island-field:#eaeaea;
+ --island-accent:#202020;--island-on-accent:#fff;--island-accent-hover:#3b3b3b;--island-focus:#171717
+}
+:root.notebook,:root[data-theme="Notebook" i]{
+ --island-surface:#f7edda;--island-panel-surface:#fffdf4;--island-ink:#29364d;
+ --island-muted:#635f55;--island-edge:#827c72;--island-hover:#e9dfca;--island-field:#f4e8d4;
+ --island-accent:#995125;--island-on-accent:#fff;--island-accent-hover:#81441f;--island-focus:#995125
+}
+:root[data-theme="Index Cards" i]{
+ --island-surface:#f4eee1;--island-panel-surface:#fffdf4;--island-ink:#243652;
+ --island-muted:#4f5d70;--island-edge:#7f7b71;--island-hover:#e9e0ce;--island-field:#f2e9d6;
+ --island-accent:#31588c;--island-on-accent:#fff;--island-accent-hover:#24476f;--island-focus:#31588c
+}
+.dynamic-island .island-pill{
+ background:var(--island-surface);color:var(--island-ink);border-color:var(--island-edge)
+}
+.dynamic-island .island-pill:not(:disabled):hover{background:var(--island-hover);color:var(--island-ink)}
+.dynamic-island .island-pill:focus-visible{outline-color:var(--island-focus)}
+.dynamic-island .island-pill>svg,.dynamic-island .island-panel p,
+.dynamic-island .island-select-label,.dialog-operation-phase{color:var(--island-muted)}
+.dynamic-island .island-panel,.dialog-operation-island{
+ background:var(--island-panel-surface);color:var(--island-ink);border-color:var(--island-edge)
+}
+.dynamic-island .island-modes,.dynamic-island .island-count,.dynamic-island .island-badge{background:var(--island-field);color:var(--island-ink)}
+.dynamic-island .island-panel button{color:var(--island-ink)}
+.dynamic-island .island-panel button:hover:not(:disabled){background:var(--island-hover)}
+.dynamic-island .island-panel button[aria-pressed=true],.dynamic-island .island-panel button.primary{
+ background:var(--island-accent);color:var(--island-on-accent)
+}
+.dynamic-island .island-panel button[aria-pressed=true]:hover:not(:disabled),.dynamic-island .island-panel button.primary:hover:not(:disabled){
+ background:var(--island-accent-hover);color:var(--island-on-accent)
+}
+.dynamic-island .island-panel select{
+ background-color:var(--island-field);border-color:var(--island-edge);color:var(--island-ink)
+}
+.dynamic-island .island-panel :is(button,select):focus-visible{outline-color:var(--island-focus)}
+.dynamic-island .island-unsaved,.dynamic-island .island-operation+.island-timer,.dynamic-island .island-task{border-color:var(--island-edge)}
+.dynamic-island .island-operation progress,.dialog-operation-island progress{accent-color:var(--island-focus)}
+.dialog-operation-island .dialog-task-toggle{background:var(--island-accent);color:var(--island-on-accent)}
+@media(max-width:650px),(max-height:480px) and (pointer:coarse){
+ #root:has(.window.active:not([hidden]) :is(.collection-editor-actions,.sticky-collection-actions)) .dynamic-island .island-pill::before{
+  background:var(--island-surface);border-color:var(--island-edge)
+ }
+ #root:has(.window.active:not([hidden]) :is(.collection-editor-actions,.sticky-collection-actions)) .dynamic-island .island-pill:not(:disabled):hover::before{
+  background:var(--island-hover)
+ }
+}
+@media(forced-colors:active){
+ /* Reassert every token over theme-specific root selectors without opting out
+    of forced-colors. The browser retains its system palette and focus ring. */
+ :root:root:root{
+  --island-surface:Canvas;--island-panel-surface:Canvas;--island-ink:CanvasText;
+  --island-muted:CanvasText;--island-edge:CanvasText;--island-hover:Canvas;
+  --island-field:Canvas;--island-accent:Highlight;--island-on-accent:HighlightText;
+  --island-accent-hover:Highlight;--island-focus:Highlight
+ }
+ .dynamic-island .island-task-count{background:Highlight;color:HighlightText}
+}
+
+/* Expanded Island is one continuous rounded surface. Its original trigger
+   becomes the full-width accessible header (or anchored footer above Dock),
+   and the content extends into that same shell without a floating box/gap.
+   Positioning, measured toast/Dock clearance and scroll cap stay unchanged. */
+.dynamic-island.expanded{
+ width:min(330px,calc(100vw - var(--safe-left) - var(--safe-right) - 16px));
+ gap:0;background:var(--island-panel-surface);color:var(--island-ink);
+ border-radius:24px;box-shadow:inset 0 0 0 1px var(--island-edge),0 6px 20px #0005;
+}
+.dynamic-island.expanded .island-pill,
+.dynamic-island.expanded .island-pill:not(:disabled):hover{
+ width:100%;min-width:44px;max-width:none;
+ background:transparent;color:var(--island-ink);border:0;box-shadow:none;border-radius:24px;
+}
+.dynamic-island.expanded .island-pill:focus-visible{outline-offset:-3px}
+.dynamic-island.expanded .island-panel{
+ width:100%;background:transparent;border:0;border-radius:0;box-shadow:none;
+ border-top:1px solid color-mix(in srgb,var(--island-edge) 35%,transparent)
+}
+#root:has(.window.active:not([hidden])) .dynamic-island.expanded .island-panel{
+ border-top:0;border-bottom:1px solid color-mix(in srgb,var(--island-edge) 35%,transparent)
+}
+.dynamic-island.expanded .island-task-count{position:static;flex:none}
+@media(max-width:650px),(max-height:480px) and (pointer:coarse){
+ #root:has(.window.active:not([hidden]) :is(.collection-editor-actions,.sticky-collection-actions)) .dynamic-island.expanded .island-pill{
+  width:100%;max-width:none;padding:6px 10px;gap:6px;background:transparent;
+ }
+ #root:has(.window.active:not([hidden]) :is(.collection-editor-actions,.sticky-collection-actions)) .dynamic-island.expanded .island-pill::before{
+  content:none
+ }
+ #root:has(.window.active:not([hidden]) :is(.collection-editor-actions,.sticky-collection-actions)) .dynamic-island.expanded .island-pill>svg,
+ #root:has(.window.active:not([hidden]) :is(.collection-editor-actions,.sticky-collection-actions)) .dynamic-island.expanded .island-pill>.island-summary{
+  display:block
+ }
+ #root:has(.window.active:not([hidden]) :is(.collection-editor-actions,.sticky-collection-actions)) .dynamic-island.expanded .island-pill>.island-tiny-summary{
+  display:none
+ }
+}
+@media(forced-colors:active){
+ .dynamic-island.expanded{outline:1px solid CanvasText;outline-offset:-1px;box-shadow:none}
+ .dynamic-island.expanded .island-panel{border-color:CanvasText}
+}
