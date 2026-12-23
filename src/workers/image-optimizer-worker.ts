@@ -13,8 +13,8 @@ const codecs=createImageCodecs(async name=>{
  return WebAssembly.compile(await response.arrayBuffer())
 })
 const native:NativeDecoder|undefined=typeof createImageBitmap==='function'&&typeof OffscreenCanvas==='function'?
- async(blob,w,h)=>{
-  const bitmap=await createImageBitmap(blob,{imageOrientation:'none',premultiplyAlpha:'none',colorSpaceConversion:'none'})
+ async(blob,w,h,colorSpaceConversion='none')=>{
+  const bitmap=await createImageBitmap(blob,{imageOrientation:'none',premultiplyAlpha:'none',colorSpaceConversion})
   try{
    if(bitmap.width!==w||bitmap.height!==h)throw Error('Image dimensions differ')
    const canvas=new OffscreenCanvas(w,h),ctx=canvas.getContext('2d',{willReadFrequently:true,colorSpace:'srgb'})

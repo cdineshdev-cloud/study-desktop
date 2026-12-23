@@ -1,7 +1,7 @@
 import {inspectRaster,OPTIMIZE_MAX_BYTES,type KeepReason} from './raster-inspect'
 import type {Pixels,RasterCodecs} from './image-codecs'
 export type OptimizedImage={kind:'optimized';bytes:ArrayBuffer;width:number;height:number;originalBytes:number;needsRenderCheck:boolean;mode?:'lossless'|'photo'|'paper';originalWidth?:number;originalHeight?:number}|{kind:'keep';reason:KeepReason}
-export type NativeDecoder=(blob:Blob,width:number,height:number)=>Promise<Pixels>
+export type NativeDecoder=(blob:Blob,width:number,height:number,colorSpaceConversion?:'none'|'default')=>Promise<Pixels>
 const valid=(p:Pixels,w:number,h:number)=>p.width===w&&p.height===h&&p.data.length===w*h*4
 export function pixelsEqual(a:Pixels,b:Pixels):boolean{
  if(a.width!==b.width||a.height!==b.height||a.data.length!==b.data.length)return false
@@ -13,6 +13,16 @@ export function pixelsEqual(a:Pixels,b:Pixels):boolean{
  }
  for(let i=0;i<a.data.length;i++)if(a.data[i]!==b.data[i])return false
  return true
+}
+/** Only the exact allowlisted sRGB JPEG profile needs this extra guard.
+ * Check actual native default-color rendering against the no-conversion
+ * renderer for source and output, with no color-profile generalization. */
+export function guardKnownSrgbNative(native:NativeDecoder):NativeDecoder{
+ return async(blob,w,h)=>{
+  const raw=await native(blob,w,h,'none'),rendered=await native(blob,w,h,'default')
+  if(!valid(raw,w,h)||!valid(rendered,w,h)||!pixelsEqual(raw,rendered))throw Error('Known JPEG sRGB profile rendered differently')
+  return raw
+ }
 }
 function opaque(p:Pixels){for(let i=3;i<p.data.length;i+=4)if(p.data[i]!==255)return false;return true}
 /** Smart policy: a newly optimized file is accepted only if it is strictly
@@ -26,6 +36,7 @@ export async function optimizeRasterBlob(blob:Blob,mime:string,codecs:RasterCode
   const input=await blob.arrayBuffer(),checked=inspectRaster(new Uint8Array(input),mime,webpOnly)
   if(!checked.eligible)return {kind:'keep',reason:checked.reason}
   const {width,height,kind}=checked
+  if(checked.knownSrgb&&native)native=guardKnownSrgbNative(native)
   const rawCodec=kind==='png'||kind==='webp'
   if(!rawCodec&&!native)return {kind:'keep',reason:'unsupported'}
   const decoded=kind==='png'?await codecs.png(input):kind==='webp'?await codecs.webp(input):await native!(blob,width,height)

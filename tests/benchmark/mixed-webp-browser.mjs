@@ -267,6 +267,7 @@ try{
    const group=decisionGroups[original.cat]??={count:0,originalBytes:0,storedBytes:0,optimized:0,photo:0,paper:0,lossless:0,perAssetSavings:[]}
    group.count++;group.originalBytes+=source.size;group.storedBytes+=chosen.size;group.optimized++;group[decision]++;group.perAssetSavings.push(100*(1-chosen.size/source.size))
    if(n<12||paper){t=performance.now();const b=await nativePixels(chosen),a=await nativePixels(source,b.w,b.h);if(b.w!==result.width||b.h!==result.height)throw Error('Independent WebP decode dimensions differ '+n)
+    if(source.type==='image/jpeg'){const defaultSource=await nativePixels(source,b.w,b.h,'default'),defaultOutput=await nativePixels(chosen,undefined,undefined,'default');if(defaultSource.rgbaSha!==a.rgbaSha||defaultOutput.rgbaSha!==b.rgbaSha)throw Error('Independent default/no-conversion color mismatch for JPEG source or WebP output '+n);await window.__studyBenchmarkImageEvent({phase:'independent-default-color-verified',index:n,category:original.cat,sourceDefaultRGBA:defaultSource.rgbaSha,outputDefaultRGBA:defaultOutput.rgbaSha,sourceDefaultEqualsNone:true,outputDefaultEqualsNone:true})}
     if(!photo&&!paper){if(a.w!==original.width||a.h!==original.height||a.rgbaSha!==b.rgbaSha)throw Error('Independent exact study RGBA mismatch '+n)}
     let metrics=null
     if(paper){

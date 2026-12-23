@@ -3,7 +3,7 @@
  * photo-like opaque media may use one smaller lossy WebP image for all views.
  * Heuristics are not OCR; bias towards preserving source resolution/details. */
 import {inspectRaster,OPTIMIZE_MAX_BYTES,MAX_NEW_WEBP_BYTES} from './raster-inspect'
-import {optimizeRasterBlob,verifyLosslessCandidate,pixelsEqual,type NativeDecoder,type OptimizedImage} from './image-optimization'
+import {optimizeRasterBlob,verifyLosslessCandidate,pixelsEqual,guardKnownSrgbNative,type NativeDecoder,type OptimizedImage} from './image-optimization'
 import type {Pixels,RasterCodecs} from './image-codecs'
 import {compactScanPaper} from './scan-paper'
 export const PHOTO_QUALITY=76,PHOTO_LONG_SIDE=1920
@@ -51,6 +51,7 @@ export async function optimizeAdaptiveRaster(blob:Blob,mime:string,codecs:Adapti
  try{
   const input=await blob.arrayBuffer(),header=inspectRaster(new Uint8Array(input),mime,webpOnly)
   if(!header.eligible)return {kind:'keep',reason:header.reason}
+  if(header.knownSrgb)native=guardKnownSrgbNative(native)
   if(!['png','jpeg','webp'].includes(header.kind))return optimizeRasterBlob(blob,mime,codecs,native,webpOnly)
   const p=header.kind==='png'?await codecs.png(input):header.kind==='webp'?await codecs.webp(input):await native(blob,header.width,header.height)
   if(p.width!==header.width||p.height!==header.height||p.data.length!==p.width*p.height*4)return {kind:'keep',reason:'pixel-mismatch'}

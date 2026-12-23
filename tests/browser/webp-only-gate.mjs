@@ -37,8 +37,12 @@ async function waitProof(page,name,source,mime){const deadline=Date.now()+60000;
 async function choose(page,win,name,bytes,mime){const p=page.waitForEvent('filechooser');await win.getByRole('button',{name:'Insert image',exact:true}).click();await(await p).setFiles({name,mimeType:mime,buffer:bytes})}
 export async function runWebpOnlyGate({page,win}){
  const jpeg=await fixture('webp-only-compact-whiteboard.jpg'),png=await fixture('adaptive-tamil-study.png')
+ const profile=await fixture('chromium-srgb-456.icc')
+ assert.equal(profile.length,456);assert.equal(await sha(profile),'12afb4d9953adee0607d347daee5b78b18d6b3cab2d572b88970703f5edb37bc')
+ const app2=(payload=profile,sequence=1,count=1)=>{const header=Buffer.alloc(4);header[0]=255;header[1]=226;header.writeUInt16BE(payload.length+16,2);return Buffer.concat([header,Buffer.from('ICC_PROFILE\0'),Buffer.from([sequence,count]),payload])}
+ const withProfile=(jpg,...segments)=>Buffer.concat([jpg.subarray(0,20),...segments,jpg.subarray(20)])
  const checks=[]
- for(const [name,source,mime] of [['webp-native-jpeg.jpg',jpeg,'image/jpeg'],['webp-native-tamil.png',png,'image/png']]){
+ for(const [name,source,mime] of [['webp-native-jpeg.jpg',jpeg,'image/jpeg'],['webp-native-known-srgb.jpg',withProfile(jpeg,app2()),'image/jpeg'],['webp-native-tamil.png',png,'image/png']]){
   await choose(page,win,name,source,mime);const proof=await waitProof(page,name,source,mime)
   assert.equal(proof.mime,'image/webp');assert.ok(proof.bytes<=300000&&proof.webp&&proof.pixelExact,'Study screenshot/JPEG must decode pixel-identically')
   checks.push({name,sourceBytes:source.length,webpBytes:proof.bytes})
@@ -47,6 +51,10 @@ export async function runWebpOnlyGate({page,win}){
    await choose(page,win,name,prior,'image/webp');const existing=await waitProof(page,name,prior,'image/webp')
    assert.equal(await sha(Buffer.from(existing.base64,'base64')),await sha(prior));assert.ok(existing.pixelExact)
   }
+ }
+ const changed=Buffer.from(profile);changed[300]^=1
+ for(const [name,source] of [['webp-reject-unknown-icc.jpg',withProfile(jpeg,app2(changed))],['webp-reject-duplicate-icc.jpg',withProfile(jpeg,app2(),app2())]]){
+  const before=await independentlyRead(page,name,source,'image/jpeg');await choose(page,win,name,source,'image/jpeg');await page.locator('#toast').filter({hasText:'Nothing was saved'}).waitFor({state:'visible',timeout:30000});const after=await independentlyRead(page,name,source,'image/jpeg');assert.equal(after.found,0);assert.equal(after.count,before.count);await page.locator('#toast').filter({hasText:'Nothing was saved'}).waitFor({state:'hidden',timeout:10000})
  }
  const before=await independentlyRead(page,'webp-reject.png',metadataPNG(),'image/png')
  await choose(page,win,'webp-reject.png',metadataPNG(),'image/png')
@@ -60,6 +68,9 @@ export async function runWebpOnlyGate({page,win}){
  await page.locator('#toast').filter({hasText:'300 KB'}).waitFor({state:'visible',timeout:30000})
  const largeAfter=await independentlyRead(page,largeName,largeJpeg,'image/jpeg');assert.equal(largeAfter.found,0);assert.equal(largeAfter.count,largeBefore.count)
  assert.equal(await win.locator('img[alt="'+largeName+'"]').count(),0)
+ await page.locator('#toast').filter({hasText:'300 KB'}).waitFor({state:'hidden',timeout:10000})
+ const profiledLarge=withProfile(largeJpeg,app2()),profiledName='webp-large-profiled-study-jpeg.jpg',profiledBefore=await independentlyRead(page,profiledName,profiledLarge,'image/jpeg')
+ await choose(page,win,profiledName,profiledLarge,'image/jpeg');await page.locator('#toast').filter({hasText:'300 KB'}).waitFor({state:'visible',timeout:30000});const profiledAfter=await independentlyRead(page,profiledName,profiledLarge,'image/jpeg');assert.equal(profiledAfter.found,0);assert.equal(profiledAfter.count,profiledBefore.count)
  await page.locator('#toast').filter({hasText:'300 KB'}).waitFor({state:'hidden',timeout:10000})
  const entropy=entropyPNG(),capName='webp-cap-refusal.png',capBefore=await independentlyRead(page,capName,entropy,'image/png')
  await choose(page,win,capName,entropy,'image/png')
