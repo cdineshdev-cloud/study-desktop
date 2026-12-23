@@ -3,7 +3,8 @@ import React,{useEffect,useRef,useState} from 'react'
 import {get,items,trashed,norm} from '../storage/store'
 import {modal,field} from '../shared/common'
 import {displayPath} from './collection-routing'
-type SelectionInfo={text:string;folder:string;source:HTMLElement;x:number;y:number}
+import {actionWidth,actionHeight,selectionActionPosition,type ActionRect} from './selection-terms-position'
+type SelectionInfo={text:string;folder:string;source:HTMLElement;x:number;y:number;bounds:ActionRect}
 function sourceWindow(node:Node|null){
  const element=node instanceof Element?node:node?.parentElement
  const win=element?.closest<HTMLElement>('.window.active:not([hidden])[data-entry-id]')
@@ -25,7 +26,7 @@ function selection():SelectionInfo|null{
  }
  const start=sourceWindow(anchor),finish=sourceWindow(end),trimmed=text.trim()
  if(!start||!finish||start.win!==finish.win||!trimmed||trimmed.length>10000||!rect)return null
- return {text:trimmed,source:start.win,folder:start.row.parentId,x:rect.left+rect.width/2,y:rect.top}
+ return {text:trimmed,source:start.win,folder:start.row.parentId,x:rect.left+rect.width/2,y:rect.top,bounds:{left:rect.left,top:rect.top,right:rect.right,bottom:rect.bottom}}
 }
 function Destinations({folder,text}:{folder:string;text:string}){
  const [query,setQuery]=useState(''),[chosen,setChosen]=useState('')
@@ -54,6 +55,13 @@ export default function SelectionTerms({onOpen}:{onOpen:(id:string,text:string)=
  if(!picked||!picked.source.isConnected)return null
  const add=()=>{const s=current.current;if(!s||!s.source.isConnected)return;assign(null);setContext(false);modal('Add to Terms',<Destinations folder={s.folder} text={s.text}/>,'Continue',f=>{const id=field(f,'destination'),row=get(id);if(!row||row.type!=='deck'||trashed(id))throw Error('Choose an available Terms file.');onOpen(id,s.text)})}
  const css=getComputedStyle(document.documentElement),L=parseFloat(css.getPropertyValue('--safe-left'))||0,R=parseFloat(css.getPropertyValue('--safe-right'))||0,T=parseFloat(css.getPropertyValue('--safe-top'))||0,B=parseFloat(css.getPropertyValue('--safe-bottom'))||0
- const left=Math.max(L+8,Math.min(innerWidth-R-148,picked.x-70)),top=Math.max(T+8,Math.min(innerHeight-B-52,picked.y-(context?0:48)))
- return <button ref={button} type="button" className="selection-terms-action" style={{left,top}} onPointerDown={e=>e.preventDefault()} onClick={add}>Add to Terms</button>
+ const vv=window.visualViewport,vl=vv?.offsetLeft??0,vt=vv?.offsetTop??0
+ const viewport={left:Math.max(L+8,vl+8),top:Math.max(T+8,vt+8),right:Math.min(innerWidth-R-8,vl+(vv?.width??innerWidth)-8),bottom:Math.min(innerHeight-B-8,vt+(vv?.height??innerHeight)-8)}
+ const obstacles=Array.from(picked.source.querySelectorAll('header,.editor-tools')).flatMap(el=>{
+  const r=el.getBoundingClientRect(),style=getComputedStyle(el)
+  return r.width>0&&r.height>0&&style.visibility!=='hidden'&&style.display!=='none'?[r]:[]
+ })
+ const position=selectionActionPosition(picked.bounds,viewport,obstacles,context?picked:undefined)
+ if(!position)return null
+ return <button ref={button} type="button" className="selection-terms-action" style={{...position,width:actionWidth,height:actionHeight}} onPointerDown={e=>e.preventDefault()} onClick={add}>Add to Terms</button>
 }
