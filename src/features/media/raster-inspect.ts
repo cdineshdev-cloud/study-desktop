@@ -10,9 +10,9 @@ const keep=(reason:KeepReason):Result=>({eligible:false,reason})
 const text=(b:Uint8Array,start:number,n:number)=>String.fromCharCode(...b.subarray(start,start+n))
 const okDim=(w:number,h:number)=>Number.isSafeInteger(w)&&Number.isSafeInteger(h)&&w>0&&h>0&&w<=OPTIMIZE_MAX_DIMENSION&&h<=OPTIMIZE_MAX_DIMENSION&&w*h<=OPTIMIZE_MAX_PIXELS
 const supported=(kind:RasterKind,width:number,height:number,lossless?:boolean):Result=>okDim(width,height)?{eligible:true,kind,width,height,lossless}:keep('resource-limit')
-function png(b:Uint8Array):Result{
+function png(b:Uint8Array,allowPhysicalResolution=false):Result{
  if(b.length<45||![137,80,78,71,13,10,26,10].every((x,i)=>b[i]===x))return keep('invalid')
- const v=new DataView(b.buffer,b.byteOffset,b.byteLength);let p=8,width=0,height=0,header=false,data=false
+ const v=new DataView(b.buffer,b.byteOffset,b.byteLength);let p=8,width=0,height=0,header=false,data=false,physical=false
  while(p+12<=b.length){
   const len=v.getUint32(p,false),type=text(b,p+4,4),start=p+8,end=start+len
   if(end+4>b.length)return keep('invalid')
@@ -28,6 +28,15 @@ function png(b:Uint8Array):Result{
   else if(type==='acTL'||type==='fcTL'||type==='fdAT')return keep('animated')
   else if(type==='PLTE'||type==='tRNS'){if(data)return keep('invalid')}
   else if(type==='IHDR')return keep('invalid')
+  else if(type==='pHYs'&&allowPhysicalResolution){
+   // Physical pixel density/aspect metadata is not used by this editor's
+   // on-screen raster rendering. Permit only a structurally valid singleton
+   // before IDAT, with recognized units and valid CRC.
+   if(physical||data||len!==9||!v.getUint32(start,false)||!v.getUint32(start+4,false)||b[start+8]>1)return keep('invalid')
+   let crc=0xffffffff;for(let i=p+4;i<end;i++){crc^=b[i];for(let bit=0;bit<8;bit++)crc=(crc>>>1)^((crc&1)?0xedb88320:0)}
+   if(((crc^0xffffffff)>>>0)!==v.getUint32(end,false))return keep('invalid')
+   physical=true
+  }
   else return keep('metadata') // preserve ICC, EXIF, gamma, dpi, text, unknown chunks etc.
   p=end+4
  }
@@ -131,10 +140,10 @@ function bmp(b:Uint8Array):Result{
  if(54+stride*height!==b.length)return keep('invalid')
  return supported('bmp',width,height)
 }
-export function inspectRaster(b:Uint8Array,mime:string):Result{
+export function inspectRaster(b:Uint8Array,mime:string,allowPhysicalResolution=false):Result{
  if(b.length>OPTIMIZE_MAX_BYTES)return keep('resource-limit')
  switch(mime){
-  case 'image/png':return png(b)
+  case 'image/png':return png(b,allowPhysicalResolution)
   case 'image/jpeg':return jpeg(b)
   case 'image/webp':return webp(b)
   case 'image/gif':return gif(b)

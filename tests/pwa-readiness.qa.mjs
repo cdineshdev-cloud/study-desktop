@@ -13,11 +13,11 @@ try {
  await build({entryPoints:['src/pwa/pwa.ts'],outfile:output,platform:'node',format:'esm',bundle:true,logLevel:'error'})
  const doc=new EventTarget();doc.documentElement={dataset:{}};doc.baseURI='https://study.example.invalid/study/index.html';doc.visibilityState='visible'
  const win=new EventTarget();win.setTimeout=setTimeout;win.clearTimeout=clearTimeout
- let readyResolve,reply={type:'study-shell-status',version:'test',ready:true,expected:12,cached:12},registerArgs,updates=0
+ let clock=0,finishCheck,readyResolve,reply={type:'study-shell-status',version:'test',ready:true,expected:12,cached:12},registerArgs,updates=0
  const worker=new EventTarget();worker.postMessage=(_data,ports)=>{ports[0].postMessage(reply);ports[0].close()}
- const registration=new EventTarget();Object.assign(registration,{installing:worker,waiting:null,active:null,update:async()=>{updates++}})
+ const registration=new EventTarget();Object.assign(registration,{installing:worker,waiting:null,active:null,update:()=>{updates++;return new Promise(r=>finishCheck=r)}})
  const serviceWorker=new EventTarget();Object.assign(serviceWorker,{controller:null,register:async(...args)=>{registerArgs=args;return registration},ready:new Promise(r=>readyResolve=r)})
- Object.defineProperties(globalThis,{window:{value:win,configurable:true},document:{value:doc,configurable:true},navigator:{value:{serviceWorker},configurable:true},MessageChannel:{value:MessageChannel,configurable:true}})
+ Object.defineProperties(globalThis,{window:{value:win,configurable:true},document:{value:doc,configurable:true},navigator:{value:{serviceWorker,onLine:true},configurable:true},performance:{value:{now:()=>clock},configurable:true},MessageChannel:{value:MessageChannel,configurable:true}})
  const pwa=await import(pathToFileURL(output).href)
  const cleanup=pwa.prepareOffline()
  await until(()=>registerArgs)
@@ -30,8 +30,20 @@ try {
  await until(()=>pwa.offlinePreparation()==='ready');assert.equal(doc.documentElement.dataset.studyOffline,'ready')
  reply={...reply,cached:11};serviceWorker.dispatchEvent(new Event('controllerchange'))
  await until(()=>pwa.offlinePreparation()==='not-ready')
- registration.waiting=worker;registration.dispatchEvent(new Event('updatefound'))
+ // Direct foreground + visibility + online events share one in-flight
+ // update and one monotonic minute throttle; only visible online clients.
+ reply={...reply,cached:12}
+ doc.visibilityState='hidden';doc.dispatchEvent(new Event('visibilitychange'));win.dispatchEvent(new Event('focus'));win.dispatchEvent(new Event('online'));await wait(20);assert.equal(updates,0)
+ doc.visibilityState='visible';navigator.onLine=false;doc.dispatchEvent(new Event('visibilitychange'));await wait(20);assert.equal(updates,0)
+ navigator.onLine=true;win.dispatchEvent(new Event('online'));await until(()=>updates===1)
+ for(const type of ['focus','online'])win.dispatchEvent(new Event(type));doc.dispatchEvent(new Event('visibilitychange'));await wait(20);assert.equal(updates,1)
+ clock=61000;win.dispatchEvent(new Event('focus'));await wait(20);assert.equal(updates,1,'must not overlap update checks')
+ finishCheck();await wait(30);win.dispatchEvent(new Event('focus'));await until(()=>updates===2)
+ finishCheck();await wait(30);clock=119000;win.dispatchEvent(new Event('focus'));await wait(20);assert.equal(updates,2,'must throttle recent checks')
+ clock=122000;registration.installing=worker;win.dispatchEvent(new Event('focus'));await wait(20);assert.equal(updates,2,'do not interrupt install')
+ registration.installing=null;registration.waiting=worker;registration.dispatchEvent(new Event('updatefound'))
  await until(()=>pwa.offlinePreparation()==='update-waiting')
- cleanup();assert.equal(updates,0)
- console.log('PASS scoped registration starts independently, verified readiness only with complete worker response, incomplete and waiting statuses surfaced, no forced activation.')
+ win.dispatchEvent(new Event('focus'));win.dispatchEvent(new Event('online'));await wait(20);assert.equal(updates,2,'do not touch waiting worker');assert.equal(serviceWorker.controller,worker)
+ cleanup();registration.waiting=null;clock=200000;win.dispatchEvent(new Event('focus'));win.dispatchEvent(new Event('online'));doc.dispatchEvent(new Event('visibilitychange'));await wait(20);assert.equal(updates,2,'cleanup removes listeners')
+ console.log('PASS scoped registration starts independently, verified readiness only with complete worker response, incomplete and waiting statuses surfaced, foreground and online throttling/cleanup verified, no forced activation.')
 }finally{await rm(temp,{recursive:true,force:true})}

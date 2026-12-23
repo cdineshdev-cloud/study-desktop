@@ -1,5 +1,6 @@
 import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
+import {OfflineUpdateCue} from '../pwa/offline-status'
 import {initialOverlayStyle,placeFixedOverlay} from './safe-area'
 import {desktopSlotPlan,movedDesktopSlots,desktopGridShape,desktopSlotAt,createTrailingClickGate,sparseDesktopTarget} from './desktop-grid'
 import {ArrowLeft,ArrowRight,ChevronRight,Grid2X2,List,Search,Plus,MoreHorizontal,FolderPlus,FileText,Layers3,Check,Star,Trash2,Palette,Download,Copy,Clipboard,Scissors,Info,Folder,Edit3,Move,Settings,ArrowUpDown,X,StickyNote,Lightbulb,GitBranch} from 'lucide-react'
@@ -420,11 +421,11 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
  }
  const ids=selected.map(x=>x.id)
  const menuUI=menu&&createPortal(<div ref={menuRef} className="finder-menu" role="menu" aria-label="File actions" style={{...initialOverlayStyle,position:'fixed',zIndex:20000}} onKeyDown={e=>{
-  e.stopPropagation();if(e.key==='Escape'){e.preventDefault();closeMenu();return}
-   if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();const controls=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')),i=controls.indexOf(document.activeElement as HTMLButtonElement);controls[(i+(e.key==='ArrowDown'?1:controls.length-1))%controls.length]?.focus()}
- }}>{menu.actions.map((a,i)=><button key={i} type="button" role="menuitem" className={a.danger?'delete':''} disabled={a.disabled} onClick={()=>{closeMenu(false);menuReturn.current?.focus({preventScroll:true});asyncAction(a.run)}}>{a.icon}<span>{a.label}</span></button>)}</div>,document.body)
+  e.stopPropagation();if(e.key==='Escape'||e.key==='Tab'){e.preventDefault();closeMenu();return}
+   if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();const controls=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')),i=controls.indexOf(document.activeElement as HTMLButtonElement),n=controls.length;if(n)controls[e.key==='Home'?0:e.key==='End'?n-1:e.key==='ArrowDown'?(i+1+n)%n:(i+n-1)%n]?.focus()}
+ }}>{menu.actions.map((a,i)=><button key={i} type="button" role="menuitem" tabIndex={-1} className={a.danger?'delete':''} disabled={a.disabled} onClick={()=>{closeMenu(false);menuReturn.current?.focus({preventScroll:true});asyncAction(a.run)}}>{a.icon}<span>{a.label}</span></button>)}</div>,document.body)
  return <div ref={container} data-sort={sort} className={'finder '+(desktop?'finder-desktop'+(stickies.length?' has-stickies':''):'finder-window panel')} tabIndex={0} aria-label={desktop?'Desktop':folder?title(folder):'Desktop'} onKeyDown={keydown}>
-  {desktop?<div className="desktop-actions"><B label="Create or manage desktop" on={e=>viaButton(e,backgroundActions())}><Plus/></B><B label="New sticky file" on={()=>newItem('stickies')}><StickyNote/></B>{onSpotlight&&<B label="Spotlight search" on={onSpotlight}><Search/></B>}</div>:<>
+  {desktop?<div className="desktop-actions"><B label="Create or manage desktop" on={e=>viaButton(e,backgroundActions())}><Plus/></B><B label="New sticky file" on={()=>newItem('stickies')}><StickyNote/></B>{onAppearance&&<OfflineUpdateCue onOpen={onAppearance}/>} {onSpotlight&&<B label="Spotlight search" on={onSpotlight}><Search/></B>}</div>:<>
    <div className="path finder-breadcrumb">
     {onBack&&<B label="Back" on={onBack} disabled={!canBack}><ArrowLeft/></B>}{onForward&&<B label="Forward" on={onForward} disabled={!canForward}><ArrowRight/></B>}
     <button type="button" onClick={()=>onNavigate('')}>Desktop</button>{chain(id).map(x=><React.Fragment key={x.id}><ChevronRight/><button type="button" aria-current={x.id===id?'page':undefined} onClick={()=>onNavigate(x.id)}>{title(x)}</button></React.Fragment>)}

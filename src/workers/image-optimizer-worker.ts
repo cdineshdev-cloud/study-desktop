@@ -37,7 +37,7 @@ let queue=Promise.resolve()
 scope.onmessage=e=>{
  const job=e.data;if(!job||!Number.isSafeInteger(job.id)||!(job.blob instanceof Blob)||typeof job.mime!=='string')return
  queue=queue.then(async()=>{
-  const result:OptimizedImage=job.blob.size>OPTIMIZE_MAX_BYTES?{kind:'keep',reason:'resource-limit'}:await optimizeAdaptiveRaster(job.blob,job.mime,codecs,native,resize)
+  const result:OptimizedImage=job.blob.size>OPTIMIZE_MAX_BYTES?{kind:'keep',reason:'resource-limit'}:await optimizeAdaptiveRaster(job.blob,job.mime,codecs,native,resize,true)
   if(result.kind==='optimized')scope.postMessage({id:job.id,result},[result.bytes])
   else scope.postMessage({id:job.id,result})
  })

@@ -1,0 +1,71 @@
+/** Actual browser focused gate. Caller supplies booted Study Desktop note window.
+ * All fixture uploads go through real file picker, actual worker & normal save.
+ * Read-only independent IndexedDB and browser decoding. No production data. */
+import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
+import {deflateSync} from 'node:zlib'
+const sleep=ms=>new Promise(r=>setTimeout(r,ms))
+const fixture=filename=>readFile(new URL('../fixtures/'+filename,import.meta.url))
+const sha=async bytes=>Buffer.from(await crypto.subtle.digest('SHA-256',bytes)).toString('hex')
+function chunk(type,data){const body=Buffer.concat([Buffer.from(type),data]);let crc=0xffffffff;for(const b of body){crc^=b;for(let i=0;i<8;i++)crc=(crc>>>1)^((crc&1)?0xedb88320:0)}const len=Buffer.alloc(4),tail=Buffer.alloc(4);len.writeUInt32BE(data.length);tail.writeUInt32BE((crc^0xffffffff)>>>0);return Buffer.concat([len,body,tail])}
+function metadataPNG(){const hdr=Buffer.alloc(13);hdr.writeUInt32BE(1);hdr.writeUInt32BE(1,4);hdr[8]=8;hdr[9]=6;return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',hdr),chunk('tEXt',Buffer.from('Description\\0metadata')),chunk('IDAT',deflateSync(Buffer.from([0,20,110,180,255]))),chunk('IEND',Buffer.alloc(0))])}
+function entropyPNG(){
+ const w=384,h=384,hdr=Buffer.alloc(13);hdr.writeUInt32BE(w);hdr.writeUInt32BE(h,4);hdr[8]=8;hdr[9]=6
+ const raw=Buffer.alloc(h*(w*4+1));let seed=0x28105
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){const p=y*(w*4+1)+1+x*4;for(let k=0;k<3;k++){seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;raw[p+k]=seed>>>24}raw[p+3]=255}
+ return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',hdr),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))])
+}
+async function independentlyRead(page,filename,source,mime){
+ return page.evaluate(async({filename,base64,mime})=>{
+  const pointer=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null'),name=pointer?.active.name||'study-desktop'
+  const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(name);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Unexpected database creation'))}})
+  const all=table=>new Promise((resolve,reject)=>{const r=db.transaction(table,'readonly').objectStore(table).getAll();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})
+  const raster=async blob=>{const url=URL.createObjectURL(blob),img=new Image();try{img.src=url;await img.decode();const canvas=document.createElement('canvas');canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.drawImage(img,0,0);return {w:canvas.width,h:canvas.height,p:ctx.getImageData(0,0,canvas.width,canvas.height).data}}finally{URL.revokeObjectURL(url)}}
+  try{
+   const assets=await all('assets'),rows=await all('entries'),matches=assets.filter(a=>a.name===filename)
+   if(!matches.length)return {count:assets.length,found:0}
+   if(matches.length!==1)throw Error('Duplicate fixture name unexpectedly stored')
+   const a=matches[0],bytes=new Uint8Array(await a.blob.arrayBuffer()),original=Uint8Array.from(atob(base64),c=>c.charCodeAt(0))
+   const refs=rows.some(e=>e.html&&new DOMParser().parseFromString(e.html,'text/html').querySelector('figure[data-asset="'+a.id+'"]'))
+   if(!refs)return {count:assets.length,found:0}
+   const pixels=await raster(new Blob([original],{type:mime})),stored=await raster(a.blob)
+   return {count:assets.length,found:1,mime:a.blob.type,webp:String.fromCharCode(...bytes.slice(0,4))==='RIFF'&&String.fromCharCode(...bytes.slice(8,12))==='WEBP',pixelExact:pixels.w===stored.w&&pixels.h===stored.h&&pixels.p.every((v,i)=>v===stored.p[i]),base64:btoa(Array.from({length:Math.ceil(bytes.length/32768)},(_,i)=>String.fromCharCode(...bytes.slice(i*32768,(i+1)*32768))).join('')),bytes:bytes.length}
+  }finally{db.close()}
+ },{filename,base64:source.toString('base64'),mime})
+}
+async function waitProof(page,name,source,mime){const deadline=Date.now()+60000;let last,toast='';while(Date.now()<deadline){last=await independentlyRead(page,name,source,mime);if(last.found)return last;const status=page.locator('#toast');if(await status.isVisible()){toast=await status.innerText();if(/Nothing was saved/.test(toast))throw Error('Upload rejected '+name+': '+toast)}await sleep(150)}throw Error('Missing committed image '+name+'; last proof '+JSON.stringify(last)+'; toast '+toast)}
+async function choose(page,win,name,bytes,mime){const p=page.waitForEvent('filechooser');await win.getByRole('button',{name:'Insert image',exact:true}).click();await(await p).setFiles({name,mimeType:mime,buffer:bytes})}
+export async function runWebpOnlyGate({page,win}){
+ const jpeg=await fixture('webp-only-compact-whiteboard.jpg'),png=await fixture('adaptive-tamil-study.png')
+ const checks=[]
+ for(const [name,source,mime] of [['webp-native-jpeg.jpg',jpeg,'image/jpeg'],['webp-native-tamil.png',png,'image/png']]){
+  await choose(page,win,name,source,mime);const proof=await waitProof(page,name,source,mime)
+  assert.equal(proof.mime,'image/webp');assert.ok(proof.bytes<=300000&&proof.webp&&proof.pixelExact,'Study screenshot/JPEG must decode pixel-identically')
+  checks.push({name,sourceBytes:source.length,webpBytes:proof.bytes})
+  if(mime==='image/png'){
+   const prior=Buffer.from(proof.base64,'base64'),name='webp-existing.webp'
+   await choose(page,win,name,prior,'image/webp');const existing=await waitProof(page,name,prior,'image/webp')
+   assert.equal(await sha(Buffer.from(existing.base64,'base64')),await sha(prior));assert.ok(existing.pixelExact)
+  }
+ }
+ const before=await independentlyRead(page,'webp-reject.png',metadataPNG(),'image/png')
+ await choose(page,win,'webp-reject.png',metadataPNG(),'image/png')
+ await page.locator('#toast').filter({hasText:'Nothing was saved'}).waitFor({state:'visible',timeout:30000})
+ const after=await independentlyRead(page,'webp-reject.png',metadataPNG(),'image/png');assert.equal(after.found,0);assert.equal(after.count,before.count)
+ // The previous 1280x800 synthetic whiteboard JPEG is deliberately too
+ // complex for the required pixel-exact 300KB budget.  Keep it as a real
+ // refusal case, rather than weakening the cap or the exact study-pixel gate.
+ const largeJpeg=await fixture('webp-only-whiteboard.jpg'),largeName='webp-large-study-jpeg.jpg',largeBefore=await independentlyRead(page,largeName,largeJpeg,'image/jpeg')
+ await choose(page,win,largeName,largeJpeg,'image/jpeg')
+ await page.locator('#toast').filter({hasText:'300 KB'}).waitFor({state:'visible',timeout:30000})
+ const largeAfter=await independentlyRead(page,largeName,largeJpeg,'image/jpeg');assert.equal(largeAfter.found,0);assert.equal(largeAfter.count,largeBefore.count)
+ assert.equal(await win.locator('img[alt="'+largeName+'"]').count(),0)
+ await page.locator('#toast').filter({hasText:'300 KB'}).waitFor({state:'hidden',timeout:10000})
+ const entropy=entropyPNG(),capName='webp-cap-refusal.png',capBefore=await independentlyRead(page,capName,entropy,'image/png')
+ await choose(page,win,capName,entropy,'image/png')
+ await page.locator('#toast').filter({hasText:'300 KB'}).waitFor({state:'visible',timeout:30000})
+ const capAfter=await independentlyRead(page,capName,entropy,'image/png');assert.equal(capAfter.found,0);assert.equal(capAfter.count,capBefore.count)
+ assert.equal(await win.locator('img[alt="'+capName+'"]').count(),0)
+ console.log('WEBP_ONLY_NATIVE '+JSON.stringify({checks,largeJpegCapRefused:true,largeJpegSourceBytes:largeJpeg.length,capRefused:true,capSourceBytes:entropy.length}))
+ return checks
+}

@@ -21,7 +21,7 @@ function job(blob:Blob,mime:string):Promise<OptimizedImage>{
    active.onmessage=(event:MessageEvent<Reply>)=>{
     if(event.data?.id!==id||active!==worker)return
     const result=event.data.result
-    if(result?.kind==='optimized'&&result.bytes instanceof ArrayBuffer&&result.bytes.byteLength>0&&result.bytes.byteLength<blob.size)finish(result)
+    if(result?.kind==='optimized'&&result.bytes instanceof ArrayBuffer&&result.bytes.byteLength>0&&result.bytes.byteLength<=16*1024*1024)finish(result)
     else if(result?.kind==='keep')finish(result)
     else finish({kind:'keep',reason:'codec-unavailable'},true)
    }

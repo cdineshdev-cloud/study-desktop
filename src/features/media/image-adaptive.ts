@@ -5,7 +5,7 @@
 import {inspectRaster,OPTIMIZE_MAX_BYTES} from './raster-inspect'
 import {optimizeRasterBlob,verifyLosslessCandidate,type NativeDecoder,type OptimizedImage} from './image-optimization'
 import type {Pixels,RasterCodecs} from './image-codecs'
-export const PHOTO_QUALITY=84,PHOTO_LONG_SIDE=1920
+export const PHOTO_QUALITY=76,PHOTO_LONG_SIDE=1920
 type AdaptiveCodecs=RasterCodecs
 type Resize=(source:Pixels,w:number,h:number)=>Promise<Pixels>
 export type PhotoEvidence={flatAdjacent:number;sharpAdjacent:number;noisyEdges:number;quantizedColors:number;tileTextWarning:boolean;photoLike:boolean}
@@ -44,17 +44,17 @@ export function photoQuality(a:Pixels,b:Pixels){
  const mae=absolute/count,psnr=square===0?99:10*Math.log10(255*255/(square/count))
  return {mae,psnr,p95,ok:psnr>=32&&mae<=6&&p95<=16}
 }
-export async function optimizeAdaptiveRaster(blob:Blob,mime:string,codecs:AdaptiveCodecs,native?:NativeDecoder,resize?:Resize):Promise<OptimizedImage>{
+export async function optimizeAdaptiveRaster(blob:Blob,mime:string,codecs:AdaptiveCodecs,native?:NativeDecoder,resize?:Resize,webpOnly=false):Promise<OptimizedImage>{
  // Baseline exact lossless policy remains available for all uncertain inputs.
- if(blob.size>OPTIMIZE_MAX_BYTES||!codecs.encodePhoto||!native)return optimizeRasterBlob(blob,mime,codecs,native)
+ if(webpOnly&&mime==='image/webp'||blob.size>OPTIMIZE_MAX_BYTES||!codecs.encodePhoto||!native)return optimizeRasterBlob(blob,mime,codecs,native,webpOnly)
  try{
-  const input=await blob.arrayBuffer(),header=inspectRaster(new Uint8Array(input),mime)
+  const input=await blob.arrayBuffer(),header=inspectRaster(new Uint8Array(input),mime,webpOnly)
   if(!header.eligible)return {kind:'keep',reason:header.reason}
-  if(!['png','jpeg','webp'].includes(header.kind))return optimizeRasterBlob(blob,mime,codecs,native)
+  if(!['png','jpeg','webp'].includes(header.kind))return optimizeRasterBlob(blob,mime,codecs,native,webpOnly)
   const p=header.kind==='png'?await codecs.png(input):header.kind==='webp'?await codecs.webp(input):await native(blob,header.width,header.height)
   if(p.width!==header.width||p.height!==header.height||p.data.length!==p.width*p.height*4)return {kind:'keep',reason:'pixel-mismatch'}
   if(header.kind==='jpeg'){for(let i=3;i<p.data.length;i+=4)if(p.data[i]!==255)return {kind:'keep',reason:'pixel-mismatch'}}
-  const exact=async()=>verifyLosslessCandidate(blob,p.width,p.height,p,await codecs.encode(p),codecs,header.kind!=='jpeg',native)
+  const exact=async()=>verifyLosslessCandidate(blob,p.width,p.height,p,await codecs.encode(p),codecs,header.kind!=='jpeg',native,webpOnly)
   // Already decoded: preserve exact path without a second full source decode.
   if(!photoEvidence(p).photoLike)return await exact()
   // Verify native decode corresponds to the original raw decode before
@@ -66,17 +66,21 @@ export async function optimizeAdaptiveRaster(blob:Blob,mime:string,codecs:Adapti
   // job deadline. A timeout safely returns the original instead.
   const exactEncoded=await codecs.encode(p)
   const exactBytes=Math.min(blob.size,exactEncoded.byteLength)
-  const keepExact=()=>verifyLosslessCandidate(blob,p.width,p.height,p,exactEncoded,codecs,header.kind!=='jpeg',native)
+  const keepExact=()=>verifyLosslessCandidate(blob,p.width,p.height,p,exactEncoded,codecs,header.kind!=='jpeg',native,webpOnly)
   const ratio=resize?Math.min(1,PHOTO_LONG_SIDE/Math.max(p.width,p.height)):1
   const target=ratio<1?await resize!(p,Math.round(p.width*ratio),Math.round(p.height*ratio)):p
-  const encoded=await codecs.encodePhoto(target)
-  // Meaningful additional reduction over the smaller of original and exact.
-  if(encoded.byteLength>=exactBytes*.9||exactBytes-encoded.byteLength<1024)return await keepExact()
-  const output=inspectRaster(new Uint8Array(encoded),'image/webp')
-  if(!output.eligible||output.lossless!==false||output.width!==target.width||output.height!==target.height)return await keepExact()
-  const decoded=await codecs.webp(encoded),quality=photoQuality(target,decoded)
-  const rendered=await native(new Blob([encoded],{type:'image/webp'}),target.width,target.height)
-  if(!quality.ok||!photoQuality(target,rendered).ok)return await keepExact()
-  return {kind:'optimized',mode:'photo',bytes:encoded,width:target.width,height:target.height,originalWidth:p.width,originalHeight:p.height,originalBytes:blob.size,needsRenderCheck:false}
+  // Try the smaller photo-only encoding first. Retry the previous validated
+  // quality only when the actual decoded output fails its quality gate.
+  for(const quality of webpOnly?[PHOTO_QUALITY,84]:[84]){
+   const encoded=await codecs.encodePhoto(target,quality)
+   if(encoded.byteLength>=exactBytes*.9||exactBytes-encoded.byteLength<1024)return await keepExact()
+   const output=inspectRaster(new Uint8Array(encoded),'image/webp')
+   if(!output.eligible||output.lossless!==false||output.width!==target.width||output.height!==target.height)return await keepExact()
+   const decoded=await codecs.webp(encoded),measured=photoQuality(target,decoded)
+   const rendered=await native(new Blob([encoded],{type:'image/webp'}),target.width,target.height)
+   if(!measured.ok||!photoQuality(target,rendered).ok)continue
+   return {kind:'optimized',mode:'photo',bytes:encoded,width:target.width,height:target.height,originalWidth:p.width,originalHeight:p.height,originalBytes:blob.size,needsRenderCheck:false}
+  }
+  return await keepExact()
  }catch{return {kind:'keep',reason:'codec-unavailable'}}
 }

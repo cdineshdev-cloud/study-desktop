@@ -1,7 +1,7 @@
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
-import {mkdtemp,rm,writeFile,symlink} from 'node:fs/promises'
+import {mkdtemp,rm,writeFile,symlink,readFile} from 'node:fs/promises'
 import {Worker as NodeWorker} from 'node:worker_threads'
 import {tmpdir} from 'node:os'
 import {resolve,join,dirname} from 'node:path'
@@ -42,7 +42,8 @@ const workerBundle=join(bundleDir,'flow-worker.mjs'),workerBridge=join(bundleDir
 let started=0,terminated=0,deferNext=false,lastDeferred=null
 const workers=new Set()
 class TestWorker{
- constructor(){
+ constructor(_url,options){
+  if(options?.name==='study-image-optimizer'){this.imageOnly=true;return}
   this.onmessage=null;this.onerror=null;this.onmessageerror=null
   started++
   this.worker=new NodeWorker(workerBridge)
@@ -51,10 +52,31 @@ class TestWorker{
   this.worker.on('error',error=>this.onerror?.(error))
   this.worker.on('messageerror',error=>this.onmessageerror?.(error))
  }
- postMessage(data){this.request=data;if(deferNext){deferNext=false;this.deferred=true;lastDeferred=this};this.worker.postMessage(data)}
- terminate(){terminated++;workers.delete(this);void this.worker.terminate()}
+ postMessage(data){if(this.imageOnly){void convert(data.blob,data.mime).then(result=>this.onmessage?.({data:{id:data.id,result}}),e=>this.onerror?.(e));return}this.request=data;if(deferNext){deferNext=false;this.deferred=true;lastDeferred=this};this.worker.postMessage(data)}
+ terminate(){if(this.imageOnly)return;terminated++;workers.delete(this);void this.worker.terminate()}
 }
 set('Worker',TestWorker)
+// Synthetic worker transport, actual production lossless WebP policy and WASM
+// codecs. This proves decoded pixel identity and staged Save, not native rendering.
+globalThis.ImageData??=class{constructor(data,width,height){Object.assign(this,{data,width,height})}}
+const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPgUbL4DwACCgFmeGgpMwAAAABJRU5ErkJggg==','base64')
+const paths={'image-webp_enc.wasm':'@jsquash/webp/codec/enc/webp_enc.wasm','image-webp_enc_simd.wasm':'@jsquash/webp/codec/enc/webp_enc_simd.wasm','image-webp_dec.wasm':'@jsquash/webp/codec/dec/webp_dec.wasm','image-squoosh_png_bg.wasm':'@jsquash/png/codec/pkg/squoosh_png_bg.wasm'}
+let codecs
+function initCodecs(){
+ codecs=module.createImageCodecs(async key=>WebAssembly.compile(await readFile(join(checkout,'node_modules',paths[key]))))
+ globalThis.createImageBitmap=async blob=>{const decoded=await codecs.webp(await blob.arrayBuffer());return {width:decoded.width,height:decoded.height,close(){}}}
+}
+async function convert(blob,mime){
+ const result=await module.optimizeAdaptiveRaster(blob,mime,codecs,undefined,undefined,true)
+ assert.equal(result.kind,'optimized',JSON.stringify(result))
+ return result
+}
+async function assertWebp(blob){
+ assert.equal(blob.type,'image/webp');assert.ok(blob.size>0&&blob.size<=300000)
+ const p=await codecs.webp(await blob.arrayBuffer())
+ assert.equal(p.width,1);assert.equal(p.height,1);assert.deepEqual([...p.data],[12,34,56,255])
+}
+
 let allowDiscard=true,clipboard='';dom.window.confirm=()=>allowDiscard;set('confirm',()=>allowDiscard);Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{clipboard=text}}})
 
 const sleep=ms=>new Promise(r=>setTimeout(r,ms))
@@ -92,7 +114,7 @@ try{
  await symlink(join(checkout,'node_modules'),join(bundleDir,'node_modules'),'dir')
  await build({entryPoints:[join(checkout,'src/workers/flow-worker.ts')],platform:'node',format:'esm',bundle:true,external:['mermaid'],outfile:workerBundle,logLevel:'error'})
  await writeFile(workerBridge,"import{parentPort}from'node:worker_threads';globalThis.postMessage=x=>parentPort.postMessage(x);let ready=false;const queued=[];parentPort.on('message',data=>ready?globalThis.onmessage({data}):queued.push(data));await import('./flow-worker.mjs');ready=true;for(const data of queued)globalThis.onmessage({data});")
- const harness=`import React,{useState} from 'react';import{createRoot}from'react-dom/client';import{ConceptsCollection}from'./src/features/concepts/concepts-collection';import{FlowchartsCollection}from'./src/features/flowcharts/flowcharts-collection';import{canLeaveCollection,handleCollectionBack}from'./src/desktop/collection-routing';import{init,fresh,put}from'./src/storage/store';export * from './src/storage/store';export * from './src/desktop/collection-routing';export * from './src/backup/parquet';
+ const harness=`import React,{useState} from 'react';import{createRoot}from'react-dom/client';import{ConceptsCollection}from'./src/features/concepts/concepts-collection';import{FlowchartsCollection}from'./src/features/flowcharts/flowcharts-collection';import{canLeaveCollection,handleCollectionBack}from'./src/desktop/collection-routing';import{init,fresh,put}from'./src/storage/store';export * from './src/storage/store';export * from './src/desktop/collection-routing';export * from './src/backup/parquet';export * from './src/features/media/image-codecs';export * from './src/features/media/image-adaptive';
  export async function start(){
   await init();const c=fresh('concepts','','QA Concepts'),f=fresh('flowcharts','','QA Flowcharts'),lc={...fresh('concept','','Legacy concept'),label:'legacy topic',html:'<p><strong>Legacy exact</strong></p>',trick:'legacy trick'},lf={...fresh('flowchart','','Legacy flowchart'),answer:'flowchart LR\\n A-->B'};await put(c,f,lc,lf)
   function Harness(){const [owner,setOwner]=useState(c.id),[childId,setChild]=useState<string|undefined>(),[active,setActive]=useState(true)
@@ -102,7 +124,7 @@ try{
   }createRoot(document.getElementById('root')!).render(<Harness/>);return {c,f,lc,lf}
  }`
  await build({stdin:{contents:harness,resolveDir:checkout,loader:'tsx',sourcefile:'qa-study-collections.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
- module=await import(pathToFileURL(target).href)
+ module=await import(pathToFileURL(target).href);initCodecs()
  const {c,f,lc,lf}=await module.start()
  await until(active,'mounted collection root')
  const control=label=>active()?.querySelector('[aria-label='+JSON.stringify(label)+']')
@@ -117,12 +139,13 @@ try{
   await click('Add concept',active());await until(()=>control('Concept text'),'new concept editor')
   assert.equal(draftRow(c.id),undefined);await field('Concept text','Temporary name');await until(()=>draftRow(c.id)?.childName==='Temporary name','island draft name');await field('Concept text','தமிழ் concept');assert.equal(draftRow(c.id)?.name,'QA Concepts.concept');assert.equal(draftRow(c.id)?.childName,'தமிழ் concept');await field('Concept topic','இணையம்');await field('Concept memory trick','Memory phrase')
   const ed=await until(editor,'rich concept extra');ed.commands.setContent('<p><strong>தமிழ்</strong> Extra</p>',{emitUpdate:true})
-  await click('More formatting',active());await click('Attach file',active());await selectFile(new File(['exact attachment bytes'],'example.txt',{type:'text/plain'}))
+  const before=editor().getHTML();await click('Insert image',active());await selectFile(new File(['not raster'],'example.png',{type:'image/png'}));await until(()=>document.querySelector('#toast')?.textContent.includes('Choose a supported raster image'),'nonraster rejection');assert.equal(editor().getHTML(),before);assert.equal(await module.db.assets.count(),0)
+  await click('Insert image',active());await selectFile(new File([png],'qa-original.png',{type:'image/png'}))
   await until(()=>/figure data-asset/.test(editor().getHTML()),'staged attachment visible')
   assert.deepEqual(savedCounts(),{concepts:0,flows:0});assert.equal(await module.db.assets.count(),0);await assert.rejects(module.makeBackup(),/Save or cancel|unsaved/i)
   await click('Toggle active');await sleep(100);assert.equal(draftRow(c.id)?.childName,'தமிழ் concept');assert.equal(module.kids(c.id).length,0);const firstSave=saveFromIsland(c.id),secondSave=saveFromIsland(c.id);assert.equal(firstSave,secondSave);assert.equal(await firstSave,true);assert.equal(draftRow(c.id),undefined);await click('Toggle active');await until(()=>module.kids(c.id).length===1,'concept committed');await until(()=>button('Add concept',active()),'concept list')
   concept=module.kids(c.id)[0];assert.equal(concept.name,'தமிழ் concept');assert.equal(concept.label,'இணையம்');assert.equal(concept.trick,'Memory phrase');assert.match(concept.html,/<strong>தமிழ்<\/strong>/)
-  asset=(await module.db.assets.toArray())[0];assert.ok(asset);assert.equal(await asset.blob.text(),'exact attachment bytes');assert.ok(concept.html.includes(asset.id));html=concept.html
+  asset=(await module.db.assets.toArray())[0];assert.ok(asset);await assertWebp(asset.blob);assert.ok(concept.html.includes(asset.id));html=concept.html
  })
  await test('Flashcard front hides answer, back shows full details; edit retains exact rich HTML; optional topic',async()=>{
   await click('Flashcard',active());await until(()=>!active().textContent.includes('Memory phrase'),'front hides details')

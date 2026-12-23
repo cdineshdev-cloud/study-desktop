@@ -5,10 +5,10 @@ import {deflateSync} from 'node:zlib'
 
 const sha=b=>createHash('sha256').update(b).digest('hex')
 const ms=start=>Math.round((performance.now()-start)*100)/100
-function pngFixture(){
+function pngFixture(historical=false){
  const chunk=(type,data)=>{const body=Buffer.concat([Buffer.from(type),data]);let crc=0xffffffff;for(const b of body){crc^=b;for(let i=0;i<8;i++)crc=(crc>>>1)^((crc&1)?0xedb88320:0)}const len=Buffer.alloc(4),tail=Buffer.alloc(4);len.writeUInt32BE(data.length);tail.writeUInt32BE((crc^0xffffffff)>>>0);return Buffer.concat([len,body,tail])}
  const hdr=Buffer.alloc(13);hdr.writeUInt32BE(1,0);hdr.writeUInt32BE(1,4);hdr[8]=8;hdr[9]=6
- return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',hdr),chunk('tEXt',Buffer.from('Description\0Preserve original metadata')),chunk('IDAT',deflateSync(Buffer.from([0,20,110,180,255]))),chunk('IEND',Buffer.alloc(0))])
+ return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',hdr),...(historical?[chunk('tEXt',Buffer.from('Description\0Preserve historical metadata'))]:[]),chunk('IDAT',deflateSync(Buffer.from([0,20,110,180,255]))),chunk('IEND',Buffer.alloc(0))])
 }
 // Metadata-free opaque pattern: independent PNG bytes with correct CRCs.
 function smartPngFixture(){
@@ -92,6 +92,14 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
   assert.equal(await page.locator('.window:not([hidden])').count(),0)
   console.log('PASS Show desktop minimizes without closing open windows '+label)
  }
+ // Explicitly seed an old-format historical PNG and referencing legacy row
+ // before the existing create helper reloads. New UI uploads must be WebP,
+ // but archive compatibility must still preserve the old original bytes.
+ const historicalPng=pngFixture(true),historicalAsset='historical-'+label+'.png'
+ await page.evaluate(async({base64,filename})=>{
+  const pointer=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null'),db=await new Promise((resolve,reject)=>{const r=indexedDB.open(pointer?.active.name||'study-desktop');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Unexpected DB creation'))}})
+  try{const id=crypto.randomUUID(),rowId=crypto.randomUUID(),now=Date.now(),blob=new Blob([Uint8Array.from(atob(base64),c=>c.charCodeAt(0))],{type:'image/png'});await new Promise((resolve,reject)=>{const tx=db.transaction(['entries','assets'],'readwrite');tx.objectStore('assets').add({id,name:filename,blob});tx.objectStore('entries').add({id:rowId,type:'note',parentId:'',name:'Historical PNG '+filename,order:now,updated:now,html:'<figure data-asset="'+id+'" data-media="image"></figure>'});tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}finally{db.close()}
+ },{base64:historicalPng.toString('base64'),filename:historicalAsset})
  await create(page,'Note',name,true)
  const binary=await activeNamed(page,name)
  await writeNote(page,binary,'தமிழ் image attachment '+label)
@@ -101,6 +109,7 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  const image=await wait(binary.locator('img[alt='+JSON.stringify(asset)+']'))
  await image.evaluate(img=>img.decode());assert.equal(await image.evaluate(img=>img.naturalWidth),1)
  await binary.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:30000})
+ const firstProof=await verifyPixelEquality(page,asset,png);assert.equal(firstProof.mime,'image/webp');assert.ok(firstProof.pixelExact&&firstProof.vp8l&&firstProof.bytes<=300000)
  // Real browser is already offline, with all lazy chunks + WASM in verified cache.
  const cached=await page.evaluate(async()=>{const names=await caches.keys();const paths=(await Promise.all(names.map(async n=>(await (await caches.open(n)).keys()).map(r=>new URL(r.url).pathname)))).flat();return paths})
  for(const file of ['image-optimizer-worker.js','image-webp_enc.wasm','image-webp_enc_simd.wasm','image-webp_dec.wasm','image-squoosh_png_bg.wasm'])assert.ok(cached.some(p=>p.endsWith('/'+file)),'Offline codec missing '+file)
@@ -144,7 +153,7 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  await originalsInline.nth(1).waitFor({state:'attached',timeout:30000})
  assert.equal(await originalsInline.count(),2)
  for(let i=0;i<2;i++){const preview=originalsInline.nth(i);await preview.scrollIntoViewIfNeeded();await preview.evaluate(img=>img.decode());assert.equal(await preview.evaluate(img=>img.naturalWidth),1)}
- assert.equal(await binary.locator('a[download='+JSON.stringify(asset)+']').count(),2)
+ assert.equal(await binary.locator('a[download='+JSON.stringify(asset.replace('.png','.webp'))+']').count(),2)
  assert.equal(await optimized.count(),1);assert.match(await binary.locator('.editor.tiptap').innerText(),/தமிழ் image attachment/)
  console.log('PASS offline same-name exact duplicate shares one committed asset and preserves two inline references, original text and distinct WebP '+label)
  const photo=photoFixture(),photoName='photo-'+label+'.png'
@@ -153,7 +162,7 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  await photoPreview.waitFor({state:'attached',timeout:30000})
  await photoPreview.scrollIntoViewIfNeeded();await photoPreview.evaluate(img=>img.decode())
  const photoStored=await photoQualityProof(page,photoName,photo)
- assert.equal(photoStored.mime,'image/webp',JSON.stringify(photoStored));assert.ok(photoStored.bytes<photo.length*.9);assert.ok(photoStored.vp8&&photoStored.opaque)
+ assert.equal(photoStored.mime,'image/webp',JSON.stringify(photoStored));assert.ok(photoStored.bytes<photo.length*.9&&photoStored.bytes<=300000);assert.ok(photoStored.vp8&&photoStored.opaque)
  assert.deepEqual([photoStored.sourceWidth,photoStored.sourceHeight],[2048,512]);assert.deepEqual([photoStored.width,photoStored.height],[1920,480])
  assert.ok(photoStored.psnr>=32&&photoStored.mae<=6,JSON.stringify(photoStored))
  assert.equal(await binary.locator('a[download='+JSON.stringify(photoName.replace('.png','.webp'))+']').count(),1)
@@ -162,7 +171,7 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  await closeWindow(binary)
  const before=await snapshot(page),original=before.assets.find(a=>a.name===asset)
  const finalPhoto=before.assets.find(a=>a.name===photoName);assert.ok(finalPhoto&&finalPhoto.id===photoStored.id&&finalPhoto.size===photoStored.bytes&&finalPhoto.mime==='image/webp');assert.ok(before.entries.some(e=>e.name===name&&e.html.includes(finalPhoto.id)))
- assert.ok(original);assert.equal(original.mime,'image/png');assert.equal(original.hash,sha(png));assert.equal(original.base64,png.toString('base64'))
+ assert.ok(original);assert.equal(original.mime,'image/webp');assert.equal(original.size,firstProof.bytes);assert.ok(original.size<=300000);const historical=before.assets.find(a=>a.name===historicalAsset);assert.ok(historical);assert.equal(historical.mime,'image/png');assert.equal(historical.hash,sha(historicalPng));assert.equal(historical.base64,historicalPng.toString('base64'))
  assert.equal(before.assets.filter(a=>a.name===asset).length,1)
  const savedBinary=before.entries.find(e=>e.name===name);assert.ok(savedBinary)
  const savedRefs=await page.evaluate(html=>[...new DOMParser().parseFromString(html,'text/html').querySelectorAll('figure[data-asset]')].map(f=>f.dataset.asset),savedBinary.html)
@@ -247,7 +256,7 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  assert.notEqual(restored.dbName,live.dbName);assert.equal(selected.active.name,restored.dbName)
  assert.deepEqual(restored.entries,before.entries);assert.deepEqual(restored.assets,before.assets)
  assert.ok(!(restored.entries.some(e=>e.name===sentinel)))
- console.log('PASS worker .sdesk exact Tamil records and original PNG bytes SHA-256 '+original.hash+' '+label)
+ console.log('PASS worker .sdesk exact Tamil records, new WebP bytes and seeded historical PNG SHA-256 '+historical.hash+' '+label)
  console.log('BACKUP_SAMPLE '+JSON.stringify({label,transport:'OPFS-backed download, picker intentionally absent',offline:true,entries:before.entries.length,assets:before.assets.length,mediaBytes:original.size,archiveBytes:data.length,exportMs,importVerifiedMs,activateAndReloadMs,importStagePlusActivateMs:Math.round((importVerifiedMs+activateAndReloadMs)*100)/100,disclaimer:'Tiny fixture single sample; import sum excludes manual confirmation delay; not 1GB/1000 image or physical phone benchmark'}))
  // Select the untouched previous library through real retention UI, then select
  // the verified exported library again for the remaining offline browser tests.

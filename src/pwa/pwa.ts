@@ -5,7 +5,7 @@ export const offlinePreparationLabel=(state:OfflinePreparation)=>({
  preparing:'Preparing offline app files. Keep this page open and online until ready.',
  ready:'Offline app files ready on this device. Keep separate backups of your saved data.',
  'not-ready':'Offline app files not verified yet. Reconnect and open Study Desktop again. Saved data is unchanged.',
- 'update-waiting':'Offline update prepared. Save changes first, then close other Study Desktop tabs and reopen online.',
+ 'update-waiting':'Offline update prepared. Save changes first, then close all Study Desktop tabs and reopen online.',
  unsupported:'Offline app installation is unavailable in this browser. Local data is separate.'
 }[state])
 const publish=(state:OfflinePreparation)=>{
@@ -20,6 +20,7 @@ export function prepareOffline(){
  const serviceWorker=sw
  let disposed=false,registration:ServiceWorkerRegistration|undefined,sequence=0,deadline:number|undefined,port:MessagePort|undefined
  const observed=new Set<ServiceWorker>()
+ let lastUpdateCheck=-Infinity,checking=false
  const clean=()=>{clearTimeout(deadline);port?.close();port=undefined}
  const inspect=()=>{
   const seq=++sequence;clean()
@@ -46,15 +47,24 @@ export function prepareOffline(){
   if(disposed)return
   registration=reg;registration.addEventListener('updatefound',observe);observe()
  }).catch(()=>{if(!disposed){if(serviceWorker.controller)inspect();else publish('not-ready')}})}
- const online=()=>{if(!registration)register();else{void registration.update().catch(()=>{});inspect()}}
- const visible=()=>{if(document.visibilityState==='visible')inspect()}
+ // Browser navigation already performs its own update checks. Foreground
+ // returns and reconnection additionally check, at most once per minute.
+ // Never force waiting-worker activation or reload an editing client.
+ const checkUpdate=()=>{
+  const reg=registration,now=performance.now()
+  if(disposed||!reg||checking||reg.waiting||reg.installing||navigator.onLine===false||document.visibilityState!=='visible'||now-lastUpdateCheck<60000)return
+  lastUpdateCheck=now;checking=true
+  void Promise.resolve().then(()=>disposed?undefined:reg.update()).catch(()=>{}).finally(()=>{checking=false;if(!disposed&&registration===reg)observe()})
+ }
+ const online=()=>{if(!registration)register();else{inspect();checkUpdate()}}
+ const visible=()=>{if(document.visibilityState==='visible'){inspect();checkUpdate()}}
  serviceWorker.addEventListener('controllerchange',inspect)
- window.addEventListener('online',online);document.addEventListener('visibilitychange',visible)
+ window.addEventListener('online',online);window.addEventListener('focus',visible);document.addEventListener('visibilitychange',visible)
  inspect();register()
  void serviceWorker.ready.then(()=>{if(!disposed)observe()}).catch(()=>{})
  return()=>{
   disposed=true;++sequence;clean();registration?.removeEventListener('updatefound',observe)
   for(const worker of observed)worker.removeEventListener('statechange',workerState)
-  serviceWorker.removeEventListener('controllerchange',inspect);window.removeEventListener('online',online);document.removeEventListener('visibilitychange',visible)
+  serviceWorker.removeEventListener('controllerchange',inspect);window.removeEventListener('online',online);window.removeEventListener('focus',visible);document.removeEventListener('visibilitychange',visible)
  }
 }
