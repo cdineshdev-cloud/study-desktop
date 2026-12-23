@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os'
 import {resolve,join,dirname} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 import {build} from 'esbuild'
+import {installWebpFixture,pngFixture} from './webp-ui-fixture.mjs'
 const qaDeps=process.argv[2];if(!qaDeps)throw Error('Pass absolute test-only node_modules')
 const req=createRequire(join(resolve(qaDeps),'..','package.json'))
 const {JSDOM,VirtualConsole}=req('jsdom')
@@ -76,6 +77,7 @@ async function closeActive(){const a=await until(active,'active window');await c
 async function backupPanel(){await click('Create or manage desktop');await menu('Backup & Restore');await until(dialog,'backup panel')}
 try{
  console.log('Bundling actual React application and store')
+ const exact=await installWebpFixture(checkout)
  await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';export {wallpaper,mountMedia} from './src/shared/common';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href)
  let folder,note,deck,card
@@ -107,11 +109,11 @@ try{
   await closeActive()
   assert.equal(active().getAttribute('aria-label'),'QA Folder')
  })
- await test('New attachment originals retain exact bytes; spoofed raster MIME becomes safe download',async()=>{
+ await test('New images store pixel-exact capped WebP; spoof upload rejected; historical opaque files safe',async()=>{
   const tile=await until(()=>button('QA Note — Note',active()),'saved note tile')
   tile.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}))
   await until(editor,'attachment editor')
-  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6D6YAAAAASUVORK5CYII=','base64')
+  const png=pngFixture()
   const generic=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>','utf8')
   // A deliberate text selection is preserved, too; uploading must not delete text.
   const initialEditor=editor();let tamilRange
@@ -120,9 +122,9 @@ try{
   await click('Insert image',active());await selectFile(new File([png],'original.png',{type:'image/png'}))
   await until(()=>active()?.querySelector('img[alt="original.png"]'),'original image preview')
   const first=await module.db.assets.filter(a=>a.name==='original.png').first()
-  assert.ok(first);assert.equal(first.blob.type,'image/png');assert.deepEqual(Buffer.from(await first.blob.arrayBuffer()),png)
+  assert.ok(first);await exact(png,first.blob)
   assert.match(editor().getHTML(),/தமிழ் QA note/,'Uploading over text selection removed original text')
-  assert.ok([...active().querySelectorAll('a')].some(a=>a.download==='original.png'))
+  assert.ok([...active().querySelectorAll('a')].some(a=>a.download==='original.webp'))
   // Exercise two real mountMedia previews backed by the saved asset. The
   // synthetic observer lets us prove the visibility policy without a browser
   // layout engine: offscreen remains lazy; only intersecting image promotes.
@@ -146,8 +148,14 @@ try{
   edit.state.doc.descendants((n,p)=>{if(n.type.name==='media'&&n.attrs.asset===first.id)firstPos=p})
   assert.ok(Number.isInteger(firstPos));edit.commands.setNodeSelection(firstPos)
   assert.equal(edit.state.selection.node?.attrs.asset,first.id)
-  await click('More formatting',active());await click('Attach file',active());await selectFile(new File([generic],'spoof.png',{type:'image/png'}))
-  await until(()=>[...active().querySelectorAll('a')].find(a=>a.download==='spoof.png'),'spoofed attachment download')
+  const beforeReject=await module.db.assets.count(),beforeHtml=edit.getHTML()
+  await click('Insert image',active());await selectFile(new File([generic],'spoof.png',{type:'image/png'}))
+  await until(()=>document.getElementById('toast').textContent.includes('supported raster'),'spoof upload rejected')
+  assert.equal(await module.db.assets.count(),beforeReject);assert.equal(edit.getHTML(),beforeHtml)
+  // Simulate a saved historical opaque attachment: retain old download/backup byte assertions.
+  await module.saveAsset({id:'qa-historical-opaque',name:'spoof.png',blob:new Blob([generic],{type:'application/octet-stream'})})
+  edit.commands.insertContentAt(edit.state.selection.to,{type:'media',attrs:{asset:'qa-historical-opaque',media:'file',caption:'spoof.png',width:'90',align:'center'}})
+  await until(()=>[...active().querySelectorAll('a')].find(a=>a.download==='spoof.png'),'historical opaque attachment download')
   const second=await module.db.assets.filter(a=>a.name==='spoof.png').first()
   assert.ok(second);assert.equal(second.blob.type,'application/octet-stream');assert.deepEqual(Buffer.from(await second.blob.arrayBuffer()),generic)
   assert.equal(active().querySelector('img[alt="spoof.png"]'),null);assert.equal(active().querySelector('svg[onload]'),null);assert.ok(editor().getHTML().includes(first.id),'Selected original attachment was silently replaced by second upload')
@@ -165,7 +173,7 @@ try{
   }
   await module.flushAll();const saved=(await module.db.entries.get(note.id)).html
   assert.match(saved,new RegExp(first.id));assert.match(saved,new RegExp(second.id));assert.match(saved,/தமிழ் QA note/)
-  const backup=await module.makeBackup();assert.equal(backup.assets.find(x=>x.id===first.id).data,png.toString('base64'));assert.equal(backup.assets.find(x=>x.id===second.id).data,generic.toString('base64'))
+  const backup=await module.makeBackup();assert.equal(backup.assets.find(x=>x.id===first.id).data,Buffer.from(await first.blob.arrayBuffer()).toString('base64'));assert.equal(backup.assets.find(x=>x.id===second.id).data,generic.toString('base64'))
   await closeActive()
  })
  await test('Delayed commit keeps latest editor draft; flush drains edits queued while saving',async()=>{
@@ -250,7 +258,8 @@ const win=active(),original=module.db.entries.put
   assert.equal(await module.wallpaper(),'','mismatched saved wallpaper must use safe default')
   assert.equal((await module.db.preferences.get('prefs')).custom,'qa-wallpaper')
   assert.deepEqual(Buffer.from(await (await module.db.assets.get('qa-wallpaper')).blob.arrayBuffer()),Buffer.from([1,2,3,4]))
-  const valid=await module.db.assets.filter(a=>a.name==='original.png').first()
+  await module.saveAsset({id:'qa-historical-valid-png',name:'original-historical.png',blob:new Blob([pngFixture()],{type:'image/png'})})
+  const valid=await module.db.assets.get('qa-historical-valid-png')
   assert.ok(valid);module.prefs.custom=valid.id;await module.setPrefs()
   const validUrl=await module.wallpaper();assert.ok(validUrl);assert.equal(blobs.get(validUrl).type,'image/png');URL.revokeObjectURL(validUrl)
   module.prefs.custom='qa-wallpaper';await module.setPrefs()

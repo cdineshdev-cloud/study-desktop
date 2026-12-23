@@ -254,8 +254,19 @@ try{
 
  phase='valid B waiting with old A editor open'
  await editor.fill(valid)
+ // Observe the short-lived notice while B installs. Its absence after
+ // expensive hash verification is not a false failure if it was visible.
+ await page.evaluate(()=>{
+  window.__waitingCueShown=false
+  const check=()=>{const el=document.querySelector('.offline-update-announcement');if(el?.textContent.includes('Update ready')){window.__waitingCueShown=true;window.__waitingCuePointerEvents=getComputedStyle(el).pointerEvents}}
+  const observer=new MutationObserver(check);observer.observe(document.body,{subtree:true,childList:true,characterData:true});check()
+  window.__waitingCueObserverCleanup=()=>observer.disconnect()
+ })
  release='B';await startUpdate(page)
  const waiting=await exactWaitingB(page)
+ await page.waitForFunction(()=>window.__waitingCueShown===true)
+ assert.equal(await page.evaluate(()=>window.__waitingCuePointerEvents),'none','Waiting notice must never intercept editor interaction')
+ await page.evaluate(()=>window.__waitingCueObserverCleanup?.())
  assert.ok(waiting.cacheNames.includes(versionA)&&waiting.cacheNames.includes(versionB),'Both complete versions must coexist while B waits')
  assert.equal(await page.evaluate(async({version,path})=>(await(await caches.open(version)).match(new URL(path,location.href))).text(),{version:versionB,path:markerPath}),marker.toString())
  assert.equal((await editor.innerText()).trim(),valid)
@@ -276,6 +287,13 @@ try{
  // remains open so B must not activate during this offline lazy workflow.
  await click(page.locator('#dock'),'Show desktop')
  await page.waitForFunction(()=>!document.querySelector('.window.active:not([hidden])'))
+ const updateCue=await wait(btn(page,'Update ready'));assert.match(await updateCue.getAttribute('title'),/Save changes first/)
+ assert.ok(await updateCue.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return r.width>0&&r.height>0&&!!hit&&el.contains(hit)}),'Waiting update Home cue is not reachable')
+ await updateCue.click()
+ const updateDialog=page.locator('dialog[open]')
+ await updateDialog.getByText('Offline update prepared. Save changes first, then close all Study Desktop tabs and reopen online.',{exact:true}).waitFor()
+ await click(updateDialog,'Close dialog');await updateDialog.waitFor({state:'hidden'})
+ await assertShell(page,versionA,assetsA.length,{waiting:true})
  // Chromium's browser-level worker update check is not always affected by
   // Playwright context.setOffline. Stop the actual HTTP origin as well, so
   // neither app assets nor the browser update machinery can fetch bytes.
@@ -302,6 +320,7 @@ try{
  await assertShell(page,versionA,assetsA.length,{waiting:true})
  await closeContext(context)
  ;({context,page}=await launch());await navigate(page);const after=await ready(page,versionB,assetsB.length)
+ assert.equal(await btn(page,'Update ready').count(),0,'Waiting cue persists after new B activation')
  assert.ok(!after.caches.includes(versionA),'Obsolete A cache not cleaned after successful activation')
  assert.ok(after.caches.includes(versionB)&&after.caches.includes('qa-unrelated-synthetic-cache'),'B or unrelated synthetic cache missing')
  const markerProof=await page.evaluate(async({version,path})=>{const r=await(await caches.open(version)).match(new URL(path,location.href));return r?.text()},{version:versionB,path:markerPath})

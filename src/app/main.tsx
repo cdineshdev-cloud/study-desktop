@@ -14,7 +14,7 @@ import {draft,schedule,saveDraft,flushAll} from '../shared/editor/drafts'
 import SaveStatus from '../shared/editor/save-status'
 import LazyOutletBoundary from '../shared/lazy-outlet-boundary'
 import {prepareOffline} from '../pwa/pwa'
-import OfflinePreparationStatus from '../pwa/offline-status'
+import OfflinePreparationStatus,{OfflineUpdateAnnouncement} from '../pwa/offline-status'
 import {fitPosition,transformPosition,displayPosition,snapTarget,snappedPosition,floatingPosition,resizeEdges,type ResizeEdge,type SnapTarget} from '../desktop/window-geometry'
 import {DockWindowButton,DockDesktopButton,DockContextMenu,type DockMenuRequest,type DockAction} from '../desktop/dock-menu'
 const Editor=React.memo(lazy(()=>import('../shared/editor/editor')))
@@ -469,6 +469,7 @@ function App(){
  </div>}
  {dockMenu&&menuWin&&dockShown&&<DockContextMenu request={dockMenu} label={menuLabel} actions={menuActions} onClose={closeDockMenu}/>}
  <DynamicIsland dockVisible={dockShown&&wins.length>0}/>
+ <OfflineUpdateAnnouncement/>
  </>
 }
 createRoot(document.getElementById('root')!).render(<App/>)

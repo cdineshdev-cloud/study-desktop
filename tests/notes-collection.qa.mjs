@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os'
 import {resolve,join,dirname} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 import {build} from 'esbuild'
+import {installWebpFixture,pngFixture} from './webp-ui-fixture.mjs'
 const qaDeps=process.argv[2];if(!qaDeps)throw Error('Pass absolute test-only node_modules')
 const req=createRequire(join(resolve(qaDeps),'..','package.json'))
 const {JSDOM,VirtualConsole}=req('jsdom')
@@ -66,6 +67,7 @@ async function selectFile(file){
 async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
 async function backupPanel(){await click('Create or manage desktop');await menu('Backup & Restore');await until(dialog,'backup panel')}
 try{
+ const exact=await installWebpFixture(checkout),png=pngFixture()
  await build({stdin:{contents:"import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import Notes from './src/features/notes/notes-collection';import {init,fresh,put} from './src/storage/store';export * from './src/storage/store';await init();export const owner=fresh('notes','','QA Notes');await put(owner);function App(){const [childId,setChildId]=useState<string>();return <Notes id={owner.id} childId={childId} onOpenChild={setChildId}/>};createRoot(document.getElementById('root')!).render(<App/>);",resolveDir:checkout,loader:'tsx',sourcefile:'qa-notes-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href)
  const ed=()=>document.querySelector('.editor.tiptap')?.editor
@@ -77,8 +79,11 @@ try{
   await until(()=>module.unsaved(),'dirty status')
   assert.equal(module.kids(module.owner.id).length,0)
   assert.equal(await module.db.assets.count(),0)
-  document.querySelector('.editor-surface').dispatchEvent(new CustomEvent('insert-study-file',{detail:new File([Uint8Array.of(12,23,34)],'draft.bin',{type:'application/octet-stream'})}))
-  await until(()=>ed()?.getHTML().includes('draft.bin'),'staged attachment insertion')
+  document.querySelector('.editor-surface').dispatchEvent(new CustomEvent('insert-study-file',{detail:new File([new Uint8Array([1,2,3])],'rejected.bin',{type:'application/octet-stream'})}))
+  await until(()=>document.getElementById('toast').textContent.includes('supported raster'),'nonimage rejected')
+  assert.doesNotMatch(ed().getHTML(),/rejected.bin/);assert.equal(await module.db.assets.count(),0)
+  document.querySelector('.editor-surface').dispatchEvent(new CustomEvent('insert-study-file',{detail:new File([png],'draft.png',{type:'image/png'})}))
+  await until(()=>ed()?.getHTML().includes('draft.png'),'staged WebP image insertion')
   assert.equal(await module.db.assets.count(),0)
   dom.window.confirm=()=>false;await click('Cancel note editing');assert.ok(ed())
   dom.window.confirm=()=>true;await click('Cancel note editing')
@@ -90,12 +95,12 @@ try{
   setValue(document.querySelector('[aria-label="Note title"]'),'Tamil article')
   setValue(document.querySelector('[aria-label="Topic / tags"]'),'Networking, TCP')
   ed().commands.setContent('<p>தமிழ் content <strong>TCP</strong></p>',{emitUpdate:true})
-  document.querySelector('.editor-surface').dispatchEvent(new CustomEvent('insert-study-file',{detail:new File([Uint8Array.of(5,7,11)],'saved.bin',{type:'application/octet-stream'})}))
-  await until(()=>ed()?.getHTML().includes('saved.bin'),'insert file')
+  document.querySelector('.editor-surface').dispatchEvent(new CustomEvent('insert-study-file',{detail:new File([png],'saved.png',{type:'image/png'})}))
+  await until(()=>ed()?.getHTML().includes('saved.png'),'insert file')
   await click('Save note')
   await until(()=>button('Edit note'),'detail')
   note=module.kids(module.owner.id)[0];assert.equal(note.name,'Tamil article');assert.match(note.html,/தமிழ் content/);assert.ok(note.html.includes('<strong>TCP</strong>'))
-  const saved=await module.db.assets.toArray();assert.equal(saved.length,1);assert.deepEqual([...new Uint8Array(await saved[0].blob.arrayBuffer())],[5,7,11])
+  const saved=await module.db.assets.toArray();assert.equal(saved.length,1);await exact(png,saved[0].blob)
   await click('All notes');setValue(document.querySelector('[aria-label="Search notes"]'),'தமிழ்')
   await click('Open note Tamil article');await click('Edit note');await until(ed,'editor reopened')
   ed().commands.setContent('<p>unsaved change</p>',{emitUpdate:true})

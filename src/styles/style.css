@@ -1485,3 +1485,10 @@ dialog[data-operation-dialog] .operation-dialog-header:has(.dialog-operation-isl
 /* Tablet touch follows the existing mobile Island hit-target minimum. */
 @media(pointer:coarse){.island-pill,.island-panel button,.island-panel select{min-height:44px;min-width:44px}.island-panel select{font-size:16px}}
 @media(pointer:coarse){#dock-shell #dock-trigger{min-height:44px}#dock-shell.mobile-dock #dock .dock-heading .dock-dismiss{min-height:44px;min-width:44px;max-width:44px}}
+
+/* Waiting update is discoverable without another permanent desktop shortcut.
+   The notice never captures clicks or changes window/Dock geometry. */
+#desktop .desktop-actions .offline-update-cue{min-height:32px;padding:5px 7px;font-size:.73rem;color:#fff;white-space:nowrap;margin-right:2px;background:#245a91;border-radius:8px}
+.offline-update-announcement{position:fixed;z-index:22001;left:calc(50% + (var(--safe-left) - var(--safe-right)) / 2);top:calc(12px + var(--safe-top));transform:translateX(-50%);max-width:calc(100vw - var(--safe-left) - var(--safe-right) - 24px);width:max-content;pointer-events:none}
+.offline-update-announcement span{display:block;background:#17263a;color:white;box-shadow:0 3px 12px #0004;border-radius:12px;padding:9px 12px;text-align:center;font-size:.8rem;overflow-wrap:anywhere}
+@media(max-width:650px),(max-height:480px) and (pointer:coarse){#desktop .desktop-actions .offline-update-cue{min-height:44px;min-width:44px;padding:4px;font-size:.68rem}}

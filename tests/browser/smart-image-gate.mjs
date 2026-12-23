@@ -12,9 +12,9 @@ function chunk(type,data){
  return Buffer.concat([len,body,tail])
 }
 const pngSignature=Buffer.from([137,80,78,71,13,10,26,10])
-function metadataPNG(){
+function metadataPNG(metadata=false){
  const hdr=Buffer.alloc(13);hdr.writeUInt32BE(1,0);hdr.writeUInt32BE(1,4);hdr[8]=8;hdr[9]=6
- return Buffer.concat([pngSignature,chunk('IHDR',hdr),chunk('tEXt',Buffer.from('Description\0Preserve original metadata')),chunk('IDAT',deflateSync(Buffer.from([0,20,110,180,255]))),chunk('IEND',Buffer.alloc(0))])
+ return Buffer.concat([pngSignature,chunk('IHDR',hdr),...(metadata?[chunk('tEXt',Buffer.from('Description\0Preserve original metadata'))]:[]),chunk('IDAT',deflateSync(Buffer.from([0,20,110,180,255]))),chunk('IEND',Buffer.alloc(0))])
 }
 // Same independently generated metadata-free, opaque PNG pattern as sdesk-browser.mjs.
 function smartPNG(){
@@ -61,17 +61,11 @@ async function readProof(page,note,filename,source,pattern){
  assert.deepEqual([result.width,result.height],pattern?[512,384]:[1,1])
  return result
 }
-function assertDecision(proof,source,{allowWebp,filename,toasts}) {
- if(proof.mime==='image/webp'){
-  assert.ok(allowWebp,'image must retain original in this case')
-  assert.ok(proof.riff&&proof.vp8l&&proof.bytes<source.length,'stored WebP must be actual smaller lossless WebP')
-  assert.ok(toasts.some(t=>/Lossless WebP saved.*smaller/i.test(t)),'missing truthful optimization message: '+JSON.stringify(toasts))
-  return {decision:'smaller-lossless-webp',download:filename.replace(/\.[^.]+$/,'.webp')}
- }
- assert.equal(proof.mime,'image/png','PNG source mislabelled')
- assert.ok(proof.pngSignature&&proof.byteExact&&proof.digest===sha(source),'original PNG bytes changed')
- assert.ok(toasts.some(t=>/Original image kept/i.test(t)),'missing truthful original-retained message: '+JSON.stringify(toasts))
- return {decision:'exact-original-png',download:filename.replace(/\.[^.]+$/,'.png')}
+function assertDecision(proof,source,{filename,toasts}) {
+ assert.equal(proof.mime,'image/webp','New uploads must be WebP')
+ assert.ok(proof.riff&&proof.vp8l&&proof.bytes<=300000,'Actual bounded lossless WebP required')
+ assert.ok(toasts.some(t=>/Pixel-exact WebP|Verified existing WebP/.test(t)),'missing truthful conversion message: '+JSON.stringify(toasts))
+ return {decision:'mandatory-lossless-webp',download:filename.replace(/\.[^.]+$/,'.webp')}
 }
 // Lazy browser images may have a zero-height box before their intrinsic
 // dimensions are decoded. Scroll the *existing figure/caption* first, like
@@ -144,7 +138,7 @@ async function upload(page,win,note,filename,declaredMime,source,pattern,allowWe
  await picker.setFiles({name:filename,mimeType:declaredMime,buffer:source})
  // Await completion feedback first, then verify committed reference/bytes
  // before the DOM preview. A preview failure cannot hide data proof.
- await page.waitForFunction(()=>window.__studyMatrixImageToasts?.some(t=>/Original image kept|Lossless WebP saved/.test(t)),undefined,{timeout:60000})
+ await page.waitForFunction(()=>window.__studyMatrixImageToasts?.some(t=>/Pixel-exact WebP|Verified existing WebP/.test(t)),undefined,{timeout:60000})
  await win.locator('[data-attachment-busy]').waitFor({state:'detached',timeout:60000})
  await win.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:60000})
  const toasts=await page.evaluate(()=>{window.__studyMatrixImageObserver?.disconnect();return window.__studyMatrixImageToasts})
@@ -217,15 +211,16 @@ export async function verifySmartImagesAndFallback({page,win,note,engine,offline
  }
  const selected=await choosePrevious(win,natural.second.filename)
  const forcedName='matrix-forced-'+engine+'.webp'
- // PNG bytes misleadingly labelled WebP: original safe fallback still has
- // actual PNG MIME, original exact bytes and corrected .png download name.
- const forced=await upload(page,win,note,forcedName,'image/webp',smartPNG(),true,false)
- assert.ok(forced.proof.refs.includes(natural.first.proof.id)&&forced.proof.refs.includes(natural.second.proof.id),'forced fallback lost prior references')
- assert.ok(forced.proof.text.includes(offlineText.trim()),'forced fallback lost note text')
+ const prior=await page.evaluate(async()=>{const p=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null');const d=await new Promise((r,j)=>{const q=indexedDB.open(p?.active.name||'study-desktop');q.onsuccess=()=>r(q.result);q.onerror=()=>j(q.error)});try{return await new Promise((r,j)=>{const q=d.transaction('assets').objectStore('assets').count();q.onsuccess=()=>r(q.result);q.onerror=()=>j(q.error)})}finally{d.close()}})
+ const [picker]=await Promise.all([page.waitForEvent('filechooser'),win.getByRole('button',{name:'Insert image',exact:true}).click()])
+ await picker.setFiles({name:forcedName,mimeType:'image/webp',buffer:smartPNG()})
+ await page.locator('#toast').filter({hasText:'Nothing was saved'}).waitFor({state:'visible',timeout:60000})
+ await win.locator('[data-attachment-busy]').waitFor({state:'detached',timeout:60000})
+ const after=await page.evaluate(async()=>{const p=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null');const d=await new Promise((r,j)=>{const q=indexedDB.open(p?.active.name||'study-desktop');q.onsuccess=()=>r(q.result);q.onerror=()=>j(q.error)});try{return await new Promise((r,j)=>{const q=d.transaction('assets').objectStore('assets').count();q.onsuccess=()=>r(q.result);q.onerror=()=>j(q.error)})}finally{d.close()}})
+ assert.equal(after,prior,'Unconvertible upload must not write original fallback');assert.equal(await win.locator('img[alt='+JSON.stringify(forcedName)+']').count(),0)
  const instrumentation=await page.evaluate(()=>({nativeWorker:window.__studyMatrixNativeWorker,attempts:window.__studyMatrixImageWorkerAttempts}))
- assert.equal(typeof instrumentation.nativeWorker,'boolean','forced failure instrumentation missing')
- if(instrumentation.nativeWorker)assert.ok(instrumentation.attempts>=1,'simulated failure was not actually reached')
- assert.ok(forced.toasts.some(t=>/Original image kept \(safe optimization unavailable\)/.test(t)),'fallback reason not reported')
+ if(instrumentation.nativeWorker)assert.ok(instrumentation.attempts>=1)
+ const forced={decision:'conversion-unavailable-no-write'}
  console.log('SMART_IMAGE_FORCED '+JSON.stringify({engine,selectedPriorFigure:selected,forced,instrumentation}))
  return {forced,instrumentation}
 }

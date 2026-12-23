@@ -20,24 +20,28 @@ function opaque(p:Pixels){for(let i=3;i<p.data.length;i+=4)if(p.data[i]!==255)re
  * Metadata-sensitive, animated, resource-heavy, malformed or unavailable
  * codecs return a keep decision. Nothing modifies the input Blob.
  */
-export async function optimizeRasterBlob(blob:Blob,mime:string,codecs:RasterCodecs,native?:NativeDecoder):Promise<OptimizedImage>{
+export async function optimizeRasterBlob(blob:Blob,mime:string,codecs:RasterCodecs,native?:NativeDecoder,webpOnly=false):Promise<OptimizedImage>{
  if(blob.size>OPTIMIZE_MAX_BYTES)return {kind:'keep',reason:'resource-limit'}
  try{
-  const input=await blob.arrayBuffer(),checked=inspectRaster(new Uint8Array(input),mime)
+  const input=await blob.arrayBuffer(),checked=inspectRaster(new Uint8Array(input),mime,webpOnly)
   if(!checked.eligible)return {kind:'keep',reason:checked.reason}
   const {width,height,kind}=checked
   const rawCodec=kind==='png'||kind==='webp'
   if(!rawCodec&&!native)return {kind:'keep',reason:'unsupported'}
   const decoded=kind==='png'?await codecs.png(input):kind==='webp'?await codecs.webp(input):await native!(blob,width,height)
   if(!valid(decoded,width,height)||(!rawCodec&&!opaque(decoded)))return {kind:'keep',reason:'pixel-mismatch'}
+  if(webpOnly&&kind==='webp'){
+   if(native&&!valid(await native(blob,width,height),width,height))return {kind:'keep',reason:'pixel-mismatch'}
+   return {kind:'optimized',mode:'lossless',bytes:input,width,height,originalBytes:blob.size,needsRenderCheck:!native}
+  }
   const encoded=await codecs.encode(decoded)
-  return await verifyLosslessCandidate(blob,width,height,decoded,encoded,codecs,rawCodec,native)
+  return await verifyLosslessCandidate(blob,width,height,decoded,encoded,codecs,rawCodec,native,webpOnly)
  }catch{return {kind:'keep',reason:'codec-unavailable'}}
 }
 
 /** Verify a pre-encoded exact candidate, shared by the upload photo policy. */
-export async function verifyLosslessCandidate(blob:Blob,width:number,height:number,decoded:Pixels,encoded:ArrayBuffer,codecs:RasterCodecs,rawCodec:boolean,native?:NativeDecoder):Promise<OptimizedImage>{
-  if(encoded.byteLength>=blob.size)return {kind:'keep',reason:'not-smaller'}
+export async function verifyLosslessCandidate(blob:Blob,width:number,height:number,decoded:Pixels,encoded:ArrayBuffer,codecs:RasterCodecs,rawCodec:boolean,native?:NativeDecoder,webpOnly=false):Promise<OptimizedImage>{
+  if(!webpOnly&&encoded.byteLength>=blob.size)return {kind:'keep',reason:'not-smaller'}
   const header=inspectRaster(new Uint8Array(encoded),'image/webp')
   if(!header.eligible||!header.lossless||header.width!==width||header.height!==height)return {kind:'keep',reason:'pixel-mismatch'}
   const restored=await codecs.webp(encoded)

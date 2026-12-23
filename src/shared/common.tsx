@@ -121,30 +121,31 @@ export async function rasterMime(blob:Blob):Promise<string>{
  }
  return ''
 }
-async function prepareAttachmentBytes(f:File,image=false){
- if(f.size===0)throw Error('This file is empty.')
- if(f.size>50*1024*1024)throw Error('Choose an attachment smaller than 50 MB.')
-  // Always sniff raster content, even through a generic attachment action.
-  const mime=await rasterMime(f)
-  if(image&&!mime)throw Error('Choose a PNG, JPEG, WebP, GIF, AVIF or BMP image.')
-  let blob=f.slice(0,f.size,mime||'application/octet-stream')
-  let message=''
-  if(mime){
-   toast('Preparing image locally…')
-   const island=beginOperationProgress('compress','Checking / compressing image')
-   try{const result=await optimizeUploadedRaster(blob,mime)
-   if(result.kind==='optimized'){
-    const candidate=new Blob([result.bytes],{type:'image/webp'})
-    if(candidate.size<blob.size&&await rasterMime(candidate)==='image/webp'){
-     const saving=100*(blob.size-candidate.size)/blob.size
-     blob=candidate;message=(result.mode==='photo'?'Compact photo saved · ':'Lossless WebP saved · ')+saving.toFixed(1)+'% smaller'
-    }else message='Original image kept.'
-   }else if(result.reason==='metadata'||result.reason==='animated')message='Original image kept to preserve metadata or animation.'
-   else if(result.reason==='not-smaller')message='Original image kept (no smaller lossless copy).'
-   else message='Original image kept (safe optimization unavailable).'
-   }finally{island.end()}
+export const MAX_NEW_WEBP_BYTES=300000
+export function assertNewWebpSize(bytes:number){
+ if(bytes>MAX_NEW_WEBP_BYTES)throw Error('This image cannot be converted to WebP within 300 KB without risking readability. Crop or split the image and try again. Nothing was saved.')
+}
+async function prepareAttachmentBytes(f:File,_image=false){
+ if(!f.size)throw Error('This file is empty.')
+ if(f.size>16*1024*1024)throw Error('Choose an image smaller than 16 MB for safe WebP conversion.')
+ const mime=await rasterMime(f)
+ if(!mime)throw Error('Choose a supported raster image: PNG, JPEG, WebP, GIF or BMP.')
+ const source=f.slice(0,f.size,mime)
+ toast('Converting image to WebP locally…')
+ const island=beginOperationProgress('compress','Converting / checking WebP')
+ try{
+  const result=await optimizeUploadedRaster(source,mime)
+  if(result.kind==='keep'){
+   const reason=result.reason==='animated'?'Animated images are not supported. Choose a still image.':result.reason==='metadata'?'Image contains metadata or high-precision pixels that cannot be converted safely. Export a plain image first.':result.reason==='resource-limit'?'Image is too large for safe conversion. Split long screenshots or reduce dimensions first.':result.reason==='invalid'?'Invalid or damaged image. Choose an intact image.':'Safe WebP conversion was unavailable. Try another supported image or browser.'
+   throw Error(reason+' Nothing was saved.')
   }
- return {blob,mime,message}
+  const blob=new Blob([result.bytes],{type:'image/webp'})
+  if(await rasterMime(blob)!=='image/webp')throw Error('WebP conversion did not produce a valid image. Nothing was saved.')
+  assertNewWebpSize(blob.size)
+  const saving=100*(1-blob.size/source.size)
+  const message=(mime==='image/webp'?'Verified existing WebP':result.mode==='photo'?'Compact WebP photo':'Pixel-exact WebP')+(saving>0?' · '+saving.toFixed(1)+'% smaller':saving<0?' · '+(-saving).toFixed(1)+'% larger to preserve image':' · same size')
+  return {blob,mime:'image/webp',message}
+ }finally{island.end()}
 }
 /** In-memory only; caller owns staged lifetime and atomic collection Save. */
 export async function prepareStagedAttachment(f:File,image=false):Promise<Asset>{

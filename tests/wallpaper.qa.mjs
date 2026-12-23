@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os'
 import {resolve,join,dirname} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 import {build} from 'esbuild'
+import {installWebpFixture,pngFixture} from './webp-ui-fixture.mjs'
 const qaDeps=process.argv[2];if(!qaDeps)throw Error('Pass absolute test-only node_modules')
 const req=createRequire(join(resolve(qaDeps),'..','package.json'))
 const {JSDOM,VirtualConsole}=req('jsdom')
@@ -72,7 +73,7 @@ async function selectFile(file){
 async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
 async function backupPanel(){await click('Create or manage desktop');await menu('Backup & Restore');await until(dialog,'backup panel')}
 const SELECTION='study.desktop.active-library.v1'
-const imageBytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHmQAAAAASUVORK5CYII=','base64')
+const imageBytes=pngFixture()
 let archive,initialNote,oldSecond,previous,restoredName,latest
 const allModules=[]
 let reloadBundle
@@ -94,6 +95,7 @@ async function typeReplace(value){
  setValue(input,value);await sleep(50)
 }
 try{
+ const exactWebp=await installWebpFixture(checkout)
  await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';export * from './src/storage/library-pointer';export * from './src/backup/portable-backup';export * from './src/backup/sdesk';export {wallpaper} from './src/shared/common';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-portable-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href);allModules.push(module)
  const openAppearance=async()=>{await click('Create or manage desktop');await menu('Change Wallpaper / Appearance');return until(()=>dialog()?.getAttribute('aria-label')==='Appearance'&&dialog(),'appearance dialog')}
@@ -110,7 +112,7 @@ try{
   assert.equal(document.body.style.backgroundImage,before);assert.equal((await module.db.preferences.get('prefs'))?.wall,persisted)
   await click('Cancel',d);await until(()=>!d.isConnected,'cancelled');assert.equal(document.body.style.backgroundImage,before);assert.equal((await module.db.preferences.get('prefs'))?.wall,persisted)
  })
- await test('Actual wallpaper upload keeps one binary asset, holds ingestion until prefs commit, reuses active URL',async()=>{
+ await test('Actual wallpaper upload stores one pixel-exact capped WebP, holds ingestion until prefs commit, reuses active URL',async()=>{
   await until(()=>button('Create or manage desktop'),'desktop ready');const d=await openAppearance();let release,blocked=false;const gate=new Promise(r=>release=r),original=module.db.preferences.put
   module.db.preferences.put=function(...args){if(!blocked){blocked=true;return gate.then(()=>original.apply(this,args))}return original.apply(this,args)}
   try{
@@ -118,7 +120,7 @@ try{
    assert.equal(document.body.hasAttribute('data-attachment-busy'),true);assert.equal(button('Upload wallpaper',d).disabled,true);await submit('Apply');await until(()=>d.textContent.includes('Wait for the wallpaper to finish saving.'),'apply safely blocked');assert.equal(await module.db.assets.count(),1)
    release();await until(()=>!d.isConnected,'wallpaper saved');await until(currentUrl,'custom background URL')
   }finally{release();module.db.preferences.put=original}
-  const prefs=await module.db.preferences.get('prefs');assert.equal(prefs.wall,'Custom');wallpaperId=prefs.custom;const asset=await module.db.assets.get(wallpaperId);wallpaperBlob=asset.blob;assert.equal(asset.name,'custom-wallpaper.png');assert.deepEqual(Buffer.from(await asset.blob.arrayBuffer()),imageBytes);assert.equal(await module.db.assets.count(),1);assert.equal(document.body.hasAttribute('data-attachment-busy'),false)
+  const prefs=await module.db.preferences.get('prefs');assert.equal(prefs.wall,'Custom');wallpaperId=prefs.custom;const asset=await module.db.assets.get(wallpaperId);wallpaperBlob=asset.blob;assert.equal(asset.name,'custom-wallpaper.png');await exactWebp(imageBytes,asset.blob);assert.equal(asset.blob.type,'image/webp');assert.ok(asset.blob.size<=300000);assert.equal(await module.db.assets.count(),1);assert.equal(document.body.hasAttribute('data-attachment-busy'),false)
   const url=currentUrl();const second=await openAppearance();await click('Upload wallpaper',second);await selectFile(new File([imageBytes],'custom-wallpaper.png',{type:'image/png'}));await until(()=>!second.isConnected,'same wallpaper saved');assert.equal((await module.db.preferences.get('prefs')).custom,wallpaperId);assert.equal(await module.db.assets.count(),1);assert.equal(currentUrl(),url)
   await applyAppearance({theme:'Dark'});assert.equal(currentUrl(),url);assert.equal(revoked.includes(url),false)
  })
