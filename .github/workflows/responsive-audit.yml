@@ -1,6 +1,9 @@
 name: Study Desktop responsive accessibility smoke
 on:
   workflow_dispatch:
+  push:
+    branches: ['qa-responsive-0f93b0b']
+    paths: ['.github/workflows/responsive-audit.yml']
 permissions:
   contents: read
 jobs:
