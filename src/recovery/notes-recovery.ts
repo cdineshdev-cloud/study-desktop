@@ -3,7 +3,7 @@ import {rasterIdentity,exactStoredRaster} from '../storage/asset-dedup'
  * This module uses the existing verified single-writer lock and current
  * selection. It never writes entries, assets, preferences or archive tables. */
 import Dexie,{type Table} from 'dexie'
-import {type Entry,type Asset,assertWrite,db,get,trashed,stickyLinkedNoteId,STICKY_LABEL} from '../storage/store'
+import {type Entry,type Asset,assertWrite,db,get,trashed,isCollection,stickyLinkedNoteId,STICKY_LABEL} from '../storage/store'
 import {inspectRaster} from '../features/media/raster-inspect'
 import {parseSelection,selectionRaw} from '../storage/library-pointer'
 const MAX_DRAFT=16*1024*1024,MAX_TOTAL=64*1024*1024,MAX_COUNT=32
@@ -111,7 +111,11 @@ async function validateRecord(r:Record,s:RecoveryScope){
    if(!legacy||await rasterIdentity(a.name,a.blob)!==a.id||!await exactStoredRaster(a.name,a.blob,committed[i]))throw Error('A staged attachment ID is already committed. Recovery cannot overwrite it.')
   }
  }
- for(const asset of r.assets){if(legacy&&(asset.blob.type!=='image/webp'||asset.blob.size>300000)||!inspectRaster(new Uint8Array(await asset.blob.arrayBuffer()),asset.blob.type,true).eligible)throw Error('A recovery attachment is damaged or unsupported. No partial restore was made.')}
+ // HD is a user-confirmed WebP choice, with no new journal wire fields.
+ // Enforce the same staging envelope during recovery, plus the existing
+ // whole-record budget and raster integrity checks.
+ if(legacy&&r.assets.some(a=>a.blob.size>300000)&&r.assets.reduce((n,a)=>n+a.blob.size,0)>12*1024*1024)throw Error('HD recovery attachments exceed the safe draft budget.')
+ for(const asset of r.assets){if(legacy&&asset.blob.type!=='image/webp'||!inspectRaster(new Uint8Array(await asset.blob.arrayBuffer()),asset.blob.type,true).eligible)throw Error('A recovery attachment is damaged or unsupported. No partial restore was made.')}
  const template=document.createElement('template');template.innerHTML=r.html
  const staged=new Set(r.assets.map(a=>a.id)),refs=[...new Set(Array.from(template.content.querySelectorAll<HTMLElement>('figure[data-asset]'),f=>f.dataset.asset??'').filter(a=>!staged.has(a)))]
  if(refs.length&&(await db.assets.bulkGet(refs)).some(x=>!x))throw Error('A referenced saved attachment is missing.')
@@ -235,6 +239,27 @@ export async function discardNotesRecovery(summary:RecoverySummary){
   const slot=ownerSlot(s,summary.ownerId);if(owners.has(slot))throw Error('This recovery draft is open in an editor. Save or Cancel it there first.')
   const database=journalDb();await database.transaction('rw',[database.drafts,database.summaries],async()=>{checkIdentity(s);const row=await database.summaries.get(summary.key);if(!row||row.revision!==summary.revision)throw Error('Recovery changed. Review it again.');if(owners.has(slot))throw Error('This recovery draft is open in an editor. Save or Cancel it there first.');await database.drafts.delete(summary.key);await database.summaries.delete(summary.key)});window.dispatchEvent(new Event('study-recovery-resolved'))
  })
+}
+/** Resolve a review route without loading any draft attachment bytes.
+ * Standalone legacy files use the existing owner==child journal sentinel;
+ * collection recovery keeps its independent existing owner route. */
+export function recoveryReviewOwner(summary:RecoverySummary):Entry|undefined{
+ if(!validId(summary.ownerId)||!validId(summary.childId)||summary.key!==keyFor(summary.scope,summary.ownerId))return
+ try{const [library,epoch]=JSON.parse(summary.scope);if(library!==identity().key||!Number.isSafeInteger(epoch)||epoch<0)return}catch{return}
+ const owner=get(summary.ownerId)
+ if(!owner||trashed(owner.id))return
+ if(summary.ownerId===summary.childId)return legacyStandalone(owner,owner)?owner:undefined
+ return isCollection(owner.type)?owner:undefined
+}
+/** Recheck the exact current library/epoch and durable summary before opening
+ * any editor. Restore itself still performs full base/bytes validation. */
+export async function confirmRecoveryReviewOwner(summary:RecoverySummary):Promise<string>{
+ assertWrite();const s=await scopeOf(identity())
+ if(summary.scope!==s.scope||summary.key!==keyFor(s.scope,summary.ownerId))throw Error('Recovery belongs to another library.')
+ const current=await journalDb().summaries.get(summary.key)
+ await assertScope(s)
+ if(!current||current.revision!==summary.revision||current.scope!==s.scope||current.ownerId!==summary.ownerId||current.childId!==summary.childId||!recoveryReviewOwner(current))throw Error('The recovery owner changed or is unavailable. Saved content was not changed.')
+ return current.ownerId
 }
 export async function currentRecoverySummaries(){assertWrite();const s=await scopeOf(identity());return journalDb().summaries.where('scope').equals(s.scope).toArray()}
 /** Store calls only after the user-approved replacement has been verified

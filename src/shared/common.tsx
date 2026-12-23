@@ -90,7 +90,7 @@ export function DialogOperationPill(){
 }
 type Body=React.ReactNode|((close:()=>void)=>React.ReactNode)
 export function modal(name:string,body:Body,submit?:string,action?:(data:FormData)=>unknown,danger=false,cls='',allowAccidentalClose?:()=>boolean){
- const el=document.createElement('dialog'),root=createRoot(el);el.className=cls;const operationDialog=['Backups & storage','Replace this desktop?','Appearance','Add linked sticky'].includes(name);if(operationDialog)el.dataset.operationDialog='';document.body.append(el);el.setAttribute('aria-label',name)
+ const el=document.createElement('dialog'),root=createRoot(el);el.className=cls;const operationDialog=['Backups & storage','Replace this desktop?','Appearance','Add linked sticky','Paste SVG wallpaper'].includes(name);if(operationDialog)el.dataset.operationDialog='';document.body.append(el);el.setAttribute('aria-label',name)
  const previous=document.activeElement instanceof HTMLElement?document.activeElement:null
  let closed=false
  const close=()=>{if(el.open)el.close()}
@@ -165,7 +165,6 @@ export async function prepareStagedAttachment(f:File,image=false,quality:'compre
  /** Preserve legacy name-scoped identity without committing files before Save. */
 export async function prepareLegacyStagedAttachment(f:File,image:boolean,staged:ReadonlyMap<string,Asset>,quality:'compressed'|'hd'='compressed'):Promise<Asset>{
  assertWrite()
- if(quality==='hd')throw Error('HD image is unavailable in legacy files. Choose compressed WebP. Nothing was saved.')
  const end=beginAttachmentIngestion()
  try{
  const {blob,mime,message}=await prepareAttachmentBytes(f,image,quality)
@@ -176,6 +175,13 @@ export async function prepareLegacyStagedAttachment(f:File,image:boolean,staged:
   if((!local||await exactStoredRaster(f.name,blob,local))&&(!existing||await exactStoredRaster(f.name,blob,existing)))id=candidate
  }
  if(!id){do{id=uid()}while(staged.has(id)||await db.assets.get(id))}
+ // Legacy recovery has a 16 MiB total draft envelope. Bound staged HD
+ // bytes to 12 MiB, leaving room for text and record metadata. Reject before
+ // publishing a draft asset; compressed-only historical behavior is unchanged.
+ const limit=12*1024*1024
+ let stagedBytes=blob.size,hasHd=quality==='hd'||blob.size>MAX_NEW_WEBP_BYTES
+ for(const a of staged.values())if(a.id!==id){stagedBytes+=a.blob.size;hasHd||=a.blob.size>MAX_NEW_WEBP_BYTES}
+ if(hasHd&&stagedBytes>limit)throw Error('HD draft images exceed 12 MiB. Save current changes or select a smaller crop. Nothing was saved.')
  assertWrite();if(message)toast(message)
  return {id,name:f.name,blob}
  }finally{end()}
