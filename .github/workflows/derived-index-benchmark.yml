@@ -1,0 +1,44 @@
+name: Isolated derived index native diagnostic
+on:
+  push:
+    branches: ['derived-index-native-5k', 'derived-index-native-25k', 'derived-index-native-100k']
+  workflow_dispatch:
+    inputs:
+      records:
+        description: "Disposable synthetic committed rows; diagnostic-only worker index"
+        required: true
+        default: '5000'
+        type: choice
+        options: ['5000', '25000', '100000']
+permissions:
+  contents: read
+concurrency:
+  group: study-derived-native-diagnostic
+  cancel-in-progress: false
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - name: Pinned Chromium tooling
+        run: |
+          npm ci --prefix qa/browser
+          qa/browser/node_modules/.bin/playwright install --with-deps chromium
+      - name: Isolated real worker and IndexedDB diagnostic
+        timeout-minutes: 23
+        env:
+          STUDY_PLAYWRIGHT_MODULE: ${{ github.workspace }}/qa/browser/node_modules/playwright
+          STUDY_DERIVED_NATIVE: 'YES'
+          STUDY_DERIVED_RECORDS: ${{ inputs.records || (github.ref_name == 'derived-index-native-100k' && '100000' || github.ref_name == 'derived-index-native-25k' && '25000' || '5000') }}
+          STUDY_DERIVED_REPORT: ${{ runner.temp }}/derived-index-native-report.json
+        run: node tests/benchmark/derived-index-browser.mjs
+      - name: Show synthetic diagnostic report
+        if: always()
+        run: |
+          test ! -f "$RUNNER_TEMP/derived-index-native-report.json" || cat "$RUNNER_TEMP/derived-index-native-report.json"
