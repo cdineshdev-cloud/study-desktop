@@ -43,8 +43,8 @@ jobs:
         timeout-minutes: 35
         env:
           STUDY_PLAYWRIGHT_MODULE: ${{ github.workspace }}/qa/browser/node_modules/playwright
-          STUDY_BENCH_IMAGES: ${{ inputs.fixture == 'representative-1000' && '1000' || '12' }}
-          STUDY_BENCH_ALLOW_LARGE: ${{ inputs.fixture == 'representative-1000' && 'YES' || 'NO' }}
+          STUDY_BENCH_IMAGES: ${{ (github.event_name == 'push' || inputs.fixture == 'representative-1000') && '1000' || '12' }}
+          STUDY_BENCH_ALLOW_LARGE: ${{ (github.event_name == 'push' || inputs.fixture == 'representative-1000') && 'YES' || 'NO' }}
           STUDY_BENCH_REPORT: ${{ runner.temp }}/mixed-webp-report.json
           STUDY_BENCH_RESTART_AFTER_INGEST: ${{ inputs.session_mode == 'restart-after-ingest' && 'YES' || 'NO' }}
         run: node tests/benchmark/mixed-webp-browser.mjs dist
