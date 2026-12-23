@@ -1393,6 +1393,12 @@ dialog[data-operation-dialog] .operation-dialog-header:has(.dialog-operation-isl
  .sticky-collection-actions>button:last-child{justify-self:start}
  .sticky-collection-form{scroll-padding-bottom:54px;padding-bottom:54px}
  .sticky-collection-actions{position:sticky;bottom:54px;background:var(--sheet);z-index:1}
+ /* The collection scrollport already ends at the bottom safe inset. Keep its
+    final action row above the closed 44px Dock handle and the compact Island
+    (54px bottom + 44px height + 8px gap), including the left Delete action.
+    Constant local scroll clearance never moves/resizes a window on Dock open. */
+ .study-collection-editor{scroll-padding-bottom:106px;padding-bottom:106px}
+ .study-collection-editor .collection-editor-actions{position:sticky;bottom:106px;background:var(--sheet);z-index:1}
 }
 .island-tiny-summary{display:none}
 
