@@ -199,7 +199,7 @@ export async function saveUploadedAsset(name:string,blob:Blob,deduplicateRaster=
 
 // Bounded on-demand text cache only. Never build a global trigram index at startup.
 const decoder=document.createElement('textarea')
-function plain(html:string){if(!html)return '';decoder.innerHTML=html.replace(/<[^>]*>/g,' ');return decoder.value}
+function plain(html:string){if(!html)return '';const stripped=html.replace(/<[^>]*>/g,' ');if(!/[&<\r\n\0]/.test(stripped))return stripped;decoder.innerHTML=stripped;return decoder.value}
 function content(x:Entry){return norm([x.name,collectionFilename(x.name,x.type),x.label,x.answer,x.trick,plain(x.html||'')].join(' '))}
 const textCache=new Map<string,{entry:Entry,text:string}>()
 let textUnits=0
