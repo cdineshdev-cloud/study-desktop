@@ -13,7 +13,17 @@ let browser;const contexts=[]
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const win=page=>page.locator('.window.active:not([hidden])')
 async function create(page,type,name){await btn(page,'Create or manage desktop').focus();await btn(page,'Create or manage desktop').click();await page.getByRole('menuitem',{name:'New '+type,exact:true}).click();const d=page.locator('dialog[open]');await d.locator('input[name=name]').fill(name);await btn(d,'Create').click();await d.waitFor({state:'hidden'})}
-async function close(page){const w=win(page);await w.locator('header button[aria-label="Close window"]:visible').click();await w.waitFor({state:'hidden'})}
+async function close(page,current,next){
+ const active=win(page);await active.waitFor();assert.equal(await active.getAttribute('aria-label'),current)
+ const key=await active.getAttribute('data-win');assert.ok(key,'active window has stable identity')
+ // Closing a file promotes another open window. Wait for the original
+ // identity to be detached, not the live .active locator to disappear.
+ const target=page.locator('.window[data-win='+JSON.stringify(key)+']')
+ await target.locator('header button[aria-label="Close window"]:visible').click()
+ await target.waitFor({state:'detached'})
+ if(next){await page.locator('.window.active:not([hidden])[aria-label='+JSON.stringify(next)+']').waitFor();assert.equal(await win(page).getAttribute('aria-label'),next)}
+ else await win(page).waitFor({state:'hidden'})
+}
 async function point(locator,start=0,end=10,select=false){
  await locator.scrollIntoViewIfNeeded();return locator.evaluate((el,{start,end,select})=>{const text=el.firstChild,range=document.createRange();range.setStart(text,start);range.setEnd(text,end);if(select){const s=window.getSelection();s.removeAllRanges();s.addRange(range)}const r=range.getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}},{start,end,select})
 }
@@ -38,7 +48,7 @@ try{
   const context=await browser.newContext({viewport:phone?{width:390,height:844}:{width:1280,height:800},isMobile:phone,hasTouch:phone,reducedMotion:'reduce'});contexts.push(context)
   const page=await context.newPage();page.setDefaultTimeout(45000);const offOrigin=[],errors=[];page.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith(url))offOrigin.push(r.url())});page.on('pageerror',e=>errors.push(e.message))
   await page.goto(url);await btn(page,'Create or manage desktop').waitFor();await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000});await context.setOffline(true)
-  await create(page,'Terms File (.terms)','Native Terms');await close(page)
+  await create(page,'Terms File (.terms)','Native Terms');await close(page,'Native Terms.terms')
   await create(page,'Notes File (.notes)','Native Notes');await btn(win(page),'New note').click();await page.getByRole('textbox',{name:'Note title',exact:true}).fill('Reader fixture')
   let editor=page.locator('.editor.tiptap');await editor.waitFor();await editor.evaluate(el=>el.editor.commands.setContent('<p>Networking and NetworkingX and net<strong>work</strong>ing.</p><p>Net</p><p>working</p><pre><code>Networking</code></pre><p><a href="https://example.invalid/Networking">Networking</a></p>',{emitUpdate:true}));await btn(win(page),'Save note').click();await page.locator('.notes-reading .rich').waitFor()
   const reader=page.locator('.notes-reading .rich');await reader.locator('pre code').waitFor();assert.equal(await reader.locator('pre code').textContent(),'Networking','reader preserves zero-relevance authored code');const source=await reader.innerHTML(),paragraph=reader.locator('p').first()
@@ -56,7 +66,7 @@ try{
   const t=performance.now();await editor.fill('Networking typing while editing');await page.waitForTimeout(250);const typingMs=Math.round(performance.now()-t-250)
   assert.equal(await page.evaluate(()=>CSS.highlights?.has('study-saved-term')),false);assert.equal(await page.locator('.saved-term-preview').count(),0)
   page.once('dialog',d=>d.accept());await btn(win(page),'Cancel note editing').click();await reader.waitFor();assert.equal(await reader.innerHTML(),source)
-  await close(page)
+  await close(page,'Native Notes.notes','Native Terms.terms');await close(page,'Native Terms.terms')
   await create(page,'Concept File (.concept)','Native Concepts');await btn(win(page),'Add concept').click();await page.getByRole('textbox',{name:'Concept text',exact:true}).fill('Concept fixture');await page.getByRole('textbox',{name:'Concept memory trick',exact:true}).fill('Networking');editor=page.locator('.editor.tiptap');await editor.waitFor();await editor.fill('Networking extra content');await btn(win(page),'Save').click();const concept=page.locator('.concepts-collection .collection-extra .rich p');await concept.waitFor();await page.waitForFunction(()=>CSS.highlights?.get('study-saved-term')?.size>=2)
   await previewAt(page,phone,await point(concept));assert.match(await concept.innerText(),/Networking extra content/)
   assert.deepEqual(offOrigin,[]);assert.deepEqual(errors,[]);console.log('SAVED_TERMS_READER_NATIVE '+JSON.stringify({phone,typingMs,offline:true,sourceHTMLUnchanged:true,conceptPreview:true,hoverOrTap:true}))
