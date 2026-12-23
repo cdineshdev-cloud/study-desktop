@@ -170,8 +170,20 @@ async function openNote(p,owner,name){
 async function assertSavedNote(win,name,text){
  await wait(btn(win,'Edit note'));await win.getByRole('heading',{name,exact:true}).waitFor({state:'visible'})
  const rich=await wait(win.locator('.notes-reading .rich'))
- await win.page().waitForFunction(({name,text})=>{const el=document.querySelector('.window.active .notes-reading');return el?.querySelector('h1')?.textContent===name&&el.querySelector('.rich')?.innerText.trim()===text},{name,text})
+ await win.page().waitForFunction(({name,text})=>{const el=document.querySelector('.window.active .notes-reading'),heading=el?.querySelector('h1');if(!heading)return false;const title=heading.cloneNode(true);title.querySelectorAll('[aria-hidden=true]').forEach(node=>node.remove());return title.textContent===name&&el.querySelector('.rich')?.innerText.trim()===text},{name,text})
  assert.equal((await rich.innerText()).trim(),text)
+ // Independently confirm the exact committed child, not merely the reader DOM.
+ // Never initialize a different database while checking a disposable profile.
+ const parentId=await win.getAttribute('data-entry-id');assert.ok(parentId)
+ const durable=await win.page().evaluate(async({parentId,name})=>{
+  const selection=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null'),dbName=selection?.active.name||'study-desktop'
+  const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(dbName);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Expected existing local library'))}})
+  try{
+   const rows=await new Promise((resolve,reject)=>{const r=db.transaction('entries','readonly').objectStore('entries').getAll();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})
+   return rows.filter(r=>r.parentId===parentId&&r.type==='note'&&!r.trash&&r.name===name).map(r=>({name:r.name,text:new DOMParser().parseFromString(r.html||'','text/html').body.textContent.trim()}))
+  }finally{db.close()}
+ },{parentId,name})
+ assert.deepEqual(durable,[{name,text}],'Exact saved Note row in active local library')
 }
 try{
  phase='first live browser launch';let context;({context,page}=await launch(false));await navigation(page,false);await offlineReady(page,{verifyAll:true})

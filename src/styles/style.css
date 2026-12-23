@@ -420,6 +420,9 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .finder-menu button{width:100%;justify-content:flex-start;text-align:left;min-height:38px;padding:8px 11px}
 .finder-menu button:hover,.finder-menu button:focus-visible{background:var(--active)}
 .finder-dropped,.finder-drop-target{background:var(--active)!important;outline:2px dashed var(--blue);outline-offset:-3px}
+/* A background drop never tints the desktop wallpaper or Finder pane. */
+.finder-drop-background{outline:1px solid var(--blue);outline-offset:-1px}
+#desktop #files.finder-drop-target{background:transparent!important;outline:none}
 .finder-pagination{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;padding:8px}
 .attachment-status{background:var(--soft);padding:6px 12px;color:var(--sub);font-size:.8125rem;flex:none}
 @media(max-width:650px),(max-height:480px) and (pointer:coarse){
@@ -1239,7 +1242,7 @@ dialog.wallpaper-dialog>form>label{margin:8px 0 5px}
    early vertical swipes still scroll the desktop, blank space retains native pan. */
 #desktop .finder-desktop #files.finder-grid.desktop-slot-grid,#desktop .finder-desktop:not(.has-stickies) #files.finder-grid.desktop-slot-grid{justify-content:end;grid-auto-rows:max(100px,calc(var(--icon-size) + 44px));align-items:stretch;align-self:stretch}
 #desktop #files.desktop-slot-grid>.finder-item{width:100%;min-height:0}
-#desktop #files.desktop-slot-grid .file-tile{touch-action:none;-webkit-touch-callout:none}
+#desktop #files.desktop-touch-grid .file-tile{touch-action:none;-webkit-touch-callout:none}
 .desktop-icon-drag-ghost{position:fixed;left:0;top:0;z-index:18000;pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:3px;width:92px;margin-left:-46px;margin-top:-35px;color:white;text-shadow:0 1px 3px #000;font-weight:600;font-size:.8rem;text-align:center;will-change:transform;opacity:.9}
 .desktop-icon-drag-ghost .fileicon{width:52px;height:46px}
 .desktop-icon-drag-ghost>span:last-child{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
