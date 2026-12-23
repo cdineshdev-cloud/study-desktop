@@ -76,5 +76,37 @@ try{
  
  for(const [type,name] of fixtures)await create(page,type,name,true)
  const nested=finder.locator('.finder-grid');validate(await rects(nested),390);await screenshot(page,'finder-390')
+ // A newly created/selected nested file must expose actions without touching
+ // the hidden overlapping icon button, even when only ONE file is selected.
+ // Exercise real touch selection, the separate visible action target and
+ // cancel the destructive dialog against an isolated synthetic duplicate.
+ for(const width of [320,390]){
+  await page.setViewportSize({width,height:844});await page.waitForFunction(w=>innerWidth===w,width)
+  const terms=btn(finder,'Terms.terms — Terms File')
+  const existing=btn(finder,'Clear selection');if(await existing.isVisible())await existing.tap()
+  await holdFile(page,terms);assert.equal(await terms.getAttribute('aria-pressed'),'true')
+  const actions=btn(finder,'Selected item actions')
+  assert.ok(await actions.isVisible());assert.equal((await actions.innerText()).trim(),'Actions')
+  const hit=await actions.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {w:r.width,h:r.height,within:!!hit&&el.contains(hit)}})
+  assert.ok(hit.w>=44&&hit.h>=44&&hit.within,JSON.stringify(hit))
+  await actions.tap()
+  for(const label of ['Rename','Copy','Cut','Duplicate','Move to…','Move to Trash'])await menu(page,label).waitFor({state:'visible'})
+  await menu(page,'Copy').tap()
+  await btn(finder,'Folder actions').tap();assert.ok(await menu(page,'Paste').isEnabled());await page.keyboard.press('Escape')
+  await actions.tap();await menu(page,'Rename').tap()
+  const rename=page.getByRole('dialog',{name:'Rename Terms File',exact:true});await rename.waitFor();assert.equal(await rename.locator('input[name=name]').inputValue(),'Terms')
+  await btn(rename,'Cancel').tap();await rename.waitFor({state:'detached'})
+  await actions.tap();await menu(page,'Move to Trash').tap()
+  const trash=page.getByRole('dialog',{name:'Move to Trash?',exact:true});await trash.waitFor();await btn(trash,'Cancel').tap();await trash.waitFor({state:'detached'})
+  assert.ok(await terms.isVisible())
+  if(width===390){
+   const count=await nested.locator('.file-tile').count(),sourceId=await terms.evaluate(el=>el.closest('[data-file-id]').dataset.fileId)
+   await actions.tap();await menu(page,'Duplicate').tap()
+   await page.waitForFunction(({count,sourceId})=>{const grid=document.querySelector('.window.active .finder-grid'),selected=grid?.querySelector('.file-tile[aria-pressed=true]');return grid?.querySelectorAll('.file-tile').length===count+1&&selected?.closest('[data-file-id]')?.dataset.fileId!==sourceId},{count,sourceId})
+   await actions.tap();await menu(page,'Move to Trash').tap();await trash.waitFor()
+   await btn(trash,'Cancel').tap();await trash.waitFor({state:'detached'});assert.equal(await nested.locator('.file-tile').count(),count+1);assert.ok(await terms.isVisible())
+  }
+  await btn(finder,'Clear selection').tap();assert.equal(await actions.count(),0)
+ }
  assert.ok(await btn(finder,'Create item').isVisible());assert.ok(await finder.getByRole('textbox',{name:'Search this folder'}).isVisible());console.log('MOBILE_ICONS_VERIFIED '+JSON.stringify({widths:[320,360,390,430],squareIcons:true,touchTargets:true,selectedFileTap:true,focusedAction44:true,longPressFileActions:true,searchOnly:true,focusNew:true,longPressNew:true,finder:true}))
 }finally{await context?.close();await browser?.close();server.closeAllConnections?.();await new Promise(ok=>server.close(ok))}

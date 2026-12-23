@@ -84,6 +84,20 @@ try{
   assert.ok(dash()?.querySelector('.dock-handle-dash'));assert.equal(dash().querySelector('svg'),null)
   const geom=active().getAttribute('style');await open();assert.equal(dock().querySelectorAll('.dock-window').length,1);assert.equal(dock().querySelectorAll('.dock-items>button').length,1);assert.equal(button('Show desktop',dock()),null);assert.ok(button('Show desktop',document.querySelector('#dock-shell'))?.closest('.dock-shell-actions'));assert.equal(dash(),null);assert.equal(active().getAttribute('style'),geom)
  })
+ await test('Mobile upward release never activates the newly exposed Dock controls; fresh touch and keyboard remain usable',async()=>{
+  const dismiss=()=>button('Hide open windows',document.querySelector('#dock-shell'))
+  const activeIdentity=active()?.dataset.win;assert.ok(activeIdentity);assert.equal(windows().length,1)
+  dismiss().click();await until(()=>dock().hidden,'dismiss before gesture')
+  const orig=dash();synth(orig,'pointerdown',195,824);synth(orig,'pointerup',195,764);await until(()=>!dock().hidden,'opening from upward swipe')
+  // Some touch backends deliver a trailing compatibility click after the old
+  // handle has unmounted, retargeting it to a newly exposed control.
+  const trailing=new MouseEvent('click',{bubbles:true,cancelable:true,detail:1})
+  assert.equal(dismiss().dispatchEvent(trailing),false,'trailing release click must be consumed')
+  await sleep(30);assert.equal(dock().hidden,false);assert.equal(active()?.dataset.win,activeIdentity);assert.equal(windows().length,1)
+  synth(dismiss(),'pointerdown',205,735);synth(dismiss(),'pointerup',205,735);dismiss().dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1}));await until(()=>dock().hidden,'fresh intentional touch')
+  const cancelled=dash();synth(cancelled,'pointerdown',195,824);synth(cancelled,'pointercancel',195,774);synth(cancelled,'pointerup',195,764);await sleep(30);assert.equal(dock().hidden,true);assert.equal(active()?.dataset.win,activeIdentity)
+  swipe(0,-60);await until(()=>!dock().hidden,'open again');dismiss().click();await until(()=>dock().hidden,'keyboard/programmatic activation is not suppressed')
+ })
  await test('Five files produce five distinct window icons, select restores and closes floating overlay',async()=>{
   for(let i=1;i<5;i++){await open();await click('Show desktop',document.querySelector('#dock-shell'));await click('Dock '+i+' — Folder',document.querySelector('#desktop'));await until(()=>windows().length===i+1,'window count')}
   await open();assert.equal(dock().querySelectorAll('.dock-window').length,5);assert.equal(dock().querySelectorAll('.dock-items>button').length,5);assert.equal(dock().querySelectorAll('.dock-desktop').length,0);assert.equal(new Set([...dock().querySelectorAll('.dock-window')].map(x=>x.getAttribute('aria-label'))).size,5)

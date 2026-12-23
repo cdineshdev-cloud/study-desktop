@@ -184,6 +184,20 @@ try{
   set('innerWidth',390);set('innerHeight',844);window.innerWidth=390;window.innerHeight=844;window.dispatchEvent(new Event('resize'));await until(()=>document.querySelector('.mobile-dock')&&scoped()?.dataset.sort==='Name','mobile shell and committed sort')
   assert.equal(count(),144);await click('Next page',scoped());await until(()=>tile('folder-144'),'mobile next page');assert.equal(count(),144)
  })
+ await test('One selected nested file exposes its own visible actions control, not a folder menu',async()=>{
+  await returnToRoot()
+  key(scoped(),'Escape');await until(()=>!button('Selected item actions',scoped()),'selection row absent')
+  const item=tile('folder-017'),before=structuredClone(module.get('folder-017'))
+  key(item,' ');await until(()=>item.getAttribute('aria-pressed')==='true'&&button('Selected item actions',scoped()),'single selected file actions')
+  assert.equal(button('Selected item actions',scoped()).textContent,'Actions')
+  await click('Selected item actions',scoped())
+  const labels=[...document.querySelectorAll('.finder-menu button')].map(x=>x.textContent)
+  for(const action of ['Rename','Copy','Cut','Duplicate','Move to…','Move to Trash'])assert.ok(labels.includes(action),action)
+  assert.ok(!labels.includes('New Folder'))
+  await menu('Move to Trash');await until(dialog,'trash confirmation');await click('Cancel',dialog());await until(()=>!dialog(),'confirmation cancelled')
+  assert.deepEqual(module.get('folder-017'),before)
+  await click('Clear selection',scoped());await until(()=>!button('Selected item actions',scoped()),'row hidden when selection cleared')
+ })
 }finally{
  console.log(JSON.stringify({results,passed:results.filter(r=>r.status==='PASS').length,failed:results.filter(r=>r.status==='FAIL').length},null,2))
  dom.window.close();await rm(bundleDir,{recursive:true,force:true});process.exitCode=results.some(r=>r.status==='FAIL')?1:0

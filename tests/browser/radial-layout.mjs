@@ -41,7 +41,15 @@ try{
  const tap=async(scope,name)=>{const b=btn(scope,name);await b.waitFor({state:'visible',timeout:30000});await b.tap()}
  const show=async()=>{if(!await dock.isVisible()){await handle.tap();await dock.waitFor({state:'visible'})}}
  const swipe=async(dx,dy)=>{const hit=await handle.boundingBox();assert.ok(hit);const start={pointerId:7,pointerType:'touch',isPrimary:true,button:0,clientX:hit.x+hit.width/2,clientY:hit.y+hit.height/2,bubbles:true,cancelable:true};await handle.dispatchEvent('pointerdown',start);await handle.dispatchEvent('pointerup',{...start,clientX:start.clientX+dx,clientY:start.clientY+dy})}
- for(let i=0;i<5;i++){await tap(page.locator('#desktop'),'Radial '+i+' — Folder');await page.waitForFunction(n=>document.querySelectorAll('section[data-win]').length===n,i+1);if(i<4){await show();await tap(page.locator('#dock-shell'),'Show desktop')}}
+ // Actual browser touch events, including pointer capture, pointerup and any
+ // synthesized trailing click (rather than dispatching pointerup alone).
+ const cdp=await context.newCDPSession(page)
+ const nativeSwipe=async(dx,dy,cancel=false)=>{const hit=await handle.boundingBox();assert.ok(hit);const x=hit.x+hit.width/2,y=hit.y+hit.height/2;await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:1}]});for(const fraction of [.35,.7,1])await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+dx*fraction,y:y+dy*fraction,id:1}]});await cdp.send('Input.dispatchTouchEvent',{type:cancel?'touchCancel':'touchEnd',touchPoints:[]})}
+ for(let i=0;i<5;i++){
+  await tap(page.locator('#desktop'),'Radial '+i+' — Folder');await page.waitForFunction(n=>document.querySelectorAll('section[data-win]').length===n,i+1);
+  if(i<2){const identity=await page.locator('.window.active:not([hidden])').getAttribute('data-win');await nativeSwipe(0,-55,true);assert.equal(await dock.isVisible(),false);await nativeSwipe(0,-55);await dock.waitFor({state:'visible'});await page.waitForTimeout(350);assert.equal(await dock.isVisible(),true,'completed native swipe must not close its own Dock');assert.equal(await page.locator('.window.active:not([hidden])').getAttribute('data-win'),identity);assert.equal(await page.locator('section[data-win]').count(),i+1);await tap(page.locator('#dock-shell'),'Hide open windows');await dock.waitFor({state:'hidden'})}
+  if(i<4){await show();await tap(page.locator('#dock-shell'),'Show desktop')}
+ }
  await show();const home=btn(page.locator('#dock-shell'),'Show desktop');await home.focus();await page.keyboard.press('Enter');await page.waitForFunction(()=>!document.querySelector('.window.active:not([hidden])'));assert.equal(await page.locator('section[data-win]').count(),5);await page.waitForFunction(()=>document.activeElement?.classList.contains('dock-window'));assert.equal(await home.count(),0);await tap(dock,'Show Radial 4')
  for(const [width,height] of [[320,568],[390,844],[844,390],[390,220]]){
   await page.setViewportSize({width,height});await handle.waitFor({state:'visible'})
@@ -50,7 +58,7 @@ try{
   // rectangle as well as the actual fullscreen mobile box before measuring.
   await page.waitForFunction(({width,height,fit})=>{const w=document.querySelector('.window.active:not([hidden])');if(!w||innerWidth!==width||innerHeight!==height)return false;const b=w.getBoundingClientRect();return parseFloat(w.style.left)===fit.x&&parseFloat(w.style.top)===fit.y&&parseFloat(w.style.width)===fit.w&&parseFloat(w.style.height)===fit.h&&Math.abs(b.x)<=1&&Math.abs(b.y)<=1&&Math.abs(b.width-width)<=1&&Math.abs(b.height-height)<=1},{width,height,fit:expectedFit(width,height)})
   const hit=await handle.boundingBox();assert.ok(hit.height>=44&&hit.width>=44&&hit.x>=0&&hit.y+hit.height<=height+1);assert.equal(await page.locator('.corner-gesture,.corner-switcher,.window-switch-button').count(),0)
-  const dash=await handle.locator('.dock-handle-dash').boundingBox();assert.ok(dash.width<=36&&dash.height<=5)
+  const dash=await handle.locator('.dock-handle-dash').boundingBox();assert.ok(dash.width>=39&&dash.width<=41&&dash.height<=5)
   const geometry=()=>page.locator('.window.active:not([hidden])').evaluate(w=>{const b=w.getBoundingClientRect();return {win:w.dataset.win,entry:w.dataset.entryId,style:w.getAttribute('style'),box:{x:b.x,y:b.y,w:b.width,h:b.height}}})
   const previous=await geometry();await swipe(0,-56);await dock.waitFor({state:'visible'});assert.equal(await handle.count(),0)
   const report=await dock.evaluate(el=>{const b=el.getBoundingClientRect(),items=el.querySelector('.dock-items');return {x:b.x,y:b.y,w:b.width,h:b.height,count:items.querySelectorAll('.dock-window').length,utility:items.querySelectorAll('.dock-desktop').length,scrollWidth:items.scrollWidth,clientWidth:items.clientWidth}})
