@@ -144,8 +144,8 @@ try{
     try{worker.postMessage({id,blob,mime:blob.type})}catch{finish({kind:'keep',reason:'codec-unavailable'},true)}
    })
   }
-  const nativePixels=async(blob,targetWidth,targetHeight)=>{
-   const bm=await createImageBitmap(blob,{imageOrientation:'none',premultiplyAlpha:'none',colorSpaceConversion:'none'})
+  const nativePixels=async(blob,targetWidth,targetHeight,colorSpaceConversion='none')=>{
+   const bm=await createImageBitmap(blob,{imageOrientation:'none',premultiplyAlpha:'none',colorSpaceConversion})
    try{
     const w=targetWidth??bm.width,h=targetHeight??bm.height,canvas=new OffscreenCanvas(w,h),ctx=canvas.getContext('2d',{willReadFrequently:true,colorSpace:'srgb'})
     if(!ctx)throw Error('Canvas unavailable')
@@ -205,11 +205,12 @@ try{
   // Synthetic source diagnostics only: record JPEG header metadata, never
   // user data or image content. This does not alter input or encoder policy.
   async function jpegMetadata(blob){
-   const b=new Uint8Array(await blob.arrayBuffer()),v=new DataView(b.buffer),out=[]
+   const b=new Uint8Array(await blob.arrayBuffer()),v=new DataView(b.buffer),out=[],profiles=[]
    if(b[0]!==255||b[1]!==216)return {invalid:'SOI'}
    let p=2
    while(p+4<b.length){
     if(b[p]!==255)return {invalid:'marker',markers:out}
+    const markerStart=p
     while(b[p]===255)p++
     const marker=b[p++];if(marker===0xda||marker===0xd9)break
     const len=v.getUint16(p,false),start=p+2,end=p+len
@@ -217,11 +218,30 @@ try{
     if(marker>=0xe0&&marker<=0xef||marker===0xfe){
      const item={marker:'0x'+marker.toString(16),length:len,identifier:String.fromCharCode(...b.slice(start,Math.min(start+12,end))).replace(/[^ -~]/g,'.')}
      if(marker===0xe0&&len===16&&String.fromCharCode(...b.slice(start,start+5))==='JFIF\0')Object.assign(item,{version:[b[start+5],b[start+6]],unit:b[start+7],density:[v.getUint16(start+8,false),v.getUint16(start+10,false)],thumbnail:[b[start+12],b[start+13]]})
+     if(marker===0xe2&&len>=16&&String.fromCharCode(...b.slice(start,start+12))==='ICC_PROFILE\0'){
+      const profile=b.slice(start+14,end),sequence=b[start+12],count=b[start+13],header=profile.length>=132?new DataView(profile.buffer,profile.byteOffset,profile.byteLength):null
+      const ascii=(offset,length)=>String.fromCharCode(...profile.slice(offset,offset+length))
+      let signature=null,tags=[]
+      if(header){signature={declaredSize:header.getUint32(0,false),version:hex(profile.slice(8,12)),deviceClass:ascii(12,4),colorSpace:ascii(16,4),PCS:ascii(20,4),magic:ascii(36,4),manufacturer:ascii(48,4),creator:ascii(80,4),profileID:hex(profile.slice(84,100))};const count=header.getUint32(128,false);if(count<=64&&132+12*count<=profile.length)for(let i=0;i<count;i++){const p=132+12*i,offset=header.getUint32(p+4,false),size=header.getUint32(p+8,false);tags.push({signature:ascii(p,4),offset,size,type:offset+4<=profile.length?ascii(offset,4):null,valid:offset+size<=profile.length})}}
+      Object.assign(item,{sequence,count,payloadBytes:profile.length,payloadSHA256:await digest(profile),payloadHex:hex(profile),header:signature,tags})
+      profiles.push({markerStart,end,sequence,count,profile})
+     }
      out.push(item)
     }
     p=end
    }
-   return {markers:out}
+   let strippingProof=null
+   if(profiles.length===1&&profiles[0].sequence===1&&profiles[0].count===1){
+    const {markerStart,end}=profiles[0]
+    // Diagnostic comparison ONLY. Preserve the original blob as actual
+    // application-worker input and original-size/denominator source.
+    const stripped=new Blob([b.subarray(0,markerStart),b.subarray(end)],{type:'image/jpeg'})
+    const originalDefault=await nativePixels(blob,undefined,undefined,'default'),strippedDefault=await nativePixels(stripped,undefined,undefined,'default')
+    const originalNone=await nativePixels(blob),strippedNone=await nativePixels(stripped)
+    const eq=(a,b)=>a.w===b.w&&a.h===b.h&&a.data.length===b.data.length&&a.data.every((v,i)=>v===b.data[i])
+    strippingProof={originalBytes:blob.size,strippedBytes:stripped.size,removedBytes:end-markerStart,sourceSHA256:await digest(b),strippedSHA256:await digest(await stripped.arrayBuffer()),originalDefaultRGBA:originalDefault.rgbaSha,strippedDefaultRGBA:strippedDefault.rgbaSha,originalNoneRGBA:originalNone.rgbaSha,strippedNoneRGBA:strippedNone.rgbaSha,dimensions:[originalDefault.w,originalDefault.h],defaultRGBAEqual:eq(originalDefault,strippedDefault),noneRGBAEqual:eq(originalNone,strippedNone),originalDefaultVsNoneEqual:eq(originalDefault,originalNone),actualInputUnchanged:true}
+   }
+   return {markers:out,strippingProof}
   }
   async function chooseImage(n){
    if(performance.now()>seedDeadline)throw Error('Representative fixture seed/optimizer exceeded bounded 15-minute deadline')
