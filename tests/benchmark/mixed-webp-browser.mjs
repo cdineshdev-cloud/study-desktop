@@ -202,11 +202,33 @@ try{
    return {blob,cat,width,height}
    }finally{canvas.width=1;canvas.height=1}
   }
+  // Synthetic source diagnostics only: record JPEG header metadata, never
+  // user data or image content. This does not alter input or encoder policy.
+  async function jpegMetadata(blob){
+   const b=new Uint8Array(await blob.arrayBuffer()),v=new DataView(b.buffer),out=[]
+   if(b[0]!==255||b[1]!==216)return {invalid:'SOI'}
+   let p=2
+   while(p+4<b.length){
+    if(b[p]!==255)return {invalid:'marker',markers:out}
+    while(b[p]===255)p++
+    const marker=b[p++];if(marker===0xda||marker===0xd9)break
+    const len=v.getUint16(p,false),start=p+2,end=p+len
+    if(len<2||end>b.length)return {invalid:'segment length',markers:out}
+    if(marker>=0xe0&&marker<=0xef||marker===0xfe){
+     const item={marker:'0x'+marker.toString(16),length:len,identifier:String.fromCharCode(...b.slice(start,Math.min(start+12,end))).replace(/[^ -~]/g,'.')}
+     if(marker===0xe0&&len===16&&String.fromCharCode(...b.slice(start,start+5))==='JFIF\0')Object.assign(item,{version:[b[start+5],b[start+6]],unit:b[start+7],density:[v.getUint16(start+8,false),v.getUint16(start+10,false)],thumbnail:[b[start+12],b[start+13]]})
+     out.push(item)
+    }
+    p=end
+   }
+   return {markers:out}
+  }
   async function chooseImage(n){
    if(performance.now()>seedDeadline)throw Error('Representative fixture seed/optimizer exceeded bounded 15-minute deadline')
    let t=performance.now(),original=await makeImage(n);generationElapsedMs+=performance.now()-t
    const source=original.blob
    await window.__studyBenchmarkImageEvent({phase:'source',index:n,category:original.cat,sourceBytes:source.size,dimensions:[original.width,original.height]})
+   if(source.type==='image/jpeg')await window.__studyBenchmarkImageEvent({phase:'jpeg-metadata',index:n,category:original.cat,sourceBytes:source.size,metadata:await jpegMetadata(source)})
    if(source.size>1050000||source.size<1000)throw Error('Representative source outside documented 1KB–1.05MB range at index '+n+' category '+original.cat+': '+source.size)
    const originalHash=await digest(await source.arrayBuffer())
    t=performance.now();const result=await optimize(source);workerElapsedMs+=performance.now()-t
