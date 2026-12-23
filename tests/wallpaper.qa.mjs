@@ -108,10 +108,19 @@ try{
   await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'desktop ready')
   const before=document.body.style.backgroundImage,persisted=(await module.db.preferences.get('prefs'))?.wall
   const d=await openAppearance(),radios=[...d.querySelectorAll('input[type=radio][name=wall]')]
-  assert.deepEqual(radios.map(x=>x.value),['Lake','Midnight','Ocean','Sand','Paper']);assert.equal(radios.filter(x=>x.checked).length,1);assert.equal(d.querySelectorAll('.wallpaper-thumb').length,5)
+  assert.deepEqual(radios.map(x=>x.value),['Lake','Aurora Blue','Midnight','Ocean','Sand','Paper']);assert.equal(radios.filter(x=>x.checked).length,1);assert.equal(d.querySelectorAll('.wallpaper-thumb').length,6)
   d.querySelector('input[name=wall][value=Ocean]').click();assert.equal(radios.filter(x=>x.checked).length,1);assert.equal(radios.find(x=>x.value==='Ocean').checked,true)
   assert.equal(document.body.style.backgroundImage,before);assert.equal((await module.db.preferences.get('prefs'))?.wall,persisted)
   await click('Cancel',d);await until(()=>!d.isConnected,'cancelled');assert.equal(document.body.style.backgroundImage,before);assert.equal((await module.db.preferences.get('prefs'))?.wall,persisted)
+ })
+ await test('Original Aurora Blue preset applies only explicitly, preserves theme and requires no stored image',async()=>{
+  const original=await module.db.preferences.get('prefs'),initial=document.body.style.backgroundImage,beforeAssets=await module.db.assets.count(),d=await openAppearance()
+  const option=d.querySelector('input[name=wall][value="Aurora Blue"]');assert.ok(option)
+  assert.match(option.parentElement.querySelector('.wallpaper-thumb').style.backgroundImage,/aurora-blue\.svg/)
+  option.click();assert.equal(document.body.style.backgroundImage,initial);assert.equal((await module.db.preferences.get('prefs')).wall,original.wall)
+  await submit('Apply');await until(()=>!d.isConnected,'preset applied');assert.match(document.body.style.backgroundImage,/aurora-blue\.svg/)
+  const applied=await module.db.preferences.get('prefs');assert.equal(applied.wall,'Aurora Blue');assert.equal(applied.theme,original.theme);assert.equal(applied.custom,original.custom);assert.equal(await module.db.assets.count(),beforeAssets)
+  await applyAppearance({wall:original.wall});assert.equal(document.body.style.backgroundImage,initial);assert.equal((await module.db.preferences.get('prefs')).wall,original.wall)
  })
  await test('Actual wallpaper upload stores one pixel-exact capped WebP, holds ingestion until prefs commit, reuses active URL',async()=>{
   await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'desktop ready');const d=await openAppearance();let release,blocked=false;const gate=new Promise(r=>release=r),original=module.db.preferences.put

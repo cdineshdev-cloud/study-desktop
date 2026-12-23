@@ -10,6 +10,7 @@ import {CollectionExportButton} from '../../shared/collection-export-button'
 import {releaseRecoveryReservation} from '../../recovery/notes-recovery'
 import {useCollectionRecovery,CollectionRecoveryBanner,type RestoredCollectionDraft} from '../../recovery/collection-recovery'
 import {COLLECTION_NEW_ITEM} from '../../desktop/collection-routing'
+import {useFlashcardTurn} from '../../shared/flashcard-turn'
 const PAGE=24,EMPTY:string[]=[]
 const visibleText=(s?:string)=>!!s?.trim()
 const richContent=(s?:string)=>!!s&&(/<(?:figure|table|hr)\b/i.test(s)||s.replace(/<[^>]*>/g,'').replace(/(?:&nbsp;|&#160;|\s)/g,'').length>0)
@@ -34,14 +35,15 @@ function Details({x}:{x:Entry}){
 }
 const TermCard=React.memo(function TermCard({x,flash,flipped,onFlip,onEdit,onMore,editDisabled=false}:{x:Entry,flash:boolean,flipped:boolean,editDisabled?:boolean,onFlip:(id:string)=>void,onEdit:(id:string)=>void,onMore:(x:Entry)=>void}){
  const name=title(x),complete=visibleText(x.name)&&visibleText(x.trick)
+ const turn=useFlashcardTurn(flipped,flash),shown=turn.shown
  const info=()=>modal(name,<Details x={x}/>,undefined,undefined,false,'term-info-dialog')
- return <article data-card-id={x.id} className={'term-card'+(flash?' term-flash':'')+(flipped&&flash?' term-flipped':'')} tabIndex={-1}>
+ return <article data-card-id={x.id} className={'term-card'+(flash?' term-flash':'')+(shown&&flash?' term-flipped':'')} tabIndex={-1}>
   {!flash?<><div className="term-card-head"><h3>{name}</h3><div className="term-card-actions"><B label={'Pronounce '+name} disabled={!visibleText(x.name)} on={()=>say(x.name)}><Volume2/></B><B label={'Edit '+name} disabled={editDisabled} on={()=>onEdit(x.id)}><Edit3/></B><B label={'More actions for '+name} on={()=>onMore(x)}><MoreHorizontal/></B></div></div><Details x={x}/></>:
-    <><div className={'term-paper'+(flipped?' term-paper-back':'')} data-side={flipped?'answer':'question'} id={'term-face-'+x.id}>
-       {flipped?<><small className="term-side-label">Memory Trick</small><p className="term-trick-only">{x.trick?.trim()?x.trick:'Memory Trick not added.'}</p><B label={'Show all details for '+name} cls="term-info" on={info}><Eye/></B></>:
+    <><div ref={turn.face} className={'term-paper flashcard-motion-face'+(shown?' term-paper-back':'')} data-side={shown?'answer':'question'} id={'term-face-'+x.id}>
+       {shown?<><small className="term-side-label">Memory Trick</small><p className="term-trick-only">{x.trick?.trim()?x.trick:'Memory Trick not added.'}</p><B label={'Show all details for '+name} cls="term-info" on={info}><Eye/></B></>:
         <><small className="term-side-label">Text</small><h3>{name}</h3>{!complete&&<small className="muted">Draft</small>}</>}
       </div>
-      <div className="term-flash-footer"><B label={'Pronounce '+name} disabled={!visibleText(x.name)} on={()=>say(x.name)}><Volume2/></B><button type="button" className="term-flip-button" aria-label={(flipped?'Flip to text for ':'Tap here to flip ')+name} aria-pressed={flipped} aria-controls={'term-face-'+x.id} onClick={()=>onFlip(x.id)}><RotateCcw/>{flipped?'Flip to text':'Tap here to flip'}</button><B label={'Edit '+name} disabled={editDisabled} on={()=>onEdit(x.id)}><Edit3/></B></div></>}
+      <div className="term-flash-footer"><B label={'Pronounce '+name} disabled={!visibleText(x.name)} on={()=>say(x.name)}><Volume2/></B><button type="button" className="term-flip-button" aria-label={(shown?'Flip to text for ':'Tap here to flip ')+name} aria-pressed={shown} aria-controls={'term-face-'+x.id} onClick={()=>onFlip(x.id)}><RotateCcw/>{shown?'Flip to text':'Tap here to flip'}</button><B label={'Edit '+name} disabled={editDisabled} on={()=>onEdit(x.id)}><Edit3/></B></div></>}
  </article>
 })
 export default function Deck({id,childId,onOpenChild,active=true,onMinimize,termPrefill}:{id:string,childId?:string,termPrefill?:string,onOpenChild:(id?:string)=>void,active?:boolean,onMinimize?:()=>void}){

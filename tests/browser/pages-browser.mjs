@@ -3,6 +3,7 @@ import {legacyCommitted,saveLegacyDraft} from './manual-legacy-save.mjs'
 import {seedLegacyNote} from './legacy-note-fixture.mjs'
 /** Chromium browser E2E against /study-desktop/ using disposable on-disk profiles. */
 import assert from 'node:assert/strict'
+import {verifyFlashcardMotion} from './flashcard-motion.mjs'
 import {runSdeskGate} from './sdesk-browser.mjs'
 import {runWheelGate} from './wheel-gate.mjs'
 import {createServer} from 'node:http'
@@ -87,7 +88,7 @@ async function offlineReady(page){
  })
  assert.equal(state.scope,url);assert.equal(state.worker,url+'sw.js');assert.equal(state.status.ready,true)
  assert.equal(state.status.expected,state.status.cached);assert.equal(state.count,state.status.expected)
- assert.ok(state.paths.every(p=>p.startsWith(prefix)));for(const f of ['index.html','app.js','style.css','manifest.webmanifest','app-icon-192.png','app-icon-512.png','lake.svg','flow-worker.js','backup-worker.js'])assert.ok(state.paths.includes(prefix+f),'Missing cached '+f)
+ assert.ok(state.paths.every(p=>p.startsWith(prefix)));for(const f of ['index.html','app.js','style.css','manifest.webmanifest','app-icon-192.png','app-icon-512.png','lake.svg','aurora-blue.svg','flow-worker.js','backup-worker.js'])assert.ok(state.paths.includes(prefix+f),'Missing cached '+f)
  assert.equal(state.manifest.scope,url);assert.equal(state.manifest.start,url);assert.ok(state.manifest.icons.every(i=>i.startsWith(url)))
  console.log('PASS complete offline shell and scope', state.count, 'verified cached assets')
 }
@@ -122,6 +123,8 @@ try{
   await click(dw,'Show all details for '+question);const details=page.locator('dialog[open]');assert.ok((await details.innerText()).includes(answer));await click(details,'Close dialog')
   await tapOrClick(btn(dw,'Flip to text for '+question),phone);await dw.locator('.term-paper[data-side=question]').waitFor({state:'visible'})
   if(!phone){const flip=btn(dw,'Tap here to flip '+question);await flip.focus();await flip.press('Space');await dw.locator('.term-paper[data-side=answer]').waitFor({state:'visible'});await btn(dw,'Flip to text for '+question).press('Enter');await dw.locator('.term-paper[data-side=question]').waitFor({state:'visible'})}
+  await page.waitForFunction(()=>document.querySelector('.term-paper')?.getAnimations().length===0)
+  await verifyFlashcardMotion(page,dw,question,answer,phone)
   assert.ok(await page.locator('[data-win]').count()>=3,'Folder, minimized note, and deck should coexist')
   if(phone)await click(page.locator('#dock-shell'),'Show open windows')
   await click(page.locator('#dock'),'Show '+note)

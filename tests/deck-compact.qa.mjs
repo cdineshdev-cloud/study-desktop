@@ -144,6 +144,27 @@ try{
   const t=new Event('touchstart',{bubbles:true});Object.defineProperty(t,'touches',{value:[{clientX:50,clientY:50}]});dw.querySelector('.term-paper').dispatchEvent(t)
   const end=new Event('touchend',{bubbles:true});Object.defineProperty(end,'changedTouches',{value:[{clientX:50,clientY:50}]});dw.querySelector('.term-paper').dispatchEvent(end)
   assert.equal(dw.querySelector('.term-paper').dataset.side,'question')
+  // Exercise actual Deck UI's turn state machine with a controllable animation
+  // scheduler. Native browser gate separately inspects real transform matrices.
+  const turns=[]
+  face.animate=(frames,options)=>{
+   let complete
+   const finished=new Promise(resolve=>{complete=resolve})
+   const turn={frames,options,finished,complete,wasCancelled:false,cancel(){this.wasCancelled=true;complete()}}
+   turns.push(turn);return turn
+  }
+  await click('Tap here to flip QA Question',dw);assert.equal(turns.length,1)
+  assert.equal(face.dataset.side,'question');assert.match(turns[0].frames[1].transform,/rotateY\(90deg\)/)
+  turns[0].complete();await until(()=>face.dataset.side==='answer'&&turns.length===2,'incoming back')
+  assert.match(turns[1].frames[0].transform,/rotateY\(-90deg\)/);assert.ok(turns[0].wasCancelled)
+  assert.equal(dw.querySelectorAll('.term-paper').length,1)
+  await click('Flip to text for QA Question',dw);assert.equal(turns.length,3)
+  await click('Flip to text for QA Question',dw);await sleep(30)
+  assert.ok(turns[2].wasCancelled);assert.equal(face.dataset.side,'answer')
+  const count=turns.length;document.documentElement.classList.add('reduce-motion')
+  await click('Flip to text for QA Question',dw);await until(()=>face.dataset.side==='question','instant reduced turn')
+  assert.equal(turns.length,count);document.documentElement.classList.remove('reduce-motion')
+  delete face.animate
   assert.equal(module.progress.get(card.id)?.level,'Remembered')
   sw.click();await until(()=>dw.querySelector('.term-card-head'),'normal list')
   await click('More actions for QA Question',dw);await click('Duplicate term',dialog());await until(()=>module.kids(deck.id).length===2,'term duplicated')

@@ -9,11 +9,13 @@ import {fresh,get,kids,norm,title,toast,type Entry} from '../../storage/store'
 import {COLLECTION_NEW_ITEM} from '../../desktop/collection-routing'
 import {useStudyCollectionRows,useCollectionPager,useManualStudyDraft,type StudyCollectionProps} from '../../shared/collection-study-shared'
 import {lookupConcept,conceptPrompt,pronounceConcept,type ConceptLookup} from '../../shared/concept-assist'
+import {useFlashcardTurn} from '../../shared/flashcard-turn'
 import LazyOutletBoundary from '../../shared/lazy-outlet-boundary'
 const Editor=lazy(()=>import('../../shared/editor/editor'))
 const topicKey=(x:Entry)=>norm(x.label||'')
 function ConceptCard({entry,flash,onEdit,editDisabled=false}:{entry:Entry;flash:boolean;onEdit:()=>void;editDisabled?:boolean}){
- const [turned,setTurned]=useState(false)
+ const [requested,setTurned]=useState(false)
+ const turn=useFlashcardTurn(requested,flash),turned=turn.shown
  useEffect(()=>setTurned(false),[flash,entry.id])
  const memory=<div className="collection-memory"><strong>Memory trick</strong><p>{entry.trick||'No memory trick yet.'}</p></div>
  const details=<>{memory}{entry.answer&&<div><strong>Explanation</strong><p className="collection-prewrap">{entry.answer}</p></div>}{entry.html&&<div className="collection-extra"><strong>Extra details</strong><Rich html={entry.html}/></div>}</>
@@ -23,7 +25,7 @@ function ConceptCard({entry,flash,onEdit,editDisabled=false}:{entry:Entry;flash:
    <B label={'Pronounce '+title(entry)} disabled={!entry.name.trim()} on={()=>pronounceConcept(entry.name)}><Volume2/></B>
    <B label={'Edit '+title(entry)} disabled={editDisabled} on={onEdit}><Edit3/></B>
   </div></div>
-  {!flash?<h3><B label={'Open concept: '+title(entry)} cls="concept-title-edit" disabled={editDisabled} on={onEdit}>{title(entry)}</B></h3>:!turned?<h3>{title(entry)}</h3>:<div className="collection-answer">{memory}</div>}
+  {!flash?<h3><B label={'Open concept: '+title(entry)} cls="concept-title-edit" disabled={editDisabled} on={onEdit}>{title(entry)}</B></h3>:<div ref={turn.face} className="flashcard-motion-face collection-turn-face" data-side={turned?'answer':'question'}>{!turned?<h3>{title(entry)}</h3>:<div className="collection-answer">{memory}</div>}</div>}
   {!flash&&details}
   {flash&&<button type="button" className="collection-flip" aria-pressed={turned} aria-label={(turned?'Flip to concept: ':'Flip to details: ')+title(entry)} onClick={()=>setTurned(v=>!v)}><RotateCw size={16}/> Tap here to flip</button>}
  </article>

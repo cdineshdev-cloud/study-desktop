@@ -56,6 +56,7 @@ test('PWA manifest and actual built runtime assets use deterministic versioned c
  assert.equal(version,expected)
  assert.ok(assets.some(x=>x.path==='./index.html'));assert.ok(assets.some(x=>x.path==='./app.js'))
  assert.ok(assets.some(x=>x.path==='./style.css'));assert.ok(assets.filter(x=>/part-.*\.js$/.test(x.path)).length>0)
+ const aurora=assets.find(x=>x.path==='./aurora-blue.svg');assert.ok(aurora&&aurora.bytes<4096,'Original bundled wallpaper is included in bounded verified offline shell')
  for(const asset of assets){const bytes=lookup.get(new URL(asset.path,root).href);assert.equal(bytes.length,asset.bytes);assert.equal(createHash('sha256').update(bytes).digest('hex'),asset.sha256)}
 })
 test('verified installation and cold offline shell + all built lazy chunks restore byte-exact, no network',async()=>{
