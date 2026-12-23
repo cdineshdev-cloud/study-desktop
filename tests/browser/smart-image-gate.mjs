@@ -1,3 +1,4 @@
+import {legacyCommitted,saveLegacyDraft} from './manual-legacy-save.mjs'
 /** Optional cross-engine actual image upload proof. Synthetic PNG fixtures;
  * independent read-only IDB and canvas checks, no bypass of app write paths.
  * Pixel-exact smaller lossless WebP OR byte-exact original PNG are valid outcomes. */
@@ -134,13 +135,14 @@ async function upload(page,win,note,filename,declaredMime,source,pattern,allowWe
   const capture=()=>{const t=toast.textContent?.trim();if(!toast.hidden&&t&&!window.__studyMatrixImageToasts.includes(t))window.__studyMatrixImageToasts.push(t)}
   window.__studyMatrixImageObserver=new MutationObserver(capture);window.__studyMatrixImageObserver.observe(toast,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['hidden']})
  })
+ const beforeLegacy=await legacyCommitted(win)
  const [picker]=await Promise.all([page.waitForEvent('filechooser'),win.getByRole('button',{name:'Insert image',exact:true}).click()])
  await picker.setFiles({name:filename,mimeType:declaredMime,buffer:source});await page.getByRole('dialog',{name:'Insert image',exact:true}).getByRole('button',{name:'Save',exact:true}).click()
  // Await completion feedback first, then verify committed reference/bytes
  // before the DOM preview. A preview failure cannot hide data proof.
  await page.waitForFunction(()=>window.__studyMatrixImageToasts?.some(t=>/Pixel-exact WebP|Verified existing WebP/.test(t)),undefined,{timeout:60000})
  await win.locator('[data-attachment-busy]').waitFor({state:'detached',timeout:60000})
- await win.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:60000})
+ await saveLegacyDraft(win,beforeLegacy)
  const toasts=await page.evaluate(()=>{window.__studyMatrixImageObserver?.disconnect();return window.__studyMatrixImageToasts})
  // Explicitly wait for the committed entry reference, not merely a prior
  // Saved-locally status frame. This is a read-only polling check; no app writes.

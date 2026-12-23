@@ -37,7 +37,7 @@ const originalClick=dom.window.HTMLInputElement.prototype.click
 dom.window.HTMLInputElement.prototype.click=function(){if(this.type!=='file')originalClick.call(this)}
 const bundleDir=await mkdtemp(join(tmpdir(),'linked-sticky-proto-')),checkout=resolve(dirname(fileURLToPath(import.meta.url)),'..'),target=join(bundleDir,'app.mjs')
 const sleep=ms=>new Promise(r=>setTimeout(r,ms)),until=async(fn,label)=>{const start=Date.now();while(Date.now()-start<30000){const result=fn();if(result)return result;await sleep(20)}throw Error('Timeout '+label+' '+document.body.textContent.slice(-500))}
-const click=async(scope,label)=>{const b=await until(()=>scope.querySelector('button[aria-label="'+label+'"]'),label);b.click();await sleep(40)}
+const click=async(scope,label)=>{const b=await until(()=>{const b=scope.querySelector('button[aria-label="'+label+'"]');return b&&!b.disabled&&b},label);b.click();await sleep(40)}
 const input=async(el,value)=>{Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype,'value').set.call(el,value);el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));await sleep(40)}
 const select=async(el,value)=>{el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));await sleep(40)}
 const submit=async(scope,text)=>{const b=await until(()=>[...scope.querySelectorAll('button')].find(x=>x.textContent.trim()===text&&!x.disabled),text);b.click();await sleep(40)}
@@ -154,7 +154,7 @@ await submit(dlg,'Cancel');await until(()=>!document.querySelector('dialog[open]
  await click(sr,'Edit sticky: Direct linked sticky');await click(sr,'Choose linked note')
  const picker=await until(()=>{const el=sr.querySelector('[aria-label="Linked note"]');return el&&[...el.options].some(o=>o.value===external.id)&&el},'optional note select')
  await select(picker,external.id);await submit(sr,'Save sticky')
- await until(()=>s.stickyLinkedNoteId(s.get(uiSticky.id))===external.id,'relinked')
+ await until(()=>s.stickyLinkedNoteId(s.get(uiSticky.id))===external.id&&!s.unsaved(),'relinked and recovery cleaned')
  assert.equal(s.linkedStickyRows(uiNote.id).length,0)
  await until(()=>nr.querySelector('.notes-linked-heading h2')?.textContent.includes('(0)'),'old note removes relinked sticky')
  await click(sr,'Edit sticky: Direct linked sticky');await click(sr,'Choose linked note')
@@ -173,11 +173,11 @@ await submit(dlg,'Cancel');await until(()=>!document.querySelector('dialog[open]
  assert.match(options.find(o=>o.value===localOne.id).textContent,/Study.*Notes\.notes.*Same topic title/)
  assert.match(options.find(o=>o.value===localTwo.id).textContent,/Local Lessons B\.notes/)
  assert.match(options.find(o=>o.value===remoteNote.id).textContent,/Remote Subject.*Remote Lessons\.notes/)
- await select(exactPicker,localTwo.id);await submit(sr,'Save sticky');await until(()=>s.stickyLinkedNoteId(s.get(uiSticky.id))===localTwo.id,'exact selection')
+ await select(exactPicker,localTwo.id);await submit(sr,'Save sticky');await until(()=>s.stickyLinkedNoteId(s.get(uiSticky.id))===localTwo.id&&!s.unsaved(),'exact selection and recovery cleaned')
  await s.patch(localFile.id,{name:'Renamed B'});await s.transfer([localFile.id],remoteFolder.id)
  await click(sr,'Edit sticky: Direct linked sticky');await click(sr,'Choose linked note')
  await until(()=>[...sr.querySelectorAll('[aria-label="Linked note"] option')].some(o=>o.value===localTwo.id&&/Remote Subject.*Renamed B\.notes/.test(o.textContent)),'renamed and moved path')
- await select(sr.querySelector('[aria-label="Linked note"]'),'');await submit(sr,'Save sticky');await until(()=>s.stickyLinkedNoteId(s.get(uiSticky.id))===undefined,'explicit detach')
+ await select(sr.querySelector('[aria-label="Linked note"]'),'');await submit(sr,'Save sticky');await until(()=>s.stickyLinkedNoteId(s.get(uiSticky.id))===undefined&&!s.unsaved(),'explicit detach and recovery cleaned')
  console.log('PASS same title exact picker local-first, full extension paths, rename/move stable link, standalone detach')
 
  await click(nr,'All notes');await click(nr,'New note')

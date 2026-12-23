@@ -1,4 +1,5 @@
 import {openDesktopActions} from '../desktop-actions-helper.mjs'
+import {legacyCommitted,saveLegacyDraft} from './manual-legacy-save.mjs'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {createHash} from 'node:crypto'
@@ -104,12 +105,12 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  await create(page,'Note',name,true)
  const binary=await activeNamed(page,name)
  await writeNote(page,binary,'தமிழ் image attachment '+label)
- const choose=page.waitForEvent('filechooser')
+ const beforeFirst=await legacyCommitted(binary),choose=page.waitForEvent('filechooser')
  await click(binary,'Insert image')
  await (await choose).setFiles({name:asset,mimeType:'image/png',buffer:png});await page.getByRole('dialog',{name:'Insert image',exact:true}).getByRole('button',{name:'Save',exact:true}).click()
  const image=await wait(binary.locator('img[alt='+JSON.stringify(asset)+']'))
  await image.evaluate(img=>img.decode());assert.equal(await image.evaluate(img=>img.naturalWidth),1)
- await binary.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:30000})
+ await saveLegacyDraft(binary,beforeFirst)
  const firstProof=await verifyPixelEquality(page,asset,png);assert.equal(firstProof.mime,'image/webp');assert.ok(firstProof.pixelExact&&firstProof.vp8l&&firstProof.bytes<=300000)
  // Real browser is already offline, with all lazy chunks + WASM in verified cache.
  const cached=await page.evaluate(async()=>{const names=await caches.keys();const paths=(await Promise.all(names.map(async n=>(await (await caches.open(n)).keys()).map(r=>new URL(r.url).pathname)))).flat();return paths})
@@ -123,9 +124,9 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  const caption=originalFigure.locator('figcaption')
  if(phone)await caption.tap();else await caption.click()
  console.log('MEDIA_SELECTION before second upload '+label+' '+await originalFigure.evaluate(el=>el.classList.contains('ProseMirror-selectednode')))
- const upload=page.waitForEvent('filechooser');await click(binary,'Insert image');await (await upload).setFiles({name:smartName,mimeType:'image/png',buffer:smart});await page.getByRole('dialog',{name:'Insert image',exact:true}).getByRole('button',{name:'Save',exact:true}).click()
+ const beforeSmart=await legacyCommitted(binary),upload=page.waitForEvent('filechooser');await click(binary,'Insert image');await (await upload).setFiles({name:smartName,mimeType:'image/png',buffer:smart});await page.getByRole('dialog',{name:'Insert image',exact:true}).getByRole('button',{name:'Save',exact:true}).click()
  const optimized=await wait(binary.locator('img[alt='+JSON.stringify(smartName)+']'))
- await optimized.evaluate(img=>img.decode());await binary.getByText('Saved locally',{exact:false}).waitFor({state:'visible',timeout:30000})
+ await optimized.evaluate(img=>img.decode());await saveLegacyDraft(binary,beforeSmart)
  const proof=await verifyPixelEquality(page,smartName,smart)
  assert.equal(proof.mime,'image/webp',JSON.stringify(proof));assert.ok(proof.bytes<smart.length);assert.ok(proof.vp8l);assert.ok(proof.pixelExact);assert.deepEqual([proof.width,proof.height],[512,384])
  assert.ok(workerUrls.some(u=>u.endsWith('/image-optimizer-worker.js'))||page.workers().some(w=>w.url().endsWith('/image-optimizer-worker.js')),'Actual optimizer worker absent')
@@ -136,7 +137,8 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  console.log('PASS offline real WebP ingestion and exact browser-decoded pixels '+label+' '+JSON.stringify({...proof,sourceBytes:smart.length,ms:ms(smartStart)}))
  // Real same-name, same-MIME, same-byte upload after the distinct WebP.
  // Wait on the committed note, not only the potentially stale Saved label.
- const duplicate=page.waitForEvent('filechooser');await click(binary,'Insert image');await (await duplicate).setFiles({name:asset,mimeType:'image/png',buffer:png});await page.getByRole('dialog',{name:'Insert image',exact:true}).getByRole('button',{name:'Save',exact:true}).click()
+ const beforeDuplicate=await legacyCommitted(binary),duplicate=page.waitForEvent('filechooser');await click(binary,'Insert image');await (await duplicate).setFiles({name:asset,mimeType:'image/png',buffer:png});await page.getByRole('dialog',{name:'Insert image',exact:true}).getByRole('button',{name:'Save',exact:true}).click()
+ await binary.locator('img[alt='+JSON.stringify(asset)+']').nth(1).waitFor({state:'attached',timeout:60000});await saveLegacyDraft(binary,beforeDuplicate)
  await page.waitForFunction(async({name,asset,smartName})=>{
   const pointer=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null'),dbName=pointer?.active.name||'study-desktop'
   const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(dbName);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Unexpected schema creation'))}})
@@ -158,10 +160,10 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  assert.equal(await optimized.count(),1);assert.match(await binary.locator('.editor.tiptap').innerText(),/தமிழ் image attachment/)
  console.log('PASS offline same-name exact duplicate shares one committed asset and preserves two inline references, original text and distinct WebP '+label)
  const photo=photoFixture(),photoName='photo-'+label+'.png'
- const photoPicker=page.waitForEvent('filechooser');await click(binary,'Insert image');await(await photoPicker).setFiles({name:photoName,mimeType:'image/png',buffer:photo});await page.getByRole('dialog',{name:'Insert image',exact:true}).getByRole('button',{name:'Save',exact:true}).click()
+ const beforePhoto=await legacyCommitted(binary),photoPicker=page.waitForEvent('filechooser');await click(binary,'Insert image');await(await photoPicker).setFiles({name:photoName,mimeType:'image/png',buffer:photo});await page.getByRole('dialog',{name:'Insert image',exact:true}).getByRole('button',{name:'Save',exact:true}).click()
  const photoPreview=binary.locator('img[alt='+JSON.stringify(photoName)+']')
  await photoPreview.waitFor({state:'attached',timeout:30000})
- await photoPreview.scrollIntoViewIfNeeded();await photoPreview.evaluate(img=>img.decode())
+ await photoPreview.scrollIntoViewIfNeeded();await photoPreview.evaluate(img=>img.decode());await saveLegacyDraft(binary,beforePhoto)
  const photoStored=await photoQualityProof(page,photoName,photo)
  assert.equal(photoStored.mime,'image/webp',JSON.stringify(photoStored));assert.ok(photoStored.bytes<photo.length*.9&&photoStored.bytes<=300000);assert.ok(photoStored.vp8&&photoStored.opaque)
  assert.deepEqual([photoStored.sourceWidth,photoStored.sourceHeight],[2048,512]);assert.deepEqual([photoStored.width,photoStored.height],[1920,480])

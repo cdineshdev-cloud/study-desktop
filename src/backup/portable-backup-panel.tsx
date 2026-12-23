@@ -3,7 +3,7 @@ import {PORTABLE_IMPORT_ACCEPT} from './portable-name'
 import React,{useEffect,useRef,useState} from 'react'
 import {Download,Upload} from 'lucide-react'
 import {B,pick,modal} from '../shared/common'
-import {choosePortableDestination,exportPortable,preparePortableImport,confirmPortableReplace,supportsDirectSave,readLastPortableBackup,type LastPortableBackup,type BackupProgress,type PreparedPortable} from './portable-backup'
+import {choosePortableDestination,exportPortable,preparePortableImport,confirmPortableReplace,supportsDirectSave,readLastPortableBackup,type LastPortableBackup,type BackupProgress,type PreparedPortable,verifyPortableClearFile,clearAfterPortableExport,invalidatePortableClearReceipt,type PortableClearReceipt,type VerifiedPortableClear} from './portable-backup'
 import {discoverRetainedLibraries,currentSelection,describeLibrary,DEFAULT_LIBRARY,type LibraryDescription} from '../storage/library-pointer'
 import {openRetainedLibrary,recoverLibraryAtStartup,toast} from '../storage/store'
 import {flushAll} from '../shared/editor/drafts'
@@ -96,6 +96,10 @@ function PortableStorageStatus({refresh,last}:{refresh:number;last:LastPortableB
 export function PortableBackupPanel({disabled,onBlockLegacy}:{disabled:boolean;onBlockLegacy:(blocked:boolean)=>void}){
  const mounted=useRef(true),controller=useRef<AbortController|null>(null),candidateRef=useRef<PreparedPortable|null>(null),block=useRef(onBlockLegacy);block.current=onBlockLegacy
  const [candidate,setCandidate]=useState<PreparedPortable|null>(null),[working,setWorking]=useState(false),[confirm,setConfirm]=useState(''),[status,setStatus]=useState<BackupProgress|null>(null),[error,setError]=useState(''),[success,setSuccess]=useState(''),[refresh,setRefresh]=useState(0),[lastBackup,setLastBackup]=useState<LastPortableBackup|null>(()=>readLastPortableBackup())
+ const [offerClear,setOfferClear]=useState(false),[clearReceipt,setClearReceipt]=useState<PortableClearReceipt|undefined>(),[clearProof,setClearProof]=useState<VerifiedPortableClear|undefined>(),[clearConfirm,setClearConfirm]=useState('')
+ const receiptRef=useRef<PortableClearReceipt|undefined>(undefined)
+ const resetClear=()=>{invalidatePortableClearReceipt(receiptRef.current);receiptRef.current=undefined;setClearReceipt(undefined);setClearProof(undefined);setClearConfirm('')}
+ useEffect(()=>()=>invalidatePortableClearReceipt(receiptRef.current),[])
  const last=useRef({time:0,phase:''})
  const notify=(p:BackupProgress)=>{const now=performance.now();if(mounted.current&&(p.phase!==last.current.phase||now-last.current.time>100)){last.current={time:now,phase:p.phase};setStatus(p)}}
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;controller.current?.abort();const prepared=candidateRef.current;candidateRef.current=null;if(prepared)void prepared.stage.dispose().catch(e=>toast(textError(e))) }},[])
@@ -111,18 +115,28 @@ export function PortableBackupPanel({disabled,onBlockLegacy}:{disabled:boolean;o
    if(mounted.current){setWorking(false);setStatus(null);block.current(!!candidateRef.current)}
   }
  }
- const startExport=()=>{if(candidateRef.current||disabled)return;void run('export',async (signal,report,name)=>{
+ const startExport=()=>{if(candidateRef.current||disabled||working)return;resetClear();const requested=offerClear;void run('export',async (signal,report,name)=>{
   // This call begins in the click event before any awaited work.
   const destination=await choosePortableDestination();name(destination.name)
-  const result=await exportPortable(destination,signal,report)
+  const result=await exportPortable(destination,signal,report,requested)
   if(mounted.current){
    setLastBackup(result.last);setRefresh(v=>v+1)
+   if(result.clearReceipt){receiptRef.current=result.clearReceipt;setClearReceipt(result.clearReceipt)}
    if(result.mode==='opfs')setSuccess('Temporary backup prepared. '+(result.downloadOffered?'Download offered; keep the temporary copy until your saved file is confirmed.':'Use Download again to save the retained copy.')+' '+result.name+' · '+formatBytes(result.report.archiveBytes))
    else setSuccess((result.direct?'Backup saved: ':'Backup prepared. Save the downloaded file: ')+result.name+' · '+formatBytes(result.report.archiveBytes))
    if(result.offerError)setError(result.offerError+' The completed temporary file is still available below.')
   }
  })}
- const startImport=()=>{if(candidateRef.current||disabled||working)return;pick(PORTABLE_IMPORT_ACCEPT,file=>run('import',async (signal,report,name)=>{
+ const verifyClear=()=>{const receipt=receiptRef.current;if(!receipt||working||disabled)return;setClearProof(undefined);setClearConfirm('');pick(PORTABLE_IMPORT_ACCEPT,file=>run('import',async(signal,report,name)=>{
+  name(file.name);const proof=await verifyPortableClearFile(file,receipt,signal,report)
+  if(mounted.current&&!signal.aborted)setClearProof(proof)
+ }))}
+ const confirmClear=()=>{if(!clearProof||clearConfirm!=='CLEAR'||working||disabled)return;const proof=clearProof;void run('import',async(signal,report,name)=>{
+  name(proof.name)
+  try{await clearAfterPortableExport(proof,clearConfirm,signal,report);resetClear();setSuccess('Verified backup confirmed; active local library cleared. Reopening…');location.reload()}
+  catch(e){resetClear();throw e}
+ })}
+ const startImport=()=>{if(candidateRef.current||disabled||working)return;resetClear();pick(PORTABLE_IMPORT_ACCEPT,file=>run('import',async (signal,report,name)=>{
   name(file.name)
   const prepared=await preparePortableImport(file,signal,report)
   if(signal.aborted||!mounted.current){await prepared.stage.dispose();return}
@@ -146,6 +160,16 @@ export function PortableBackupPanel({disabled,onBlockLegacy}:{disabled:boolean;o
   <p className="muted">{supportsDirectSave()?'Direct file save is available. Large backups stream to a single file.':!opfsPotentiallyAvailable()?'This browser uses a memory download compatibility mode limited to 64 MiB. Use a browser with direct or temporary file writing for larger backups.':'This browser may use temporary device storage for large backups. If a writable temporary file is unavailable, memory downloads are limited to 64 MiB.'}</p>
   <div className="row flex-wrap"><B label="Export Study Desktop backup" cls="primary" disabled={blocked} on={startExport}><Download/> Export .dc</B>
    <B label="Import Study Desktop backup" disabled={blocked} on={startImport}><Upload/> Import .dc / .sdesk</B></div>
+  <label className="row"><input type="checkbox" checked={offerClear} disabled={blocked} onChange={e=>{setOfferClear(e.target.checked);if(!e.target.checked)resetClear()}}/> Offer to clear active local data after a verified export</label>
+  {clearReceipt&&<div className="backup-receipt">
+   <p><strong>Optional clearing is not automatic.</strong> Save the exported .dc file outside this app, then reselect that saved file to verify before clearing this active library. Retained other libraries remain unchanged.</p>
+   {!clearProof?<B label="Verify saved portable backup for clearing" disabled={blocked} on={verifyClear}>Verify saved .dc file</B>:<>
+    <p>Saved file verified: {clearProof.entries} items and {clearProof.assets} attachments. Clearing removes the active local library contents. Keep your saved file to restore them. Changes since export prevent clearing.</p>
+    <label>Type CLEAR to confirm<input aria-label="Confirm portable backup clearing" value={clearConfirm} onChange={e=>setClearConfirm(e.target.value)} autoComplete="off" disabled={working}/></label>
+    <B label="Clear verified active local library" cls="danger" disabled={blocked||clearConfirm!=='CLEAR'} on={confirmClear}>Clear active local library</B>
+   </>}
+   <B label="Cancel optional portable clearing" disabled={working} on={resetClear}>Keep local data</B>
+  </div>}
   {working&&<div role="status" aria-live="polite"><p>{status?.phase??'Working…'}</p>
    {stats&&<><p>{formatBytes(stats.archiveBytes)} {status?.totalBytes?'of '+formatBytes(status.totalBytes)+' read':'processed'} · {records}{status?.totalRecords!==undefined?' / '+status.totalRecords:''} records and assets · {formatBytes(stats.mediaBytes)} media</p>
     {status?.totalBytes!==undefined?<progress aria-label="Backup file read progress" value={Math.min(stats.archiveBytes,status.totalBytes)} max={Math.max(1,status.totalBytes)}/>:status?.totalMediaBytes?<progress aria-label="Backup media progress" value={Math.min(stats.mediaBytes,status.totalMediaBytes)} max={status.totalMediaBytes}/>:status?.totalRecords!==undefined?<progress aria-label="Backup item progress" value={Math.min(records,status.totalRecords)} max={Math.max(1,status.totalRecords)}/>:null}</>}

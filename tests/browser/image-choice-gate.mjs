@@ -11,12 +11,53 @@ async function dbAssets(page){return page.evaluate(async()=>{
  const pointer=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null'),name=pointer?.active.name||'study-desktop'
  const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(name);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Unexpected database creation'))}})
  try{const assets=await new Promise((res,rej)=>{const r=db.transaction('assets','readonly').objectStore('assets').getAll();r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})
+ if(assets.some(a=>!a.name.startsWith('crop-gate-')))throw Error('Unexpected non-image or extra committed asset')
  const out=[];for(const a of assets.filter(a=>a.name.startsWith('crop-gate-'))){const url=URL.createObjectURL(a.blob),img=new Image();try{img.src=url;await img.decode();const c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight;const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(img,0,0);out.push({name:a.name,mime:a.blob.type,w:c.width,h:c.height,pixels:[...ctx.getImageData(0,0,c.width,c.height).data],size:a.blob.size})}finally{URL.revokeObjectURL(url)}}return out
  }finally{db.close()}
  })}
+// Real browser engine / file chooser. ClipboardEvent and DragEvent use
+// synthetic DataTransfer because CI has no OS clipboard or physical drag.
+async function rejectNonImages({page,win,dialog}){
+ const editor=win.locator('.editor.tiptap[contenteditable=true]')
+ const initial=await editor.innerHTML()
+ const counts=()=>page.evaluate(async()=>{
+  const pointer=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null')
+  const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(pointer?.active.name||'study-desktop');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Unexpected database creation'))}})
+  try{const stores=['entries','assets'];return await Promise.all(stores.map(name=>new Promise((resolve,reject)=>{const r=db.transaction(name,'readonly').objectStore(name).count();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})))}finally{db.close()}
+ })
+ const before=await counts()
+ assert.equal(before[1],0,'Fresh profile has no assets')
+ assert.equal(await btn(win,'Attach file').count(),0,'Generic binary picker is absent')
+ const rejected=page.getByText('Choose a supported raster image: PNG, JPEG, WebP, GIF or BMP. Nothing was saved.',{exact:true})
+ const assertRejected=async()=>{
+  await rejected.waitFor({state:'visible'})
+  await win.locator('[data-attachment-busy]').waitFor({state:'hidden'})
+  assert.equal(await dialog.isVisible(),false,'No image preview popup for invalid binary')
+  assert.equal(await editor.innerHTML(),initial,'Invalid upload did not alter rich document')
+  assert.deepEqual(await counts(),before,'No entry or asset write before explicit Save')
+  await rejected.waitFor({state:'hidden',timeout:15000})
+ }
+ const chooser=page.waitForEvent('filechooser')
+ await btn(win,'Insert image').click()
+ const fileChooser=await chooser
+ assert.equal(await fileChooser.element().getAttribute('accept'),'image/*')
+ await fileChooser.setFiles({name:'spoof-music.png',mimeType:'image/png',buffer:Buffer.from('ID3not-an-image')})
+ await assertRejected()
+ for(const [event,name,mime,content] of [['paste','audio.mp3','audio/mpeg','ID3audio'],['drop','movie.mp4','video/mp4','not a raster video']]){
+  await editor.evaluate((el,{event,name,mime,content})=>{
+   const data=new DataTransfer();data.items.add(new File([content],name,{type:mime}))
+   const r=el.getBoundingClientRect(),options={bubbles:true,cancelable:true}
+   const e=event==='paste'?new ClipboardEvent('paste',{...options,clipboardData:data}):new DragEvent('drop',{...options,dataTransfer:data,clientX:r.left+10,clientY:r.top+10})
+   el.dispatchEvent(e)
+  },{event,name,mime,content})
+  await assertRejected()
+ }
+ console.log('IMAGE_ONLY_NATIVE rejected spoofed picker, audio paste and video drop before popup/stage/write')
+}
 export async function runImageChoiceGate({page,win}){
  const dialog=page.getByRole('dialog',{name:'Insert image',exact:true})
  const pick=async(name)=>{const f=page.waitForEvent('filechooser');await btn(win,'Insert image').click();await(await f).setFiles({name,mimeType:'image/png',buffer:fixture()});await dialog.waitFor();assert.equal(await dialog.getByRole('switch',{name:'HD image'}).isChecked(),false);assert.equal(await dialog.getByRole('radio',{name:/Save in File/}).isChecked(),true);assert.equal(await dialog.getByRole('radio',{name:/Save to Cloud/}).isDisabled(),true);assert.equal(await dialog.getByText('HD images may increase your backup file size.',{exact:false}).count(),0)}
+ await rejectNonImages({page,win,dialog})
  const select=async()=>{await btn(dialog,'Crop image').click();await dialog.locator('.image-crop-rect').waitFor();await dialog.getByRole('spinbutton',{name:'Left'}).fill('1');await dialog.getByRole('spinbutton',{name:'Height'}).fill('1')}
  const staged=async name=>{await win.locator('img[alt="'+name+'"]').waitFor({state:'visible'});assert.equal((await dbAssets(page)).length,0)}
  assert.equal((await dbAssets(page)).length,0)

@@ -1,3 +1,4 @@
+import {rasterIdentity,exactStoredRaster} from '../storage/asset-dedup'
 /** A bounded recovery journal, NOT committed library data and never exported.
  * This module uses the existing verified single-writer lock and current
  * selection. It never writes entries, assets, preferences or archive tables. */
@@ -8,11 +9,12 @@ import {parseSelection,selectionRaw} from '../storage/library-pointer'
 const MAX_DRAFT=16*1024*1024,MAX_TOTAL=64*1024*1024,MAX_COUNT=32
 export const RECOVERY_DB='study-desktop-recovery-v1'
 type Reservation=Readonly<{slot:string;token:symbol;revision:number}>
-export type RecoveryEdit={reservation?:Reservation;base?:Entry;row:Entry;html:string;assets:Map<string,Asset>;queued:Entry[];queueOpen?:boolean}
+export type NestedStickyRecovery={destination:string;destinationBase?:string;name:string;colour:string;html:string}
+export type RecoveryEdit={reservation?:Reservation;base?:Entry;row:Entry;html:string;assets:Map<string,Asset>;queued:Entry[];queueOpen?:boolean;nestedSticky?:NestedStickyRecovery;linkedOnly?:boolean;stickyId?:string}
 type Identity={raw:string|null;key:string}
 type RecoveryScope=Identity&{epoch:number;scope:string}
 export type RecoverySummary={key:string;scope:string;ownerId:string;childId:string;title:string;bytes:number;revision:number;updated:number}
-type Record=RecoverySummary&{version:1;ownerBase:string;childBase?:string;row:Entry;html:string;assets:Asset[];queued:Entry[]}
+type Record=RecoverySummary&{version:1;ownerBase:string;childBase?:string;row:Entry;html:string;assets:Asset[];queued:Entry[];nestedSticky?:NestedStickyRecovery;linkedOnly?:boolean;stickyId?:string}
 type RecoveryDb=Dexie&{drafts:Table<Record,string>;summaries:Table<RecoverySummary,string>;epochs:Table<{id:string;value:number},string>}
 let recovery:RecoveryDb|undefined
 function journalDb(){if(!recovery){recovery=new Dexie(RECOVERY_DB) as RecoveryDb;recovery.version(1).stores({drafts:'key,scope',summaries:'key,scope',epochs:'id'})}return recovery}
@@ -28,30 +30,65 @@ async function assertScope(s:RecoveryScope){assertWrite();checkIdentity(s);if(((
 export const canonicalRecoveryEntry=(row:Entry)=>JSON.stringify(Object.keys(row).sort().map(k=>row[k as keyof Entry]===undefined?[k]:[k,row[k as keyof Entry]]))
 const equal=(row:Entry|undefined,base:string|undefined)=>row?canonicalRecoveryEntry(row)===base:base===undefined
 const validId=(id:unknown):id is string=>typeof id==='string'&&/^[\w-]{1,100}$/.test(id)
+/** Existing standalone legacy rows use ownerId === childId in the same
+ * v1 recovery journal. Valid collection children cannot use this sentinel. */
+function legacyStandalone(owner:Entry|undefined,row:Entry|undefined){
+ return !!owner&&!!row&&owner.id===row.id&&owner.parentId===row.parentId&&owner.type===row.type&&
+  ['note','concept','flowchart'].includes(owner.type)&&!owner.trash&&!row.trash&&
+  (owner.label===STICKY_LABEL)===(row.label===STICKY_LABEL)&&
+  (owner.parentId===''||get(owner.parentId)?.type==='folder'&&!trashed(owner.parentId))
+}
+function legacyCanonical(row:Entry){
+ if(row.type!=='note'||row.label!==STICKY_LABEL)return canonicalRecoveryEntry(row)
+ const {color,symbol,updated,...rest}=row
+ return canonicalRecoveryEntry(rest as Entry)
+}
+function legacyEqual(row:Entry|undefined,base:string|undefined){return !!row&&legacyCanonical(row)===base}
+function legacyLayout(row:Entry,base:Entry):Entry{
+ if(base.type!=='note'||base.label!==STICKY_LABEL)return {...row}
+ const merged={...row,updated:base.updated}
+ for(const key of ['color','symbol'] as const){if(base[key]===undefined)delete merged[key];else merged[key]=base[key]}
+ return merged
+}
 function compatible(owner:Entry|undefined,row:Entry|undefined){
  if(!owner||!row||row.parentId!==owner.id||row.trash)return false
  switch(owner.type){case 'notes':return row.type==='note'&&row.label!==STICKY_LABEL;case 'deck':return row.type==='card';case 'concepts':return row.type==='concept';case 'flowcharts':return row.type==='flowchart';case 'stickies':return row.type==='note'&&row.label===STICKY_LABEL;default:return false}
 }
 
-function snapshotBytes(r:Pick<Record,'ownerBase'|'childBase'|'row'|'html'|'assets'|'queued'>){
+function snapshotBytes(r:Pick<Record,'ownerBase'|'childBase'|'row'|'html'|'assets'|'queued'|'nestedSticky'|'linkedOnly'|'stickyId'>){
  if(typeof r.html!=='string'||r.html.length>MAX_DRAFT/2||!Array.isArray(r.assets)||r.assets.length>128||!Array.isArray(r.queued)||r.queued.length>128)throw Error('Recovery draft exceeds safe limits.')
  let bytes=(r.ownerBase.length+(r.childBase?.length??0)+JSON.stringify(r.row).length+r.html.length+JSON.stringify(r.queued).length)*2
+ if(r.nestedSticky!==undefined){
+  const n=r.nestedSticky
+  if(!n||typeof n.destination!=='string'||n.destination!==''&&!validId(n.destination)||typeof n.name!=='string'||n.name.length>160||typeof n.colour!=='string'||!['yellow','pink','mint','blue','lavender'].includes(n.colour)||typeof n.html!=='string'||n.html.length>MAX_DRAFT/2||n.destination!==''&&typeof n.destinationBase!=='string'||n.destination===''&&n.destinationBase!==undefined)throw Error('Invalid nested sticky recovery.')
+  bytes+=JSON.stringify(n).length*2
+ }
+ if(r.linkedOnly!==undefined&&(r.linkedOnly!==true||!validId(r.stickyId)||!r.nestedSticky))throw Error('Invalid linked sticky recovery mode.')
+ if(r.stickyId!==undefined&&!r.linkedOnly)throw Error('Unexpected linked sticky recovery identity.')
+ if(r.linkedOnly)bytes+=r.stickyId!.length*2+32
  const ids=new Set<string>()
  for(const a of r.assets){if(!a||!validId(a.id)||ids.has(a.id)||typeof a.name!=='string'||a.name.length>1000||!(a.blob instanceof Blob)||a.blob.size<=0||!/^image\/(png|jpeg|webp|gif|avif|bmp)$/.test(a.blob.type))throw Error('Invalid staged recovery attachment.');ids.add(a.id);bytes+=a.blob.size+(a.name.length+a.id.length)*2}
  if(bytes>MAX_DRAFT)throw Error('Recovery is limited to 16 MiB per draft. Save the file explicitly.')
  return bytes
 }
 function captured(ownerId:string,ownerBase:string,edit:RecoveryEdit){
- if(edit.queueOpen)throw Error('Recovery paused while the nested sticky editor is open. Finish or cancel it; the last checkpoint is retained.')
- const data={ownerBase,childBase:edit.base&&canonicalRecoveryEntry(edit.base),row:{...edit.row},html:edit.html,assets:[...edit.assets.values()].map(a=>({...a})),queued:edit.queued.map(x=>({...x}))}
- if(!validId(ownerId)||!validId(data.row.id)||!compatible(get(ownerId),data.row)||(data.queued.length>0&&get(ownerId)?.type!=='notes'))throw Error('Invalid study recovery identity.')
- if((get(ownerId)?.type==='stickies'||get(ownerId)?.type==='flowcharts')&&data.assets.length)throw Error('This editor does not support new attachments in recovery.')
+ if(edit.queueOpen&&!edit.nestedSticky)throw Error('Recovery paused while the nested sticky editor is open. Finish or cancel it; the last checkpoint is retained.')
+ const legacy=legacyStandalone(get(ownerId),edit.row)
+ const data={ownerBase,childBase:edit.base&&(legacy?legacyCanonical(edit.base):canonicalRecoveryEntry(edit.base)),row:{...edit.row},html:edit.html,assets:[...edit.assets.values()].map(a=>({...a})),queued:edit.queued.map(x=>({...x})),...(edit.nestedSticky?{nestedSticky:{...edit.nestedSticky}}:{}),...(edit.linkedOnly?{linkedOnly:true,stickyId:edit.stickyId}:{})}
+ if(!validId(ownerId)||!validId(data.row.id)||(!legacy&&!compatible(get(ownerId),data.row))||(data.queued.length>0&&get(ownerId)?.type!=='notes')||legacy&&(!edit.base||data.childBase!==ownerBase||edit.queueOpen||edit.nestedSticky!==undefined||edit.linkedOnly!==undefined||edit.stickyId!==undefined))throw Error('Invalid study recovery identity.')
+ if((get(ownerId)?.type==='stickies'||get(ownerId)?.type==='flowcharts'||legacy&&data.row.type==='flowchart')&&data.assets.length)throw Error('This editor does not support new attachments in recovery.')
  return {...data,bytes:snapshotBytes(data)}
 }
-function activeBase(r:Pick<Record,'ownerId'|'childId'|'ownerBase'|'childBase'|'row'|'queued'>){
+function activeBase(r:Pick<Record,'ownerId'|'childId'|'ownerBase'|'childBase'|'row'|'queued'|'nestedSticky'|'linkedOnly'|'stickyId'>){
  const owner=get(r.ownerId),child=get(r.childId)
+ if(r.ownerId===r.childId){
+  if(!validId(r.childId)||!owner||!child||!legacyStandalone(owner,r.row)||trashed(owner.id)||r.queued.length||r.nestedSticky!==undefined||r.linkedOnly!==undefined||r.stickyId!==undefined||!r.childBase||r.ownerBase!==r.childBase||!legacyEqual(owner,r.ownerBase)||!legacyEqual(child,r.childBase))throw Error('The original standalone file changed or is unavailable. This recovery cannot overwrite it.')
+  return child
+ }
  if(!owner||trashed(owner.id)||!equal(owner,r.ownerBase)||!compatible(owner,r.row))throw Error('The original study file changed or is unavailable.')
  if(!validId(r.childId)||r.row.id!==r.childId||!compatible(owner,r.row)||!equal(child,r.childBase)||child&&(!compatible(owner,child)||trashed(child.id)))throw Error('The original study item changed or its ID is already used. This recovery cannot overwrite it.')
+ if(r.linkedOnly&&(!child||r.childBase!==canonicalRecoveryEntry(r.row)||!validId(r.stickyId)||get(r.stickyId)||r.stickyId===r.childId||r.queued.length))throw Error('The linked sticky source changed or its recovery ID is already committed.')
+ if(r.nestedSticky){const n=r.nestedSticky,dest=get(n.destination);if(owner.type!=='notes'||n.destination&&(!dest||dest.type!=='stickies'||trashed(dest.id)||!equal(dest,n.destinationBase)))throw Error('The open sticky destination changed or is unavailable.') }
  if(r.queued.length&&owner.type!=='notes')throw Error('Queued sticky drafts require the original Notes file.')
  const used=new Set([r.childId])
  for(const row of r.queued){const dest=get(row.parentId);if(!validId(row.id)||used.has(row.id)||row.type!=='note'||row.label!==STICKY_LABEL||row.trash||stickyLinkedNoteId(row)!==r.childId||get(row.id)||dest?.type!=='stickies'||trashed(dest.id))throw Error('A queued sticky destination changed or its ID is already used.');used.add(row.id)}
@@ -60,11 +97,21 @@ function activeBase(r:Pick<Record,'ownerId'|'childId'|'ownerBase'|'childBase'|'r
 async function validateRecord(r:Record,s:RecoveryScope){
  if(!r||r.version!==1||r.scope!==s.scope||r.key!==keyFor(s.scope,r.ownerId)||!validId(r.ownerId)||!Number.isSafeInteger(r.revision)||r.revision<1||typeof r.ownerBase!=='string'||r.childBase!==undefined&&typeof r.childBase!=='string'||snapshotBytes(r)!==r.bytes)throw Error('Recovery record is invalid or outside this library.')
  activeBase(r)
- if((get(r.ownerId)?.type==='stickies'||get(r.ownerId)?.type==='flowcharts')&&r.assets.length)throw Error('Unsupported staged recovery attachment for this editor.')
+ const legacy=r.ownerId===r.childId
+ if((get(r.ownerId)?.type==='stickies'||get(r.ownerId)?.type==='flowcharts'||legacy&&r.row.type==='flowchart')&&r.assets.length)throw Error('Unsupported staged recovery attachment for this editor.')
  const [durableOwner,durableChild,...durableQueued]=await db.entries.bulkGet([r.ownerId,r.childId,...r.queued.map(x=>x.id)])
- if(!equal(durableOwner,r.ownerBase)||!equal(durableChild,r.childBase)||durableQueued.some(Boolean))throw Error('Committed data changed. Recovery was not restored.')
- if(r.assets.length&&(await db.assets.bulkGet(r.assets.map(a=>a.id))).some(Boolean))throw Error('A staged attachment ID is already committed. Recovery cannot overwrite it.')
- for(const asset of r.assets){if(!inspectRaster(new Uint8Array(await asset.blob.arrayBuffer()),asset.blob.type,true).eligible)throw Error('A recovery attachment is damaged or unsupported. No partial restore was made.')}
+ if(r.linkedOnly&&(r.assets.length||r.html!==(get(r.childId)?.html??'')||await db.entries.get(r.stickyId!)))throw Error('The linked sticky recovery changed or is already committed.')
+ if(r.nestedSticky?.destination&&!equal(await db.entries.get(r.nestedSticky.destination),r.nestedSticky.destinationBase))throw Error('The open sticky destination changed in saved storage.')
+ const matches=legacy?legacyEqual:equal
+ if(!matches(durableOwner,r.ownerBase)||!matches(durableChild,r.childBase)||durableQueued.some(Boolean))throw Error('Committed data changed. Recovery was not restored.')
+ if(r.assets.length){
+  const committed=await db.assets.bulkGet(r.assets.map(a=>a.id))
+  for(let i=0;i<committed.length;i++)if(committed[i]){
+   const a=r.assets[i]
+   if(!legacy||await rasterIdentity(a.name,a.blob)!==a.id||!await exactStoredRaster(a.name,a.blob,committed[i]))throw Error('A staged attachment ID is already committed. Recovery cannot overwrite it.')
+  }
+ }
+ for(const asset of r.assets){if(legacy&&(asset.blob.type!=='image/webp'||asset.blob.size>300000)||!inspectRaster(new Uint8Array(await asset.blob.arrayBuffer()),asset.blob.type,true).eligible)throw Error('A recovery attachment is damaged or unsupported. No partial restore was made.')}
  const template=document.createElement('template');template.innerHTML=r.html
  const staged=new Set(r.assets.map(a=>a.id)),refs=[...new Set(Array.from(template.content.querySelectorAll<HTMLElement>('figure[data-asset]'),f=>f.dataset.asset??'').filter(a=>!staged.has(a)))]
  if(refs.length&&(await db.assets.bulkGet(refs)).some(x=>!x))throw Error('A referenced saved attachment is missing.')
@@ -79,7 +126,7 @@ export function releaseRecoveryReservation(edit:RecoveryEdit){const r=edit.reser
 /** Pure UI scheduling calls only schedule(); blob/HTML snapshots happen at
  * checkpoint time, not on keystrokes. One recovery operation at a time. */
 export function createNotesRecoveryJournal(ownerId:string,owner:Entry,read:()=>RecoveryEdit|null,onStatus:(status:string)=>void,expectedRevision?:number,reservation?:Reservation){
- const capturedIdentity=identity(),ownerBase=canonicalRecoveryEntry(owner),token=Symbol(ownerId)
+ const capturedIdentity=identity(),ownerBase=legacyStandalone(owner,owner)?legacyCanonical(owner):canonicalRecoveryEntry(owner),token=Symbol(ownerId)
  const slot=ownerSlot(capturedIdentity,ownerId)
  if(reservation){if(reservation.slot!==slot||reservation.revision!==expectedRevision||owners.get(slot)!==reservation.token)throw Error('Recovery reservation changed. Review it again.')}
  else if(expectedRevision!==undefined)throw Error('Explicit Restore reservation is required.')
@@ -102,7 +149,7 @@ export function createNotesRecoveryJournal(ownerId:string,owner:Entry,read:()=>R
     savedRevision=undefined;if(current())onStatus('No unsaved changes.');return true
    }).catch(e=>{if(current())onStatus('Recovery could not be cleared: '+(e as Error).message);return false})
   }
-  if(edit.queueOpen){onStatus('Recovery paused while the sticky draft is open; the last checkpoint is retained.');return Promise.resolve(false)}
+  if(edit.queueOpen&&!edit.nestedSticky){onStatus('Recovery paused while the sticky draft is open; the last checkpoint is retained.');return Promise.resolve(false)}
   let data:ReturnType<typeof captured>
   try{data=captured(ownerId,ownerBase,edit)}catch(e){onStatus((e as Error).message);return Promise.resolve(false)}
   attempted=true
@@ -178,7 +225,7 @@ export async function restoreNotesRecovery(offer:RecoveryOffer):Promise<Recovery
   if(!latestSummary||!latest||latestSummary.revision!==summary.revision||latest.revision!==r.revision||owners.has(slot))throw Error('Recovery changed. Review it again.')
   // Resolve the latest immutable map reference, not the one taken before IO.
   const base=activeBase(r),token=Symbol(r.ownerId)
-  const edit:RecoveryEdit={base,row:{...r.row},html:r.html,assets:new Map(r.assets.map(a=>[a.id,{...a}])),queued:r.queued.map(x=>({...x})),reservation:{slot,token,revision:r.revision}}
+  const edit:RecoveryEdit={base,row:r.ownerId===r.childId&&base?legacyLayout(r.row,base):{...r.row},html:r.html,assets:new Map(r.assets.map(a=>[a.id,{...a}])),queued:r.queued.map(x=>({...x})),...(r.nestedSticky?{nestedSticky:{...r.nestedSticky},queueOpen:true}:{}),...(r.linkedOnly?{linkedOnly:true,stickyId:r.stickyId}:{}),reservation:{slot,token,revision:r.revision}}
   owners.set(slot,token);return edit
  })
 }

@@ -67,6 +67,12 @@ const active=()=>document.querySelector('#windows>section.window.active:not([hid
 const entryWindow=id=>[...document.querySelectorAll('#windows>section[data-entry-id]')].find(w=>w.dataset.entryId===id&&w.classList.contains('active')&&!w.hidden)
 const windowState=()=>JSON.stringify([...document.querySelectorAll('#windows>section')].map(w=>({id:w.dataset.entryId,label:w.getAttribute('aria-label'),active:w.classList.contains('active'),hidden:w.hidden})))
 const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
+
+const manualControl=(label,scope=active())=>[...(scope?.querySelectorAll('.legacy-manual-actions button')||[])].find(b=>b.textContent===label)
+const manualStatus=(scope=active())=>scope?.querySelector('.legacy-manual-actions [role=status]')?.textContent||''
+async function legacyReady(scope){await until(()=>{const f=(scope??active())?.querySelector('.document-title,.study-file-fields input');return f&&!f.disabled},'legacy recovery inspected')}
+async function manualClick(label,scope=active()){const b=await until(()=>{const x=manualControl(label,scope);return x&&!x.disabled&&x},'manual '+label);b.click();await sleep(45)}
+async function saveLegacy(scope=active()){await manualClick('Save',scope);await until(()=>manualStatus(scope).includes('Saved ·'),'explicit legacy save and recovery cleanup')}
 async function click(label,scope=document){if(label==='Desktop actions'){openDesktopActionsDOM();await new Promise(r=>setTimeout(r,50));return}const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
 async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
 const dialog=()=>document.querySelector('dialog[open]')
@@ -94,7 +100,7 @@ try{
  await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';export * from './src/backup/parquet';export * from './src/features/flowcharts/flowchart';export * from './src/features/flowcharts/mermaid-policy';export * from './src/features/flowcharts/mermaid-svg';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-studyfiles-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href)
  let outer,inner,concept,flow,snapshot,parquet
- await test('Nested folder creation and concept UI autosave',async()=>{
+ await test('Nested folder creation and concept UI explicit Save',async()=>{
   await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'desktop ready')
   await create('Folder','QA outer',true)
   outer=await until(()=>[...module.items.values()].find(x=>x.name==='QA outer'))
@@ -110,13 +116,13 @@ try{
   ;(await until(()=>button('QA concept — Concept',active()),'legacy concept tile')).dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}))
   assert.equal(concept.parentId,inner.id)
   const win=await until(()=>entryWindow(concept.id),'concept window: '+concept.id)
-  assert.equal(win.getAttribute('aria-label'),'QA concept')
+  assert.equal(win.getAttribute('aria-label'),'QA concept');await legacyReady(win)
   setValue(await until(()=>win.querySelector('input[aria-label="Concept topic"]')),'இணையம் Networks')
   setValue(win.querySelector('input[aria-label="Concept title"]'),'தமிழ் concept')
   const ed=await until(editor,'concept editor')
   await module.saveAsset({id:'concept-asset',name:'reference.txt',blob:new Blob(['Tamil study reference'],{type:'text/plain'})})
   ed.commands.setContent('<p><strong>தமிழ்</strong> concept detail</p><figure data-asset="concept-asset" data-media="file"></figure>',{emitUpdate:true})
-  await until(()=>module.get(concept.id)?.html?.includes('concept detail')&&module.get(concept.id)?.label==='இணையம் Networks'&&module.get(concept.id)?.name==='தமிழ் concept','concept saved')
+  assert.equal(module.get(concept.id)?.name,'QA concept');await saveLegacy(win);await until(()=>module.get(concept.id)?.html?.includes('concept detail')&&module.get(concept.id)?.label==='இணையம் Networks'&&module.get(concept.id)?.name==='தமிழ் concept','concept saved')
   assert.equal((await module.db.entries.get(concept.id)).label,'இணையம் Networks')
   assert.equal(module.find('Networks')[0].id,concept.id)
   await closeActive()
@@ -126,7 +132,7 @@ try{
   ;(await until(()=>button('QA flowchart — Flowchart',active()),'legacy flowchart tile')).dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}))
   assert.equal(flow.parentId,inner.id)
   const win=await until(()=>entryWindow(flow.id),'flowchart window: '+flow.id)
-  assert.equal(win.getAttribute('aria-label'),'QA flowchart')
+  assert.equal(win.getAttribute('aria-label'),'QA flowchart');await legacyReady(win)
   const code=await until(()=>win.querySelector('textarea[aria-label="Flowchart code"]'),'flowchart editor')
   assert.match(code.value,/flowchart TD/)
   const image=()=>win.querySelector('img.flowchart-diagram')
@@ -135,7 +141,7 @@ try{
   assert.match(await svg(),/data-mermaid-version="13\.0\.0"/)
   const src='flowchart LR\n subgraph Learn\n A[தமிழ்] --> B{Check}\n end\n B -->|Yes| C(Finish)\n classDef hi fill:#def,stroke:#456;\n class A hi;'
   setValue(code,src)
-  await until(()=>module.get(flow.id)?.answer===src,'source autosave')
+  await saveLegacy(win);await until(()=>module.get(flow.id)?.answer===src,'source explicitly saved')
   assert.equal((await module.db.entries.get(flow.id)).answer,src)
   await until(image,'complex full Mermaid image')
   const rendered=await svg()
@@ -173,7 +179,7 @@ try{
   assert.match(win.textContent,/Preview paused while this window is inactive/)
   assert.equal(image(),null,'interrupted source cannot export stale preview')
   assert.equal(button('Export diagram SVG',win),null)
-  await until(()=>module.get(flow.id)?.answer===interrupted,'minimized draft saved')
+  assert.equal(module.get(flow.id)?.answer,src,'Minimize must not commit manual source');assert.equal(code.value,interrupted)
   await click('Show QA flowchart',document.querySelector('#dock'))
   await until(()=>entryWindow(flow.id),'minimized chart resumed')
   await until(image,'fresh real worker result after resume')
@@ -182,7 +188,7 @@ try{
   interruptedWorker.onmessage?.({data:{kind:'error',id:interruptedWorker.request.id,message:'STALE CALLBACK'}})
   await sleep(80)
   assert.equal(win.textContent.includes('STALE CALLBACK'),false)
-  assert.match(await svg(),/Latest only/)
+  assert.match(await svg(),/Latest only/);await saveLegacy(win);assert.equal(module.get(flow.id)?.answer,interrupted)
   assert.match(win.querySelector('.flowchart-toolbar').textContent,/115%/)
 
   const blocked='flowchart TD\n click A javascript:alert(1)'
@@ -190,18 +196,18 @@ try{
   await until(()=>win.querySelector('.flowchart-error')?.textContent.includes('disabled')&&win.querySelector('.flowchart-error'),'unsafe source status')
   assert.match(win.querySelector('.flowchart-error').textContent,/disabled/)
   assert.equal(image(),null)
-  await until(()=>module.get(flow.id)?.answer===blocked,'unsafe source preserved')
+  await saveLegacy(win);await until(()=>module.get(flow.id)?.answer===blocked,'unsafe source preserved')
   const invalid='flowchart TD\n A -->'
   setValue(code,invalid)
   await until(()=>{const e=win.querySelector('.flowchart-error');return e&&button('Retry diagram preview',win)&&!e.textContent.includes('Rendering')&&e},'engine parser error')
   assert.equal(image(),null)
-  await until(()=>module.get(flow.id)?.answer===invalid,'invalid source preserved')
+  await saveLegacy(win);await until(()=>module.get(flow.id)?.answer===invalid,'invalid source preserved')
   setValue(code,src)
   const cancelButton=await until(()=>button('Cancel diagram preview',win),'cancel render')
   cancelButton.click()
   await until(()=>win.textContent.includes('Preview cancelled'),'preview cancelled')
   assert.equal(image(),null)
-  await until(()=>module.get(flow.id)?.answer===src)
+  await saveLegacy(win);await until(()=>module.get(flow.id)?.answer===src)
   const cancelledStarts=started
   await click('Minimize window',win)
   await until(()=>win.hidden,'cancelled chart minimized')

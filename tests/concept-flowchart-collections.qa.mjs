@@ -154,7 +154,7 @@ try{
    await field('Concept text','Different');assert.equal(button('Add dictionary details to Extra',active()),null);await field('Concept text','தமிழ் concept')
   }finally{globalThis.fetch=fetchBefore}
 
-  const before=editor().getHTML();await click('Insert image',active());await selectFile(new File(['not raster'],'example.png',{type:'image/png'}));await saveImageChoice();await until(()=>document.querySelector('#toast')?.textContent.includes('Choose a supported raster image'),'nonraster rejection');assert.equal(editor().getHTML(),before);assert.equal(await module.db.assets.count(),0)
+  const before=editor().getHTML();await click('Insert image',active());await selectFile(new File(['not raster'],'example.png',{type:'image/png'}));assert.equal(document.querySelector('dialog[aria-label="Insert image"][open]'),null);await until(()=>document.querySelector('#toast')?.textContent.includes('Choose a supported raster image'),'nonraster rejection');assert.equal(editor().getHTML(),before);assert.equal(await module.db.assets.count(),0)
   await click('Insert image',active());await selectFile(new File([png],'qa-original.png',{type:'image/png'}));await saveImageChoice()
   await until(()=>/figure data-asset/.test(editor().getHTML()),'staged attachment visible')
   assert.deepEqual(savedCounts(),{concepts:0,flows:0});assert.equal(await module.db.assets.count(),0);await assert.rejects(module.makeBackup(),/Save or cancel|unsaved/i)

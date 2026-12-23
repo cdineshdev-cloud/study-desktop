@@ -72,7 +72,7 @@ try{
  module=await import(pathToFileURL(target).href)
 
  let sid
- await test('Existing legacy desktop sticky renders and autosaves bilingual plain text offline to IndexedDB',async()=>{
+ await test('Existing legacy desktop sticky explicitly saves bilingual plain text offline to IndexedDB',async()=>{
   await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'desktop ready')
   // Legacy standalone entries predate the new .sticky file creation flow.
   // Seed a synthetic compatible record, then exercise the real desktop board.
@@ -80,12 +80,18 @@ try{
   const legacy={...module.fresh('note','','Sticky note'),label:module.STICKY_LABEL,html:'<p><br></p>',color:'yellow',symbol:'sticky:0:0',slot:0}
   sid=legacy.id;await module.put(legacy)
   const card=await until(()=>document.querySelector('[data-sticky="'+sid+'"]'),'legacy sticky note')
-  const body=card.querySelector('textarea')
+  const body=await until(()=>{const e=card.querySelector('textarea');return e&&!e.disabled&&e},'recovery ready')
   const value='தமிழ் note & <safe>\nsecond line'
   setValue(body,value)
   const name=card.querySelector('[aria-label="Sticky note title"]')
   setValue(name,'Study prompt')
-  await sleep(500);await module.flushAll()
+  await sleep(850);assert.deepEqual(await module.db.entries.get(sid),legacy)
+  const confirm=window.confirm;window.confirm=()=>true
+  try{await click('Cancel sticky edits',card)}finally{window.confirm=confirm}
+  await until(()=>!button('Save sticky edits',card),'Cancel complete');assert.equal(body.value,'')
+  setValue(body,value);setValue(name,'Study prompt')
+  await click('Save sticky edits',card);await until(()=>module.get(sid)?.name==='Study prompt'&&!module.unsaved(),'manual sticky saved')
+  await module.flushAll()
   const entry=await module.db.entries.get(sid)
   assert.equal(entry.name,'Study prompt')
   assert.ok(entry.html.includes('தமிழ் note &amp; &lt;safe&gt;'))
@@ -113,7 +119,7 @@ try{
   await until(()=>!card.querySelector('textarea'),'inline editor locked')
   assert.ok(win.getAttribute('aria-label')==='Study prompt')
   await closeActive()
-  await until(()=>card.querySelector('textarea'),'inline editor unlocked')
+  await until(()=>card.querySelector('textarea')&&!card.querySelector('textarea').disabled,'inline editor unlocked')
   assert.equal(card.querySelector('textarea').value,'தமிழ் note & <safe>\nsecond line')
  })
  await test('Trash is reversible and note returns in board',async()=>{

@@ -1,5 +1,5 @@
 import {PORTABLE_EXTENSION,portableNameForExport,isPortableBackupName,isNewPortableBackupName} from './portable-name'
-import {clean,link,freezePortableSnapshot,activatePortableStage} from '../storage/store'
+import {clean,link,freezePortableSnapshot,activatePortableStage,clearPortableExportSnapshot} from '../storage/store'
 import {flushAll} from '../shared/editor/drafts'
 import {exportSdesk,importSdesk,inspectSdesk,type Progress,type Report,type Writer} from './sdesk'
 import {sourceFromFrozenIdb} from './idb-source'
@@ -48,7 +48,11 @@ function download(blob:Blob,name:string){
  try{anchor.click()}finally{anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),30000)}
 }
 function recordCount(progress:Progress['counts']){return progress.entries+progress.history+progress.positions+progress.preferences+progress.progress+progress.assets}
-export async function exportPortable(destination:Destination,signal:AbortSignal,notify:(p:BackupProgress)=>void){
+export type PortableClearReceipt=Readonly<{name:string;bytes:number;transcript:string;selection:string|null}>
+export type VerifiedPortableClear=Readonly<{name:string;entries:number;assets:number}>
+const portableClearReceipts=new WeakSet<PortableClearReceipt>(),verifiedPortableClear=new WeakMap<VerifiedPortableClear,PortableClearReceipt>()
+export function invalidatePortableClearReceipt(receipt:PortableClearReceipt|undefined){if(receipt)portableClearReceipts.delete(receipt)}
+export async function exportPortable(destination:Destination,signal:AbortSignal,notify:(p:BackupProgress)=>void,offerClear=false){
  signal.throwIfAborted()
  await flushAll();signal.throwIfAborted()
  const frozen=await freezePortableSnapshot()
@@ -90,7 +94,9 @@ export async function exportPortable(destination:Destination,signal:AbortSignal,
    try{if(!signal.aborted){notify({phase:'Offering file-backed download',totalRecords,totalMediaBytes});await offerTemporaryDownload(temp.id);downloadOffered=true}}catch(e){offerError=e instanceof Error?e.message:'Browser could not open the download.'}
   }else if(memory){signal.throwIfAborted();download(memory.blob(),destination.name);downloadOffered=true}
   const last=recordPreparation({name:destination.name,bytes:report.archiveBytes,mode,downloadOffered})
-  return {report,name:destination.name,direct:mode==='direct',mode,downloadOffered,offerError,last}
+  let clearReceipt:PortableClearReceipt|undefined
+  if(offerClear&&!signal.aborted){clearReceipt=Object.freeze({name:destination.name,bytes:report.archiveBytes,transcript:report.transcript,selection:frozen.expected});portableClearReceipts.add(clearReceipt)}
+  return {report,name:destination.name,direct:mode==='direct',mode,downloadOffered,offerError,last,clearReceipt}
  }catch(e){if(opfs)try{await opfs.discard(e)}catch(cleanup){throw new AggregateError([e,cleanup],'Export failed and temporary storage cleanup also failed. Existing data was not changed.')}throw e}
  finally{session?.close();frozen.release()}
 }
@@ -131,4 +137,34 @@ export async function confirmPortableReplace(candidate:PreparedPortable,signal:A
  if(!candidate.report.verified||!candidate.stage.sealed)throw Error('This backup has not been verified.')
  await flushAll();signal.throwIfAborted()
  return activatePortableStage(candidate.stage,signal)
+}
+
+/** Receipt and verification objects are valid only in the current JS session. */
+export async function verifyPortableClearFile(file:Blob,receipt:PortableClearReceipt,signal:AbortSignal,notify:(p:BackupProgress)=>void):Promise<VerifiedPortableClear>{
+ if(!portableClearReceipts.has(receipt))throw Error('Export a new backup before clearing local data.')
+ if(file.size!==receipt.bytes)throw Error('This is not the backup that was just exported. Nothing was cleared.')
+ const candidate=await preparePortableImport(file,signal,notify)
+ try{
+  if(!candidate.report.verified||!candidate.stage.sealed||candidate.report.transcript!==receipt.transcript||candidate.report.archiveBytes!==receipt.bytes)throw Error('This is not the backup that was just exported. Nothing was cleared.')
+  signal.throwIfAborted()
+ }finally{await candidate.stage.dispose()}
+ signal.throwIfAborted()
+ if(!portableClearReceipts.has(receipt))throw Error('Export a new backup before clearing local data.')
+ const proof=Object.freeze({name:receipt.name,entries:candidate.report.counts.entries,assets:candidate.report.counts.assets})
+ verifiedPortableClear.set(proof,receipt);return proof
+}
+export async function clearAfterPortableExport(proof:VerifiedPortableClear,confirmation:string,signal:AbortSignal,notify:(p:BackupProgress)=>void){
+ const receipt=verifiedPortableClear.get(proof)
+ if(confirmation!=='CLEAR'||!receipt||!portableClearReceipts.has(receipt))throw Error('Reselect and verify the saved backup, then type CLEAR to confirm.')
+ verifiedPortableClear.delete(proof)
+ await flushAll();signal.throwIfAborted()
+ await clearPortableExportSnapshot(receipt.selection,async frozen=>{
+  const source=await sourceFromFrozenIdb(frozen.connection,frozen.check)
+  const session=await createBackupCodec(signal)
+  try{
+   const report=await exportSdesk(source,{write(){frozen.check();signal.throwIfAborted()}},{codec:session.codec,signal,onProgress:stats=>notify({phase:'Checking current library against verified export',stats})})
+   return portableClearReceipts.has(receipt)&&report.transcript===receipt.transcript&&report.archiveBytes===receipt.bytes
+  }finally{session.close()}
+ },signal)
+ portableClearReceipts.delete(receipt)
 }

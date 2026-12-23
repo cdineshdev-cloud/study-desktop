@@ -1,4 +1,5 @@
 import {openDesktopActions} from '../desktop-actions-helper.mjs'
+import {legacyCommitted,saveLegacyDraft} from './manual-legacy-save.mjs'
 import {seedLegacyNote} from './legacy-note-fixture.mjs'
 /** Chromium browser E2E against /study-desktop/ using disposable on-disk profiles. */
 import assert from 'node:assert/strict'
@@ -58,8 +59,8 @@ async function create(page,kind,name,root=false){
  await click(dlg,'Create')
  await dlg.waitFor({state:'hidden'})
 }
-async function save(page,win){await win.getByText('Saved locally', {exact:false}).waitFor({state:'visible',timeout:30000})}
-async function writeNote(page,win,text){const editor=await wait(win.locator('.editor.tiptap[contenteditable=true]'));await editor.fill(text);await editor.press('End');await editor.blur();await save(page,win);assert.equal((await editor.innerText()).trim(),text)}
+async function save(page,win,before){await saveLegacyDraft(win,before)}
+async function writeNote(page,win,text){const editor=await wait(win.locator('.editor.tiptap[contenteditable=true]'));const before=await legacyCommitted(win);await editor.fill(text);await editor.press('End');await editor.blur();await save(page,win,before);assert.equal((await editor.innerText()).trim(),text)}
 async function closeWindow(win){const key=await win.getAttribute('data-win');const page=win.page();await visible(win,'button[aria-label="Close window"]').click();await page.locator('[data-win='+JSON.stringify(key)+']').waitFor({state:'detached'})}
 async function noOverflow(page){assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Root horizontal overflow')}
 function watch(page,label){

@@ -46,6 +46,12 @@ async function test(name,fn){console.log('RUN',name);try{await fn();results.push
 const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+label+'"]')
 const active=()=>document.querySelector('.window.active:not([hidden])')
 const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
+
+const manualControl=(label,scope=active())=>[...(scope?.querySelectorAll('.legacy-manual-actions button')||[])].find(b=>b.textContent===label)
+const manualStatus=(scope=active())=>scope?.querySelector('.legacy-manual-actions [role=status]')?.textContent||''
+async function legacyReady(scope){await until(()=>{const f=(scope??active())?.querySelector('.document-title,.study-file-fields input');return f&&!f.disabled},'legacy recovery inspected')}
+async function manualClick(label,scope=active()){const b=await until(()=>{const x=manualControl(label,scope);return x&&!x.disabled&&x},'manual '+label);b.click();await sleep(45)}
+async function saveLegacy(scope=active()){await manualClick('Save',scope);await until(()=>manualStatus(scope).includes('Saved ·'),'explicit legacy save and recovery cleanup')}
 async function click(label,scope=document){if(label==='Desktop actions'){openDesktopActionsDOM();await new Promise(r=>setTimeout(r,50));return}const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
 async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
 const dialog=()=>document.querySelector('dialog[open]')
@@ -100,7 +106,7 @@ try{
    assert.ok(priorRect.y+260>module.overlayBounds().bottom,'old pixel geometry would clip after inset change');assert.deepEqual(requested(finder),committedRequest);assert.equal(finder.style.transform,committedTransform);assert.deepEqual(expected(finder,270,260),{x:118,y:30});assert.equal(finder.dataset.overlayPositioned,'true')
    for(const [side,n] of Object.entries(insets))document.documentElement.style.setProperty('--safe-'+side,n+'px')
    window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await until(()=>!document.querySelector('.finder-menu'),'dismissed')
-   await create('Note','Landscape QA',true);alpha=await until(()=>[...module.items.values()].find(x=>x.name==='Landscape QA'),'note');const ed=await until(editor,'editor');ed.commands.setContent('<p>தமிழ் landscape draft</p>',{emitUpdate:true});ed.commands.blur();await module.flushAll()
+   await create('Note','Landscape QA',true);alpha=await until(()=>[...module.items.values()].find(x=>x.name==='Landscape QA'),'note');await legacyReady();const ed=await until(editor,'editor');ed.commands.setContent('<p>தமிழ் landscape draft</p>',{emitUpdate:true});ed.commands.blur();assert.doesNotMatch(module.get(alpha.id).html||'',/தமிழ் landscape draft/);await saveLegacy()
    await click('Show open windows',document.querySelector('#dock-shell'));const dock=document.querySelector('#dock'),before=document.querySelectorAll('[data-win]').length;rightclick(button('Show Landscape QA',dock),568,318)
    const context=await until(()=>document.querySelector('.dock-context-menu'),'Dock menu');live(context);assert.deepEqual(expected(context,240,250),{x:212,y:24});assert.equal(context.getAttribute('aria-label'),'Window actions for Landscape QA');assert.equal(context.style.visibility,'visible');assert.equal(context.dataset.overlayPositioned,'true');assert.equal(measurements.find(m=>m.type==='dock')?.visibility,'hidden','Dock menu must not be visible when first measured');assert.ok(measurements.every(m=>m.visibility==='hidden'&&m.positioned===null),'An overlay was measured while still visually exposed: '+JSON.stringify(measurements))
    document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await until(()=>!document.querySelector('.dock-context-menu'),'dismissed');assert.ok(document.activeElement===button('Show Landscape QA',dock));await click('Hide open windows',document.querySelector('#dock-shell'))
