@@ -95,6 +95,10 @@ export default function NotesCollection({id,childId,onOpenChild,onOpenFile,activ
  const resolvePreview=useCallback(async (asset:string)=>editRef.current?.assets.get(asset),[])
  const [saving,setSaving]=useState(false),busyRef=useRef(false),[attachmentBusy,setAttachmentBusy]=useState(false),attachmentRef=useRef(false),[ready,setReady]=useState(false),[error,setError]=useState('')
  const listId=useId(),root=useRef<HTMLElement>(null),readyRef=useRef(false),saveRef=useRef<()=>Promise<boolean>>(async()=>false)
+ const readHtml=useRef<(()=>string)|undefined>(undefined),normalizedInitial=useRef<string|undefined>(undefined),htmlEdited=useRef(false)
+ const resetEditorSnapshot=()=>{readHtml.current=undefined;normalizedInitial.current=undefined;htmlEdited.current=false}
+ const bindEditorSnapshot=(read:(()=>string)|undefined)=>{readHtml.current=read;if(read&&normalizedInitial.current===undefined)normalizedInitial.current=read()}
+
  const editorReady=(value:boolean)=>{readyRef.current=value;setReady(value)}
  const [exportStatus,setExportStatus]=useState(''),[exportBusy,setExportBusy]=useState(false),[linkedLimit,setLinkedLimit]=useState(24),[linkDialogBusy,setLinkDialogBusy]=useState(false),[expanded,setExpanded]=useState(true)
  const exporting=useRef(false),live=useRef(true),selectedRef=useRef(childId);selectedRef.current=childId
@@ -128,7 +132,7 @@ export default function NotesCollection({id,childId,onOpenChild,onOpenFile,activ
  const topics=useMemo(()=>[...new Set(rows.map(normalizedTopic).filter(Boolean))],[rows])
  const syncGuard=()=>{if(attachmentRef.current||busyRef.current||editRef.current&&draftChanged(editRef.current))markDraftPending(id);else markDraftSaved(id);notifyCollectionDraftActions(id)}
  const update=(edit:Edit|null)=>{editRef.current=edit;setEditing(edit);syncGuard();if(edit&&(draftChanged(edit)||journal.current?.hasAttempted()))journal.current?.schedule()}
- const clear=()=>{setPreview(false);editRef.current=null;setEditing(null);setError('');editorReady(false);syncGuard()}
+ const clear=()=>{resetEditorSnapshot();setPreview(false);editRef.current=null;setEditing(null);setError('');editorReady(false);syncGuard()}
  const finishRecovery=async()=>{const current=journal.current;if(!current)return
   if(current.hasAttempted())await current.finish();else current.abandon()
   if(journal.current===current)journal.current=null
@@ -156,9 +160,9 @@ export default function NotesCollection({id,childId,onOpenChild,onOpenFile,activ
  
  // Local edit is independent of the controlled read route; parent must call close guard before external route changes.
  useEffect(()=>{setLimit(48);setCollapsed(new Set())},[query])
- const start=(base?:Entry,topic='')=>{if(recoveryChecking.current||offerRef.current||busyRef.current)return;setPreview(false);setError('');setRecoveryStatus('');editorReady(false);beginJournal();update({base,row:base?{...base}:{...fresh('note',id,''),label:topic},html:base?.html??'',assets:new Map(),queued:[]})}
+ const start=(base?:Entry,topic='')=>{if(recoveryChecking.current||offerRef.current||busyRef.current)return;resetEditorSnapshot();setPreview(false);setError('');setRecoveryStatus('');editorReady(false);beginJournal();update({base,row:base?{...base}:{...fresh('note',id,''),label:topic},html:base?.html??'',assets:new Map(),queued:[]})}
  const updateField=(fields:Partial<Entry>)=>{const draft=editRef.current;if(draft&&!busyRef.current)update({...draft,row:{...draft.row,...fields}})}
- const updateHtml=(html:string)=>{const draft=editRef.current;if(draft&&!busyRef.current)update({...draft,html})}
+ const updateHtml=(html:string)=>{const draft=editRef.current;if(draft){htmlEdited.current=true;if(!busyRef.current)update({...draft,html})}}
  async function stage(f:File,image:boolean,quality:'compressed'|'hd'='compressed'){
   const draft=editRef.current;if(!draft||busyRef.current)throw Error('The note editor is not available.')
   const asset=await prepareStagedAttachment(f,image,quality)
@@ -187,10 +191,18 @@ export default function NotesCollection({id,childId,onOpenChild,onOpenFile,activ
   if(editRef.current?.linkedOnly)return saveLinked()
   const draft=editRef.current;if(!draft||busyRef.current||attachmentRef.current||!readyRef.current){setError('Wait until the note and its attachments are ready, then retry.');return false}
   if(draft.queueOpen){setError('Add or cancel the open sticky draft before saving this note.');return false}
-  if(!draft.row.name.trim()){setError('Enter a note title.');root.current?.querySelector<HTMLInputElement>('[aria-label="Note title"]')?.focus();return false}
   busyRef.current=true;setSaving(true);setError('');if(document.activeElement instanceof HTMLElement&&root.current?.contains(document.activeElement))document.activeElement.blur();syncGuard()
   try{
-   const row=await saveCollectionItemWithProgress({...draft.row,name:draft.row.name.trim(),label:(draft.row.label??'').trim(),html:draft.html,updated:Date.now()},[...draft.assets.values()],draft.base,draft.queued)
+   // Save may itself blur a focused field (e.g. Island/keyboard Save).
+   // Read the live editor after that synchronous final transaction, not the
+   // captured pre-blur React draft. Preserve unedited original HTML exactly.
+   const editorHtml=readHtml.current?.(),html=editorHtml!==undefined&&(htmlEdited.current||editorHtml!==normalizedInitial.current)?editorHtml:draft.html
+   const titleInput=root.current?.querySelector<HTMLInputElement>('[aria-label="Note title"]'),topicInput=root.current?.querySelector<HTMLInputElement>('[aria-label="Topic / tags"]')
+   const name=titleInput?.value??draft.row.name,label=topicInput?.value??draft.row.label??''
+   const latest={...draft,row:{...draft.row,name,label},html}
+   if(html!==draft.html||name!==draft.row.name||label!==(draft.row.label??''))update(latest)
+   if(!name.trim()){setError('Enter a note title.');titleInput?.focus();return false}
+   const row=await saveCollectionItemWithProgress({...latest.row,name:name.trim(),label:label.trim(),html:latest.html,updated:Date.now()},[...latest.assets.values()],latest.base,latest.queued)
    toast('Saved locally.');try{await finishRecovery();setRecoveryStatus('')}catch{journal.current?.abandon();journal.current=null;setRecoveryStatus('Note saved. Old recovery cleanup failed; it cannot overwrite the saved note.')}
    busyRef.current=false;clear();setQuery('');setCollapsed(new Set());onOpenChild(row.id);void noteRecoveryOffer(id).then(setRecoveryOffer).catch(()=>{});return true
   }catch(e){setError(e instanceof Error?e.message:'Unable to save note. Your draft is still here.');return false}
@@ -210,7 +222,7 @@ export default function NotesCollection({id,childId,onOpenChild,onOpenFile,activ
    const draft=await restoreNotesRecovery(current)
    if(!live.current||offerRef.current!==current||editRef.current){releaseRecoveryReservation(draft);return}
    if(!beginJournal(current.summary.revision,draft.reservation)){releaseRecoveryReservation(draft);throw Error('Recovery could not be opened. Review it again.')}
-   editorReady(false);setPreview(false);setRecoveryOffer(undefined);update(draft)
+   resetEditorSnapshot();editorReady(false);setPreview(false);setRecoveryOffer(undefined);update(draft)
    setRecoveryStatus('Recovery restored into an unsaved draft. Choose Save to commit it.')
   }catch(e){setRecoveryStatus((e as Error).message);void noteRecoveryOffer(id).then(setRecoveryOffer).catch(()=>{})}
   finally{busyRef.current=false;setRecoveryBusy(false);syncGuard()}
@@ -231,7 +243,7 @@ export default function NotesCollection({id,childId,onOpenChild,onOpenFile,activ
    <label className="notes-topic-field">Topic / tags<input aria-label="Topic / tags" list={listId} value={editing.row.label??''} maxLength={500} disabled={saving} placeholder="Optional topic, tags" onChange={e=>updateField({label:e.target.value})}/></label>
    <datalist id={listId}>{topics.map(t=><option key={t} value={t}/>)}</datalist>
    <B label={preview?'Edit draft':'Preview draft'} disabled={saving||attachmentBusy||!ready} on={()=>setPreview(v=>!v)}>{preview?'Edit':'Preview'}</B>
-   <fieldset className="notes-editor-fields" disabled={saving||recoveryBusy} inert={saving||recoveryBusy||preview} style={preview?{display:'none'}:undefined}><LazyOutletBoundary label="Note editor"><Suspense fallback={<p role="status">Opening editor…</p>}><Editor initial={editing.html} flowchartLinkOwner={id} onChange={updateHtml} storeAttachment={stage} resolveAttachment={async asset=>editRef.current?.assets.get(asset)} onAttachmentBusy={setAttachment} onReady={editorReady}/></Suspense></LazyOutletBoundary></fieldset>{preview&&<section aria-label="Note draft preview"><Rich html={editing.html} resolveAttachment={resolvePreview}/></section>}
+   <fieldset className="notes-editor-fields" disabled={saving||recoveryBusy} inert={saving||recoveryBusy||preview} style={preview?{display:'none'}:undefined}><LazyOutletBoundary label="Note editor"><Suspense fallback={<p role="status">Opening editor…</p>}><Editor initial={editing.html} flowchartLinkOwner={id} onChange={updateHtml} onReadHtml={bindEditorSnapshot} storeAttachment={stage} resolveAttachment={async asset=>editRef.current?.assets.get(asset)} onAttachmentBusy={setAttachment} onReady={editorReady}/></Suspense></LazyOutletBoundary></fieldset>{preview&&<section aria-label="Note draft preview"><Rich html={editing.html} resolveAttachment={resolvePreview}/></section>}
    <section className="notes-linked-stickies" aria-label="Queued linked stickies">
     <div className="row notes-linked-heading"><h2>New sticky drafts ({editing.queued.length})</h2><B label="Add queued linked sticky" disabled={saving||editing.queueOpen} on={()=>{const d=editRef.current;if(d&&!d.queueOpen&&!busyRef.current)update({...d,queueOpen:true,nestedSticky:{destination:"",name:"",colour:"yellow",html:"<p></p>"}})}}>Add sticky</B></div>
     {editing.queued.map(x=><div className="notes-linked-paper" data-colour={x.color||'yellow'} key={x.id}><strong>{title(x)}</strong><div dangerouslySetInnerHTML={{__html:clean(x.html||'')}}/><small className="notes-linked-destination" title={displayPath(x.parentId)}><Link2 size={13} aria-hidden="true"/> {displayPath(x.parentId)}</small><B label={'Remove queued sticky '+title(x)} disabled={saving} on={()=>{const d=editRef.current;if(d&&!busyRef.current)update({...d,queued:d.queued.filter(y=>y.id!==x.id)})}}>Remove draft</B></div>)}
