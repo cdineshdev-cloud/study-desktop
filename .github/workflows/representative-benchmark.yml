@@ -2,7 +2,7 @@ name: Isolated mixed WebP browser benchmark
 on:
   push:
     branches: [paper-scan-benchmark]
-    paths: ['.github/workflows/representative-benchmark.yml']
+    paths: ['.github/workflows/representative-benchmark.yml', 'tests/benchmark/mixed-webp-browser.mjs']
   workflow_dispatch:
     inputs:
       fixture:

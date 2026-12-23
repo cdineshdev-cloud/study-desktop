@@ -21,7 +21,7 @@ const disk=async()=>{const s=await statfs(scratch);return s.bavail*s.bsize}
 const required=estimatedMedia*7+3*1024**3 // source+stage+OPFS+download+temporary copies and 3GiB free reserve.
 const traceEnabled=process.env.STUDY_BENCH_PHASE_TRACE!=='0'
 const restartAfterIngest=process.env.STUDY_BENCH_RESTART_AFTER_INGEST==='YES'
-const report={schemaVersion:3,runMode:restartAfterIngest?'cold-process-restart-after-ingest':'continuous-ingest-and-backup',status:'started',phaseTraceEnabled:traceEnabled,environment:{platform:process.platform,arch:process.arch,node:process.version,cpu:cpus()[0]?.model,logicalCPUs:cpus().length,runner:process.env.RUNNER_OS||'local',memory:memory()},fixture:{requestedImages:count,cardsPerImage:perImage,dataset:'Deterministic standard browser-encoded PNG/JPEG mix: 3 screenshots, 2 diagrams, 1 scanned note, 2 photo-like PNG, 2 photo-like JPEG per ten. Accepted original input vs stored WebP vs portable archive; synthetic patterns, not actual user photography.'},requiredFreeDiskBytes:required,availableFreeDiskBytes:await disk(),measurements:{},limitations:['Disposable desktop Chromium profile, not a physical Android/iOS device','Seed bypasses CRUD to isolate bulk backup timing; actual production build UI/worker used for timed backup and restore','Timing excludes separate original generation, actual ingestion optimization and independent verification; stage + activation includes app verification and reload, not human typing delay','Single sample, not universal reduction or speed; all eligible fixture images must succeed, failures abort instead of reducing denominator; browser PNG pHYs only removed before original baseline, no unfiltered inflation; negative metadata/animation tested separately in upload gate']}
+const report={schemaVersion:3,runMode:restartAfterIngest?'cold-process-restart-after-ingest':'continuous-ingest-and-backup',status:'started',phaseTraceEnabled:traceEnabled,environment:{platform:process.platform,arch:process.arch,node:process.version,cpu:cpus()[0]?.model,logicalCPUs:cpus().length,runner:process.env.RUNNER_OS||'local',memory:memory()},fixture:{requestedImages:count,cardsPerImage:perImage,dataset:'Deterministic standard browser-encoded PNG/JPEG mix: 3 screenshots, 2 diagrams, 1 scanned note, 2 photo-like PNG, 2 photo-like JPEG per ten. Accepted original input vs stored WebP vs portable archive; synthetic patterns, not actual user photography.',sourceNormalization:{photoPNG:{width:768,height:576,previousWidth:896,previousHeight:672,reason:'The previous 896×672 synthetic photo-PNG source could exceed the existing 1.05MB source limit before ingestion (observed 1,150,955 bytes). Apply the same fixed dimensions to every photo PNG before original-source encoding and measurement; no selective retries or removed images.'},photoJPEG:{width:896,height:672,unchanged:true},sourceMinBytes:1000,sourceMaxBytes:1050000,categoryMixUnchanged:true}},requiredFreeDiskBytes:required,availableFreeDiskBytes:await disk(),measurements:{},limitations:['Disposable desktop Chromium profile, not a physical Android/iOS device','Seed bypasses CRUD to isolate bulk backup timing; actual production build UI/worker used for timed backup and restore','Timing excludes separate original generation, actual ingestion optimization and independent verification; stage + activation includes app verification and reload, not human typing delay','Single sample, not universal reduction or speed; all eligible fixture images must succeed, failures abort instead of reducing denominator; browser PNG pHYs only removed before original baseline, no unfiltered inflation; negative metadata/animation tested separately in upload gate']}
 let server,context,page,cdp,timer,diagnosticPhase='initial',sampling=false,heapTimedOut=false
 const profilePath=join(scratch,'profile'),diagnostics={samples:[],peakChromiumRssBytes:0,peakRendererRssBytes:0,peakV8BackingStorageBytes:0,crashes:[],visiblePhaseEvents:[],notes:'RSS sum can double-count shared pages; cgroup paths may be unavailable. Periodic sampling is diagnostic and included in wall-clock timings.'}
 report.memoryDiagnostics=diagnostics
@@ -103,6 +103,7 @@ try{
   heapTimedOut=false;cdp=await context.newCDPSession(page).catch(()=>null)
   await page.exposeBinding('__studyMemoryMilestone',async(_source,label)=>sampleMemory(String(label))).catch(()=>{})
   await page.exposeBinding('__studyPhaseEvent',(_source,phase)=>{if(diagnostics.visiblePhaseEvents.length<120)diagnostics.visiblePhaseEvents.push(phase)}).catch(()=>{})
+  await page.exposeBinding('__studyBenchmarkImageEvent',(_source,event)=>console.log('MIXED_IMAGE '+JSON.stringify(event)))
  }
  await launchProfile()
  await page.goto(url,{waitUntil:'domcontentloaded'});await button(page,'Create or manage desktop').waitFor()
@@ -155,7 +156,7 @@ try{
   // scanned note, 10% JPEG whiteboard. Note identifiers and geometry vary.
   const makeImage=async n=>{
    const cat=n%10<3?'screenshot':n%10<5?'diagram':n%10<6?'scanned-png':n%10<8?'photo-png':'photo-jpeg'
-   const width=cat==='screenshot'||cat==='diagram'?1280:cat.startsWith('photo')?896:768,height=cat==='screenshot'||cat==='diagram'?800:cat.startsWith('photo')?672:640
+   const width=cat==='screenshot'||cat==='diagram'?1280:cat==='photo-jpeg'?896:768,height=cat==='screenshot'||cat==='diagram'?800:cat==='photo-jpeg'?672:cat==='photo-png'?576:640
    const canvas=new OffscreenCanvas(width,height),ctx=canvas.getContext('2d',{willReadFrequently:true,colorSpace:'srgb'})
    if(!ctx)throw Error('Canvas unavailable')
    try{
@@ -205,9 +206,11 @@ try{
    if(performance.now()>seedDeadline)throw Error('Representative fixture seed/optimizer exceeded bounded 15-minute deadline')
    let t=performance.now(),original=await makeImage(n);generationElapsedMs+=performance.now()-t
    const source=original.blob
-   if(source.size>1050000||source.size<1000)throw Error('Representative source outside documented 1KB–1.05MB range: '+source.size)
+   await window.__studyBenchmarkImageEvent({phase:'source',index:n,category:original.cat,sourceBytes:source.size,dimensions:[original.width,original.height]})
+   if(source.size>1050000||source.size<1000)throw Error('Representative source outside documented 1KB–1.05MB range at index '+n+' category '+original.cat+': '+source.size)
    const originalHash=await digest(await source.arrayBuffer())
    t=performance.now();const result=await optimize(source);workerElapsedMs+=performance.now()-t
+   await window.__studyBenchmarkImageEvent({phase:'worker',index:n,category:original.cat,sourceBytes:source.size,kind:result.kind,decision:result.mode??(result.kind==='optimized'?'lossless':'rejected'),storedBytes:result.bytes?.byteLength??null,reason:result.reason??null})
    if(result.kind!=='optimized'||!(result.bytes instanceof ArrayBuffer)||!result.bytes.byteLength)throw Error('Eligible synthetic '+original.cat+' upload rejected '+n+': '+(result.reason||'invalid result'))
    const photo=result.mode==='photo';if(photo&&!original.cat.startsWith('photo'))throw Error('Study image was destructively classified as photo: '+n)
    const paper=result.mode==='paper';if(paper&&original.cat!=='scanned-png')throw Error('Paper optimization escaped scanned PNG class '+n)
@@ -237,7 +240,7 @@ try{
      metrics={mae:sum/(w*h),psnr:sq===0?99:10*Math.log10(255*255*w*h/sq),maxChannelDelta:max,protectedCount,changed,protectedExact:true};if(!changed||!protectedCount||metrics.psnr<45||metrics.mae>1.2)throw Error('Independent paper quality gate failed '+JSON.stringify({n,metrics}))
     }
     if(photo){let sum=0,sq=0,count=0;const hist=new Uint32Array(256);for(let i=0;i<a.data.length;i+=4){if(a.data[i+3]!==255||b.data[i+3]!==255)throw Error('Photo alpha changed');for(let k=0;k<3;k++){const d=Math.abs(a.data[i+k]-b.data[i+k]);sum+=d;sq+=d*d;hist[d]++;count++}}let h=0,p95=0;for(;p95<255;p95++){h+=hist[p95];if(h>=count*.95)break}metrics={mae:sum/count,psnr:sq===0?99:10*Math.log10(255*255/(sq/count)),p95};if(metrics.mae>6||metrics.psnr<32||metrics.p95>16)throw Error('Independent visual quality gate failed '+JSON.stringify({n,metrics}))}
-    sampleVerifyElapsedMs+=performance.now()-t;pixelSamples.push({index:n,category:original.cat,decision,sourceRGBAHash:a.rgbaSha,storedRGBAHash:b.rgbaSha,metrics,sourceDimensions:[original.width,original.height],storedDimensions:[b.w,b.h]})}
+    sampleVerifyElapsedMs+=performance.now()-t;const proof={index:n,category:original.cat,decision,sourceRGBAHash:a.rgbaSha,storedRGBAHash:b.rgbaSha,metrics,sourceDimensions:[original.width,original.height],storedDimensions:[b.w,b.h]};pixelSamples.push(proof);await window.__studyBenchmarkImageEvent({phase:'independent-verified',...proof})}
    const name='qa-image-'+pad(n)+'.webp'
    originalStats.push({id:'qa-asset-'+pad(n),name:'qa-image-'+pad(n)+(source.type==='image/jpeg'?'.jpg':'.png'),mime:source.type,size:source.size,sha256:originalHash,category:original.cat,decision})
    return {blob:chosen,name,hash:selectedHash}
