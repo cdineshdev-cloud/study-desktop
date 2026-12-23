@@ -1,7 +1,7 @@
 name: Isolated body-index application scale timing
 on:
   push:
-    branches: [qa-body-index-scale-25k, qa-body-index-scale-100k, qa-body-index-preflight-25k]
+    branches: [qa-body-index-scale-25k, qa-body-index-scale-100k, qa-body-index-preflight-25k, qa-body-index-preflight-100k]
 permissions:
   contents: read
 concurrency:
@@ -27,7 +27,7 @@ jobs:
         env:
           STUDY_PLAYWRIGHT_MODULE: ${{ github.workspace }}/qa/browser/node_modules/playwright
           STUDY_BODY_SCALE_RUN: 'YES'
-          STUDY_BODY_SCALE_RECORDS: ${{ github.ref_name == 'qa-body-index-scale-100k' && '98500' || '25000' }}
+          STUDY_BODY_SCALE_RECORDS: ${{ (github.ref_name == 'qa-body-index-scale-100k' || github.ref_name == 'qa-body-index-preflight-100k') && '98500' || '25000' }}
           STUDY_BODY_SCALE_SAMPLES: '3'
           STUDY_BODY_SCALE_REPORT: ${{ runner.temp }}/body-index-scale-report.json
         run: node tests/benchmark/body-index-scale-browser.mjs dist
