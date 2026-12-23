@@ -29,7 +29,7 @@ async function createFolder(page,scope,name){
  const dlg=await wait(page.locator('dialog[open]'));await dlg.locator('input[name=name]').fill(name)
  await btn(dlg,'Create').click();await dlg.waitFor({state:'hidden'})
 }
-async function keyboardFinderItems(page,scope){
+async function keyboardFinderItems(page,scope,phone){
  await wait(btn(scope,'Finder QA Alpha — Folder'));await wait(btn(scope,'Finder QA Beta — Folder'))
  const tiles=scope.locator('.file-tile')
  assert.equal(await tiles.count(),2,'Expected exactly the two synthetic Finder items')
@@ -105,6 +105,55 @@ async function keyboardFinderItems(page,scope){
  await page.waitForFunction(id=>document.activeElement?.closest('[data-file-id]')?.dataset.fileId===id&&document.activeElement?.classList.contains('file-tile'),lastId)
  assert.ok(await focused(last),'dialog cancellation returns to selected origin')
  assert.equal(await tiles.count(),2);assert.deepEqual(await stored(),before,'Keyboard context inspection must not write either record')
+ // Native nested navigation and independent child-window identity. Preserve
+ // both synthetic records and the already-verified keyboard assertions.
+ const key=await scope.getAttribute('data-win'),parentId=await scope.getAttribute('data-entry-id')
+ const alpha=btn(scope,'Finder QA Alpha — Folder'),beta=btn(scope,'Finder QA Beta — Folder')
+ const idOf=loc=>loc.evaluate(el=>el.closest('[data-file-id]').dataset.fileId)
+ const alphaId=await idOf(alpha),betaId=await idOf(beta)
+ const activeId=id=>page.locator('.window.active:not([hidden])[data-entry-id='+JSON.stringify(id)+']')
+ const parentActive=async()=>{await wait(activeId(parentId));assert.equal(await activeId(parentId).getAttribute('data-win'),key)}
+ await alpha.focus();await page.keyboard.press('Escape');await selection(false,false)
+ if(phone)await alpha.tap();else await alpha.dblclick()
+ await wait(activeId(alphaId))
+ assert.equal(await activeId(alphaId).getAttribute('data-win'),key,'ordinary folder open must retain the same window')
+ assert.equal(await page.locator('[data-win]').count(),1)
+ const back=btn(scope.locator(phone?':scope > header':'.finder-breadcrumb'),'Back')
+ if(phone)await back.tap();else await back.click()
+ await parentActive();assert.equal(await page.locator('[data-win]').count(),1)
+ await wait(beta)
+ if(phone){
+  // Focus exposes the existing compact action without relying on a hidden
+  // pointer target; the actual menu opening remains a native touch tap.
+  const action=btn(scope,'Actions for Finder QA Beta')
+  await action.focus();await action.tap()
+ }else{await beta.focus();await page.keyboard.press('Shift+F10')}
+ await wait(menu)
+ const separate=menu.getByRole('menuitem',{name:'Open in New Window',exact:true})
+ if(phone)await separate.tap();else await separate.press('Enter')
+ await wait(activeId(betaId))
+ const childKey=await activeId(betaId).getAttribute('data-win'),child=page.locator('[data-win='+JSON.stringify(childKey)+']')
+ assert.notEqual(childKey,key,'separate action must create an independent child window')
+ assert.equal(await page.locator('[data-win]').count(),2)
+ assert.equal(await scope.getAttribute('data-entry-id'),parentId,'new window must not navigate original folder')
+ if(phone)assert.equal(await page.locator('.window:not([hidden])').count(),1,'mobile must display one active fullscreen window')
+ const showWindow=async label=>{
+  const dock=page.locator('#dock')
+  if(!await dock.isVisible()){const handle=btn(page,'Show open windows');if(phone)await handle.tap();else await handle.click()}
+  const item=await wait(btn(dock,'Show '+label));if(phone)await item.tap();else await item.click()
+ }
+ await showWindow('Finder keyboard QA');await parentActive()
+ assert.equal(await child.getAttribute('data-entry-id'),betaId)
+ assert.equal(await page.locator('[data-win]').count(),2)
+ await showWindow('Finder QA Beta');await wait(activeId(betaId))
+ assert.equal(await activeId(betaId).getAttribute('data-win'),childKey)
+ const closeChild=btn(child.locator(':scope > header'),'Close window')
+ if(phone)await closeChild.tap();else await closeChild.click()
+ await child.waitFor({state:'detached'});await parentActive()
+ assert.equal(await page.locator('[data-win]').count(),1)
+ assert.equal(await scope.getAttribute('data-entry-id'),parentId)
+ assert.deepEqual(await stored(),before,'nested navigation and separate window must not mutate the folder records')
+ console.log('PASS native nested folder same-window navigation, separate child window, Dock restoration and exact child close')
  console.log('PASS actual trusted keyboard Finder selection, sparse focus, menu Tab/Shift+Tab escape, Home/End, and exact Properties cancellation')
 }
 
@@ -124,7 +173,7 @@ try{
   const win=page.locator('.window.active:not([hidden])'),key=await win.getAttribute('data-win'),scope=page.locator('[data-win='+JSON.stringify(key)+']')
   await createFolder(page,scope,'Finder QA Alpha');await createFolder(page,scope,'Finder QA Beta')
   assert.equal(await page.locator('[data-win]').count(),1,'opening folder fixtures must not open other windows')
-  await keyboardFinderItems(page,scope)
+  await keyboardFinderItems(page,scope,phone)
   assert.equal(await scope.getAttribute('data-win'),key);assert.equal(await page.locator('[data-win]').count(),1)
   assert.deepEqual(errors,[]);assert.deepEqual(unexpectedRequests,[])
   console.log('FINDER_KEYBOARD_VERIFIED '+JSON.stringify({viewport:page.viewportSize(),phone,trustedKeyboard:true,recordsUnchanged:true,focusEscapes:true}))

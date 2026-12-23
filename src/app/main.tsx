@@ -84,6 +84,17 @@ function WallpaperUploadButton({close}:{close:()=>void}){
 /** The gallery is a transient form, never a preference write until Apply.
  * Preview reuses the live custom URL if possible; otherwise owns exactly its
  * own short-lived URL to the existing stored BLOB. */
+function SvgWallpaperButton({close}:{close:()=>void}){
+ return <B label="Paste SVG wallpaper" on={()=>{
+  if(wallpaperUploadInProgress){toast('Wait for the current wallpaper to finish saving.');return}
+  if(document.querySelector('dialog[aria-label="Paste SVG wallpaper"]'))return
+  modal('Paste SVG wallpaper',<><label>SVG code<textarea name="svg" aria-label="SVG code" required maxLength={65536} rows={8} spellCheck={false} autoCapitalize="off" placeholder={'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720">…</svg>'}/></label><p className="muted">Static shapes and solid colors only. Gradients, filters, scripts, images, animation and URLs are unavailable. The wallpaper is rasterized and saved locally as compressed WebP.</p></>,'Save wallpaper',async form=>{
+   if(wallpaperUploadInProgress)throw Error('Wait for the current wallpaper to finish saving.')
+   const end=beginAttachmentIngestion()
+   try{const {rasterizeSvgWallpaper}=await import('../features/media/svg-wallpaper');const image=await rasterizeSvgWallpaper(String(form.get('svg')??''));await uploadWallpaper(image,close)}finally{end()}
+  },false,'svg-wallpaper-dialog')
+ }}>Paste SVG code</B>
+}
 function WallpaperGallery(){
  const custom=prefs.custom
  const [preview,setPreview]=useState(()=>custom&&wallpaperAssetId===custom&&wallpaperUrl?wallpaperUrl:'')
@@ -110,7 +121,7 @@ function WallpaperGallery(){
 }
 function preferences(){
  if(wallpaperUploadInProgress){toast('Wait for the current wallpaper to finish saving.');return}
- modal('Appearance',close=><><WallpaperGallery/><WallpaperUploadButton close={close}/>
+ modal('Appearance',close=><><WallpaperGallery/><WallpaperUploadButton close={close}/><SvgWallpaperButton close={close}/>
  <label>Theme<select name="theme" defaultValue={prefs.theme}>{['System','Light','Dark','Focus','Retro','Sketch','Notebook','Index Cards'].map(x=><option key={x}>{x}</option>)}</select></label>
  <label>Icon size<input type="range" name="size" min="45" max="100" defaultValue={prefs.size}/></label>
  <label>Grid spacing<input type="range" name="gap" min="4" max="28" defaultValue={prefs.gap}/></label>

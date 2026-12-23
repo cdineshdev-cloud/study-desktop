@@ -111,7 +111,11 @@ async function validateRecord(r:Record,s:RecoveryScope){
    if(!legacy||await rasterIdentity(a.name,a.blob)!==a.id||!await exactStoredRaster(a.name,a.blob,committed[i]))throw Error('A staged attachment ID is already committed. Recovery cannot overwrite it.')
   }
  }
- for(const asset of r.assets){if(legacy&&(asset.blob.type!=='image/webp'||asset.blob.size>300000)||!inspectRaster(new Uint8Array(await asset.blob.arrayBuffer()),asset.blob.type,true).eligible)throw Error('A recovery attachment is damaged or unsupported. No partial restore was made.')}
+ // HD is a user-confirmed WebP choice, with no new journal wire fields.
+ // Enforce the same staging envelope during recovery, plus the existing
+ // whole-record budget and raster integrity checks.
+ if(legacy&&r.assets.some(a=>a.blob.size>300000)&&r.assets.reduce((n,a)=>n+a.blob.size,0)>12*1024*1024)throw Error('HD recovery attachments exceed the safe draft budget.')
+ for(const asset of r.assets){if(legacy&&asset.blob.type!=='image/webp'||!inspectRaster(new Uint8Array(await asset.blob.arrayBuffer()),asset.blob.type,true).eligible)throw Error('A recovery attachment is damaged or unsupported. No partial restore was made.')}
  const template=document.createElement('template');template.innerHTML=r.html
  const staged=new Set(r.assets.map(a=>a.id)),refs=[...new Set(Array.from(template.content.querySelectorAll<HTMLElement>('figure[data-asset]'),f=>f.dataset.asset??'').filter(a=>!staged.has(a)))]
  if(refs.length&&(await db.assets.bulkGet(refs)).some(x=>!x))throw Error('A referenced saved attachment is missing.')
