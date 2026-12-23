@@ -1651,3 +1651,8 @@ body:has(#toast:not([hidden])) #root:has(.window.active:not([hidden])) .dynamic-
 .sticky-inline-actions button{color:#493d28;min-height:27px;padding:3px 7px;font-size:.75rem;box-shadow:none}
 .sticky-inline-actions button:last-child{font-weight:650;background:#68532322}
 @media(max-width:650px),(pointer:coarse){.sticky-inline-actions button{min-height:44px;min-width:48px}}
+
+/* Single-selection actions are for touch. On fine-pointer desktop the existing
+   file ellipsis/context menu remains, avoiding grid movement between the two
+   clicks of a desktop double-click. Explicit multi-select still shows its bar. */
+@media(min-width:651px) and (pointer:fine){.finder-window>.finder-selection.single-selection{display:none}}
