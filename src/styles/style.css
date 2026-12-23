@@ -2245,7 +2245,8 @@ dialog.spotlight>form>[role=alert]:empty{display:none}
 }
 .notes-collection .notes-editor-header>button {
  justify-self:start;
- min-height:36px;
+ min-height:44px;
+ min-width:44px;
  padding-inline:12px;
  font-weight:600;
 }
