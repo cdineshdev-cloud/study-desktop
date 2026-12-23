@@ -62,7 +62,7 @@ try{
  await pick('large.png',large);await hd();await stage('large.png')
  await win.getByText('Recovery checkpoint kept locally. Save is still required.',{exact:true}).waitFor()
  // Simulate abrupt tab termination; the next offline tab restores only a draft.
- const saved=await snapshot(page),next=await context.newPage();await page.close({runBeforeUnload:false});page=next;listen(page);await page.goto(url,{waitUntil:'domcontentloaded'});await ready(page);win=await open(page)
+ const saved=await snapshot(page),next=await context.newPage();await page.close({runBeforeUnload:false});page=next;listen(page);await page.goto(url,{waitUntil:'domcontentloaded'});await ready(page);const review=page.getByRole('dialog',{name:'Recovery drafts',exact:true});await review.waitFor({state:'visible'});await btn(review,'Review recovery '+name).click();await review.waitFor({state:'hidden'});win=page.locator('.window.active:not([hidden])');await win.waitFor({state:'visible'});assert.equal(await win.getAttribute('data-entry-id'),before.row.id)
  await btn(win,'Restore recovery draft').click();await win.locator('img[alt="large.png"]').waitFor();await assertLegacyUncommitted(win,before)
  const after=await saveLegacyDraft(win,before);assert.equal(after.assetIds.length,3);assert.equal((await snapshot(page)).assets.length,3)
  const full=await verifyPixels(page,'full.png',small),cut=await verifyPixels(page,'crop.png',crop),big=await verifyPixels(page,'large.png',large);assert.ok(full.equal&&cut.equal&&big.equal);assert.deepEqual([full.width,full.height,cut.width,cut.height,big.width,big.height],[2,2,1,1,384,384]);assert.ok(big.size>300000)
