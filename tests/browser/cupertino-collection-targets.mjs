@@ -185,6 +185,40 @@ try{
  await btn(page,'QA Notes.notes — Notes File').waitFor()
 
  let win=await open('notes','QA Notes.notes','Notes File');await btn(win,'Open note QA note').click();await btn(win,'Edit note').click()
+ // Actual Chromium resize emulates the visual space lost to a soft keyboard;
+ // it does not claim to exercise a native Android/iOS keyboard.
+ phase='Note keyboard resize, focus and explicit Save/Cancel'
+ const phone={width:320,height:568,top:0,right:0,bottom:0,left:0}
+ await viewport(phone)
+ const editor=win.locator('.editor.tiptap[contenteditable=true]')
+ await editor.waitFor()
+ await editor.evaluate(el=>{el.focus({preventScroll:true});const range=document.createRange();range.selectNodeContents(el);range.collapse(false);const sel=window.getSelection();sel.removeAllRanges();sel.addRange(range)})
+ await page.keyboard.insertText(' — தமிழ் விசைப்பலகை')
+ const selection=()=>editor.evaluate(el=>{const sel=window.getSelection();return {focused:document.activeElement===el,text:el.textContent,anchor:sel?.anchorOffset,focus:sel?.focusOffset}})
+ const before=await selection()
+ assert.ok(before.focused&&before.text.endsWith('தமிழ் விசைப்பலகை'),'Tamil text and focus before shrink')
+ await viewport({...phone,height:295})
+ await page.waitForFunction(()=>{
+  const el=document.querySelector('.window.active:not([hidden]) .editor.tiptap[contenteditable=true]'),sel=window.getSelection(),vv=window.visualViewport
+  if(!el||document.activeElement!==el||!sel?.rangeCount||!el.contains(sel.focusNode))return false
+  const r=sel.getRangeAt(0).getBoundingClientRect(),top=vv?.offsetTop??0,bottom=top+(vv?.height??innerHeight)
+  return r.height>0&&r.top>=top-1&&r.bottom<=bottom+1
+ })
+ assert.deepEqual(await selection(),before,'resize must preserve focus, selection and Tamil text')
+ await page.keyboard.insertText(' தொடர்ந்து')
+ await viewport(phone)
+ assert.ok((await selection()).text.endsWith('தமிழ் விசைப்பலகை தொடர்ந்து'),'typing continues after resize')
+ await btn(win,'Save note').click();await btn(win,'Edit note').waitFor()
+ await btn(win,'Edit note').click()
+ await editor.waitFor();assert.ok((await editor.textContent()).endsWith('தமிழ் விசைப்பலகை தொடர்ந்து'),'manual Save survives reopening')
+ // Leave focus on a non-editor control. A subsequent synthetic shrink/restore
+ // must not steal it or alter the saved text.
+ const title=win.getByRole('textbox',{name:'Note title'})
+ await title.focus()
+ await viewport({...phone,height:295});await viewport(phone)
+ assert.ok(await title.evaluate(el=>document.activeElement===el),'non-editor focus retained')
+ assert.ok((await editor.textContent()).endsWith('தமிழ் விசைப்பலகை தொடர்ந்து'),'non-editor resize preserves saved text')
+ console.log('CUPERTINO_NOTE_KEYBOARD resize 320×568→295→568, Tamil caret and explicit Save passed')
  await checks('Note editor', [['Note title',win.getByRole('textbox',{name:'Note title'}),{font:true}],['Save note',btn(win,'Save note')],['Cancel note editing',btn(win,'Cancel note editing')],...await richControls(win)],{win})
  await btn(win,'Cancel note editing').click();await close(win)
 
