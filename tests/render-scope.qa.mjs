@@ -1,3 +1,4 @@
+import {openDesktopActionsDOM,openDesktopSpotlightDOM} from './desktop-actions-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
@@ -57,7 +58,7 @@ async function test(name,fn){console.log('RUN',name);try{await fn();results.push
 const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+label+'"]')
 const active=()=>document.querySelector('.window.active:not([hidden])')
 const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
-async function click(label,scope=document){const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
+async function click(label,scope=document){if(label==='Desktop actions'){openDesktopActionsDOM();await new Promise(r=>setTimeout(r,50));return}const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
 async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
 const dialog=()=>document.querySelector('dialog[open]')
 function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))}
@@ -65,7 +66,7 @@ async function submit(text){const d=await until(dialog,'dialog');const b=await u
 async function create(kind,name,root=false){
  await sleep(250)
  const parent=root?document:await until(active,'active folder')
- await click(root?'Create or manage desktop':'Create item',parent)
+ await click(root?'Desktop actions':'Create item',parent)
  await menu('New '+kind)
  const input=await until(()=>dialog()?.querySelector('input[name=name]'),'name input')
  setValue(input,name);await submit('Create');await until(()=>!dialog(),'dialog saved')
@@ -76,7 +77,7 @@ async function selectFile(file){
  pick.dispatchEvent(new Event('change',{bubbles:true}));await sleep(60)
 }
 async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
-async function backupPanel(){await click('Create or manage desktop');await menu('Backup & Restore');await until(dialog,'backup panel')}
+async function backupPanel(){await click('Desktop actions');await menu('Backup & Restore');await until(dialog,'backup panel')}
 try{
  console.log('Bundling actual React application and store')
  await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error',plugins:[profilePlugin]})
@@ -98,7 +99,7 @@ try{
  const show=async label=>{await click('Show '+label,document.querySelector('#dock'));await sleep(80)}
  const saved=async id=>{await until(()=>!module.draft.has(id),'draft saved '+id);await sleep(80)}
  await test('Fixture opens two folders, two note editors, concept and deck through actual entry',async()=>{
-  await until(()=>button('Create or manage desktop'),'desktop ready');await module.put(...fixtures)
+  await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'desktop ready');await module.put(...fixtures)
   const desktop=document.querySelector('#desktop')
   await click('Folder A — Folder',desktop);await until(()=>activeId()==='folder-a','folder A')
   await click('Note A — Note',win('folder-a'));await until(()=>win('note-a')?.querySelector('.editor.tiptap')?.editor,'note A editor')
@@ -132,7 +133,7 @@ try{
  await test('Ancestor label, child move and trash close update precisely; global Spotlight remains live',async()=>{
   await module.patch('folder-b',{name:'Folder B renamed',updated:Date.now()});await until(()=>win('folder-b')?.getAttribute('aria-label')==='Folder B renamed','ancestor label')
   await module.transfer(['note-b'],'folder-a');await until(()=>inWindow('folder-a','Note B — Note')&&!inWindow('folder-b','Note B — Note'),'move reflected in both folders')
-  await click('Spotlight search',document.querySelector('#desktop'));const input=await until(()=>dialog()?.querySelector('input[aria-label="Search Study Desktop"]'),'Spotlight input')
+  openDesktopSpotlightDOM();const input=await until(()=>dialog()?.querySelector('input[aria-label="Search Study Desktop"]'),'Spotlight input')
   setValue(input,'body revision 2');await until(()=>button('Open Renamed A',dialog()),'search found body')
   await measured('spotlight-content-change',async()=>{await module.patch('note-a',{html:'<p>Updated body no original phrase</p>',updated:Date.now()});await until(()=>dialog()?.textContent.includes('No matching items.'),'search refreshed')})
   dialog().close();await sleep(80)

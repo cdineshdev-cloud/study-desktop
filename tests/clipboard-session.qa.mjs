@@ -1,3 +1,4 @@
+import {openDesktopActionsDOM} from './desktop-actions-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
@@ -11,7 +12,7 @@ const qaDeps=process.argv[2];if(!qaDeps)throw Error('Pass absolute test-only nod
 const req=createRequire(join(resolve(qaDeps),'..','package.json'))
 const {JSDOM,VirtualConsole}=req('jsdom')
 const fake=req('fake-indexeddb')
-const dom=new JSDOM('<!doctype html><html><body><div id="root"></div><div id="warning" hidden></div><div id="toast" hidden></div></body></html>',{url:'https://qa-study-desktop.invalid/',pretendToBeVisual:true,virtualConsole:new VirtualConsole()})
+const dom=new JSDOM('<!doctype html><html><body><main id="root"></main><div id="warning" hidden></div><div id="toast" hidden></div></body></html>',{url:'https://qa-study-desktop.invalid/',pretendToBeVisual:true,virtualConsole:new VirtualConsole()})
 const set=(k,v)=>Object.defineProperty(globalThis,k,{value:v,writable:true,configurable:true})
 set('window',dom.window);set('document',dom.window.document);set('navigator',dom.window.navigator);set('localStorage',dom.window.localStorage);set('location',dom.window.location)
 for(const k of ['HTMLElement','HTMLInputElement','HTMLSelectElement','Element','Text','Node','DOMParser','MutationObserver','CustomEvent','Event','MouseEvent','KeyboardEvent','Range','Selection','FormData','DOMRect','HTMLDialogElement'])set(k,dom.window[k])
@@ -56,7 +57,7 @@ async function test(name,fn){console.log('RUN',name);try{await fn();results.push
 const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+label+'"]')
 const active=()=>document.querySelector('.window.active:not([hidden])')
 const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
-async function click(label,scope=document){const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
+async function click(label,scope=document){if(label==='Desktop actions'){openDesktopActionsDOM();await new Promise(r=>setTimeout(r,50));return}const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
 async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
 const dialog=()=>document.querySelector('dialog[open]')
 function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))}
@@ -64,7 +65,7 @@ async function submit(text){const d=await until(dialog,'dialog');const b=await u
 async function create(kind,name,root=false){
  await sleep(250)
  const parent=root?document:await until(active,'active folder')
- await click(root?'Create or manage desktop':'Create item',parent)
+ await click(root?'Desktop actions':'Create item',parent)
  await menu(kind==='Flashcard File'?'New Terms File (.terms)':'New '+kind)
  const input=await until(()=>dialog()?.querySelector('input[name=name]'),'name input')
  setValue(input,name);await submit('Create');await until(()=>!dialog(),'dialog saved')
@@ -75,7 +76,7 @@ async function selectFile(file){
  pick.dispatchEvent(new Event('change',{bubbles:true}));await sleep(60)
 }
 async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
-async function backupPanel(){await click('Create or manage desktop');await menu('Backup & Restore');await until(dialog,'backup panel')}
+async function backupPanel(){await click('Desktop actions');await menu('Backup & Restore');await until(dialog,'backup panel')}
 
 const panel=()=>document.querySelector('.clipboard-tray')
 const toggle=()=>button('Study Clipboard')
@@ -87,7 +88,7 @@ function setTitle(win,title){setValue(win.querySelector('[aria-label="Note title
 try{
  await build({stdin:{contents:"import './src/app/main';import Dexie from 'dexie';export const holdTransaction=promise=>Dexie.waitFor(promise);export * from './src/storage/store';export * from './src/desktop/clipboard';export * from './src/desktop/clipboard-session';export * from './src/shared/editor/drafts';",resolveDir:checkout,loader:'tsx',sourcefile:'clipboard-qa-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href)
- await until(()=>button('Create or manage desktop'),'boot');dom.window.confirm=()=>true
+ await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'boot');dom.window.confirm=()=>true
  const source=module.fresh('folder','','Clipboard source'),dest=module.fresh('folder','','Clipboard destination'),notes=module.fresh('notes','','Clipboard notes'),f=module.fresh('notes',source.id,'Copied file'),cut=module.fresh('notes',source.id,'Cut file'),legacy=module.fresh('note','','Legacy note')
  await module.put(source,dest,notes,f,cut,legacy)
  await test('Bounded immutable session, no binary, cut one shot, library and pagehide clear',async()=>{

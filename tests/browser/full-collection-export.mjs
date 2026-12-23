@@ -1,3 +1,4 @@
+import {openDesktopActions} from '../desktop-actions-helper.mjs'
 /** Synthetic actual Chromium full collection visual export gate. No user data. */
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
@@ -14,7 +15,7 @@ const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 try{
  browser=await chromium.launch({headless:true});context=await browser.newContext({viewport:{width:1280,height:800},acceptDownloads:true});const page=await context.newPage();page.setDefaultTimeout(45000)
  const offOrigin=[],errors=[];page.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith(url))offOrigin.push(r.url())});page.on('pageerror',e=>errors.push(e.message))
- await page.goto(url);await btn(page,'Create or manage desktop').waitFor()
+ await page.goto(url);await page.locator('#desktop .finder-desktop[role="region"]').waitFor()
  await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000})
  await context.setOffline(true)
  const red=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=32;c.height=32;const g=c.getContext('2d');g.fillStyle='#f02040';g.fillRect(0,0,32,32);return c.toDataURL('image/png').split(',')[1]})
@@ -28,7 +29,7 @@ try{
  prefs:{id:'prefs',theme:'Light',wall:'Lake',custom:'',size:74,gap:12,opacity:94,reduce:true,view:'grid',sort:'Manual',migrated:true},progress:[],positions:[],history:[],assets:[{id:'red',name:'legacy-red.png',mime:'image/png',data:red}]}
  // Current legacy JSON format uses the exact existing exported asset shape.
  // Seed on a fresh disposable origin through the actual restore UI.
- await btn(page,'Create or manage desktop').focus();await btn(page,'Create or manage desktop').click();await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click()
+ await openDesktopActions(page);await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click()
  const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await btn(backup,'Import JSON backup').click();await (await chooser).setFiles({name:'full-export.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))})
  const replace=page.getByRole('dialog',{name:'Replace this desktop?'});await replace.waitFor();await btn(replace,'Replace').click();await btn(page,'Full Terms.terms — Terms File').waitFor()
  await page.evaluate(()=>{window.__printCapture=null;new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export'){node.addEventListener('load',()=>{node.contentWindow.print=()=>{const doc=node.contentDocument;window.__printCapture={text:doc.body.textContent,rows:doc.querySelectorAll('.collection-export-row').length,images:[...doc.images].map(i=>({src:i.src,naturalWidth:i.naturalWidth})),articleHeight:doc.querySelector('article')?.getBoundingClientRect().height,csp:doc.querySelector('meta[http-equiv="Content-Security-Policy"]').content};node.contentWindow.dispatchEvent(new Event('afterprint'))}},true)}}).observe(document.body,{childList:true})})

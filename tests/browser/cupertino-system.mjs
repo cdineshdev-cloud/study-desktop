@@ -1,3 +1,4 @@
+import {openDesktopActions} from '../desktop-actions-helper.mjs'
 /** Actual Cupertino-inspired field/chrome/opacity gate. Synthetic data only. */
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
@@ -10,7 +11,7 @@ await stat(join(dist,'index.html'));const server=createServer(async(req,res)=>{t
 await new Promise((ok,bad)=>server.listen(0,'127.0.0.1',ok).once('error',bad));const url='http://127.0.0.1:'+server.address().port+prefix
 let browser,context
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true}),active=p=>p.locator('.window.active:not([hidden])')
-async function action(page,name){const create=btn(page,'Create or manage desktop');await create.focus();await create.click();await page.getByRole('menuitem',{name,exact:true}).click()}
+async function action(page,name){await openDesktopActions(page);await page.getByRole('menuitem',{name,exact:true}).click()}
 async function create(page,kind,name){await action(page,'New '+kind);const d=page.locator('dialog[open]');await d.locator('input[name=name]').fill(name);await btn(d,'Create').click();await d.waitFor({state:'hidden'})}
 async function theme(page,value){await action(page,'Change Wallpaper / Appearance');const d=page.locator('dialog[open]');await d.locator('select[name=theme]').selectOption(value);await btn(d,'Apply').click();await d.waitFor({state:'hidden'});await page.waitForFunction(v=>document.documentElement.dataset.theme===v,value)}
 function luminance(rgb){return rgb.map(n=>n/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((s,v,i)=>s+v*[.2126,.7152,.0722][i],0)}

@@ -1,3 +1,4 @@
+import {openDesktopActionsDOM} from './desktop-actions-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
@@ -52,7 +53,7 @@ async function test(name,fn){console.log('RUN',name);try{await fn();results.push
 const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+label+'"]')
 const active=()=>document.querySelector('.window.active:not([hidden])')
 const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
-async function click(label,scope=document){const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
+async function click(label,scope=document){if(label==='Desktop actions'){openDesktopActionsDOM();await new Promise(r=>setTimeout(r,50));return}const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
 async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
 const dialog=()=>document.querySelector('dialog[open]')
 function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))}
@@ -60,7 +61,7 @@ async function submit(text){const d=await until(dialog,'dialog');const b=await u
 async function create(kind,name,root=false){
  await sleep(250)
  const parent=root?document:await until(active,'active folder')
- await click(root?'Create or manage desktop':'Create item',parent)
+ await click(root?'Desktop actions':'Create item',parent)
  await menu('New '+kind)
  const input=await until(()=>dialog()?.querySelector('input[name=name]'),'name input')
  setValue(input,name);await submit('Create');await until(()=>!dialog(),'dialog saved')
@@ -71,7 +72,7 @@ async function selectFile(file){
  pick.dispatchEvent(new Event('change',{bubbles:true}));await sleep(60)
 }
 async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
-async function backupPanel(){await click('Create or manage desktop');await menu('Backup & Restore');await until(dialog,'backup panel')}
+async function backupPanel(){await click('Desktop actions');await menu('Backup & Restore');await until(dialog,'backup panel')}
 const SELECTION='study.desktop.active-library.v1'
 const imageBytes=pngFixture()
 let archive,initialNote,oldSecond,previous,restoredName,latest
@@ -98,13 +99,13 @@ try{
  const exactWebp=await installWebpFixture(checkout)
  await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';export * from './src/storage/library-pointer';export * from './src/backup/portable-backup';export * from './src/backup/sdesk';export {wallpaper} from './src/shared/common';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-portable-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href);allModules.push(module)
- const openAppearance=async()=>{await click('Create or manage desktop');await menu('Change Wallpaper / Appearance');return until(()=>dialog()?.getAttribute('aria-label')==='Appearance'&&dialog(),'appearance dialog')}
+ const openAppearance=async()=>{await click('Desktop actions');await menu('Change Wallpaper / Appearance');return until(()=>dialog()?.getAttribute('aria-label')==='Appearance'&&dialog(),'appearance dialog')}
  const select=(input,value)=>{input.value=value;input.dispatchEvent(new Event('change',{bubbles:true}))}
  const applyAppearance=async({wall,theme}={})=>{const d=await openAppearance();if(wall)d.querySelector('input[name=wall][value='+JSON.stringify(wall)+']').click();if(theme)select(d.querySelector('select[name=theme]'),theme);await submit('Apply');await until(()=>!d.isConnected,'appearance saved')}
  const currentUrl=()=>[...blobs.keys()].find(url=>document.body.style.backgroundImage.includes(url))
  let wallpaperId,wallpaperBlob
  await test('Gallery shows preset radio previews; selecting and Cancel leaves persisted and visible wallpaper unchanged',async()=>{
-  await until(()=>button('Create or manage desktop'),'desktop ready')
+  await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'desktop ready')
   const before=document.body.style.backgroundImage,persisted=(await module.db.preferences.get('prefs'))?.wall
   const d=await openAppearance(),radios=[...d.querySelectorAll('input[type=radio][name=wall]')]
   assert.deepEqual(radios.map(x=>x.value),['Lake','Midnight','Ocean','Sand','Paper']);assert.equal(radios.filter(x=>x.checked).length,1);assert.equal(d.querySelectorAll('.wallpaper-thumb').length,5)
@@ -113,7 +114,7 @@ try{
   await click('Cancel',d);await until(()=>!d.isConnected,'cancelled');assert.equal(document.body.style.backgroundImage,before);assert.equal((await module.db.preferences.get('prefs'))?.wall,persisted)
  })
  await test('Actual wallpaper upload stores one pixel-exact capped WebP, holds ingestion until prefs commit, reuses active URL',async()=>{
-  await until(()=>button('Create or manage desktop'),'desktop ready');const d=await openAppearance();let release,blocked=false;const gate=new Promise(r=>release=r),original=module.db.preferences.put
+  await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'desktop ready');const d=await openAppearance();let release,blocked=false;const gate=new Promise(r=>release=r),original=module.db.preferences.put
   module.db.preferences.put=function(...args){if(!blocked){blocked=true;return gate.then(()=>original.apply(this,args))}return original.apply(this,args)}
   try{
    await click('Upload wallpaper',d);await selectFile(new File([imageBytes],'custom-wallpaper.png',{type:'image/png'}));await until(()=>blocked,'wallpaper preference write blocked')

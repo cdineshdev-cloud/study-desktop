@@ -1,3 +1,4 @@
+import {openDesktopActions} from '../desktop-actions-helper.mjs'
 /** Opt-in mixed WebP-only ingestion + practical backup benchmark; never run on a real profile. */
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
@@ -83,23 +84,22 @@ const click=async(scope,name)=>button(scope,name).click({timeout:30000})
 const active=p=>p.locator('.window.active:not([hidden])')
 async function snapshotStorage(){return page.evaluate(async()=>({estimate:await navigator.storage.estimate(),heap:performance.memory?{used:performance.memory.usedJSHeapSize,total:performance.memory.totalJSHeapSize,limit:performance.memory.jsHeapSizeLimit}:null}))}
 async function openBackup(){
- // Cupertino desktop action is visually collapsed until keyboard focus.
- // Use the supported accessible keyboard action, not a forced pointer click
- // through the desktop. Minimize rather than discard any open windows.
+ // The clean Home has no persistent control. Minimize any windows,
+ // focus the actual named workspace, and open its keyboard context menu.
  if(await active(page).count()){
   await click(page.locator('#dock'),'Show desktop')
   await page.waitForFunction(()=>!document.querySelector('.window.active:not([hidden])'))
  }
- const create=button(page,'Create or manage desktop');await create.waitFor({state:'attached'})
- await create.focus()
- await page.waitForFunction(()=>{const el=document.activeElement;if(el?.getAttribute('aria-label')!=='Create or manage desktop')return false;const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return r.width>=44&&r.height>=44&&!!hit&&el.contains(hit)},undefined,{timeout:15000})
- const evidence=await create.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {focused:document.activeElement===el,width:r.width,height:r.height,reachable:!!hit&&el.contains(hit),activeWindows:document.querySelectorAll('.window.active:not([hidden])').length}})
- assert.ok(evidence.focused&&evidence.reachable&&evidence.width>=44&&evidence.height>=44&&evidence.activeWindows===0,'Desktop backup action not keyboard reachable')
- await create.press('Enter')
+ const root=page.locator('#desktop .finder-desktop[role="region"]');await root.waitFor();await root.focus()
+ assert.ok(await root.evaluate(el=>document.activeElement===el),'Desktop workspace not keyboard reachable')
+ await root.press('Shift+F10')
  const menu=page.getByRole('menu',{name:'File actions'});await menu.waitFor({state:'visible'})
- const backup=menu.getByRole('menuitem',{name:'Backup & Restore',exact:true});await backup.waitFor({state:'visible'});await backup.click()
+ const backup=menu.getByRole('menuitem',{name:'Backup & Restore',exact:true});await backup.waitFor({state:'visible'});await backup.scrollIntoViewIfNeeded()
+ const evidence=await backup.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {width:r.width,height:r.height,reachable:!!hit&&el.contains(hit),activeWindows:document.querySelectorAll('.window.active:not([hidden])').length,minHeight:matchMedia('(pointer:coarse)').matches?44:38}})
+ assert.ok(evidence.reachable&&evidence.width>=44&&evidence.height>=evidence.minHeight&&evidence.activeWindows===0,'Desktop context backup action not reachable')
+ await backup.focus();assert.ok(await backup.evaluate(el=>document.activeElement===el));await backup.press('Enter')
  const dlg=page.locator('dialog[open]').last();await dlg.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}).waitFor()
- report.desktopBackupAccess={...evidence,method:'actual focused keyboard Enter; reachable target and visible menu verified'}
+ report.desktopBackupAccess={...evidence,method:'actual workspace Shift+F10, focused menu Enter; reachable target and visible menu verified'}
  console.log('BACKUP_ACCESS '+JSON.stringify(report.desktopBackupAccess))
  return dlg
 }
@@ -135,7 +135,7 @@ try{
   await page.exposeBinding('__studyBenchmarkImageEvent',(_source,event)=>console.log('MIXED_IMAGE '+JSON.stringify(event)))
  }
  await launchProfile()
- await page.goto(url,{waitUntil:'domcontentloaded'});await button(page,'Create or manage desktop').waitFor()
+ await page.goto(url,{waitUntil:'domcontentloaded'});await page.locator('#desktop .finder-desktop[role="region"]').waitFor()
  await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000})
  report.environment.userAgent=await page.evaluate(()=>navigator.userAgent)
  report.storageBefore=await snapshotStorage()
@@ -383,11 +383,11 @@ try{
   await launchProfile()
   await context.setOffline(true)
   const rsp=await page.goto(url,{waitUntil:'domcontentloaded'});assert.equal(rsp.status(),200);assert.equal(rsp.fromServiceWorker(),true,'Restart must reopen from verified offline shell')
-  await button(page,'Create or manage desktop').waitFor()
+  await page.locator('#desktop .finder-desktop[role="region"]').waitFor()
   await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000})
   report.measurements.restartAfterIngestMs=ms(reopenStart)
  }else{
-  await page.reload({waitUntil:'domcontentloaded'});await button(page,'Create or manage desktop').waitFor()
+  await page.reload({waitUntil:'domcontentloaded'});await page.locator('#desktop .finder-desktop[role="region"]').waitFor()
  }
  await sampleMemory('after-ingest-reopen-before-timed-export')
  await context.setOffline(true)
@@ -515,7 +515,7 @@ try{
  assert.equal(await button(dlg,'Replace with verified backup').isEnabled(),false);await confirmation.fill('REPLACE')
  startSampling('timed-activation-and-first-usable')
  const activationStart=performance.now(),navigation=page.waitForEvent('framenavigated',{predicate:f=>f===page.mainFrame(),timeout:15*60_000}).then(frame=>{report.measurements.activationNavigationCommitMs=ms(activationStart);return frame})
- await click(dlg,'Replace with verified backup');await navigation;await button(page,'Create or manage desktop').waitFor()
+ await click(dlg,'Replace with verified backup');await navigation;await page.locator('#desktop .finder-desktop[role="region"]').waitFor()
  report.measurements.activateAndReloadMs=ms(activationStart)
  report.phases.activation={navigationCommitMs:report.measurements.activationNavigationCommitMs,firstDesktopVisibleMs:report.measurements.activateAndReloadMs,clock:'Node monotonic elapsed from verified activation click'}
  report.measurements.importVerifyPlusReloadMs=Math.round((report.measurements.importVerifyMs+report.measurements.activateAndReloadMs)*100)/100

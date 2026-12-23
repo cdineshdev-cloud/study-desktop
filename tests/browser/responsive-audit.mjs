@@ -1,3 +1,4 @@
+import {openDesktopActions} from '../desktop-actions-helper.mjs'
 import {seedLegacyNote} from './legacy-note-fixture.mjs'
 /** Actual Chromium responsive/keyboard smoke with synthetic data and isolated
  * browser contexts. Viewport/touch/safe-area emulation is not physical-device QA.
@@ -44,7 +45,7 @@ async function reach(locator,label=String(locator)){
  assert.ok(info.visible,label+' invisible')
  return info
 }
-async function click(scope,name){const l=btn(scope,name);if(name==='Create or manage desktop')await l.focus();await reach(l,name);await l.click()}
+async function click(scope,name){const l=btn(scope,name);await reach(l,name);await l.click()}
 async function layout(page,phase){
  const result=await page.evaluate(()=>{
   const rect=el=>{if(!el)return null;const r=el.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height}}
@@ -70,8 +71,7 @@ async function create(page,kind,name,root=false){
   await btn(root?page:active(page),name+' — Note').press('Enter');await named(page,name);return
  }
  if(kind==='Flashcard File')kind='Terms File (.terms)'
- const launch=btn(root?page:active(page),root?'Create or manage desktop':'Create item')
- if(root)await launch.focus();await reach(launch,'create control');await launch.click()
+ if(root)await openDesktopActions(page);else{const launch=btn(active(page),'Create item');await reach(launch,'create control');await launch.click()}
  const item=page.getByRole('menuitem',{name:'New '+kind,exact:true})
  await reach(item,'New '+kind);await item.click()
  const dialog=page.locator('dialog[open]')
@@ -117,7 +117,7 @@ try{
   page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{const u=new URL(r.url());if(/^https?:$/.test(u.protocol)&&(u.origin!==origin||!u.pathname.startsWith(prefix)))unexpectedRequests.push(r.url())})
   try{
    const response=await page.goto(url,{waitUntil:'domcontentloaded'});assert.equal(response?.status(),200)
-   await wait(btn(page,'Create or manage desktop'))
+   await wait(page.locator('#desktop .finder-desktop[role="region"]'))
    assert.equal(await page.evaluate(()=>innerWidth),width,'actual CSS viewport width')
    assert.ok(await page.evaluate(()=>matchMedia('(prefers-reduced-motion: reduce)').matches))
    // Headless Chromium normally reports zero env(safe-area-*) values. Exercise

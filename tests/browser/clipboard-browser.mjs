@@ -1,3 +1,4 @@
+import {openDesktopActions} from '../desktop-actions-helper.mjs'
 /** Native offline trusted clipboard copy/edge tray/manual Save gate. */
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
@@ -20,11 +21,11 @@ try{
  context.on('request',r=>{const u=new URL(r.url());if(['http:','https:'].includes(u.protocol)&&u.origin!==origin)offOrigin.push(u.href)})
  const page=context.pages()[0]||await context.newPage();page.setDefaultTimeout(60000);page.on('pageerror',e=>errors.push(e.message))
  const response=await page.goto(url,{waitUntil:'domcontentloaded'});assert.equal(response?.status(),200)
- await btn(page,'Create or manage desktop').waitFor({state:'visible'})
+ await page.locator('#desktop .finder-desktop[role="region"]').waitFor({state:'visible'})
  await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000})
  // First offline boot readiness, then create only synthetic modern Notes.
  await context.setOffline(true)
- const create=btn(page,'Create or manage desktop');await create.focus();await create.click();await page.getByRole('menuitem',{name:'New Notes File (.notes)',exact:true}).click()
+ await openDesktopActions(page);await page.getByRole('menuitem',{name:'New Notes File (.notes)',exact:true}).click()
  const name=page.locator('dialog[open]');await name.locator('input[name=name]').fill('QA clipboard native');await btn(name,'Create').click();await name.waitFor({state:'hidden'})
  const win=page.locator('.window.active:not([hidden])');await win.waitFor({state:'visible'})
  await btn(win,'New note').click();await win.getByRole('textbox',{name:'Note title',exact:true}).fill('Exact clipboard')

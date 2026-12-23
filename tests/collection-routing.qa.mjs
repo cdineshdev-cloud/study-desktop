@@ -1,3 +1,4 @@
+import {openDesktopActionsDOM} from './desktop-actions-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
@@ -45,7 +46,7 @@ async function test(name,fn){console.log('RUN',name);try{await fn();results.push
 const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+label+'"]')
 const active=()=>document.querySelector('.window.active:not([hidden])')
 const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
-async function click(label,scope=document){const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
+async function click(label,scope=document){if(label==='Desktop actions'){openDesktopActionsDOM();await new Promise(r=>setTimeout(r,50));return}const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
 async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
 const dialog=()=>document.querySelector('dialog[open]')
 function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))}
@@ -59,7 +60,7 @@ async function create(kind,name,root=false){
   await until(()=>active()?.getAttribute('data-entry-id')===row.id,'legacy note open');return;
  }
  const parent=root?document:await until(active,'active folder')
- await click(root?'Create or manage desktop':'Create item',parent)
+ await click(root?'Desktop actions':'Create item',parent)
  await menu('New '+kind)
  const input=await until(()=>dialog()?.querySelector('input[name=name]'),'name input')
  setValue(input,name);await submit('Create');await until(()=>!dialog(),'dialog saved')
@@ -70,7 +71,7 @@ async function selectFile(file){
  pick.dispatchEvent(new Event('change',{bubbles:true}));await sleep(60)
 }
 async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
-async function backupPanel(){await click('Create or manage desktop');await menu('Backup & Restore');await until(dialog,'backup panel')}
+async function backupPanel(){await click('Desktop actions');await menu('Backup & Restore');await until(dialog,'backup panel')}
 try{
  console.log('Bundling actual React application and store')
  await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
@@ -87,7 +88,7 @@ try{
  const change=async(label,value,scope=document)=>{const input=await until(()=>scope.querySelector('[aria-label="'+label+'"]'),label);setValue(input,value);await sleep(40)}
  const textClick=async(label,scope=document)=>{const b=await until(()=>[...scope.querySelectorAll('button')].find(x=>x.textContent.trim()===label&&!x.disabled),label);b.click();await sleep(60)}
  await test('All five collection types appear through actual Finder create with same-base extensions',async()=>{
-   await until(()=>button('Create or manage desktop'),'boot');terms=await owner('Terms File (.terms)','English','deck');await desktop();
+   await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'boot');terms=await owner('Terms File (.terms)','English','deck');await desktop();
    notes=await owner('Notes File (.notes)','English','notes');assert.equal(active().getAttribute('aria-label'),'English.notes');await desktop()
    concept=await owner('Concept File (.concept)','Ideas','concepts');await desktop()
    chart=await owner('Flowchart File (.flowchart)','Diagrams','flowcharts');await desktop()

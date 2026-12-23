@@ -1,3 +1,4 @@
+import {openDesktopActions} from '../desktop-actions-helper.mjs'
 /** Trusted desktop placement, sorted/invalid drops and cancellation, synthetic offline library. */
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
@@ -12,12 +13,12 @@ await new Promise((ok,bad)=>server.listen(0,'127.0.0.1',ok).once('error',bad));c
 const btn=(page,name)=>page.getByRole('button',{name,exact:true})
 const grid=page=>page.locator('#desktop #files')
 async function create(page,name){
- const b=btn(page,'Create or manage desktop');await b.focus();await b.click();await page.getByRole('menuitem',{name:'New Folder',exact:true}).click()
- const d=page.locator('dialog[open]');await d.locator('input[name=name]').fill(name);await btn(d,'Create').click();await d.waitFor({state:'hidden'});await btn(page,'Spotlight search').focus()
+ await openDesktopActions(page);await page.getByRole('menuitem',{name:'New Folder',exact:true}).click()
+ const d=page.locator('dialog[open]');await d.locator('input[name=name]').fill(name);await btn(d,'Create').click();await d.waitFor({state:'hidden'});await page.locator('#desktop .finder-desktop[role="region"]').focus()
 }
 async function sort(page,value){
- const b=btn(page,'Create or manage desktop');await b.focus();await b.click();await page.getByRole('menuitem',{name:'Sort by…',exact:true}).click()
- const d=page.locator('dialog[open]');await d.locator('select[name=sort]').selectOption(value);await btn(d,'Apply').click();await d.waitFor({state:'hidden'});await page.waitForFunction(value=>document.querySelector('.finder-desktop').dataset.sort===value,value);await btn(page,'Spotlight search').focus()
+ await openDesktopActions(page);await page.getByRole('menuitem',{name:'Sort by…',exact:true}).click()
+ const d=page.locator('dialog[open]');await d.locator('select[name=sort]').selectOption(value);await btn(d,'Apply').click();await d.waitFor({state:'hidden'});await page.waitForFunction(value=>document.querySelector('.finder-desktop').dataset.sort===value,value);await page.locator('#desktop .finder-desktop[role="region"]').focus()
 }
 async function snapshot(page){
  return page.evaluate(async()=>{
@@ -45,7 +46,7 @@ try{
  browser=await chromium.launch({headless:true})
  for(const phone of [false,true]){
   const c=await browser.newContext({viewport:phone?{width:390,height:844}:{width:1280,height:800},isMobile:phone,hasTouch:phone,reducedMotion:'reduce'});contexts.push(c)
-  const page=await c.newPage();page.setDefaultTimeout(45000);await page.goto(url);await btn(page,'Create or manage desktop').waitFor();await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000});await c.setOffline(true)
+  const page=await c.newPage();page.setDefaultTimeout(45000);await page.goto(url);await page.locator('#desktop .finder-desktop[role="region"]').waitFor();await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000});await c.setOffline(true)
   await create(page,'Hi A');await create(page,'Hi B');await trace(page)
   const perform=async(p,cancel=false)=>{
    await page.evaluate(()=>{window.__placement.length=0})

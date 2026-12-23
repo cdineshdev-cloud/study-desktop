@@ -2,7 +2,7 @@ import {assertFileScroll} from './wheel-helpers.mjs'
 // Fresh dedicated synthetic profile only; avoids modifying either backup test library.
 export async function runWheelGate({page,url,phone,openTile,activeNamed,click,closeWindow}){
  await page.goto(url,{waitUntil:'domcontentloaded'})
- await page.getByRole('button',{name:'Create or manage desktop',exact:true}).waitFor()
+ await page.locator('#desktop .finder-desktop[role="region"]').waitFor()
  await page.evaluate(async()=>{
   if(localStorage.getItem('study.desktop.active-library.v1'))throw Error('Expected disposable empty standard library')
   const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('study-desktop');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Expected initialized schema'))}})

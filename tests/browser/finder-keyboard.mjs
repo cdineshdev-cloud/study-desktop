@@ -1,3 +1,4 @@
+import {openDesktopActions} from '../desktop-actions-helper.mjs'
 /** Actual trusted Chromium keyboard Finder gate at desktop and touch-sized
  * viewport. Tiny disposable synthetic folders only; no user content, backup
  * activation, or direct application database writes. */
@@ -22,8 +23,7 @@ const url='http://127.0.0.1:'+server.address().port+prefix,origin=new URL(url).o
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 async function wait(locator){await locator.waitFor({state:'visible',timeout:30000});return locator}
 async function createFolder(page,scope,name){
- const launch=btn(scope,scope===page?'Create or manage desktop':'Create item')
- await launch.focus();await launch.press('Enter')
+ if(scope===page)await openDesktopActions(page);else{const launch=btn(scope,'Create item');await launch.focus();await launch.press('Enter')}
  const menu=await wait(page.getByRole('menu',{name:'File actions'}))
  await menu.getByRole('menuitem',{name:'New Folder',exact:true}).press('Enter')
  const dlg=await wait(page.locator('dialog[open]'));await dlg.locator('input[name=name]').fill(name)
@@ -117,7 +117,7 @@ try{
   page.on('pageerror',e=>errors.push(e.message))
   page.on('request',r=>{const u=new URL(r.url());if(/^https?:$/.test(u.protocol)&&(u.origin!==origin||!u.pathname.startsWith(prefix)))unexpectedRequests.push(r.url())})
   const response=await page.goto(url,{waitUntil:'domcontentloaded'});assert.equal(response?.status(),200)
-  await wait(btn(page,'Create or manage desktop'))
+  await wait(page.locator('#desktop .finder-desktop[role="region"]'))
   await createFolder(page,page,'Finder keyboard QA')
   const tile=await wait(btn(page,'Finder keyboard QA — Folder'));await tile.focus();await page.keyboard.press('Enter')
   await page.waitForFunction(()=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')==='Finder keyboard QA')

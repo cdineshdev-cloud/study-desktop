@@ -1,3 +1,4 @@
+import {openDesktopActions} from '../desktop-actions-helper.mjs'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {createHash} from 'node:crypto'
@@ -76,7 +77,7 @@ async function snapshot(page){
 }
 async function reloadClick(page,action){
  const nav=page.waitForEvent('framenavigated',{predicate:frame=>frame===page.mainFrame(),timeout:45000})
- await action();await nav;await page.getByRole('button',{name:'Create or manage desktop',exact:true}).waitFor({state:'visible',timeout:30000})
+ await action();await nav;await page.locator('#desktop .finder-desktop[role="region"]').waitFor({state:'visible',timeout:30000})
 }
 export async function runSdeskGate({page,phone,label,folder,note,deck,question,answer,noteText,create,activeNamed,active,btn,click,wait,closeWindow,writeNote}){
  const name='QA binary '+label,asset='original-'+label+'.png',sentinel='QA after backup '+label,png=pngFixture()
@@ -180,7 +181,7 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  assert.ok(before.entries.some(e=>e.name===note&&e.html.includes(noteText)));assert.ok(before.entries.some(e=>e.type==='card'&&e.name===question&&e.answer===answer))
  assert.ok(before.entries.some(e=>e.name===name&&e.html.includes(original.id)));const smartStored=before.assets.find(a=>a.name===smartName);assert.ok(smartStored&&smartStored.mime==='image/webp'&&smartStored.size===proof.bytes);assert.ok(before.entries.some(e=>e.name===name&&e.html.includes(smartStored.id)))
  const openBackup=async()=>{
-  await click(page,'Create or manage desktop');await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click()
+  await openDesktopActions(page);await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click()
   const dlg=page.locator('dialog[open]').last()
   await wait(dlg.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}));return dlg
  }

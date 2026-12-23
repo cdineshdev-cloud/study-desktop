@@ -1,3 +1,4 @@
+import {openDesktopActions} from '../desktop-actions-helper.mjs'
 /** Native reader selection, manual Terms and read-time term matches. Synthetic only. */
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
@@ -12,7 +13,7 @@ await new Promise((ok,bad)=>server.listen(0,'127.0.0.1',ok).once('error',bad));c
 let browser;const contexts=[]
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const win=page=>page.locator('.window.active:not([hidden])')
-async function create(page,type,name){await btn(page,'Create or manage desktop').focus();await btn(page,'Create or manage desktop').click();await page.getByRole('menuitem',{name:'New '+type,exact:true}).click();const d=page.locator('dialog[open]');await d.locator('input[name=name]').fill(name);await btn(d,'Create').click();await d.waitFor({state:'hidden'})}
+async function create(page,type,name){await openDesktopActions(page);await page.getByRole('menuitem',{name:'New '+type,exact:true}).click();const d=page.locator('dialog[open]');await d.locator('input[name=name]').fill(name);await btn(d,'Create').click();await d.waitFor({state:'hidden'})}
 async function close(page,current,next){
  const active=win(page);await active.waitFor();assert.equal(await active.getAttribute('aria-label'),current)
  const key=await active.getAttribute('data-win');assert.ok(key,'active window has stable identity')
@@ -47,7 +48,7 @@ try{
  browser=await chromium.launch({headless:true});for(const phone of [false,true]){
   const context=await browser.newContext({viewport:phone?{width:390,height:844}:{width:1280,height:800},isMobile:phone,hasTouch:phone,reducedMotion:'reduce'});contexts.push(context)
   const page=await context.newPage();page.setDefaultTimeout(45000);const offOrigin=[],errors=[];page.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith(url))offOrigin.push(r.url())});page.on('pageerror',e=>errors.push(e.message))
-  await page.goto(url);await btn(page,'Create or manage desktop').waitFor();await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000});await context.setOffline(true)
+  await page.goto(url);await page.locator('#desktop .finder-desktop[role="region"]').waitFor();await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000});await context.setOffline(true)
   await create(page,'Terms File (.terms)','Native Terms');await close(page,'Native Terms.terms')
   await create(page,'Notes File (.notes)','Native Notes');await btn(win(page),'New note').click();await page.getByRole('textbox',{name:'Note title',exact:true}).fill('Reader fixture')
   let editor=page.locator('.editor.tiptap');await editor.waitFor();await editor.evaluate(el=>el.editor.commands.setContent('<p>Networking and NetworkingX and net<strong>work</strong>ing.</p><p>Net</p><p>working</p><pre><code>Networking</code></pre><p><a href="https://example.invalid/Networking">Networking</a></p>',{emitUpdate:true}));await btn(win(page),'Save note').click();await page.locator('.notes-reading .rich').waitFor()
