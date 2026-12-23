@@ -33,10 +33,10 @@ async function independentlyRead(page,filename,source,mime){
   }finally{db.close()}
  },{filename,base64:source.toString('base64'),mime})
 }
-async function waitProof(page,name,source,mime){const deadline=Date.now()+60000;while(Date.now()<deadline){const v=await independentlyRead(page,name,source,mime);if(v.found)return v;await sleep(150)}throw Error('Missing committed image '+name)}
+async function waitProof(page,name,source,mime){const deadline=Date.now()+60000;let last,toast='';while(Date.now()<deadline){last=await independentlyRead(page,name,source,mime);if(last.found)return last;const status=page.locator('#toast');if(await status.isVisible()){toast=await status.innerText();if(/Nothing was saved/.test(toast))throw Error('Upload rejected '+name+': '+toast)}await sleep(150)}throw Error('Missing committed image '+name+'; last proof '+JSON.stringify(last)+'; toast '+toast)}
 async function choose(page,win,name,bytes,mime){const p=page.waitForEvent('filechooser');await win.getByRole('button',{name:'Insert image',exact:true}).click();await(await p).setFiles({name,mimeType:mime,buffer:bytes})}
 export async function runWebpOnlyGate({page,win}){
- const jpeg=await fixture('webp-only-whiteboard.jpg'),png=await fixture('adaptive-tamil-study.png')
+ const jpeg=await fixture('webp-only-compact-whiteboard.jpg'),png=await fixture('adaptive-tamil-study.png')
  const checks=[]
  for(const [name,source,mime] of [['webp-native-jpeg.jpg',jpeg,'image/jpeg'],['webp-native-tamil.png',png,'image/png']]){
   await choose(page,win,name,source,mime);const proof=await waitProof(page,name,source,mime)
@@ -52,11 +52,20 @@ export async function runWebpOnlyGate({page,win}){
  await choose(page,win,'webp-reject.png',metadataPNG(),'image/png')
  await page.locator('#toast').filter({hasText:'Nothing was saved'}).waitFor({state:'visible',timeout:30000})
  const after=await independentlyRead(page,'webp-reject.png',metadataPNG(),'image/png');assert.equal(after.found,0);assert.equal(after.count,before.count)
+ // The previous 1280x800 synthetic whiteboard JPEG is deliberately too
+ // complex for the required pixel-exact 300KB budget.  Keep it as a real
+ // refusal case, rather than weakening the cap or the exact study-pixel gate.
+ const largeJpeg=await fixture('webp-only-whiteboard.jpg'),largeName='webp-large-study-jpeg.jpg',largeBefore=await independentlyRead(page,largeName,largeJpeg,'image/jpeg')
+ await choose(page,win,largeName,largeJpeg,'image/jpeg')
+ await page.locator('#toast').filter({hasText:'300 KB'}).waitFor({state:'visible',timeout:30000})
+ const largeAfter=await independentlyRead(page,largeName,largeJpeg,'image/jpeg');assert.equal(largeAfter.found,0);assert.equal(largeAfter.count,largeBefore.count)
+ assert.equal(await win.locator('img[alt="'+largeName+'"]').count(),0)
+ await page.locator('#toast').filter({hasText:'300 KB'}).waitFor({state:'hidden',timeout:10000})
  const entropy=entropyPNG(),capName='webp-cap-refusal.png',capBefore=await independentlyRead(page,capName,entropy,'image/png')
  await choose(page,win,capName,entropy,'image/png')
  await page.locator('#toast').filter({hasText:'300 KB'}).waitFor({state:'visible',timeout:30000})
  const capAfter=await independentlyRead(page,capName,entropy,'image/png');assert.equal(capAfter.found,0);assert.equal(capAfter.count,capBefore.count)
  assert.equal(await win.locator('img[alt="'+capName+'"]').count(),0)
- console.log('WEBP_ONLY_NATIVE '+JSON.stringify({checks,capRefused:true,capSourceBytes:entropy.length}))
+ console.log('WEBP_ONLY_NATIVE '+JSON.stringify({checks,largeJpegCapRefused:true,largeJpegSourceBytes:largeJpeg.length,capRefused:true,capSourceBytes:entropy.length}))
  return checks
 }
