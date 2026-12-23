@@ -2311,6 +2311,10 @@ dialog.spotlight>form>[role=alert]:empty{display:none}
  overflow-x:auto;
  overflow-y:hidden;
 }
+.notes-collection .notes-editor-fields>.rich-editor>.editor-tools:not(.extra-tools)>select {
+ flex:0 0 auto;
+ min-width:96px;
+}
 .notes-collection .notes-editor-fields>.rich-editor>.editor-tools.extra-tools {
  margin-top:4px;
  overflow:auto;
