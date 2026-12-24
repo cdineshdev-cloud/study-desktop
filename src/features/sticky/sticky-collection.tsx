@@ -73,11 +73,11 @@ export default function StickyCollection({id,childId,onOpenChild,onOpenFile}:Pro
   if(blockedRecovery||route.current===childId)return
   route.current=childId;setError('');setRecoveryStatus('')
   const original=childId?liveChild(childId,id):undefined
-  const next=original?{original,entry:{...original}}:null;formRef.current=next;dirtyRef.current=false;setForm(next);notifyCollectionDraftActions(id);if(next){beginJournal();recovery.editorOpened()}
+  const next=original?{original,entry:{...original}}:null;formRef.current=next;dirtyRef.current=false;setForm(next);notifyCollectionDraftActions(id);if(next)beginJournal()
   if(childId&&!original)setError('This sticky is unavailable. Return to the sticky list.')
  },[childId,id,blockedRecovery])
  const open=(x:Entry)=>{if(!blockedRecovery)onOpenChild(x.id)}
- const add=()=>{if(blockedRecovery||formRef.current)return;setError('');setRecoveryStatus('');const next={entry:{...fresh('note',id,''),label:STICKY_LABEL,html:'<p></p>',color:'yellow'}};formRef.current=next;dirtyRef.current=false;setForm(next);beginJournal();recovery.editorOpened();notifyCollectionDraftActions(id)}
+ const add=()=>{if(blockedRecovery||formRef.current)return;setError('');setRecoveryStatus('');const next={entry:{...fresh('note',id,''),label:STICKY_LABEL,html:'<p></p>',color:'yellow'}};formRef.current=next;dirtyRef.current=false;setForm(next);beginJournal();notifyCollectionDraftActions(id)}
  const update=(changes:Partial<Entry>)=>{const f=formRef.current;if(f&&Object.keys(changes).some(k=>!Object.is(f.entry[k as keyof Entry],changes[k as keyof Entry]))){markDraftPending(id);dirtyRef.current=true;const next={...f,entry:{...f.entry,...changes}};formRef.current=next;setForm(next);notifyCollectionDraftActions(id);journal.current?.schedule()}}
  const discard=()=>{const f=formRef.current;if(f&&dirtyRef.current)markDraftSaved(id);formRef.current=null;dirtyRef.current=false;setForm(null);setError('');setRecoveryStatus('');recovery.editorClosed();notifyCollectionDraftActions(id)}
  const finish=()=>{discard();route.current=childId;onOpenChild(undefined)}
@@ -139,7 +139,7 @@ export default function StickyCollection({id,childId,onOpenChild,onOpenFile}:Pro
  const groups=new Map<string,{note?:Entry;linked:boolean;entries:Entry[]}>()
  for(const x of filtered.slice(p*pageSize,(p+1)*pageSize)){const key=stickyLinkedNoteId(x)||'',group=groups.get(key)||{note:linkedNote(x),linked:!!key,entries:[]};group.entries.push(x);groups.set(key,group)}
  pathDeps.current=new Set(Array.from(groups.values()).flatMap(g=>g.note?chain(g.note.parentId).map(e=>e.id):[]))
- const trash=(entry:Entry)=>modal('Move sticky to Trash?',<p>“{title(entry)}” will stay in Trash until you restore or permanently delete it.</p>,'Move to Trash',async()=>{const x=liveChild(entry.id,id);if(x!==entry)throw Error('This sticky changed. Reopen it and try again.');await patch(x.id,{trash:Date.now(),updated:Date.now()});toast('Sticky moved to Trash.')},true)
+ const trash=(entry:Entry)=>modal('Move sticky to Trash?',<p>“{title(entry)}” will stay in Trash until you restore or permanently delete it.</p>,'Move to Trash',async()=>{const x=liveChild(entry.id,id);if(x!==entry)throw Error('This sticky changed. Reopen it and try again.');await patch(x.id,{trash:Date.now()});toast('Sticky moved to Trash.')},true)
  const duplicate=(entry:Entry)=>modal('Duplicate sticky',<p>Make an independent copy in this sticky file?</p>,'Duplicate',async()=>{const x=liveChild(entry.id,id);if(x!==entry)throw Error('This sticky changed. Reopen it and try again.');await transfer([x.id],id,true);toast('Sticky duplicated.')})
  if(form){
   const entry=form.entry,simple=simpleHTML(form.original?.html||'')
@@ -160,6 +160,6 @@ export default function StickyCollection({id,childId,onOpenChild,onOpenFile}:Pro
  <div className="scroll sticky-collection-scroll" aria-busy={searching}>{error&&<p role="alert">{error}<B label="Return to sticky list" on={finish}>Back</B></p>}
  {searching?<p className="muted" role="status">Searching sticky notes…</p>:!filtered.length?<div className="empty"><StickyNote/><p>{query?'No matching sticky notes.':'No sticky notes yet.'}</p></div>:<>{[...groups].map(([key,group])=><section key={key} className="sticky-linked-group"><div className="row sticky-linked-group-heading"><div><strong>{group.note?title(group.note):group.linked?'Linked note unavailable':'Standalone sticky notes'}</strong>{group.note&&<small className="sticky-linked-destination" title={displayPath(group.note.parentId)}><Link2 size={13} aria-hidden="true"/> Linked · {displayPath(group.note.parentId)}</small>}</div>{group.note&&<B label={'Open linked note '+title(group.note)} disabled={!onOpenFile} on={()=>onOpenFile?.(group.note!.id)}><ExternalLink size={14}/>Open note</B>}</div><div className="sticky-collection-grid">{group.entries.map(x=><article key={x.id} data-sticky-id={x.id} className="sticky-collection-paper" data-colour={colour(x.color)}>
   <button type="button" className="sticky-collection-hit" aria-label={'Edit sticky: '+title(x)} disabled={blockedRecovery} onClick={()=>open(x)}>{showPaperTitle(x)&&<strong>{title(x)}</strong>}<div dangerouslySetInnerHTML={{__html:clean(x.html||'')}}/></button>
-  <div className="row sticky-collection-card-actions"><B label={'Duplicate '+title(x)} on={()=>duplicate(x)}><Copy/></B><B label={'Move '+title(x)+' to Trash'} on={()=>trash(x)}><Trash2/></B></div></article>)}</div></section>)}</>}
+  <div className="row sticky-collection-card-actions"><B label={'Duplicate '+title(x)} disabled={blockedRecovery||busy} on={()=>duplicate(x)}><Copy/></B><B label={'Move '+title(x)+' to Trash'} disabled={blockedRecovery||busy} on={()=>trash(x)}><Trash2/></B></div></article>)}</div></section>)}</>}
  </div>{last>0&&<div className="row sticky-collection-pages"><B label="Previous sticky page" disabled={p===0} on={()=>setPage(p-1)}><ChevronLeft/></B><span>Page {p+1} of {last+1}</span><B label="Next sticky page" disabled={p===last} on={()=>setPage(p+1)}><ChevronRight/></B></div>}</section>
 }

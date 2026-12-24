@@ -339,8 +339,8 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 @media(pointer:coarse){
  button,.ico,.tools button,.editor-tools button{min-height:44px;min-width:44px}
  .tile,.file-tile{min-height:88px}
- .more,.file-actions{opacity:1;min-height:36px;min-width:36px;padding:7px}
- .lights button{min-height:36px;min-width:34px}
+ .more,.file-actions{opacity:1;min-height:44px;min-width:44px;padding:7px}
+ .lights button{min-height:44px;min-width:44px}
 }
 @media(max-width:650px),(max-height:480px) and (pointer:coarse){
  :root{--dock-space:calc(62px + var(--safe-bottom))}
@@ -352,7 +352,7 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
  .window{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important;border:0;border-radius:0;box-shadow:none!important;padding:var(--safe-top) var(--safe-right) var(--dock-space) var(--safe-left);background:var(--sheet)}
  .window>header,.window-titlebar{background:var(--glass);cursor:default;min-height:50px;padding:4px 8px;touch-action:pan-y}
  .window header strong,.window-title{font-size:.95rem;text-align:center}
- .window header button{min-height:44px;min-width:42px;padding:8px}
+ .window header button{min-height:44px;min-width:44px;padding:8px}
  .window .lights,.window .resize-handle,.window header .navbtn{display:none}
  .phone{display:inline-flex!important;flex:none;color:var(--blue);font-size:.875rem}
  #dock{bottom:calc(5px + var(--safe-bottom));border-radius:17px;padding:3px;background:var(--glass);border:1px solid var(--line);box-shadow:0 2px 12px #0002;color:var(--ink);max-width:calc(100% - 12px - var(--safe-left) - var(--safe-right))}
@@ -370,13 +370,13 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
  .doc-fields>input:not([type]),.doc-title{font-size:1.25rem}
  input,textarea,select{font-size:16px}
  .editor-tools{padding:4px 8px;gap:2px}
- .editor-tools button{min-height:43px;min-width:42px}
- .editor-tools select{min-height:42px;font-size:.875rem}
+ .editor-tools button{min-height:44px;min-width:44px}
+ .editor-tools select{min-height:44px;font-size:.875rem}
  .editor-tools.extra-tools{max-height:32dvh;overflow:auto;align-content:start}
  .editor,.tiptap,.ProseMirror{padding:12px 14px 36px}
  .deck-card,.flashcard{padding:11px}
  .deck-card-head{flex-wrap:wrap}
- .deck-card-actions button,.card-actions button{min-height:40px}
+ .deck-card-actions button,.card-actions button{min-height:44px;min-width:44px}
  .deck-review,.study{gap:10px}
  .deck-face,.face{min-height:145px;padding:16px}
  .deck-face h2,.face h2{font-size:1.2rem}
@@ -831,7 +831,7 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .flowchart-node{fill:var(--sheet);stroke:currentColor;stroke-width:1.5}
 .flowchart-label{fill:var(--ink);font-size:15px;font-family:system-ui,sans-serif}
 .flowchart-error{margin:14px;color:var(--sub);overflow-wrap:anywhere}
-@media(max-width:650px){.study-file-fields{padding:7px 10px;gap:7px}.study-file-fields label{flex-basis:120px;min-width:0}.study-file-fields input{font-size:16px}.flowchart-source-label{padding:8px 10px 4px}.flowchart-source{font-size:16px}.flowchart-preview{margin-inline:10px}.flowchart-toolbar button{min-height:42px}}
+@media(max-width:650px){.study-file-fields{padding:7px 10px;gap:7px}.study-file-fields label{flex-basis:120px;min-width:0}.study-file-fields input{font-size:16px}.flowchart-source-label{padding:8px 10px 4px}.flowchart-source{font-size:16px}.flowchart-preview{margin-inline:10px}.flowchart-toolbar button{min-height:44px;min-width:44px}}
 /* Local persistence feedback without taking editor height away from content. */
 .document .draft-retry{margin-inline-start:8px;padding:2px 8px;font-size:.75rem;min-height:32px}
 @media (pointer:coarse){.document .draft-retry{min-height:44px}}
@@ -854,7 +854,7 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .flowchart-canvas.pan-ready:active{cursor:grabbing}
 .flowchart-canvas:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
 .flowchart-diagram{width:auto;max-width:none;max-height:none;flex:none;object-fit:contain;user-select:none;-webkit-user-drag:none}
-@media(max-width:650px){.flowchart-export-actions button{min-height:42px}}
+@media(max-width:650px){.flowchart-export-actions button{min-height:44px;min-width:44px}}
 
 /* Bounded Finder pages: keep navigation compact, searchable and non-overlapping. */
 .finder-pagination{flex:none}
@@ -1039,8 +1039,8 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .term-pagination{display:flex;justify-content:center;align-items:center;gap:6px;padding:5px 10px;border-top:1px solid var(--line);background:var(--base)}
 .term-pagination form{display:flex;align-items:center;gap:3px}
 .term-pagination input{width:60px;padding:4px}
-.term-editor-dialog{padding:0!important;width:min(100% - 24px,620px)!important;max-height:calc(100dvh - 24px)!important;overflow:hidden!important;border:1px solid var(--line);border-radius:13px;background:var(--base)}
-.term-editor-form{display:flex;flex-direction:column;max-height:calc(100dvh - 24px);min-height:0;gap:0}
+.term-editor-dialog{padding:0!important;width:min(calc(100vw - 24px - var(--safe-left) - var(--safe-right)),620px)!important;max-height:calc(100dvh - 24px - var(--safe-top) - var(--safe-bottom))!important;overflow:hidden!important;border:1px solid var(--line);border-radius:13px;background:var(--base)}
+.term-editor-form{display:flex;flex-direction:column;max-height:calc(100dvh - 24px - var(--safe-top) - var(--safe-bottom));min-height:0;gap:0}
 .term-editor-header{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--base);border-bottom:1px solid var(--line);padding:9px 14px;flex:none}
 .term-editor-header:has(.dialog-operation-island){flex-wrap:wrap}
 .term-editor-header h2{margin:0;font-size:1.15rem;font-weight:700}
@@ -1553,7 +1553,7 @@ dialog[data-operation-dialog] .operation-dialog-header:has(.dialog-operation-isl
 
 
 /* Lazy image choice; selection is overlaid and never changes workspace geometry. */
-dialog.image-choice-dialog{width:min(460px,calc(100vw - 24px));max-height:calc(94dvh - var(--safe-top) - var(--safe-bottom));overflow:auto;padding:16px}
+dialog.image-choice-dialog{width:min(460px,calc(100vw - 24px - var(--safe-left) - var(--safe-right)));max-height:calc(94dvh - var(--safe-top) - var(--safe-bottom));overflow:auto;padding:16px}
 .image-choice-body{display:grid;gap:10px;min-width:0;overflow-wrap:anywhere}
 .image-choice-body h2,.image-choice-body p{margin:0}
 .image-choice-body fieldset{margin:0;min-width:0;border:1px solid var(--line);border-radius:10px;padding:7px 10px;display:grid;gap:3px}
@@ -2340,3 +2340,6 @@ dialog.wallpaper-dialog .appearance-wallpapers{border-top:1px solid var(--line);
  .resize-handle[data-edge*=s][data-edge*=w],.resize-handle[data-edge*=s][data-edge*=e]{width:32px;height:32px}
  #dock-shell.mobile-dock #dock-trigger .dock-handle-dash{opacity:.38}
 }
+
+/* Consistent high-contrast keyboard focus rings on form controls. */
+input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
