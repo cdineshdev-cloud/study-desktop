@@ -97,7 +97,24 @@ export function modal(name:string,body:Body,submit?:string,action?:(data:FormDat
  const el=document.createElement('dialog'),root=createRoot(el);el.className=cls;const operationDialog=['Backups & storage','Replace this desktop?','Appearance','Add linked sticky','Paste SVG wallpaper'].includes(name);if(operationDialog)el.dataset.operationDialog='';document.body.append(el);el.setAttribute('aria-label',name)
  const previous=document.activeElement instanceof HTMLElement?document.activeElement:null
  let closed=false,submitted=false
- const close=()=>{if(el.open)el.close()}
+ const needsFocusRestore=(active:Element|null)=>!active||active===document.body||active===document.documentElement||el.contains(active)
+ const restoreSubmitFocus=(active:Element|null,needsRestore=needsFocusRestore(active))=>{
+  if(!submitted||!focusAfterSubmit?.isConnected||focusAfterSubmit.matches(':disabled'))return false
+  const owner=focusAfterSubmit.closest('dialog[open]'),top=Array.from(document.querySelectorAll('dialog[open]')).at(-1)
+  const activeWindow=!top&&focusAfterSubmit.closest('.window.active:not([hidden])')
+  if(!((owner&&top===owner)||activeWindow)||!(needsRestore||active===previous||active===owner||active===activeWindow))return false
+  focusAfterSubmit.focus({preventScroll:true});return true
+ }
+ const close=()=>{
+  if(!el.open)return
+  el.close()
+  // The browser restores implicit focus synchronously; the close event is
+  // queued. A successful destructive action can already have removed the
+  // opener, so focus the designated survivor now, before the user presses
+  // the next key. The later event remains an idempotent fallback and must
+  // never steal deliberate focus acquired in the meantime.
+  restoreSubmitFocus(document.activeElement)
+ }
  function Form(){
   const [msg,error]=useState(''),[busy,set]=useState(false)
   const running=React.useRef(false)
@@ -112,17 +129,11 @@ export function modal(name:string,body:Body,submit?:string,action?:(data:FormDat
   closed=true
   // Native close dispatches asynchronously. Preserve a newer focus target
   // acquired by the user between closing the dialog and this event.
-  const active=document.activeElement,needsRestore=!active||active===document.body||active===document.documentElement||el.contains(active)
+  const active=document.activeElement,needsRestore=needsFocusRestore(active)
   root.unmount();el.remove()
-  // A successful nested action can remove its invoking control (including
-  // immediately *after* the browser implicitly restores it). Callers may
-  // designate a stable control in the surviving topmost dialog or active window. Never steal
-  // a newer user focus, and never use the success target on Cancel/Escape.
-  if(submitted&&focusAfterSubmit?.isConnected&&!focusAfterSubmit.matches(':disabled')){
-   const owner=focusAfterSubmit.closest('dialog[open]'),top=Array.from(document.querySelectorAll('dialog[open]')).at(-1)
-   const activeWindow=!top&&focusAfterSubmit.closest('.window.active:not([hidden])')
-   if(((owner&&top===owner)||activeWindow)&&(needsRestore||active===previous||active===owner||active===activeWindow)){focusAfterSubmit.focus({preventScroll:true});return}
-  }
+  // Keep the delayed event as a fallback for an opener that disappears
+  // after native close, while preserving any newer deliberate focus.
+  if(restoreSubmitFocus(active,needsRestore))return
   if(needsRestore&&previous?.isConnected)previous.focus({preventScroll:true})
  };root.render(<Form/>);return close
 }
