@@ -12,6 +12,9 @@ const dom=new JSDOM('<!doctype html><body><div id="warning" hidden></div><div id
 const set=(key,value)=>Object.defineProperty(globalThis,key,{value,writable:true,configurable:true})
 for(const k of ['window','document','navigator','localStorage','location'])set(k,k==='window'?dom.window:dom.window[k])
 for(const k of ['HTMLElement','HTMLInputElement','HTMLSelectElement','Element','Text','Node','DOMParser','MutationObserver','CustomEvent','Event','MouseEvent','KeyboardEvent','Range','Selection','FormData','DOMRect','HTMLDialogElement'])set(k,dom.window[k])
+// Match the JSDOM realm, as in recovery-startup.qa: Node's native
+// BroadcastChannel cannot dispatch its MessageEvent with DOM globals replaced.
+set('BroadcastChannel',dom.window.BroadcastChannel)
 for(const k of ['indexedDB','IDBKeyRange','IDBCursor','IDBDatabase','IDBIndex','IDBObjectStore','IDBRequest','IDBTransaction','IDBOpenDBRequest'])set(k,fake[k])
 const locks=new Set();Object.defineProperty(navigator,'locks',{value:{request:(name,_opts,fn)=>{if(locks.has(name))return Promise.resolve(fn(null));locks.add(name);return Promise.resolve(fn({name})).finally(()=>locks.delete(name))}}})
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..'),dir=await mkdtemp(join(tmpdir(),'backup-scope-')),bundle=join(dir,'scope.mjs'),all=[]
