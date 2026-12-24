@@ -2746,17 +2746,17 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
 #desktop #files .file-name-with-extension>.file-name-suffix,
 .finder-window>.finder-grid .file-name-with-extension>.file-name-suffix{font-size:.9em}
 
-/* Only an expanded mobile Dock needs the full 72px clearance.
-   Its collapsed 44px gesture target is anchored 6px above the bottom
-   safe area, so 52px keeps it separate from Finder's status/footer.
-   Center the visual dash in that same hitbox, rather than leave an
-   oversized blank band above a bottom-aligned dash. Keep the outer
-   window and header/grid origin unchanged; only the necessary 20px
-   of bottom content clearance changes. The physical safe inset already
-   belongs to the window itself. Desktop Dock and editors are untouched. */
+/* Finder's status and path have one compact, stable clearance in both
+   mobile Dock states. Remove only decorative vertical Dock padding while
+   Finder is active: the controls retain their full 44px targets, and the
+   48px-or-smaller expanded shell anchored 6px from the safe bottom fits
+   the 56px reserve. Center the 40x4 gesture dash in its unchanged target.
+   The window itself already owns the physical bottom safe-area inset.
+   Desktop Dock and all other editors are untouched. */
 @media (max-width:650px),(max-height:480px) and (pointer:coarse){
- .window .finder-window.panel{padding-bottom:72px}
- #root:has(>#dock-shell.mobile-dock>#dock[hidden]) .window.active:not([hidden]) .finder-window.panel{padding-bottom:52px}
+ .window .finder-window.panel{padding-bottom:56px}
+ #root:has(.window.active:not([hidden]) .finder-window.panel) #dock-shell.mobile-dock:has(>#dock:not([hidden])){padding-block:1px}
+ #root:has(.window.active:not([hidden]) .finder-window.panel) #dock-shell.mobile-dock #dock .dock-items{padding-block:0}
  #root:has(.window.active:not([hidden]) .finder-window.panel) #dock-shell.mobile-dock #dock-trigger{place-items:center}
  #root:has(.window.active:not([hidden]) .finder-window.panel) #dock-shell.mobile-dock #dock-trigger .dock-handle-dash{margin-bottom:0}
 }
