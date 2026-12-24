@@ -24,7 +24,7 @@ const imageLicenses=[
 fs.writeFileSync('dist/image-codec-licenses.txt',imageLicenses)
 
 console.log('Compiling styles...');
-execFileSync('node_modules/.bin/tailwindcss',['-i','src/styles/style.css','-o','dist/style.css','--content','./src/**/*.tsx','--minify'],{stdio:'inherit'})
+execFileSync('node_modules/.bin/tailwindcss',['-i','src/styles/style.css','-o','dist/style.css','--content','./public/index.html,./src/**/*.{ts,tsx}','--minify'],{stdio:'inherit'})
 for(const name of fs.readdirSync('dist'))if(/^part-.*\.js$/.test(name))fs.unlinkSync('dist/'+name)
 console.log('Bundling application...');
 const bundled=await build({metafile:true,entryPoints:{app:'src/app/main.tsx','flow-worker':'src/workers/flow-worker.ts','backup-worker':'src/workers/backup-worker.ts','opfs-writer-worker':'src/workers/opfs-writer-worker.ts','image-optimizer-worker':'src/workers/image-optimizer-worker.ts','body-index-worker':'src/storage/body-index.worker.mjs'},outdir:'dist',minify:true,jsx:'automatic',bundle:true,format:'esm',splitting:true,chunkNames:'part-[hash]',target:'es2022',legalComments:'none'})
@@ -68,7 +68,7 @@ for(const group of groups){
 }
 const template=fs.readFileSync('src/pwa/service.txt','utf8')
 const revision=createHash('sha256').update(template).update('\0').update(JSON.stringify(shell)).update('\0').update(JSON.stringify(packs)).digest('hex').slice(0,24)
-const worker=template.replace('ASSETS.map',JSON.stringify(shell)+'.map').replace('const packs=PACKS;','const packs='+JSON.stringify(packs)+';').replace('REVISION',revision)
+const worker=template.replace('ASSETS.map',()=>JSON.stringify(shell)+'.map').replace('const packs=PACKS;',()=>'const packs='+JSON.stringify(packs)+';').replace('REVISION',()=>revision)
 const transport=parseOfflinePacks(worker,shell)
 for(const p of packs)verifyPackBytes(p,fs.readFileSync(path.join('dist',p.path)),transport.byName)
 fs.writeFileSync('dist/sw.js',worker)
