@@ -33,7 +33,7 @@ const m=module.exports
 const base={id:'root-main',parentId:'',type:'folder',name:'Search fixture',updated:0,order:0}
 const hidden={...base,id:'root-hidden',name:'Hidden',trash:1}
 const matches=[0,255,256,511,512,517,1021],expected=matches.filter(i=>i!==517).map(i=>'n-'+String(i).padStart(4,'0'))
-const entry=i=>({id:'n-'+String(i).padStart(4,'0'),parentId:i===517?hidden.id:base.id,type:'note',name:'Fixture '+i,updated:i,order:i,html:matches.includes(i)?'<p>boundary needle தமிழ் Café</p>':'<p>ordinary committed text</p>'})
+const entry=i=>({id:'n-'+String(i).padStart(4,'0'),parentId:i===517?hidden.id:base.id,type:'note',name:'Fixture '+i,updated:i,order:i,html:matches.includes(i)?'<p>boundary needle தமிழ் Café</p>':'<p>ordinary committed text networking தமிழ் குறிப்பு</p>'})
 const fixture=[base,hidden,...Array.from({length:1022},(_,i)=>entry(i))]
 await m.db.open();await m.db.entries.bulkPut(fixture);await m.db.preferences.put({...m.prefs});m.db.close();await m.init()
 const proto=IDBObjectStore.prototype,originalKeys=proto.getAllKeys,originalData=proto.getAll
@@ -114,6 +114,16 @@ try{
  await until(()=>document.querySelector('#results')?.dataset.searchComplete==='true'&&document.querySelectorAll('#results button.match').length===expected.length,'complete exact cold UI results')
  const labels=[...document.querySelectorAll('#results button.match')].map(x=>x.getAttribute('aria-label'));assert.equal(new Set(labels).size,expected.length);assert.ok(!labels.includes('Open Fixture 517'))
  console.log('PASS actual Spotlight cold scheduler (0/8/7ms → one yield), progressive exact UI results')
+ // A native dialog close leaves a closed predecessor until close event removal.
+ const staleDialog=document.createElement('dialog');staleDialog.setAttribute('aria-label','Spotlight');staleDialog.innerHTML='<div id="results" data-search-complete="true" data-search-query="obsolete"><button class="match" aria-label="Wrong stale result"></button></div>';document.body.insertBefore(staleDialog,document.body.firstChild)
+ assert.equal(document.querySelector('#results').dataset.searchQuery,'obsolete')
+ for(const query of ['networking','க']){
+  Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype,'value').set.call(input,query);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))
+  const snapshot=await until(()=>{const r=document.querySelector('dialog[open][aria-label="Spotlight"] #results');return r?.dataset.searchComplete==='true'&&r.dataset.searchQuery===query?{labels:[...r.querySelectorAll('button.match')].map(e=>e.getAttribute('aria-label')),alerts:[...r.querySelectorAll('[role=alert]')].map(e=>e.textContent)}:false},query)
+  assert.deepEqual(snapshot.alerts,[]);assert.equal(snapshot.labels.length,100);assert.equal(new Set(snapshot.labels).size,100);assert.ok(!snapshot.labels.includes('Wrong stale result'))
+ }
+ staleDialog.remove();console.log('PASS stale closed dialog excluded and broad networking + short Tamil exact 100 each')
+
 }finally{
  proto.getAllKeys=originalKeys;proto.getAll=originalData;m.db.close();dom.window.close()
 }

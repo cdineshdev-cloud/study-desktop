@@ -2559,15 +2559,25 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
  display:flex;flex-direction:column;align-items:center;justify-content:flex-start
 }
 .finder-window>.finder-grid>.finder-item>.file-actions{
- position:static;inset:auto;transform:none;align-self:center;
+ position:relative;inset:auto;transform:none;align-self:center;
  flex:0 0 30px;width:30px;height:30px;min-width:30px;min-height:30px;
  margin:0;padding:0;display:flex;align-items:center;justify-content:center;
  background:transparent;border:1px solid transparent;box-shadow:none;
- color:var(--sub);border-radius:9px;touch-action:manipulation
+ color:var(--sub);border-radius:0;touch-action:manipulation
 }
+/* The rounded visual must not cut away the independently reserved hit area. */
+.finder-window>.finder-grid>.finder-item>.file-actions::before{
+ content:"";position:absolute;inset:0;border:1px solid transparent;border-radius:9px;
+ pointer-events:none
+}
+.finder-window>.finder-grid>.finder-item>.file-actions>svg{position:relative}
 .finder-window>.finder-grid>.finder-item>.file-actions:hover,
 .finder-window>.finder-grid>.finder-item>.file-actions:focus-visible{
- background:var(--soft);border-color:var(--line);color:var(--ink)
+ background:transparent;color:var(--ink)
+}
+.finder-window>.finder-grid>.finder-item>.file-actions:hover::before,
+.finder-window>.finder-grid>.finder-item>.file-actions:focus-visible::before{
+ background:var(--soft);border-color:var(--line)
 }
 @media(pointer:coarse),(max-width:650px){
  .finder-window>.finder-grid>.finder-item>.file-actions{
@@ -2575,7 +2585,10 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
   opacity:1;pointer-events:auto
  }
  .finder-window>.finder-grid>.finder-item.selected>.file-actions{
-  color:var(--ink);background:var(--soft);border-color:var(--line)
+  color:var(--ink);background:transparent
+ }
+ .finder-window>.finder-grid>.finder-item.selected>.file-actions::before{
+  background:var(--soft);border-color:var(--line)
  }
 }
 @media(pointer:fine) and (min-width:651px){

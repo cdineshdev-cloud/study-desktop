@@ -233,7 +233,7 @@ function spotlight(open:(id:string)=>void){
   },[query,revision,cursor])
   const shown=result?.query===query&&result.revision===revision&&result.cursor===cursor?result:null
   const render=(x:Entry)=><B key={x.id} cls="match" label={'Open '+displayFileName(x)} on={()=>{if(!get(x.id)||trashed(x.id)){toast('This item is no longer available.');return}close();open(x.id)}}><Icon x={x}/><span><strong>{displayFileName(x)}</strong><small>{displayPath(x.parentId)}</small></span></B>
-  return <><input type="search" autoFocus value={q} placeholder="Search folders and study files" aria-label="Search Study Desktop" onChange={e=>{setQ(e.target.value);setCursor(null)}}/><div id="results" data-search-complete={shown?.done?"true":"false"}>{shown?.pinned.map(render)}{shown?.rows.map(render)}
+  return <><input type="search" autoFocus value={q} placeholder="Search folders and study files" aria-label="Search Study Desktop" onChange={e=>{setQ(e.target.value);setCursor(null)}}/><div id="results" data-search-complete={shown?.done?"true":"false"} data-search-query={shown?.query}>{shown?.pinned.map(render)}{shown?.rows.map(render)}
    {query&&(!shown||!shown.done)&&<p className="muted" role="status">{shown?.pinned.length||shown?.rows.length?'Searching other records…':'Searching…'}</p>}{shown?.error&&<p role="alert">{shown.error} <button type="button" onClick={()=>setRevision(n=>n+1)}>Retry</button></p>}
    {shown?.done&&!shown.error&&!shown.rows.length&&!shown.pinned.length&&<p className="muted">{cursor?'No further matching items.':'No matching items.'}</p>}
    {shown?.done&&shown.next&&<B label="More search results" on={()=>setCursor(shown.next)}>More results</B>}{cursor&&shown?.done&&<B label="First search results" on={()=>setCursor(null)}>First results</B>}

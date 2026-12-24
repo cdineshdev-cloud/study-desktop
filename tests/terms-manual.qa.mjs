@@ -158,11 +158,19 @@ try{
   await click('Tap here to flip Network தமிழ்')
   const back=await until(()=>document.querySelector('[data-card-id="'+saved.id+'"] [data-side=answer]'),'back')
   assert.match(back.textContent,/Hook only தமிழ்/);assert.doesNotMatch(back.textContent,/Network தமிழ்|பிணையம்|Extra example/)
+  const detailsOpener=button('Show all details for Network தமிழ்');detailsOpener.focus()
   await click('Show all details for Network தமிழ்')
   const info=await until(()=>document.querySelector('dialog.term-info-dialog[open]'),'info')
   assert.match(info.textContent,/பிணையம்/);assert.match(info.textContent,/Extra example தமிழ்/)
-  await click('Close dialog',info)
-  await click('Flip to text for Network தமிழ்');await until(()=>document.querySelector('[data-card-id="'+saved.id+'"] [data-side=question]'),'question restored')
+  // Native dialog close dispatches its close event later. Model that ordering
+  // explicitly; the user can already focus and activate the flip button.
+  let deliverClose;info.close=function(){this.removeAttribute('open');deliverClose=()=>this.dispatchEvent(new Event('close'))}
+  button('Close dialog',info).click();assert.ok(deliverClose)
+  const flip=button('Flip to text for Network தமிழ்');flip.focus();assert.ok(document.activeElement===flip)
+  // JSDOM does not synthesize keyboard default actions. Dispatch the click
+  // after focus (the native browser test independently verifies Enter).
+  deliverClose();assert.ok(document.activeElement===flip,'Delayed close stole focus before Enter');flip.click();await until(()=>document.querySelector('[data-card-id="'+saved.id+'"] [data-side=question]'),'question restored')
+  assert.ok(document.activeElement===flip,'Delayed dialog close stole new flip focus')
  })
  await test('Old Untitled drafts preserved; existing manual edit cancel and explicit Save preserve IDs',async()=>{
   assert.ok(module.get(old1.id)&&module.get(old2.id))

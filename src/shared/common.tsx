@@ -108,7 +108,13 @@ export function modal(name:string,body:Body,submit?:string,action?:(data:FormDat
   {typeof body==='function'?body(close):body}<div role="alert" className="delete">{msg}</div>
   {submit&&<div className="actions"><B label="Cancel" disabled={busy} on={close}>Cancel</B><button disabled={busy} className={danger?'danger':'primary'}>{busy?'Working…':submit}</button></div>}</form>
  }
- el.onclose=()=>{closed=true;root.unmount();el.remove();if(previous?.isConnected)previous.focus({preventScroll:true})};root.render(<Form/>);return close
+ el.onclose=()=>{
+  closed=true
+  // Native close dispatches asynchronously. Preserve a newer focus target
+  // acquired by the user between closing the dialog and this event.
+  const active=document.activeElement,needsRestore=!active||active===document.body||active===document.documentElement||el.contains(active)
+  root.unmount();el.remove();if(needsRestore&&previous?.isConnected)previous.focus({preventScroll:true})
+ };root.render(<Form/>);return close
 }
 export function field(f:FormData,k:string){return String(f.get(k)||'').trim()}
 export function pick(accept:string,cb:(f:File)=>unknown){
