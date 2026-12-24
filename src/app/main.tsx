@@ -406,7 +406,7 @@ function App(){
  const [wins,setWins]=useState<Win[]>([]),[tick,setTick]=useState(0),[phone,setPhone]=useState(mobile),[error,setError]=useState(''),[ready,setReady]=useState(false),[dockOpen,setDockOpen]=useState(false),[viewport,setViewport]=useState(()=>({width:innerWidth,height:innerHeight}))
  const [flowOrigin,setFlowOrigin]=useState<FlowDocumentationRoute|null>(null)
  const [dockMenu,setDockMenu]=useState<DockMenuRequest|null>(null)
- const dockGesture=useRef<{id:number,x:number,y:number}|null>(null),suppressDockPointerClick=useRef(false)
+ const dockGesture=useRef<{id:number,x:number,y:number,center:boolean,moved:boolean}|null>(null),suppressDockPointerClick=useRef(false)
  const dockDismissTouch=useRef<{id:number,x:number,y:number,moved:boolean}|null>(null)
  // Opening the Dock unmounts its handle before the browser's compatibility
  // click. Consume that click even if it retargets to a newly exposed control.
@@ -775,9 +775,26 @@ function App(){
  };window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key)},[ready,search,settings])
  useEffect(()=>{if(!ready)return;setWins(a=>{let changed=false;const b:Win[]=[];for(const w of a){if(w.tabs){const tabs=folderTabs(w),valid=tabs.filter(t=>availableFolder(t.id));if(valid.length!==tabs.length){changed=true;if(valid.length)b.push(activateFolderTab(w,valid,valid.find(t=>t.key===w.activeTab)?.key??valid[0].key));continue}}if(w.id&&(!get(w.id)||trashed(w.id))){changed=true;continue}b.push(w)}return changed?b:a})},[tick,ready])
  const top=wins.filter(w=>!w.min).sort((a,b)=>b.z-a.z)[0]
- const startDockGesture=(e:React.PointerEvent<HTMLButtonElement>)=>{if(e.button!==0||e.isPrimary===false||dockGesture.current)return;dockGesture.current={id:e.pointerId,x:e.clientX,y:e.clientY};try{e.currentTarget.setPointerCapture(e.pointerId)}catch{}}
+ const inDockTapTarget=(el:HTMLButtonElement,x:number)=>{const box=el.getBoundingClientRect();return Math.abs(x-(box.x+box.width/2))<=35}
+ const startDockGesture=(e:React.PointerEvent<HTMLButtonElement>)=>{
+  if(e.button!==0||e.isPrimary===false||dockGesture.current)return
+  const center=inDockTapTarget(e.currentTarget,e.clientX)
+  dockGesture.current={id:e.pointerId,x:e.clientX,y:e.clientY,center,moved:false}
+  // The invisible side strips are swipe targets, not extra tap buttons;
+  // an idle touch here should not blur the active editor or shift focus.
+  if(!center)e.preventDefault()
+  try{e.currentTarget.setPointerCapture(e.pointerId)}catch{}
+ }
+ const moveDockGesture=(e:React.PointerEvent<HTMLButtonElement>)=>{const g=dockGesture.current;if(g?.id===e.pointerId&&Math.hypot(e.clientX-g.x,e.clientY-g.y)>12)g.moved=true}
  const cancelDockGesture=(e:React.PointerEvent<HTMLButtonElement>)=>{if(dockGesture.current?.id===e.pointerId)dockGesture.current=null}
- const finishDockGesture=(e:React.PointerEvent<HTMLButtonElement>)=>{const g=dockGesture.current;if(!g||g.id!==e.pointerId)return;dockGesture.current=null;const dx=e.clientX-g.x,dy=g.y-e.clientY;if(Math.hypot(dx,dy)<25)return
+ const finishDockGesture=(e:React.PointerEvent<HTMLButtonElement>)=>{const g=dockGesture.current;if(!g||g.id!==e.pointerId)return;dockGesture.current=null;const dx=e.clientX-g.x,dy=g.y-e.clientY,distance=Math.hypot(dx,dy)
+  if(distance<25){
+   if(g.moved||distance>12||!g.center){suppressDockPointerClick.current=true;e.preventDefault();return}
+   // A valid stationary central touch works even if the browser omits its
+   // compatibility click. Mouse and keyboard retain ordinary activation.
+   if(e.pointerType==='touch'&&distance<=1){suppressDockPointerClick.current=true;e.preventDefault();setDockOpen(true)}
+   return
+  }
   suppressDockPointerClick.current=true;e.preventDefault()
   if(dy>=25&&dy>Math.abs(dx)*1.2){setDockOpen(true);return}
   if(Math.abs(dx)>=28&&Math.abs(dx)>Math.abs(dy)*1.2&&wins.length){const current=top||[...wins].sort((a,b)=>b.z-a.z)[0],index=wins.findIndex(w=>w.key===current?.key),next=wins[(index+(dx>0?1:-1)+wins.length)%wins.length];if(next)raise(next.key)}
@@ -840,7 +857,7 @@ function App(){
  {wins.map(w=>{const x=get(w.id),label=w.system??(x?displayFileName(x):'Desktop folder'),active=top?.key===w.key;return <DockItem key={w.key} windowKey={w.key} entryId={w.id} system={w.system} label={label} iconKey={iconVersion(x)} active={active} minimized={w.min} expanded={dockMenu?.key===w.key} mobile={phone} onRaise={raise} onFocus={focusActiveWindow} onMenu={showDockMenu}/>})}
  </div></nav>
  {dockShown&&phone&&<button type="button" className="dock-dismiss" aria-label="Hide open windows" title="Hide open windows" onPointerDown={startDockDismiss} onPointerMove={moveDockDismiss} onPointerUp={finishDockDismiss} onPointerCancel={cancelDockDismiss} onLostPointerCapture={cancelDockDismiss} onClick={hideDock}><X/></button>}
- {phone&&!dockShown&&<button ref={dockHandleRef} id="dock-trigger" type="button" aria-label="Show open windows" aria-description="Swipe up to open the Dock; swipe left or right to switch windows" title="Show open windows" aria-expanded={false} aria-controls="dock" onPointerDown={startDockGesture} onPointerUp={finishDockGesture} onPointerCancel={cancelDockGesture} onLostPointerCapture={cancelDockGesture} onClick={e=>{setDockOpen(true);if(e.detail===0)requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock .dock-items button')?.focus({preventScroll:true}))}}><span className="dock-handle-dash" aria-hidden="true"/></button>}
+ {phone&&!dockShown&&<button ref={dockHandleRef} id="dock-trigger" type="button" aria-label="Show open windows" aria-description="Swipe up anywhere along the bottom edge to open the Dock, tap the center dash, or swipe left or right to switch windows" title="Show open windows" aria-expanded={false} aria-controls="dock" onPointerDown={startDockGesture} onPointerMove={moveDockGesture} onPointerUp={finishDockGesture} onPointerCancel={cancelDockGesture} onLostPointerCapture={cancelDockGesture} onContextMenu={e=>e.preventDefault()} onClick={e=>{if(e.detail!==0&&!inDockTapTarget(e.currentTarget,e.clientX))return;setDockOpen(true);if(e.detail===0)requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock .dock-items button')?.focus({preventScroll:true}))}}><span className="dock-handle-dash" aria-hidden="true"/></button>}
  {dockCollapsible&&!phone&&!dockShown&&<button id="dock-trigger" type="button" aria-label="Show open windows" title="Show open windows" aria-expanded={false} aria-controls="dock" onClick={e=>{setDockOpen(true);if(e.detail===0)requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock .dock-items button')?.focus({preventScroll:true}))}}><Layers3 aria-hidden="true"/><span>{wins.length}</span></button>}
 
  </div>}

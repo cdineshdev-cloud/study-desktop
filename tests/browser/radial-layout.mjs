@@ -44,7 +44,17 @@ try{
  // Actual browser touch events, including pointer capture, pointerup and any
  // synthesized trailing click (rather than dispatching pointerup alone).
  const cdp=await context.newCDPSession(page)
- const nativeSwipe=async(dx,dy,cancel=false)=>{const hit=await handle.boundingBox();assert.ok(hit);const x=hit.x+hit.width/2,y=hit.y+hit.height/2;await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:1}]});for(const fraction of [.35,.7,1])await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+dx*fraction,y:y+dy*fraction,id:1}]});await cdp.send('Input.dispatchTouchEvent',{type:cancel?'touchCancel':'touchEnd',touchPoints:[]})}
+ const nativeSwipe=async(dx,dy,cancel=false,at=.5)=>{const hit=await handle.boundingBox();assert.ok(hit);const x=hit.x+hit.width*at,y=hit.y+hit.height/2;assert.ok(await handle.evaluate((el,{x,y})=>el.contains(document.elementFromPoint(x,y)),{x,y}),'native gesture hit wrong surface');await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:1}]});for(const fraction of [.35,.7,1])if(dx||dy)await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+dx*fraction,y:y+dy*fraction,id:1}]});await cdp.send('Input.dispatchTouchEvent',{type:cancel?'touchCancel':'touchEnd',touchPoints:[]})}
+ const nativeBandGate=async()=>{const before=await page.locator('.window.active:not([hidden])').getAttribute('data-win'),count=await page.locator('section[data-win]').count()
+  for(const at of [.08,.92]){
+   await nativeSwipe(0,0,false,at);assert.equal(await dock.isVisible(),false,'edge short tap must not open')
+   // Start at a safe vertical point for a 20px downward swipe without
+   // leaving the physical viewport. Movement must not activate the tap.
+   await nativeSwipe(0,15,false,at);assert.equal(await dock.isVisible(),false,'downward touch must not open')
+   await nativeSwipe(0,-55,true,at);assert.equal(await dock.isVisible(),false,'cancelled swipe must not open')
+  }
+  for(const at of [.08,.5,.92]){await nativeSwipe(0,-55,false,at);await dock.waitFor({state:'visible'});assert.equal(await page.locator('.window.active:not([hidden])').getAttribute('data-win'),before);assert.equal(await page.locator('section[data-win]').count(),count);await tap(page.locator('#dock-shell'),'Hide open windows');await dock.waitFor({state:'hidden'})}
+ }
  for(let i=0;i<5;i++){
   await tap(page.locator('#desktop'),'Radial '+i+' — Folder');await page.waitForFunction(n=>document.querySelectorAll('section[data-win]').length===n,i+1);
   if(i<2){const identity=await page.locator('.window.active:not([hidden])').getAttribute('data-win');await nativeSwipe(0,-55,true);assert.equal(await dock.isVisible(),false);await nativeSwipe(0,-55);await dock.waitFor({state:'visible'});await page.waitForTimeout(350);assert.equal(await dock.isVisible(),true,'completed native swipe must not close its own Dock');assert.equal(await page.locator('.window.active:not([hidden])').getAttribute('data-win'),identity);assert.equal(await page.locator('section[data-win]').count(),i+1);await tap(page.locator('#dock-shell'),'Hide open windows');await dock.waitFor({state:'hidden'})}
@@ -78,8 +88,8 @@ try{
   // geometry asynchronously. Wait for the known fixture's *new* inline
   // rectangle as well as the actual fullscreen mobile box before measuring.
   await page.waitForFunction(({width,height,fit})=>{const w=document.querySelector('.window.active:not([hidden])');if(!w||innerWidth!==width||innerHeight!==height)return false;const b=w.getBoundingClientRect();return parseFloat(w.style.left)===fit.x&&parseFloat(w.style.top)===fit.y&&parseFloat(w.style.width)===fit.w&&parseFloat(w.style.height)===fit.h&&Math.abs(b.x)<=1&&Math.abs(b.y)<=1&&Math.abs(b.width-width)<=1&&Math.abs(b.height-height)<=1},{width,height,fit:expectedFit(width,height)})
-  const hit=await handle.boundingBox();assert.ok(hit.height>=44&&hit.width>=44&&hit.x>=0&&hit.y+hit.height<=height+1);assert.equal(await page.locator('.corner-gesture,.corner-switcher,.window-switch-button').count(),0)
-  const dash=await handle.locator('.dock-handle-dash').boundingBox();assert.ok(dash.width>=39&&dash.width<=41&&dash.height<=5)
+  const hit=await handle.boundingBox();assert.ok(hit.height>=44&&hit.width>=44&&hit.width>=width-13&&hit.x>=0&&hit.y+hit.height<=height+1);assert.equal(await page.locator('.corner-gesture,.corner-switcher,.window-switch-button').count(),0)
+  const dash=await handle.locator('.dock-handle-dash').boundingBox();assert.ok(dash.width>=39&&dash.width<=41&&dash.height<=5);assert.ok(Math.abs((dash.x+dash.width/2)-width/2)<=1);await nativeBandGate()
   const geometry=()=>page.locator('.window.active:not([hidden])').evaluate(w=>{const b=w.getBoundingClientRect();return {win:w.dataset.win,entry:w.dataset.entryId,style:w.getAttribute('style'),box:{x:b.x,y:b.y,w:b.width,h:b.height}}})
   // On ordinary portrait/landscape Finder layouts, keep the path and item
   // count independent of the app's floating UI, with no reveal-induced jump.
@@ -108,5 +118,8 @@ try{
   await swipe(-55,0);await page.waitForFunction(()=>document.querySelector('.window.active')?.getAttribute('aria-label')==='Radial 1')
   await page.waitForTimeout(540);await show();await page.locator('.window.active header strong').tap();await dock.waitFor({state:'hidden'});console.log(JSON.stringify({width,height,report}))
  }
- console.log('PASS actual mobile center Dock layout: dash, exact open file count, safe overlay geometry, scroll/reachability, gestures, neighboring switch, outside dismissal')
+ // A system window, not just Finder, uses the same safe bottom band.
+ await page.setViewportSize({width:390,height:844});await handle.waitFor({state:'visible'});await show();await tap(page.locator('#dock-shell'),'Show desktop');await tap(page.locator('#desktop'),'Settings')
+ const settings=page.getByRole('region',{name:'Settings',exact:true});await settings.waitFor();await handle.waitFor({state:'visible'});await nativeBandGate();await btn(settings,'Close window').tap();await settings.waitFor({state:'detached'})
+ console.log('PASS actual mobile full-width Dock layout: left/centre/right native swipes at all tested sizes, Settings, safe overlay geometry, guarded edge taps/down/cancel, neighboring switch, outside dismissal')
 }finally{await context?.close().catch(()=>{});await new Promise(resolve=>server.close(resolve));await rm(root,{recursive:true,force:true})}
