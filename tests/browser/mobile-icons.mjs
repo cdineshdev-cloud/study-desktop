@@ -50,11 +50,11 @@ async function selectedHit(tile){
  assert.equal(await action.evaluate(el=>getComputedStyle(el).pointerEvents),'auto');const focused=await action.evaluate(center);assert.ok(focused.ok&&focused.w>=44&&focused.h>=44,JSON.stringify(focused))
  await tile.focus();assert.equal(await action.evaluate(el=>getComputedStyle(el).pointerEvents),nested?'auto':'none');assert.ok((await tile.evaluate(center)).ok,'file tap restored after action keyboard focus')
 }
-async function holdFile(page,tile){
+async function holdFile(page,tile,selectMode=false){
  const rect=await tile.boundingBox();assert.ok(rect)
  const cdp=await page.context().newCDPSession(page)
  try{const x=rect.x+rect.width/2,y=rect.y+rect.height/2;await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});await page.waitForTimeout(560);await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
- let popup=page.getByRole('menu',{name:'File actions'});await popup.waitFor({state:'visible'});await popup.getByRole('menuitem',{name:'Rename',exact:true}).waitFor();await page.keyboard.press('Escape');await popup.waitFor({state:'hidden'})
+ let popup=page.getByRole('menu',{name:'File actions'});await popup.waitFor({state:'visible'});await popup.getByRole('menuitem',{name:'Rename',exact:true}).waitFor();if(selectMode)await popup.getByRole('menuitem',{name:'Select',exact:true}).tap();else await page.keyboard.press('Escape');await popup.waitFor({state:'hidden'})
  }finally{await cdp.detach()}
 }
 async function screenshot(page,name){const path=process.env.STUDY_MOBILE_ICON_SCREENSHOTS;if(path){await mkdir(resolve(path),{recursive:true});await page.screenshot({path:join(resolve(path),name+'.png')})}}
@@ -93,6 +93,7 @@ try{
  assert.ok(p2,'empty folder background hit target')
  const folderHold=await page.context().newCDPSession(page)
  try{await folderHold.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[p2]});await page.getByRole('menuitem',{name:'New File',exact:true}).waitFor();await folderHold.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})}finally{await folderHold.detach()}
+ const folderMenu=page.getByRole('menu',{name:'File actions',exact:true});assert.deepEqual(await folderMenu.getByRole('group').evaluateAll(groups=>groups.map(g=>g.getAttribute('aria-label'))),['Files','Selection','Search','Settings']);assert.deepEqual(await folderMenu.getByRole('group',{name:'Selection'}).getByRole('menuitem').allTextContents(),['Select multiple','Show favourites']);assert.deepEqual(await folderMenu.getByRole('group',{name:'Search'}).getByRole('menuitem').allTextContents(),['Search all']);assert.deepEqual(await folderMenu.getByRole('group',{name:'Settings'}).getByRole('menuitem').allTextContents(),['Arrange by','Sort by','Settings','Trash','Properties'])
  await page.getByRole('menuitem',{name:'New File',exact:true}).tap();await submenu.waitFor()
  await submenu.getByRole('menuitem',{name:'Notes .notes',exact:true}).tap()
  const creation=page.getByRole('dialog',{name:'New Notes File',exact:true});await creation.waitFor();await creation.getByRole('button',{name:'Close dialog',exact:true}).tap();await creation.waitFor({state:'hidden'})
@@ -159,6 +160,12 @@ try{
   }
   await btn(finder,'Clear selection').tap();assert.equal(await actions.count(),0)
  }
+ // Real mobile long press -> Select: every visible tile is an accessible checkbox.
+ await page.setViewportSize({width:390,height:844});await holdFile(page,btn(finder,'Terms.terms — Terms File'),true)
+ const checked= finder.getByRole('checkbox',{name:'Terms.terms — Terms File',exact:true});await checked.waitFor();assert.equal(await checked.getAttribute('aria-checked'),'true')
+ const allCheckboxes=finder.getByRole('checkbox');assert.equal(await allCheckboxes.count(),await nested.locator('.file-tile').count());assert.equal(await nested.locator('.finder-check').count(),await allCheckboxes.count())
+ const otherName=await allCheckboxes.filter({hasNot:page.locator('.finder-check.checked')}).first().getAttribute('aria-label');const other=finder.getByRole('checkbox',{name:otherName,exact:true});await other.waitFor();const otherBox=await other.boundingBox();assert.ok(otherBox&&otherBox.width>=44&&otherBox.height>=44);await other.tap();assert.equal(await other.getAttribute('aria-checked'),'true');assert.equal(await checked.getAttribute('aria-checked'),'true')
+ await btn(finder,'Selected item actions').tap();await menu(page,'Copy').waitFor();await menu(page,'Move to Trash').waitFor();await page.keyboard.press('Escape');await btn(finder,'Clear selection').tap();await checked.waitFor({state:'hidden'});assert.ok(await btn(finder,'Terms.terms — Terms File').isVisible());console.log('ITEM_SELECT_MOBILE visible checkboxes and bulk actions verified')
  // Browser chrome/short landscape cannot reduce the content row to zero.
  await page.setViewportSize({width:390,height:220});await page.waitForFunction(()=>innerHeight===220)
  const shortGrid=await nested.boundingBox();assert.ok(shortGrid.height>=88,'short Finder must retain a scrollable file region')
@@ -173,5 +180,5 @@ try{
  const renamed=btn(finder,renamedName+'.flowchart — Flowchart File');await renamed.waitFor();assert.equal(await renamed.evaluate(e=>e.closest('[data-file-id]').dataset.fileId),previousId);assert.equal(await renamed.getAttribute('title'),renamedName+'.flowchart')
  await renamed.tap();const open=active(page);await page.waitForFunction(name=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')===name,renamedName+'.flowchart')
  await open.locator('header button[aria-label="Close window"]:visible').tap();await page.waitForFunction(()=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')==='Folder')
- assert.ok(await btn(finder,'Create item').isVisible());assert.ok(await finder.getByRole('textbox',{name:'Search this folder'}).isVisible());console.log('MOBILE_ICONS_VERIFIED '+JSON.stringify({widths:[320,360,390,430],squareIcons:true,touchTargets:true,selectedFileTap:true,focusedAction44:true,longPressFileActions:true,searchOnly:true,focusNew:true,longPressNew:true,finder:true}))
+ assert.ok(await btn(finder,'Create item').isVisible());assert.equal(await finder.getByRole('textbox',{name:'Search this folder'}).count(),0);await btn(finder,'Search folder').tap();assert.ok(await finder.getByRole('textbox',{name:'Search this folder'}).isVisible());assert.ok(await finder.getByRole('textbox',{name:'Search this folder'}).evaluate(el=>document.activeElement===el));await btn(finder,'Close search').tap();assert.equal(await finder.getByRole('textbox',{name:'Search this folder'}).count(),0);console.log('MOBILE_ICONS_VERIFIED '+JSON.stringify({widths:[320,360,390,430],squareIcons:true,touchTargets:true,selectedFileTap:true,focusedAction44:true,longPressFileActions:true,searchOnly:true,focusNew:true,longPressNew:true,finder:true}))
 }finally{await context?.close();await browser?.close();server.closeAllConnections?.();await new Promise(ok=>server.close(ok))}

@@ -48,6 +48,89 @@ async function systemShortcuts(page,touch=false){
  assert.equal(await workspace.locator('.file-tile').count(),0)
  console.log('DESKTOP_SYSTEM_SHORTCUTS '+JSON.stringify({viewport,a,b,touch,settingsActions:true}))
 }
+// A real minimized window leaves the Dock on the desktop. The fixed
+// system shortcuts must remain reachable for both Dock states without
+// altering desktop scroll geometry or moving when the Dock is collapsed.
+async function verifyMobileShortcutDock(page){
+ const workspace=page.locator('#desktop .finder-desktop[role="region"]'),row=workspace.locator('.desktop-system-shortcuts'),shell=page.locator('#dock-shell.mobile-dock'),dock=shell.locator('#dock')
+ const layout=()=>page.evaluate(()=>{const row=document.querySelector('.desktop-system-shortcuts'),desktop=document.getElementById('desktop'),grid=document.getElementById('files'),dock=document.getElementById('dock-shell');const box=el=>{if(!el)return null;const r=el.getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height,bottom:r.bottom}};return{row:box(row),desk:box(desktop),grid:box(grid),dock:box(dock),scroll:[desktop.scrollHeight,desktop.clientHeight,desktop.scrollTop,grid.scrollHeight,grid.clientHeight,grid.scrollTop]}})
+ await create(page,page,'Folder','Dock reservation QA')
+ const initial=await layout();assert.equal(initial.dock,null)
+ await btn(workspace,'Dock reservation QA — Folder').tap();const win=await activeNamed(page,'Dock reservation QA')
+ await btn(win,'Minimize window').tap();await win.waitFor({state:'hidden'});await dock.waitFor({state:'visible'})
+ const withDock=await layout();assert.deepEqual([withDock.desk,withDock.grid,withDock.scroll],[initial.desk,initial.grid,initial.scroll],'new retained window alters workspace geometry or scroll')
+ for(const [width,height] of [[390,844],[320,640],[844,390]]){
+  await page.setViewportSize({width,height});await page.waitForFunction(({width,height})=>innerWidth===width&&innerHeight===height,{width,height});await dock.waitFor({state:'visible'})
+  const expanded=await layout();assert.ok(expanded.row.bottom<=expanded.dock.y-4,'system shortcuts collide with expanded Dock '+JSON.stringify({width,height,expanded}))
+  assert.equal(await row.locator('button').count(),5)
+  for(const icon of await row.locator('button').all())await reachable(icon)
+  await btn(shell,'Hide open windows').tap();await dock.waitFor({state:'hidden'})
+  const collapsed=await layout();assert.ok(collapsed.row.bottom<=collapsed.dock.y-4,'system shortcuts collide with collapsed handle')
+  assert.deepEqual(collapsed.row,expanded.row,'system shortcuts jump when Dock collapses')
+  assert.deepEqual([collapsed.desk,collapsed.grid,collapsed.scroll],[expanded.desk,expanded.grid,expanded.scroll],'Dock collapse alters workspace geometry or scroll')
+  await btn(shell,'Show open windows').tap();await dock.waitFor({state:'visible'});const reopened=await layout()
+  assert.deepEqual([reopened.row,reopened.desk,reopened.grid,reopened.scroll],[expanded.row,expanded.desk,expanded.grid,expanded.scroll],'Dock reveal alters shortcut or workspace geometry')
+  console.log('MOBILE_SYSTEM_SHORTCUT_DOCK '+JSON.stringify({width,height,expanded,collapsed}))
+ }
+ await page.setViewportSize({width:390,height:844});await page.waitForFunction(()=>innerWidth===390);await btn(row,'Shortcuts').tap();const shortcuts=page.getByRole('region',{name:'Shortcuts',exact:true});await shortcuts.waitFor()
+ assert.equal(await win.count(),1,'opening a system shortcut must retain the minimized window')
+ await btn(shortcuts,'Close window').tap();await shortcuts.waitFor({state:'detached'})
+ if(!await dock.isVisible())await btn(shell,'Show open windows').tap();await btn(dock,'Show Dock reservation QA').tap();await win.waitFor({state:'visible'});await closeWindow(win)
+}
+// Finder's real status count must sit near the collapsed gesture dash,
+// leave the full touch target disjoint, and clear the expanded Dock.
+// Test real folder/controls, not synthetic CSS, and keep the window/title
+// and first visible file origin stable when the overlay expands/collapses.
+async function verifyMobileFinderFooter(page){
+ const workspace=page.locator('#desktop .finder-desktop[role="region"]')
+ await create(page,page,'Folder','Finder footer QA')
+ await btn(workspace,'Finder footer QA — Folder').tap();const win=await activeNamed(page,'Finder footer QA')
+ await create(page,win,'Folder','One');await create(page,win,'Folder','Two')
+ if(await btn(win,'Clear selection').isVisible())await btn(win,'Clear selection').tap()
+ const finder=win.locator('.finder-window'),footer=finder.locator(':scope > footer'),path=finder.locator('.finder-path-bar'),shell=page.locator('#dock-shell.mobile-dock'),dock=shell.locator('#dock'),handle=btn(shell,'Show open windows')
+ const snapshot=()=>win.evaluate(el=>{const b=n=>{if(!n)return null;const r=n.getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height,bottom:r.bottom,right:r.right}};const f=el.querySelector('.finder-window'),footer=f.querySelector(':scope>footer'),range=document.createRange();range.selectNodeContents(footer);const text=range.getBoundingClientRect(),shell=document.querySelector('#dock-shell');return{win:b(el),header:b(el.querySelector('header')),grid:b(f.querySelector('.scroll')),first:b(f.querySelector('.file-tile')),path:b(f.querySelector('.finder-path-bar')),footer:b(footer),text:{y:text.y,bottom:text.bottom},shell:b(shell),handle:b(shell.querySelector('#dock-trigger')),dash:b(shell.querySelector('.dock-handle-dash')),padding:parseFloat(getComputedStyle(f).paddingBottom)}})
+ const safe=(r,v,label)=>assert.ok(r.x>=v.left-1&&r.y>=v.top-1&&r.right<=v.w-v.right+1&&r.bottom<=v.h-v.bottom+1,label+' clips safe viewport '+JSON.stringify({r,v}))
+ const origin=r=>[r.x,r.y,r.w]
+ for(const v of [{w:390,h:844,left:0,right:0,top:0,bottom:0},{w:320,h:640,left:0,right:0,top:0,bottom:0},{w:568,h:320,left:110,right:8,top:12,bottom:22},{w:844,h:390,left:56,right:8,top:8,bottom:15}]){
+  await page.setViewportSize({width:v.w,height:v.h});await page.waitForFunction(({w,h})=>innerWidth===w&&innerHeight===h,v)
+  await page.evaluate(v=>{for(const side of ['left','right','top','bottom'])document.documentElement.style.setProperty('--safe-'+side,v[side]+'px')},v)
+  await handle.waitFor({state:'visible'})
+  const search=btn(finder,'Search folder'),textInput=finder.getByRole('textbox',{name:'Search this folder'})
+  await search.scrollIntoViewIfNeeded();assert.equal(await textInput.count(),0,'idle Finder search must remain icon-only')
+  const chrome=await finder.locator('.finder-history-bar button,.finder-toolbar button,.finder-search-collapsed button').evaluateAll(items=>items.map(el=>{const r=el.getBoundingClientRect(),g=el.querySelector('svg').getBoundingClientRect();return{label:el.getAttribute('aria-label'),x:r.x,right:r.right,w:r.width,h:r.height,glyph:[g.width,g.height]}}))
+  assert.equal(chrome.length,6);for(const b of chrome){assert.ok(b.w>=44&&b.h>=44&&b.glyph.every(n=>n>=15&&n<=16.5), 'glyph/target geometry '+JSON.stringify(b));assert.ok(b.x>=v.left-1&&b.right<=v.w-v.right+1,'mobile toolbar horizontal overflow')}
+  await reachable(search);await search.tap();await textInput.waitFor();assert.ok(await textInput.evaluate(el=>document.activeElement===el),'search expansion lost focus');await reachable(textInput)
+  await btn(finder,'Close search').tap();await textInput.waitFor({state:'detached'});assert.ok(await search.evaluate(el=>document.activeElement===el),'search collapse lost focus')
+  await footer.scrollIntoViewIfNeeded();if(v.h<=330)await finder.evaluate(el=>el.scrollTop=el.scrollHeight)
+  const collapsed=await snapshot();assert.match(await footer.innerText(),/^2 items/);assert.equal(collapsed.padding,52)
+  safe(collapsed.footer,v,'Finder count');safe(collapsed.path,v,'Finder path');safe(collapsed.handle,v,'collapsed gesture area');assert.ok(collapsed.handle.w>=44&&collapsed.handle.h>=44,'44px gesture area lost')
+  assert.equal(collapsed.dash.w,40);assert.equal(collapsed.dash.h,4)
+  assert.ok(collapsed.footer.bottom<=collapsed.handle.y+1&&collapsed.path.bottom<=collapsed.footer.y+1,'path/footer overlaps gesture target '+JSON.stringify(collapsed))
+  const gap=collapsed.dash.y-collapsed.footer.bottom,textGap=collapsed.dash.y-collapsed.text.bottom
+  assert.ok(gap>=0&&gap<=28&&textGap>=0&&textGap<=42,'wasted gap above dash '+JSON.stringify({v,gap,textGap,collapsed}))
+  await reachable(handle);await handle.tap();await dock.waitFor({state:'visible'});await footer.scrollIntoViewIfNeeded();if(v.h<=330)await finder.evaluate(el=>el.scrollTop=el.scrollHeight)
+  const expanded=await snapshot();assert.equal(expanded.padding,72);assert.ok(expanded.footer.bottom<=expanded.shell.y-2&&expanded.path.bottom<=expanded.footer.y+1,'Finder footer/path covered by expanded Dock '+JSON.stringify(expanded))
+  safe(expanded.footer,v,'expanded Finder count');safe(expanded.path,v,'expanded Finder path');safe(expanded.shell,v,'expanded Dock')
+  assert.deepEqual(expanded.win,collapsed.win,'Dock reveal resized Finder window');assert.deepEqual(expanded.header,collapsed.header,'Dock reveal shifted titlebar')
+  if(v.h>480){assert.deepEqual(origin(expanded.grid),origin(collapsed.grid),'Dock reveal shifted file grid origin');assert.deepEqual(expanded.first,collapsed.first,'Dock reveal shifted first file')}
+  await btn(shell,'Hide open windows').tap();await handle.waitFor({state:'visible'});await footer.scrollIntoViewIfNeeded();if(v.h<=330)await finder.evaluate(el=>el.scrollTop=el.scrollHeight)
+  const restored=await snapshot();assert.equal(restored.padding,52);assert.ok(restored.footer.bottom<=restored.handle.y+1&&restored.path.bottom<=restored.footer.y+1)
+  assert.deepEqual(restored.win,collapsed.win,'Dock collapse resized Finder window');assert.equal(await win.count(),1,'gesture unexpectedly closed Finder')
+  if(v.h>480)assert.deepEqual(restored.footer,collapsed.footer,'footer did not return after Dock collapse')
+  console.log('MOBILE_FINDER_FOOTER '+JSON.stringify({viewport:v,gap,textGap,collapsed,expanded,restored}))
+ }
+ await page.evaluate(()=>{for(const side of ['left','right','top','bottom'])document.documentElement.style.removeProperty('--safe-'+side)})
+ await page.setViewportSize({width:390,height:844});await closeWindow(win)
+}
+// A maximized desktop Finder can have a collapsed trigger or expanded
+// Dock centered over its footer: verify the real text box is left-aligned,
+// visible and disjoint from that overlay without moving either window.
+async function desktopStatusClear(win){
+ const footer=win.locator('.finder-window>footer')
+ const state=await footer.evaluate(el=>{const box=r=>({x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom});const r=el.getBoundingClientRect(),range=document.createRange();range.selectNodeContents(el);const t=range.getBoundingClientRect(),shell=document.getElementById('dock-shell').getBoundingClientRect(),hit=document.elementFromPoint(t.x+t.width/2,t.y+t.height/2);return{footer:box(r),text:box(t),dock:box(shell),leftInset:t.x-r.x,align:getComputedStyle(el).justifyContent,hit:el.contains(hit)}})
+ const t=state.text,d=state.dock;assert.ok(['flex-start','flow-start','start'].includes(state.align),'status alignment '+JSON.stringify(state));assert.ok(state.leftInset>=11&&state.leftInset<=13,'Desktop count not left-aligned '+JSON.stringify(state));assert.ok(state.hit&&(t.right<=d.x||d.right<=t.x||t.bottom<=d.y||d.bottom<=t.y),'Dock covers the actual count text '+JSON.stringify(state))
+ console.log('DESKTOP_STATUS_CLEAR '+JSON.stringify(state));return state.text
+}
 // The utility remains separate from the open-window navigation semantically,
 // but the rendered capsule is one horizontal surface in every desktop mode.
 async function unifiedDock(page,count){
@@ -93,7 +176,7 @@ try{
  // deliberate selected-file action row must not count as idle toolbar height.
  const clear=btn(finder,'Clear selection');if(await clear.isVisible())await clear.click()
  const header=await bounds(finder.locator('header')),path=await bounds(finder.locator('.finder-breadcrumb')),toolbar=await bounds(finder.locator('.finder-toolbar')),search=await bounds(finder.locator('.finder-search')),grid=await bounds(finder.locator('.finder-grid')),windowRect=await bounds(finder)
- assert.ok(header.height<=38,JSON.stringify(header));assert.ok(Math.abs(path.y+path.height/2-(toolbar.y+toolbar.height/2))<=4);assert.ok(Math.abs(search.y+search.height/2-(toolbar.y+toolbar.height/2))<=4,'toolbar controls should share a single wide row');assert.ok(toolbar.x>=path.x+path.width-1&&search.x>=toolbar.x+toolbar.width-2,'toolbar overlap');assert.ok(grid.y-windowRect.y<=85,'Finder chrome consumes too much height');await reachable(btn(finder,'Create item'));await reachable(finder.getByRole('textbox',{name:'Search this folder'}));assert.equal((await btn(finder,'Create item').innerText()).trim(),'','New icon only');const pathBar=finder.getByRole('navigation',{name:'Folder path'}),pb=await bounds(pathBar);assert.ok(pb.y>=grid.y+grid.height-1);assert.equal(await pathBar.locator('[aria-current=page]').innerText(),'Learning workspace');await reachable(btn(pathBar,'Desktop'));await screenshot(page,'01b-finder-idle-1280')
+ assert.ok(header.height<=38,JSON.stringify(header));assert.ok(Math.abs(path.y+path.height/2-(toolbar.y+toolbar.height/2))<=4);assert.ok(Math.abs(search.y+search.height/2-(toolbar.y+toolbar.height/2))<=4,'toolbar controls should share a single wide row');assert.ok(toolbar.x>=path.x+path.width-1&&search.x>=toolbar.x+toolbar.width-2,'toolbar overlap');assert.ok(grid.y-windowRect.y<=85,'Finder chrome consumes too much height');await reachable(btn(finder,'Create item'));await reachable(btn(finder,'Search folder'));assert.equal(await finder.getByRole('textbox',{name:'Search this folder'}).count(),0);await btn(finder,'Search folder').click();const expanded=finders=>finders.getByRole('textbox',{name:'Search this folder'});await reachable(expanded(finder));assert.ok(await expanded(finder).evaluate(el=>document.activeElement===el));await expanded(finder).press('Escape');await expanded(finder).waitFor({state:'detached'});assert.equal((await btn(finder,'Create item').innerText()).trim(),'','New icon only');const pathBar=finder.getByRole('navigation',{name:'Folder path'}),pb=await bounds(pathBar);assert.ok(pb.y>=grid.y+grid.height-1);assert.equal(await pathBar.locator('[aria-current=page]').innerText(),'Learning workspace');await reachable(btn(pathBar,'Desktop'));await screenshot(page,'01b-finder-idle-1280')
  for(const [label,kind] of [['Chapter 01 — Folder','folder'],...types.map(([type,name,kind,ext,accessible])=>[name+ext+' — '+accessible,kind]),['Reminder.sticky — Sticky File','sticky']]){const b=btn(finder,label),art=b.locator('.fileicon');await b.waitFor();const r=await bounds(art);assert.ok(r.width>=45&&r.width<=56,JSON.stringify({label,r}));assert.equal(await art.getAttribute('data-icon-kind'),kind);assert.equal(await art.getAttribute('aria-hidden'),'true');assert.equal(await art.locator('svg').getAttribute('viewBox'),'0 0 96 82');if(kind==='folder'){assert.equal(await art.locator('[data-folder-flap]').count(),1);assert.equal(await art.locator('[data-folder-front]').count(),1)}if(kind==='deck'){assert.equal(await art.locator('[data-terms-front]').count(),1);assert.deepEqual(await art.locator('[data-terms-letter]').evaluateAll(els=>els.map(e=>e.getAttribute('data-terms-letter'))),['A','a'])}}
  // Open and minimize each file only to populate the compact Dock. No changes to
  // study mode or Deck layout; the Finder stays the active foreground window.
@@ -103,8 +186,8 @@ try{
 
  const focused=btn(dock,'Show Learning workspace');await focused.focus();await page.waitForFunction(()=>{const tips=document.querySelectorAll('.dock-tooltip');return tips.length===1&&tips[0].textContent==='Learning workspace'});await btn(dock,'Show Revision cards.terms').hover();await page.waitForFunction(()=>{const tips=document.querySelectorAll('.dock-tooltip');return tips.length===1&&tips[0].textContent==='Revision cards.terms'});assert.equal(await page.locator('.dock-tooltip').innerText(),'Revision cards.terms');assert.ok(await focused.evaluate(el=>el===document.activeElement),'hover must not move keyboard focus');await btn(finder,'Create item').hover();await page.waitForFunction(()=>{const tips=document.querySelectorAll('.dock-tooltip');return tips.length===1&&tips[0].textContent==='Learning workspace'});await screenshot(page,'02-finder-and-dock');await screenshot(page,'03-dock-closeup',dock)
  // Narrow resized Finder keeps one compact, non-overlapping command row.
- const east=await bounds(finder.locator('[data-resize-edge=e]'));await page.mouse.move(east.x+east.width/2,east.y+east.height/2);await page.mouse.down();await page.mouse.move(east.x+east.width/2-440,east.y+east.height/2,{steps:8});await page.mouse.up();const narrow=await bounds(finder);assert.ok(narrow.width<620&&narrow.width>=320);const np=await bounds(finder.locator('.finder-breadcrumb')),nt=await bounds(finder.locator('.finder-toolbar')),ns=await bounds(finder.locator('.finder-search'));assert.ok(Math.abs(nt.y+nt.height/2-np.y-np.height/2)<=4&&Math.abs(ns.y+ns.height/2-nt.y-nt.height/2)<=4&&nt.x>=np.x+np.width-1&&ns.x>=nt.x+nt.width-2);await reachable(btn(finder,'Create item'));await reachable(finder.getByRole('textbox',{name:'Search this folder'}));await screenshot(page,'04-narrow-finder')
- await btn(finder,'Maximize / restore window').click();const before=await bounds(finder);await btn(page.locator('#dock-shell'),'Show open windows').click();assert.deepEqual(await bounds(finder),before,'Dock must overlay, never resize maximized window');assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));assert.equal(errors.length,0,JSON.stringify(errors));console.log('DESKTOP_POLISH_VERIFIED '+JSON.stringify({header,toolbar,search,gridStart:grid.y-windowRect.y,dock:d,slots,narrow,originalArtwork:true,noWindowShift:true}))
+ const east=await bounds(finder.locator('[data-resize-edge=e]'));await page.mouse.move(east.x+east.width/2,east.y+east.height/2);await page.mouse.down();await page.mouse.move(east.x+east.width/2-440,east.y+east.height/2,{steps:8});await page.mouse.up();const narrow=await bounds(finder);assert.ok(narrow.width<620&&narrow.width>=320);const np=await bounds(finder.locator('.finder-breadcrumb')),nt=await bounds(finder.locator('.finder-toolbar')),ns=await bounds(finder.locator('.finder-search'));assert.ok(Math.abs(nt.y+nt.height/2-np.y-np.height/2)<=4&&Math.abs(ns.y+ns.height/2-nt.y-nt.height/2)<=4&&nt.x>=np.x+np.width-1&&ns.x>=nt.x+nt.width-2);await reachable(btn(finder,'Create item'));await reachable(btn(finder,'Search folder'));await btn(finder,'Search folder').click();await reachable(expanded(finder));const opened=await bounds(finder.locator('.finder-search'));assert.ok(opened.x+opened.width<=narrow.x+narrow.width+1);await expanded(finder).press('Escape');await expanded(finder).waitFor({state:'detached'});await screenshot(page,'04-narrow-finder')
+ await btn(finder,'Maximize / restore window').click();const before=await bounds(finder);const collapsedStatus=await desktopStatusClear(finder);await btn(page.locator('#dock-shell'),'Show open windows').click();assert.deepEqual(await bounds(finder),before,'Dock must overlay, never resize maximized window');assert.deepEqual(await desktopStatusClear(finder),collapsedStatus,'Desktop count moves when Dock expands');assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));assert.equal(errors.length,0,JSON.stringify(errors));console.log('DESKTOP_POLISH_VERIFIED '+JSON.stringify({header,toolbar,search,gridStart:grid.y-windowRect.y,dock:d,slots,narrow,originalArtwork:true,noWindowShift:true}))
  // Android Chromium's Desktop site mode exposes a wide CSS viewport and coarse
  // touch input simultaneously. It must not inherit a vertical mobile-style
  // arrangement or keep a duplicate reveal button below the open-window Dock.
@@ -127,15 +210,15 @@ try{
  await btn(touchPage,'Touch Two — Folder').tap();const touchTwo=await activeNamed(touchPage,'Touch Two')
  await unifiedDock(touchPage,2);await screenshot(touchPage,'dock-desktop-touch-980',touchPage.locator('#dock-shell'))
  await btn(touchTwo,'Maximize / restore window').tap();const touchMax=await bounds(touchTwo),reveal=btn(touchPage.locator('#dock-shell'),'Show open windows')
- assert.equal(await touchPage.locator('#dock').isVisible(),false);await reveal.tap()
- await unifiedDock(touchPage,2);assert.deepEqual(await bounds(touchTwo),touchMax)
+ assert.equal(await touchPage.locator('#dock').isVisible(),false);const touchStatus=await desktopStatusClear(touchTwo);await reveal.tap()
+ await unifiedDock(touchPage,2);assert.deepEqual(await bounds(touchTwo),touchMax);assert.deepEqual(await desktopStatusClear(touchTwo),touchStatus,'Desktop-site touch count moved when Dock expanded')
  await screenshot(touchPage,'dock-desktop-touch-980-maximized')
  await btn(touchPage.locator('#dock'),'Show Touch One').tap();await activeNamed(touchPage,'Touch One')
  await unifiedDock(touchPage,2);assert.equal(await touchPage.locator('section[data-win]').count(),2)
  assert.equal(errors.length,0,JSON.stringify(errors))
  await context.close();context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,reducedMotion:'reduce'})
  const phone=await context.newPage();phone.on('pageerror',e=>errors.push(e.message));await phone.goto(url)
- await phone.locator('#desktop .finder-desktop[role="region"]').waitFor();await systemShortcuts(phone,true)
+ await phone.locator('#desktop .finder-desktop[role="region"]').waitFor();await systemShortcuts(phone,true);await verifyMobileShortcutDock(phone);await verifyMobileFinderFooter(phone)
  assert.equal(errors.length,0,JSON.stringify(errors))
  
 }finally{await context?.close();await browser?.close();await new Promise(ok=>server.close(ok))}

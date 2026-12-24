@@ -7,20 +7,58 @@ import {PNG_MARKER_SIZE,visiblePngMarker,visiblePngInk} from './png-render-valid
 import {LINKED_FLOWCHART_SELECTOR,savedFlowchart,renderLinkedFlowchart} from '../flowcharts/linked-flowchart'
 const WIDTH=800,MAX_HEIGHT=12000,MAX_PIXELS=12_000_000,MAX_HTML=1_000_000,MAX_IMAGES=80,MAX_IMAGE_BYTES=12*1024*1024
 export const VISUAL_EXPORT_STYLE=`
-*{box-sizing:border-box}html,body{margin:0;padding:0;background:white;color:#17212b}
-.collection-export-row{display:flow-root;padding-bottom:14px;border-bottom:1px solid #d6dde4;margin-bottom:14px}.collection-export-row h2{margin-top:0}.collection-export-group{font-size:18px;color:#344d64}.collection-export-row>section{min-width:0}.collection-export-row .meta{margin:0 0 8px}.collection-export-row img{max-width:100%;height:auto}.collection-export-field{white-space:pre-wrap;margin:.3em 0}.collection-export-row pre{break-inside:auto}.collection-export-heading{margin-bottom:16px}.collection-export-row h3{break-after:avoid}
-article{display:flow-root;width:100%;padding:32px;font:16px/1.55 "Study Desktop Tamil",system-ui,-apple-system,"Segoe UI","Noto Sans Tamil",sans-serif;overflow-wrap:anywhere;background:#fff;color:#17212b}
-h1{font-size:28px;margin:0 0 8px;line-height:1.3;font-weight:700}h2,h3,h4,h5,h6{line-height:1.3;margin:1em 0 .4em}
-p{margin:.55em 0;white-space:pre-wrap}ul,ol{padding-inline-start:1.6em}li>p{margin:.15em 0}
-.meta{font-size:12px;color:#566375;border-bottom:1px solid #d6dde4;padding:0 0 12px;margin:0 0 16px;white-space:pre-wrap}
-pre{background:#f3f5f7;border-radius:5px;border:1px solid #d5dce3;padding:10px;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}
-code{font-family:"Study Desktop Tamil",ui-monospace,monospace}pre{font-family:"Study Desktop Tamil",monospace}table{border-collapse:collapse;max-width:100%;width:100%;table-layout:fixed}th,td{border:1px solid #cad4dd;padding:6px;text-align:start;vertical-align:top;overflow-wrap:anywhere}th{background:#eef2f5}
-blockquote{border-left:3px solid #9caab5;padding-left:12px;margin:.5em 0;color:#415265}
-a{color:#205a9c;text-decoration:underline}figure{margin:12px 0;break-inside:avoid;max-width:100%}figure img{max-width:100%;height:auto;vertical-align:top}figcaption{font-size:13px;color:#415265;white-space:pre-wrap}
-.file-label{font-size:13px;border:1px solid #d5dce3;padding:10px;border-radius:5px;color:#435365;white-space:pre-wrap}
-.linked-paper{border:1px solid #d6b94f;background:#fff7cc;padding:10px;margin:8px 0;border-radius:6px;break-inside:avoid}.linked-paper h3{margin:0 0 5px;font-size:16px}
-input[type=checkbox]{margin:0 6px 0 0}label{display:inline}hr{border:0;border-top:1px solid #d5dce3}
-@media print{article{padding:0;width:auto}figure img{max-height:235mm;object-fit:contain}pre{break-inside:auto}tr{break-inside:avoid}@page{margin:14mm}body{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:#fff;color:#20232a}
+article{display:flow-root;width:100%;padding:40px 48px;font:11pt/1.55 "Study Desktop Tamil",system-ui,-apple-system,"Segoe UI","Noto Sans Tamil",sans-serif;overflow-wrap:anywhere;background:#fff;color:#20232a}
+article h1,article h2,article h3,article h4,article h5,article h6{font-weight:650;line-height:1.35;margin:1.15em 0 .42em;break-after:avoid;page-break-after:avoid}
+article h1{font-size:18pt}article h2{font-size:15pt}article h3{font-size:12.5pt}article h4,article h5,article h6{font-size:11pt}
+article>h1,.collection-export-heading>h1{font-size:23pt;line-height:1.2;letter-spacing:-.02em;font-weight:750;color:#182130;margin:0 0 6px}
+.meta{font-size:9pt;color:#566375;border-bottom:1px solid #d6dde4;padding:0 0 12px;margin:0 0 20px;white-space:pre-wrap;break-after:avoid}
+p{margin:.5em 0 .7em;white-space:pre-wrap;orphans:2;widows:2}
+strong,b{font-weight:700}em,i{font-style:italic}
+ul,ol{margin:.45em 0 .8em;padding-inline-start:1.6em}
+ul ul,ol ol,ul ol,ol ul{margin:.3em 0}li{margin:.18em 0}li>p{margin:.12em 0}
+ul[data-type="taskList"]{list-style:none;padding-inline-start:.25em}
+ul[data-type="taskList"] li{display:flex;gap:.45em;align-items:baseline}
+ul[data-type="taskList"] li>div{flex:1;min-width:0}
+input[type=checkbox]{margin:0 5px 0 0;vertical-align:baseline;accent-color:#415b76}
+label{display:inline}hr{border:0;border-top:1px solid #d5dce3;margin:1.2em 0}
+code{font: .93em "Study Desktop Tamil",ui-monospace,monospace;background:#f2f4f6;border-radius:3px;padding:.08em .24em}
+pre{background:#f5f6f8;border:1px solid #d5dce3;border-radius:5px;padding:11px 12px;margin:.8em 0;white-space:pre-wrap;overflow-wrap:anywhere;font:10pt/1.5 "Study Desktop Tamil",ui-monospace,monospace;tab-size:4;break-inside:auto}
+pre code{font:inherit;background:none;padding:0}
+blockquote{border-inline-start:3px solid #9caab5;background:#f8f9fb;padding:.3em .9em;margin:.8em 0;color:#415265}
+table{border-collapse:collapse;max-width:100%;width:100%;table-layout:fixed;margin:.8em 0 1em;font-size:10.5pt}
+th,td{border:1px solid #cbd4df;padding:7px 9px;text-align:start;vertical-align:top;overflow-wrap:anywhere}
+th{background:#eef2f6;font-weight:650}td p,th p{margin:.18em 0}
+a{color:#245888;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px}
+figure{margin:1em 0 1.2em;text-align:center;break-inside:avoid;max-width:100%}
+figure img{max-width:100%;height:auto;vertical-align:top}
+figcaption{font-size:9pt;color:#566375;line-height:1.4;margin:.45em 0 0;white-space:pre-wrap}
+.file-label{font-size:10pt;border:1px solid #d5dce3;padding:9px 11px;border-radius:5px;color:#435365;white-space:pre-wrap}
+.linked-paper{border:1px solid #ded3a7;border-inline-start:4px solid #c3a24b;background:#fffbec;padding:12px 14px;margin:10px 0 12px;border-radius:5px;break-inside:avoid}
+.linked-paper h3{margin:0 0 .4em;font-size:12pt;color:#685324}
+.linked-paper>div>:last-child{margin-bottom:0}
+.collection-export-heading{margin-bottom:18px}
+.collection-export-row{display:flow-root;min-width:0;padding-bottom:12px;border-bottom:1px solid #d6dde4;margin-bottom:14px}
+.collection-export-row:last-child{border-bottom:0;margin-bottom:0;padding-bottom:0}
+.collection-export-row>h3{font-size:15pt;margin:0 0 9px;color:#25354a}
+.collection-export-group{font-size:11pt;color:#506b83;margin:0 0 6px}
+.collection-export-row>section{min-width:0}
+.collection-export-row .meta{margin:0 0 8px}
+.collection-export-row img{max-width:100%;height:auto}
+.collection-export-row>img{display:block;margin:.8em auto;break-inside:avoid}
+.collection-export-field{white-space:pre-wrap;margin:.35em 0;break-inside:avoid}
+.collection-export-row pre{break-inside:auto}
+@media print{
+ @page{margin:15mm}
+ article{padding:0;width:auto}
+ figure img,.collection-export-row>img{max-height:222mm;object-fit:contain}
+ pre{break-inside:auto}
+ tr{break-inside:avoid}
+ thead{display:table-header-group}
+ .linked-paper{break-inside:auto}
+ body{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+}
 `
 const CSS_PROPS=['color','background-color','font-size','font-weight','font-style','text-decoration','text-align','margin-left','font-family','white-space'] as const
 const safeFile=(name:string,ext:string)=>(name.trim().replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g,'_').slice(0,120)||'Note')+'.'+ext
@@ -109,6 +147,61 @@ export async function printNotePdf(entry:Entry,stillCurrent=()=>true,linked:read
  const prepared=await prepareNoteExport(entry,linked)
  return await printPreparedArticle(prepared.article,stillCurrent)?{nonVisual:prepared.nonVisual}:null
 }
+/** Alternate DOM renderer for engines that do not support SVG
+ * foreignObject. Only the already isolated, sanitized, self-contained article
+ * is passed in. A fallback must prove visible heading and local image pixels. */
+async function renderRichArticleFallback(article:HTMLElement,height:number,stillCurrent:()=>boolean){
+ const doc=article.ownerDocument,images=Array.from(article.querySelectorAll('img'))
+ if(images.some(img=>!img.src.startsWith('data:')||!img.complete||!img.naturalWidth))throw Error('A local image is not available for PNG export.')
+ const {default:html2canvas}=await import('html2canvas')
+ if(!stillCurrent())return null
+ const fontCss=doc.fonts&&Array.from(doc.fonts).some(face=>face.family.includes('Study Desktop Tamil'))
+ const task=html2canvas(article,{
+  foreignObjectRendering:false,backgroundColor:'#fff',scale:1,width:WIDTH,height,x:0,y:0,
+  windowWidth:WIDTH,windowHeight:doc.defaultView?.innerHeight??800,scrollX:0,scrollY:0,
+  logging:false,allowTaint:false,useCORS:false,imageTimeout:15000,removeContainer:true,
+  onclone:async(clone,clonedArticle)=>{
+   const clonedImages=Array.from(clonedArticle.querySelectorAll('img'))
+   if(clonedImages.length!==images.length||clonedImages.some((img,i)=>img.src!==images[i].src))throw Error('PNG clone lost a local image.')
+   await Promise.all(clonedImages.map(img=>img.decode()))
+   if(fontCss&&clone.fonts){
+    const fonts=await clone.fonts.load('400 16px "Study Desktop Tamil"','தமிழ்')
+    if(!fonts.length||fonts.some(face=>face.status!=='loaded'))throw Error('Tamil font unavailable in PNG renderer.')
+   }
+   if(clone.fonts)await clone.fonts.ready
+   if(Math.abs(clonedArticle.getBoundingClientRect().height-article.getBoundingClientRect().height)>2)throw Error('PNG clone layout changed.')
+  }
+ })
+ let result:HTMLCanvasElement|undefined
+ try{result=await bounded(task,'Alternate rich PNG rendering timed out.',30000)}
+ catch(error){void task.then(late=>{late.width=late.height=0},()=>{});throw error}
+ try{
+  if(!stillCurrent()){result.width=result.height=0;return null}
+  if(result.width!==WIDTH||result.height!==height)throw Error('Alternate PNG dimensions changed.')
+  const context=result.getContext('2d');if(!context||!visiblePngInk(context.getImageData(0,0,WIDTH,Math.min(height,220)).data))throw Error('Alternate PNG has no visible document heading.')
+  // Compare downsampled opaque source pixels to the rendered image region.
+  // This catches an alternate renderer silently dropping local photos/diagrams,
+  // while permitting ordinary rasterization rounding and small readback noise.
+  const originalBounds=article.getBoundingClientRect(),sampleSize=16
+  const reference=document.createElement('canvas'),rendered=document.createElement('canvas')
+  reference.width=reference.height=rendered.width=rendered.height=sampleSize
+  const rg=reference.getContext('2d'),gg=rendered.getContext('2d');if(!rg||!gg)throw Error('Cannot verify local image pixels.')
+  try{for(const img of images){
+   const b=img.getBoundingClientRect(),x=b.left-originalBounds.left,y=b.top-originalBounds.top,w=b.width,h=b.height
+   if(w<1||h<1||x<-.25||y<-.25||x+w>WIDTH+.25||y+h>height+.25)throw Error('Alternate PNG could clip a local image.')
+   rg.clearRect(0,0,sampleSize,sampleSize);gg.clearRect(0,0,sampleSize,sampleSize)
+   rg.drawImage(img,0,0,sampleSize,sampleSize);gg.drawImage(result,x,y,w,h,0,0,sampleSize,sampleSize)
+   const a=rg.getImageData(0,0,sampleSize,sampleSize).data,bits=gg.getImageData(0,0,sampleSize,sampleSize).data
+   let opaque=0,matches=0,sum=0
+   for(let i=0;i<a.length;i+=4)if(a[i+3]>=240){
+    const delta=Math.max(Math.abs(a[i]-bits[i]),Math.abs(a[i+1]-bits[i+1]),Math.abs(a[i+2]-bits[i+2]))
+    opaque++;sum+=delta;if(delta<=45&&bits[i+3]>=224)matches++
+   }
+   if(opaque&&((matches/opaque)<.70||sum/opaque>32))throw Error('Alternate PNG did not preserve a local image or diagram.')
+  }}finally{reference.width=reference.height=rendered.width=rendered.height=0}
+  return result
+ }catch(error){result.width=result.height=0;throw error}
+}
 export async function encodePreparedPng(preparedArticle:HTMLElement,stillCurrent=()=>true):Promise<Blob|null>{
  const {frame,style:css}=await mountFrame(preparedArticle)
  let canvas:HTMLCanvasElement|undefined,cropped:HTMLCanvasElement|undefined
@@ -150,12 +243,19 @@ export async function encodePreparedPng(preparedArticle:HTMLElement,stillCurrent
    if(!stillCurrent())return null
    try{if(!await render(alternate))return null}catch(error){
     if(error instanceof DOMException&&error.name==='SecurityError')throw error
-    throw Error('This browser could not render and verify the complete rich PNG. No image was downloaded. Use Print / Save as PDF instead.')
+    if(!stillCurrent())return null
+    canvas.width=canvas.height=0
+    try{const fallback=await renderRichArticleFallback(article as HTMLElement,height,stillCurrent);if(!fallback)return null;cropped=fallback}catch(fallbackError){
+     if(fallbackError instanceof DOMException&&fallbackError.name==='SecurityError')throw fallbackError
+     throw Error('This browser could not render and verify the complete rich PNG. No image was downloaded. Use Print / Save as PDF instead.')
+    }
    }
   }
-  cropped=document.createElement('canvas');cropped.width=WIDTH;cropped.height=height;const target=cropped.getContext('2d');if(!target)throw Error('PNG export is unavailable in this browser.')
-  target.fillStyle='#fff';target.fillRect(0,0,WIDTH,height)
-  target.drawImage(canvas,0,PNG_MARKER_SIZE,WIDTH,height,0,0,WIDTH,height)
+  if(!cropped){
+   cropped=document.createElement('canvas');cropped.width=WIDTH;cropped.height=height;const target=cropped.getContext('2d');if(!target)throw Error('PNG export is unavailable in this browser.')
+   target.fillStyle='#fff';target.fillRect(0,0,WIDTH,height)
+   target.drawImage(canvas,0,PNG_MARKER_SIZE,WIDTH,height,0,0,WIDTH,height)
+  }
   canvas.width=canvas.height=0
   const blob=await bounded(new Promise<Blob>((resolve,reject)=>cropped!.toBlob(value=>value?resolve(value):reject(Error('Unable to create PNG.')),'image/png')),'PNG encoding timed out.')
   if(!stillCurrent())return null
@@ -171,11 +271,11 @@ export async function downloadNotePng(entry:Entry,stillCurrent=()=>true,linked:r
  return {nonVisual:prepared.nonVisual}
 }
 export function downloadVisualBlob(blob:Blob,name:string){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);try{a.click()}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000)}}
-export async function measurePreparedArticle(article:HTMLElement){
+export async function measurePreparedArticle(article:HTMLElement,blockSelector?:string){
  const {frame}=await mountFrame(article)
  try{const rendered=frame.contentDocument?.querySelector('article');if(!rendered)throw Error('Export layout unavailable.')
   const top=rendered.getBoundingClientRect().top
-  return {height:Math.ceil(rendered.getBoundingClientRect().height)+2,blocks:Array.from(rendered.children,el=>({top:el.getBoundingClientRect().top-top,bottom:el.getBoundingClientRect().bottom-top}))}
+  return {height:Math.ceil(rendered.getBoundingClientRect().height)+2,blocks:Array.from(blockSelector?rendered.querySelectorAll(blockSelector):rendered.children,el=>({top:el.getBoundingClientRect().top-top,bottom:el.getBoundingClientRect().bottom-top}))}
  }finally{frame.remove()}
 }
 export const VISUAL_EXPORT_MAX_HEIGHT=Math.min(MAX_HEIGHT,Math.floor(MAX_PIXELS/WIDTH))

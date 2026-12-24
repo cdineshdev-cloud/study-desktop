@@ -16,7 +16,7 @@ await new Promise((ok,bad)=>server.listen(0,'127.0.0.1',ok).once('error',bad));c
 let browser,context
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 try{
- browser=await chromium.launch({headless:true});context=await browser.newContext({viewport:{width:1280,height:800},acceptDownloads:true});const page=await context.newPage();page.setDefaultTimeout(45000)
+ browser=await chromium.launch({headless:true});context=await browser.newContext({viewport:process.env.STUDY_PNG_MOBILE==='1'?{width:390,height:844}:{width:1280,height:800},...(process.env.STUDY_PNG_MOBILE==='1'?{isMobile:true,hasTouch:true,deviceScaleFactor:2}:{}),acceptDownloads:true});const page=await context.newPage();page.setDefaultTimeout(45000)
  const offOrigin=[],fontPolicyErrors=[];page.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith(url))offOrigin.push(r.url())});page.on('console',m=>{if(m.type()==='error'&&/font-src|refused to load the font|failed to decode downloaded font/i.test(m.text()))fontPolicyErrors.push(m.text())})
  const response=await page.goto(url);assert.ok(response?.ok());assertVercelFrameHeaders(response.headers());await page.locator('#desktop .finder-desktop[role="region"]').waitFor()
  await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000})
@@ -65,7 +65,7 @@ try{
  // Inspect the actual PNG renderer's self-contained SVG payload; the decoded
  // PNG below must also have nonblank ink in a Tamil-only text rectangle.
  await page.evaluate(()=>{
-  window.__pngTamilSource=null;window.__pngForcedFailure=false;window.__pngForceRetry=false;window.__pngNoiseReads=0
+  window.__pngTamilSource=null;window.__pngForcedFailure=false;window.__pngForceRetry=false;window.__pngNoiseReads=0;window.__pngForceBoth=false;window.__pngBothRejected=0
   const d=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src')
   Object.defineProperty(HTMLImageElement.prototype,'src',{...d,set(value){
    if(typeof value==='string'&&value.startsWith('data:image/svg+xml')){
@@ -73,6 +73,7 @@ try{
     const font=svg.match(/data:font\/woff2;base64,([A-Za-z0-9+/=]+)/)?.[1]
     if(font&&svg.includes('தமிழ்மொழி வாழ்க')){
      window.__pngTamilSource={font,tamil:true,base64:value.includes(';base64,')}
+     if(window.__pngForceBoth){window.__pngBothRejected++;d.set.call(this,'data:image/svg+xml,%3Cinvalid');return}
      if(window.__pngForceRetry&&!window.__pngForcedFailure&&!value.includes(';base64,')){window.__pngForcedFailure=true;d.set.call(this,'data:image/svg+xml,%3Cinvalid');return}
     }
    }
@@ -102,5 +103,15 @@ try{
  const alternateFont=await page.evaluate(()=>window.__pngTamilSource.font);assert.equal(fontHash(Buffer.from(alternateFont,'base64')),knownFont)
  const retryPixels=await page.evaluate(async base64=>{const img=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:'image/png'}));const c=new OffscreenCanvas(img.width,img.height),g=c.getContext('2d');g.drawImage(img,0,0);const rgba=g.getImageData(0,0,img.width,img.height).data;img.close();let red=0,dark=0;for(let i=0;i<rgba.length;i+=4){if(rgba[i]>200&&rgba[i+1]<80&&rgba[i+2]<110)red++;if(rgba[i]<80&&rgba[i+1]<80&&rgba[i+2]<80)dark++}return {red,dark}},retryBytes.toString('base64'))
  assert.ok(retryPixels.red>1000&&retryPixels.dark>100,JSON.stringify(retryPixels));console.log('RICH_PNG_ALTERNATE_ENCODING_VERIFIED '+JSON.stringify(retryPixels))
+ // Force BOTH self-contained foreignObject encodings to fail. The
+ // independent DOM renderer must produce a complete nonblank image offline.
+ await page.evaluate(()=>{window.__pngForceBoth=true})
+ const fallbackEvent=page.waitForEvent('download');await btn(page,'Save note as PNG').click()
+ const fallbackDownload=await fallbackEvent,fallbackBytes=await readFile(await fallbackDownload.path())
+ assert.equal(fallbackBytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(fallbackBytes.readUInt32BE(16),800);assert.equal(fallbackBytes.readUInt32BE(20),bytes.readUInt32BE(20))
+ assert.equal(await page.evaluate(()=>window.__pngBothRejected),2,'both FO attempts failed')
+ const fallbackPixels=await page.evaluate(async({base64,tamilRect})=>{const img=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:'image/png'}));const c=new OffscreenCanvas(img.width,img.height),g=c.getContext('2d');g.drawImage(img,0,0);const rgba=g.getImageData(0,0,img.width,img.height).data;let red=0,dark=0,transparent=0,tamilInk=0;for(let i=0;i<rgba.length;i+=4){const x=i/4%img.width,y=Math.floor((i/4)/img.width);if(x>=tamilRect.x&&x<tamilRect.x+tamilRect.width&&y>=tamilRect.y&&y<tamilRect.y+tamilRect.height&&rgba[i]<150&&rgba[i+1]<150&&rgba[i+2]<150)tamilInk++;if(rgba[i+3]!==255)transparent++;if(rgba[i]>200&&rgba[i+1]<80&&rgba[i+2]<110)red++;if(rgba[i]<80&&rgba[i+1]<80&&rgba[i+2]<80)dark++}img.close();return {red,dark,transparent,tamilInk}},{base64:fallbackBytes.toString('base64'),tamilRect:printed.tamilRect})
+ assert.ok(fallbackPixels.red>1000&&fallbackPixels.dark>100&&fallbackPixels.tamilInk>30,JSON.stringify(fallbackPixels));assert.equal(fallbackPixels.transparent,0)
+ console.log('RICH_PNG_DOM_FALLBACK_NATIVE_VERIFIED '+JSON.stringify({pixels:fallbackPixels,offline:true,bothForeignObjectEncodingsRejected:true,bytes:fallbackBytes.length}))
  assert.deepEqual(offOrigin,[]);assert.deepEqual(fontPolicyErrors,[]);console.log('TAMIL_OFFLINE_FONT_NATIVE_VERIFIED '+JSON.stringify({editorFont,platformFonts,printFont:printed.fontLoaded,pngTamilInk:pixels.tamilInk,embeddedExact:true,offline:true,offOrigin:0}));console.log('NOTES_EXPORT_VERIFIED '+JSON.stringify({pngBytes:bytes.length,pixels,offline:true,printPrepared:true,localRaster:true,tamil:true}))
 }finally{await context?.close();await browser?.close();server.closeAllConnections?.();await new Promise(ok=>server.close(ok))}

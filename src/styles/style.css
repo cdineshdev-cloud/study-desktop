@@ -459,8 +459,14 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .finder-selection button{flex:none}
 .finder-list .file-tile>small{margin-left:auto;white-space:nowrap}
 .finder-cut{opacity:.5}
-.finder-check{display:flex!important;align-items:center;justify-content:center;flex:none;background:var(--blue);color:white;border-radius:50%;height:20px;width:20px;position:absolute;left:5px;top:5px}
+.finder-check{display:flex!important;align-items:center;justify-content:center;flex:none;background:var(--sheet);color:var(--ink);border:1.5px solid var(--sub);border-radius:5px;height:20px;width:20px;position:absolute;left:5px;top:5px;pointer-events:none;z-index:1}
+.finder-check.checked{background:var(--blue);border-color:var(--blue);color:var(--sheet)}
 .finder-check svg{width:14px;height:14px}
+.finder-list .file-tile[role=checkbox]{padding-left:34px}
+.finder-list .file-tile .finder-check{top:50%;transform:translateY(-50%)}
+.file-tile[role=checkbox]{touch-action:manipulation;cursor:pointer}
+#desktop #files.desktop-touch-grid .file-tile[role=checkbox]{touch-action:pan-y}
+@media(forced-colors:active){.finder-check{border-color:ButtonText;color:ButtonText;background:ButtonFace}.finder-check.checked{background:Highlight;color:HighlightText;border-color:Highlight}}
 .finder-grid>.finder-empty,.grid>.empty{grid-column:1/-1;align-self:center;min-height:220px}
 .finder-list>.finder-empty,.list>.empty{flex:1;min-height:220px}
 .finder-breadcrumb [aria-current=page]{font-weight:650;color:var(--ink)}
@@ -1728,6 +1734,12 @@ body:has(#toast:not([hidden])) #root:has(.window.active:not([hidden])) .dynamic-
 .finder-window>.finder-selection>button{color:var(--ink)}
 .finder-window>.finder-selection>button[aria-label="Selected item actions"]{color:var(--blue);background:var(--soft)}
 .finder-window>footer{background:var(--finder-chrome)}
+/* A Desktop Finder status count belongs at the leading edge. Its centered
+   floating Dock remains unchanged and never covers this text. The mobile
+   Finder still centers the count above its gesture dash. */
+@media(min-width:651px) and (min-height:481px),(min-width:651px) and (pointer:fine){
+ .finder-window>footer{justify-content:flex-start;text-align:start;padding-inline:12px}
+}
 .finder-window>.finder-list .finder-item{border-color:var(--line)}
 .finder-window>.finder-list .file-tile{border-radius:6px}
 @media(min-width:651px) and (pointer:fine){
@@ -2025,8 +2037,8 @@ body:has(#toast:not([hidden])) #root:has(.window.active:not([hidden])) .dynamic-
 
 /* Desktop command categories and a system Trash shortcut: no stored fake
    entry, no extra grid column or draggable item, and no permanent toolbar. */
-.finder-menu-group + .finder-menu-group,.finder-menu-group:not(:first-child){border-top:1px solid var(--line);margin-top:4px;padding-top:4px}
-.finder-menu-heading{padding:5px 11px 2px;color:var(--sub);font-weight:650;font-size:.72rem;pointer-events:none}
+.finder-menu-group + .finder-menu-group,.finder-menu-group:not(:first-child){border-top:1px solid var(--line);margin-top:2px;padding-top:2px}
+.finder-menu-heading{padding:3px 11px 1px;color:var(--sub);font-weight:650;font-size:.72rem;pointer-events:none}
 .finder-shortcuts{display:grid;gap:8px}
 .finder-shortcuts h3{font-size:.91rem;margin:6px 0 0}
 .finder-shortcuts dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 10px;margin:0}
@@ -2052,6 +2064,10 @@ body:has(#toast:not([hidden])) #root:has(.window.active:not([hidden])) .dynamic-
 .system-shortcuts-window{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:16px}
 @media(max-width:650px),(max-height:480px) and (pointer:coarse){
  .desktop-system-shortcuts{left:calc(6px + var(--safe-left));bottom:calc(6px + var(--safe-bottom));width:min(435px,calc(100vw - 12px - var(--safe-left) - var(--safe-right)));gap:3px}
+ /* A retained mobile window always reserves the same fixed-position shortcut
+    offset, whether the Dock is expanded or just its gesture handle is shown.
+    Do not change desktop padding, file slots, window bounds or scroll metrics. */
+ #root:has(>#dock-shell.mobile-dock) #desktop .desktop-system-shortcuts{bottom:calc(82px + var(--safe-bottom))}
  #desktop .desktop-system-shortcuts>button{min-height:62px;font-size:.66rem;padding-inline:2px}
  :is(.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art){width:40px;height:40px}
  :is(.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art) svg{width:26px;height:26px}
@@ -2730,12 +2746,19 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
 #desktop #files .file-name-with-extension>.file-name-suffix,
 .finder-window>.finder-grid .file-name-with-extension>.file-name-suffix{font-size:.9em}
 
-/* A mobile Finder owns a stable bottom content inset in both Dock states.
-   The horizontal Dock is at most 58px tall, anchored 6px from the safe
-   bottom. Keep an 8px gap without resizing the window when it opens.
-   The window itself already owns the physical bottom safe-area inset. */
+/* Only an expanded mobile Dock needs the full 72px clearance.
+   Its collapsed 44px gesture target is anchored 6px above the bottom
+   safe area, so 52px keeps it separate from Finder's status/footer.
+   Center the visual dash in that same hitbox, rather than leave an
+   oversized blank band above a bottom-aligned dash. Keep the outer
+   window and header/grid origin unchanged; only the necessary 20px
+   of bottom content clearance changes. The physical safe inset already
+   belongs to the window itself. Desktop Dock and editors are untouched. */
 @media (max-width:650px),(max-height:480px) and (pointer:coarse){
  .window .finder-window.panel{padding-bottom:72px}
+ #root:has(>#dock-shell.mobile-dock>#dock[hidden]) .window.active:not([hidden]) .finder-window.panel{padding-bottom:52px}
+ #root:has(.window.active:not([hidden]) .finder-window.panel) #dock-shell.mobile-dock #dock-trigger{place-items:center}
+ #root:has(.window.active:not([hidden]) .finder-window.panel) #dock-shell.mobile-dock #dock-trigger .dock-handle-dash{margin-bottom:0}
 }
 @media (max-width:650px) and (min-height:331px),(min-height:331px) and (max-height:480px) and (pointer:coarse){
  #root:has(.window.active:not([hidden]) .finder-window) .dynamic-island{
@@ -2874,3 +2897,79 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
 :is(.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art):has(>svg[data-system-art]){background:transparent;box-shadow:none}
 :is(.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art) svg[data-system-art],#dock .dock-window :is(.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art) svg[data-system-art]{width:100%;height:100%;filter:drop-shadow(0 2px 2px #0003)}
 @media(forced-colors:active){svg[data-system-art]{forced-color-adjust:none}}
+
+
+/* Finder's idle toolbar shows only a magnifier. Expanding restores the
+   established responsive text input; clear/close returns the compact row. */
+.window .finder-window.panel:not(.finder-search-expanded){
+ grid-template-columns:minmax(0,1fr) max-content max-content
+}
+.window .finder-window.panel:not(.finder-search-expanded)>.finder-toolbar{grid-column:2;grid-row:1;justify-content:flex-end}
+.window .finder-window>.finder-search.row.finder-search-collapsed{
+ grid-column:3;grid-row:1;justify-self:end;align-self:center;
+ width:auto;min-width:0;min-height:0;margin:0 8px 0 0;padding:0;gap:0;
+ background:transparent;border:0;border-radius:9px;box-shadow:none
+}
+.window .finder-window>.finder-search.row.finder-search-collapsed button{margin:0;min-width:32px;min-height:32px;padding:6px}
+.window .finder-window>.finder-search.row.finder-search-collapsed button svg{width:19px;height:19px}
+.window .finder-window>.finder-search.row.finder-search-collapsed button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+@media(max-width:650px),(pointer:coarse){
+ .window .finder-window>.finder-search.row.finder-search-collapsed button{min-width:44px;min-height:44px;padding:9px}
+ .window .finder-window>.finder-search.row.finder-search-collapsed{margin-inline-end:3px}
+}
+/* Keep the expanded input usable even with an explicit clear/close button. */
+.finder-window>.finder-search input{min-width:0}
+/* Mobile Finder chrome has smaller, consistent glyphs without shrinking
+   the actual hit areas or removing the keyboard-focused search field. */
+@media(max-width:650px),(max-height:480px) and (pointer:coarse){
+ .window .finder-window>.finder-toolbar{min-height:46px;padding-block:1px}
+ .window .finder-window>:is(.finder-toolbar,.finder-history-bar) button{min-width:44px;min-height:44px;padding:6px}
+ .window .finder-window>:is(.finder-toolbar,.finder-history-bar) button svg{width:16px;height:16px;stroke-width:2}
+ .window .finder-window>.finder-search.row.finder-search-collapsed button{min-width:44px;min-height:44px;padding:6px}
+ .window .finder-window>.finder-search.row.finder-search-collapsed button svg{width:16px;height:16px}
+ .window .finder-window>.finder-search.row>button svg{width:16px;height:16px}
+ .window:has(>.panel>.finder-window)>header>button.phone svg{width:16px;height:16px}
+}
+
+
+/* Independent folder tabs are window chrome, not a browser or storage route.
+   Their scroll strip stays above the Finder's own grid/path/selection layout. */
+.finder-tabs{display:flex;align-items:stretch;flex:0 0 auto;gap:2px;min-width:0;overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain;padding:3px 6px;background:var(--soft);border-bottom:1px solid var(--line);scrollbar-width:thin}
+.finder-tab{display:flex;flex:0 0 auto;align-items:center;min-width:0;max-width:min(220px,80%);border-radius:7px;border:1px solid transparent;color:var(--sub)}
+.finder-tab.active{background:var(--sheet);color:var(--ink);border-color:var(--line)}
+.finder-tab>button{border:0;background:transparent;color:inherit;min-height:32px;min-width:0;border-radius:6px;padding:4px 7px;box-shadow:none}
+.finder-tab>button[role=tab]{display:flex;align-items:center;gap:5px;min-width:0;flex:1;justify-content:flex-start;text-align:left}
+.finder-tab>button[role=tab]>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.finder-tab>button[role=tab]>svg{flex:none;width:15px;height:15px}
+.finder-tab>.finder-tab-close{display:grid;place-items:center;flex:none;min-width:30px}
+.finder-tab>.finder-tab-close>svg{width:14px;height:14px}
+@media(pointer:coarse),(max-width:650px){.finder-tab>button{min-height:44px}.finder-tab>.finder-tab-close{min-width:44px}.finder-tab>button[role=tab]{min-width:44px}}
+
+
+/* Saved note reading chrome stays quiet: a compact, left-aligned document
+   identity and a separate optional body visibility control. Authored headings,
+   reading scale, NoteCard list, and manual writing canvas remain unchanged. */
+.notes-collection .notes-reading>.notes-detail-toolbar{margin-bottom:5px;padding-block-end:6px}
+.notes-collection .notes-reading>.notes-reader-heading{
+ display:grid;grid-template-columns:minmax(0,1fr) auto;
+ grid-template-rows:auto auto;column-gap:8px;row-gap:2px;
+ padding-block:4px 5px;min-width:0;align-items:center
+}
+.notes-collection .notes-reading>.notes-reader-heading>h1{
+ grid-column:1;grid-row:1;margin:0;min-width:0;overflow-wrap:anywhere;
+ font-size:1.06rem;line-height:1.35;font-weight:650;letter-spacing:0;text-align:start
+}
+.notes-collection .notes-reading>.notes-reader-heading>.notes-meta{
+ grid-column:1;grid-row:2;margin:0;min-width:0;gap:4px 9px;
+ font-size:.76rem;line-height:1.35;color:var(--sub);opacity:1
+}
+.notes-collection .notes-reading>.notes-reader-heading>.notes-reader-disclosure{
+ grid-column:2;grid-row:1 / span 2;display:grid;place-items:center;align-self:center;
+ width:32px;height:32px;min-width:32px;min-height:32px;padding:6px;
+ color:var(--sub);border-radius:8px;background:transparent
+}
+.notes-collection .notes-reading>.notes-reader-heading>.notes-reader-disclosure:hover{background:var(--soft);color:var(--ink)}
+.notes-collection .notes-reading>.notes-reader-body>.rich{padding-block-start:4px}
+@media(max-width:650px),(pointer:coarse){
+ .notes-collection .notes-reading>.notes-reader-heading>.notes-reader-disclosure{width:44px;height:44px;min-width:44px;min-height:44px}
+}

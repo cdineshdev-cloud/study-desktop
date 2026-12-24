@@ -100,20 +100,130 @@ function pngSheetName(name:string,index:number){
  }
  return stem+ending
 }
-export async function zipPngSheets(sheets:readonly Blob[],name:string){
- if(!sheets.length||sheets.length>MAX_SHEETS)throw Error('Too many PNG sheets. Use PDF for the full collection.')
+type NamedVisual={name:string;blob:Blob}
+async function zipNamedVisuals(sheets:readonly NamedVisual[]){
+ if(!sheets.length||sheets.length>MAX_SHEETS)throw Error('Too many visual files. Use full-file Print / Save as PDF.')
+ const names=new Set<string>()
  const local:BlobPart[]=[],central:BlobPart[]=[];let offset=0,centralBytes=0;const encoder=new TextEncoder()
  for(let i=0;i<sheets.length;i++){
-  const png=sheets[i],bytes=new Uint8Array(await png.arrayBuffer())
-  if(bytes.length<8||![137,80,78,71,13,10,26,10].every((b,j)=>bytes[j]===b))throw Error('PNG sheet is invalid.')
-  const label=encoder.encode(pngSheetName(name,i+1)),sum=crc(bytes),l=new Uint8Array(30),v=new DataView(l.buffer)
+  const {name,blob:png}=sheets[i],bytes=new Uint8Array(await png.arrayBuffer()),pdf=name.endsWith('.pdf')
+  if(pdf){if(bytes.length<16||new TextDecoder().decode(bytes.subarray(0,5))!=='%PDF-'||!new TextDecoder().decode(bytes.subarray(Math.max(0,bytes.length-16))).includes('%%EOF'))throw Error('Individual PDF is invalid.')}
+  else if(bytes.length<8||![137,80,78,71,13,10,26,10].every((b,j)=>bytes[j]===b))throw Error('PNG sheet is invalid.')
+  const key=name.normalize('NFC').toLowerCase();if(names.has(key)||(!pdf&&!name.endsWith('.png'))||/[<>:"/\\|?*\u0000-\u001f\u007f]/.test(name))throw Error('Invalid or duplicate visual filename.');names.add(key)
+  const label=encoder.encode(name);if(label.length>240)throw Error('Visual filename is too long.');const sum=crc(bytes),l=new Uint8Array(30),v=new DataView(l.buffer)
   v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(6,0x800,true);v.setUint16(12,0x21,true);v.setUint32(14,sum,true);v.setUint32(18,png.size,true);v.setUint32(22,png.size,true);v.setUint16(26,label.length,true)
   const c=new Uint8Array(46),cv=new DataView(c.buffer);cv.setUint32(0,0x02014b50,true);cv.setUint16(4,20,true);cv.setUint16(6,20,true);cv.setUint16(8,0x800,true);cv.setUint16(14,0x21,true);cv.setUint32(16,sum,true);cv.setUint32(20,png.size,true);cv.setUint32(24,png.size,true);cv.setUint16(28,label.length,true);cv.setUint32(42,offset,true)
   local.push(l,label,png);central.push(c,label);offset+=l.length+label.length+png.size;centralBytes+=c.length+label.length
-  if(offset+centralBytes>MAX_ZIP_BYTES)throw Error('PNG sheets are too large. Use PDF for the full collection.')
+  if(offset+centralBytes>MAX_ZIP_BYTES)throw Error('Visual files are too large for one ZIP. Split the collection or use full-file PDF.')
  }
  const end=new Uint8Array(22),e=new DataView(end.buffer);e.setUint32(0,0x06054b50,true);e.setUint16(8,sheets.length,true);e.setUint16(10,sheets.length,true);e.setUint32(12,centralBytes,true);e.setUint32(16,offset,true)
  return new Blob([...local,...central,end],{type:'application/zip'})
+}
+export async function zipPngSheets(sheets:readonly Blob[],name:string){return zipNamedVisuals(sheets.map((blob,i)=>({blob,name:pngSheetName(name,i+1)})))}
+
+/** Flat, UTF-8 and extraction-safe note names. Reserve page/collision suffix
+ * before truncation; case-insensitive collisions include Unicode NFC. */
+export function uniqueNotePngName(title:string,sheet:number,total:number,used:Set<string>){return uniqueNoteFileName(title,sheet,total,used,'png')}
+function uniqueNoteFileName(title:string,sheet:number,total:number,used:Set<string>,extension:'png'|'pdf'){
+ const encoder=new TextEncoder(),cleaned=title.trim().replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g,'_').replace(/^[. ]+|[. ]+$/g,'')||'Note'
+ const base=/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(cleaned)?'_'+cleaned:cleaned
+ const page=total>1?' - Sheet '+String(sheet).padStart(3,'0')+' of '+String(total).padStart(3,'0'):''
+ for(let i=1;i<=MAX_SHEETS+1;i++){
+  const suffix=page+(i>1?' ('+i+')':'')+'.'+extension;let stem='',bytes=encoder.encode(suffix).length
+  for(const char of base){const cp=char.codePointAt(0)!,safe=cp>=0xd800&&cp<=0xdfff?'_':char,len=encoder.encode(safe).length;if(bytes+len>240||stem.length+safe.length+suffix.length>160)break;stem+=safe;bytes+=len}
+  const name=(stem.replace(/[. ]+$/g,'')||'Note')+suffix,key=name.normalize('NFC').toLowerCase()
+  if(!used.has(key)){used.add(key);return name}
+ }
+ throw Error('Too many duplicate note filenames.')
+}
+async function notePngPages(article:HTMLElement,signal:AbortSignal,stillCurrent:()=>boolean,maxHeight=VISUAL_EXPORT_MAX_HEIGHT,allowTallBlock=false){
+ const valid=()=>!signal.aborted&&stillCurrent()
+ const body=article.querySelector(':scope>section'),heading=article.querySelector(':scope>h1'),meta=article.querySelector(':scope>.meta')
+ if(!body||!heading||!meta)throw Error('Note export content is unavailable.')
+ const layout=await measurePreparedArticle(article);assertCurrent(signal,stillCurrent)
+ if(layout.height<=maxHeight)return [article]
+ // A note longer than one canvas is divided at complete authored block boundaries.
+ // Bare text is wrapped, never discarded; images/tables/linked notes remain intact.
+ for(const node of Array.from(body.childNodes))if(node.nodeType===Node.TEXT_NODE&&node.textContent?.trim()){const wrapper=el('p');body.replaceChild(wrapper,node);wrapper.append(node)}
+ const blocks=Array.from(body.children)
+ if(!blocks.length)throw Error('This note is too long for a safe PNG. Use PDF; nothing was cropped.')
+ const measured=await measurePreparedArticle(article,'article > section > *');assertCurrent(signal,stillCurrent)
+ if(measured.blocks.length!==blocks.length)throw Error('Note sheet layout mismatch.')
+ const groups:Element[][]=[];let group:Element[]=[],height=0
+ const reserve=allowTallBlock?Math.max(140,Math.ceil(layout.blocks[1].bottom)+70):Math.max(260,Math.ceil(layout.blocks[1].bottom)+120)
+ for(let i=0;i<blocks.length;i++){
+  const b=measured.blocks[i],next=measured.blocks[i+1],h=allowTallBlock?Math.ceil(Math.max(b.bottom-b.top,next?next.top-b.top:0))+4:Math.ceil(b.bottom-b.top)+32
+  if(h>VISUAL_EXPORT_MAX_HEIGHT-reserve)throw Error('One note block is too large for a safe image export. Use Print / Save as PDF; nothing was cropped.')
+  if(h>maxHeight-reserve&&allowTallBlock){
+   if(group.length){groups.push(group);group=[];height=0}
+   groups.push([blocks[i]]);continue
+  }
+  if(group.length&&height+h>maxHeight-reserve){groups.push(group);group=[];height=0}
+  group.push(blocks[i]);height+=h
+ }
+ if(group.length)groups.push(group)
+ if(groups.length>MAX_SHEETS)throw Error('Too many note PNG sheets.')
+ const pages:HTMLElement[]=[]
+ for(const [i,nodes] of groups.entries()){
+  if(!valid())throw Error('Export cancelled or changed.')
+  const page=el('article'),details=meta.cloneNode(true) as HTMLElement,section=el('section')
+  details.append(document.createTextNode('  ·  Sheet '+(i+1)+' of '+groups.length))
+  section.append(...nodes.map(n=>n.cloneNode(true)))
+  page.append(heading.cloneNode(true),details,section);pages.push(page)
+ }
+ return pages
+}
+type NoteZipOptions={signal?:AbortSignal;onProgress?:(done:number,total:number)=>void}
+export function exportNotesPngZip(ownerId:string,options:NoteZipOptions={}){return exportNotesVisualZip(ownerId,'png',options)}
+export function exportNotesPdfZip(ownerId:string,options:NoteZipOptions={}){return exportNotesVisualZip(ownerId,'pdf',options)}
+async function exportNotesVisualZip(ownerId:string,format:'png'|'pdf',{signal=new AbortController().signal,onProgress}:NoteZipOptions){
+ const PDF=format==='pdf'?await import('pdf-lib'):undefined
+ const pageWidth=595.28,pageHeight=841.89,margin=12,maxPdfNotePixels=40_000_000
+
+ const snap=snapshotCollectionExportRows(ownerId)
+ if(snap.owner.type!=='notes')throw Error('Individual visual ZIP is available for Notes collections.')
+ if(!snap.rows.length)throw Error('This file has no saved notes to export.')
+ if(snap.rows.length>MAX_SHEETS)throw Error('Too many notes for a safe visual ZIP. Split the collection or use full-file PDF.')
+ const valid=()=>!signal.aborted&&snap.stillCurrent(),files:NamedVisual[]=[],used=new Set<string>()
+ let bytes=0,images=0,imageBytes=0,htmlBytes=0,pageCount=0
+ for(const [index,row] of snap.rows.entries()){
+  assertCurrent(signal,snap.stillCurrent);onProgress?.(index+1,snap.rows.length)
+  const linked=snap.linked.get(row.id)??[]
+  htmlBytes+=(row.html?.length??0)+row.name.length+linked.reduce((n,x)=>n+(x.html?.length??0)+x.name.length,0)
+  if(htmlBytes>MAX_HTML)throw Error('This collection is too large for a safe visual ZIP. Use a workspace backup or split the file.')
+  const prepared=await prepareNoteExport(row,linked,signal);assertCurrent(signal,snap.stillCurrent)
+  images+=prepared.images;imageBytes+=prepared.imageBytes
+  if(images>MAX_IMAGES||imageBytes>MAX_MEDIA_BYTES)throw Error('Too many image bytes for a safe full-file export; use a workspace backup or split this file.')
+  if(prepared.nonVisual)throw Error('Export stopped: '+(prepared.article.querySelector('.file-label')?.textContent||'A linked attachment is unavailable')+'. Restore the attachment first; no partial export was produced.')
+  const pages=await notePngPages(prepared.article,signal,snap.stillCurrent,PDF?1100:VISUAL_EXPORT_MAX_HEIGHT,!!PDF)
+  pageCount+=pages.length;if(pageCount>MAX_SHEETS)throw Error('Too many visual pages. Split the collection or use full-file PDF.')
+  const pdf=PDF?await PDF.PDFDocument.create():undefined
+  let notePixels=0
+  if(pdf){pdf.setTitle(title(row));pdf.setSubject('Image-based note export');pdf.setProducer('Study Desktop')}
+  for(const [i,page] of pages.entries()){
+   assertCurrent(signal,snap.stillCurrent)
+   const png=await encodePreparedPng(page,valid);if(!png)throw Error('Export cancelled or changed.')
+   if(pdf){
+    // Bound decoded PDF image pixels before library decode. The PNG header is
+    // generated by the local canvas encoder; it is never a remote/user PDF.
+    const header=new DataView(await png.slice(0,24).arrayBuffer()),width=header.getUint32(16),height=header.getUint32(20)
+    notePixels+=width*height;if(notePixels>maxPdfNotePixels)throw Error('One note is too large for a safe image-based PDF. Use full-file Print / Save as PDF.')
+    const image=await pdf.embedPng(await png.arrayBuffer()),w=pageWidth-2*margin,h=image.height*w/image.width
+    const actualHeight=Math.max(pageHeight,h+2*margin),pdfPage=pdf.addPage([pageWidth,actualHeight])
+    pdfPage.drawImage(image,{x:margin,y:actualHeight-margin-h,width:w,height:h})
+   }else{files.push({name:uniqueNotePngName(title(row),i+1,pages.length,used),blob:png});bytes+=png.size}
+   if(files.length>MAX_SHEETS||bytes>MAX_ZIP_BYTES)throw Error('Too many visual files or bytes. Split the collection or use full-file PDF.')
+  }
+  if(pdf){
+   assertCurrent(signal,snap.stillCurrent)
+   const data=await pdf.save({addDefaultPage:false,objectsPerTick:20}),blob=new Blob([new Uint8Array(data)],{type:'application/pdf'})
+   files.push({name:uniqueNoteFileName(title(row),1,1,used,'pdf'),blob});bytes+=blob.size
+   if(bytes>MAX_ZIP_BYTES)throw Error('Individual PDFs are too large for one ZIP. Split the collection.')
+  }
+ }
+ const zip=await zipNamedVisuals(files);assertCurrent(signal,snap.stillCurrent)
+ downloadVisualBlob(zip,fileName(displayFileName(snap.owner)+'-individual-'+format.toUpperCase(),'zip'))
+ return {notes:snap.rows.length,files:files.length,bytes:zip.size}
 }
 export async function exportCollectionVisual(ownerId:string,format:'pdf'|'png',options:{buildRow:CollectionExportBuilder;signal?:AbortSignal}){
  const p=await prepareCollectionExport(ownerId,options),valid=()=>!p.signal.aborted&&p.stillCurrent();assertCurrent(p.signal,p.stillCurrent)

@@ -22,6 +22,14 @@ const imageLicenses=[
  ['WASM feature detection','wasm-feature-detect/LICENSE']
 ].map(([name,file])=>name+'\n'+fs.readFileSync(path.join('node_modules',file),'utf8')).join('\n\n')
 fs.writeFileSync('dist/image-codec-licenses.txt',imageLicenses)
+const pdfLicenses=[
+ ['pdf-lib','pdf-lib/LICENSE.md'],['PDF standard fonts','@pdf-lib/standard-fonts/LICENSE.md'],
+ ['UPNG','@pdf-lib/upng/LICENSE'],['pako','pako/LICENSE'],['tslib','tslib/LICENSE.txt'],
+ ['html2canvas','html2canvas/LICENSE'],['base64-arraybuffer','base64-arraybuffer/LICENSE'],
+ ['CSS line-break','css-line-break/LICENSE'],['Text segmentation','text-segmentation/LICENSE'],['utrie','utrie/LICENSE']
+].map(([name,file])=>name+'\n'+fs.readFileSync(path.join('node_modules',file),'utf8')).join('\n\n')
+fs.writeFileSync('dist/visual-export-licenses.txt',pdfLicenses)
+
 
 console.log('Compiling styles...');
 execFileSync('node_modules/.bin/tailwindcss',['-i','src/styles/style.css','-o','dist/style.css','--content','./public/index.html,./src/**/*.{ts,tsx}','--minify'],{stdio:'inherit'})

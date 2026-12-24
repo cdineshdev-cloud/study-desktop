@@ -30,7 +30,7 @@ try{
  row('long-sheet-terms','','deck',longTitle),...Array.from({length:sheetRows},(_,i)=>row('long-sheet-term-'+i,'long-sheet-terms','card','Long sheet term '+i,{updated:ts+i,answer:'Meaning '+i,trick:'Memory '+i,html:Array.from({length:12},(_,j)=>'<p>தமிழ் study detail '+i+' / '+j+'</p>').join('')})),
 
  row('terms','','deck','Full Terms'),...Array.from({length:35},(_,i)=>row('term-'+i,'terms','card','Word '+i,{updated:ts+i,answer:'Meaning '+i,trick:'Memory '+i,html:'<p>Extra '+i+' தமிழ்</p>'+(i===0?'<figure data-asset="red" data-media="image" data-caption="Last term raster"></figure>':'')})),
- row('notes','','notes','Full Notes'),row('note-a','notes','note','Note Alpha',{html:'<p>Alpha தமிழ்</p>'}),row('note-b','notes','note','Note Beta',{html:'<p>Beta content</p>'}),
+ row('notes','','notes','Full Notes'),row('note-a','notes','note','Note Alpha',{html:'<p>Alpha தமிழ்</p>'}),row('note-b','notes','note','Note Beta',{html:'<p>Beta content</p><figure data-flowchart="flow-a"></figure>'}),
  row('stickies','','stickies','Full Stickies'),row('sticky-a','stickies','note','Linked Sticky',{label:'Study Desktop Sticky Note v1',trick:'study-note-link:v1:note-b',color:'yellow',html:'<p>Linked sticky Tamil reminder</p>'}),row('sticky-b','stickies','note','Standalone Sticky',{label:'Study Desktop Sticky Note v1',color:'blue',html:'<p>Standalone content</p>'}),
  row('concepts','','concepts','Full Concepts'),row('concept-a','concepts','concept','Concept Alpha',{label:'Topic',trick:'Concept Hook',html:'<p>Concept Extra</p>'}),
  row('flows','','flowcharts','Full Flows'),row('flow-a','flows','flowchart','Flow Alpha',{answer:'flowchart LR\n A[தமிழ்] --> B[Completion]'})],
@@ -41,7 +41,18 @@ try{
  const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await btn(backup,'Import JSON backup').click();await (await chooser).setFiles({name:'full-export.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))})
  const replace=page.getByRole('dialog',{name:'Replace this desktop?'});await replace.waitFor();await btn(replace,'Replace').click();await btn(page,'Full Terms.terms — Terms File').waitFor()
  await page.evaluate(()=>{window.__printCapture=null;new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export'){node.addEventListener('load',()=>{node.contentWindow.print=()=>{const doc=node.contentDocument;window.__printCapture={text:doc.body.textContent,rows:doc.querySelectorAll('.collection-export-row').length,images:[...doc.images].map(i=>({src:i.src,naturalWidth:i.naturalWidth})),articleHeight:doc.querySelector('article')?.getBoundingClientRect().height,csp:doc.querySelector('meta[http-equiv="Content-Security-Policy"]').content};node.contentWindow.dispatchEvent(new Event('afterprint'))}},true)}}).observe(document.body,{childList:true})})
- const cases=[['terms','Full Terms.terms — Terms File',35,['Word 0','Word 34','Meaning 0','Memory 34','Extra 0']],['notes','Full Notes.notes — Notes File',2,['Note Alpha','Note Beta','Linked sticky Tamil reminder']],['stickies','Full Stickies.sticky — Sticky File',2,['Linked Sticky','Standalone Sticky','Note Beta']],['concepts','Full Concepts.concept — Concept File',1,['Concept Alpha','Concept Hook','Concept Extra']],['flows','Full Flows.flowchart — Flowchart File',1,['Flow Alpha','Completion']]]
+ // The fallback must handle complete saved collections, including
+ // local raster and linked previews, even with no SVG foreignObject support.
+ if(process.env.STUDY_FORCE_PNG_DOM_FALLBACK==='1')await page.evaluate(()=>{
+  window.__foRejections=0
+  const descriptor=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src')
+  Object.defineProperty(HTMLImageElement.prototype,'src',{...descriptor,set(value){
+   if(typeof value==='string'&&value.startsWith('data:image/svg+xml')){let svg='';try{const data=value.slice(value.indexOf(',')+1);svg=value.includes(';base64,')?new TextDecoder().decode(Uint8Array.from(atob(data),x=>x.charCodeAt(0))):decodeURIComponent(data)}catch{}
+    if(svg.includes('<foreignObject')&&svg.includes('collection-export-row')){window.__foRejections++;descriptor.set.call(this,'data:image/svg+xml,%3Cinvalid');return}
+   }descriptor.set.call(this,value)
+  }})
+ })
+ const cases=[['terms','Full Terms.terms — Terms File',35,['Word 0','Word 34','Meaning 0','Memory 34','Extra 0']],['notes','Full Notes.notes — Notes File',2,['Note Alpha','Note Beta','Linked sticky Tamil reminder','Linked flowchart: Flow Alpha']],['stickies','Full Stickies.sticky — Sticky File',2,['Linked Sticky','Standalone Sticky','Note Beta']],['concepts','Full Concepts.concept — Concept File',1,['Concept Alpha','Concept Hook','Concept Extra']],['flows','Full Flows.flowchart — Flowchart File',1,['Flow Alpha','Completion']]]
  for(const [id,label,count,texts] of cases){
   const tile=btn(page,label);await tile.dblclick();const win=page.locator('.window.active:not([hidden])[data-entry-id='+JSON.stringify(id)+']');await win.waitFor()
   if(id==='terms'){await win.getByRole('searchbox',{name:'Search terms'}).fill('Word 34');await win.getByRole('switch',{name:'Flashcard mode'}).check();await btn(win,'Tap here to flip Word 34').click()}
@@ -51,8 +62,8 @@ try{
   assert.equal(printed.rows,count,id+' PDF preparation row count');for(const txt of texts)assert.ok(printed.text.includes(txt),id+' missing '+txt)
   assert.match(printed.csp,/default-src 'none'/)
   if(id==='terms'){assert.equal(printed.images.length,1);assert.equal(printed.images[0].naturalWidth,32)}
-  if(id==='flows')assert.ok(printed.images.some(x=>x.naturalWidth>0),'Missing rendered diagram')
-  const dl=page.waitForEvent('download');await btn(win,'Export collection').click();await btn(page.getByRole('dialog',{name:'Export collection'}),'Export PNG').click()
+  if(id==='flows'||id==='notes')assert.ok(printed.images.some(x=>x.naturalWidth>0),'Missing rendered diagram')
+  const dl=page.waitForEvent('download');await btn(win,'Export collection').click();await btn(page.getByRole('dialog',{name:'Export collection'}),id==='notes'?'Export full PNG':'Export PNG').click()
   const download=await dl,bytes=await readFile(await download.path());assert.ok(download.suggestedFilename().endsWith('.png'));assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(bytes.readUInt32BE(16),800);assert.ok(bytes.readUInt32BE(20)>=printed.articleHeight-2,id+' PNG height cropped')
   const pixels=await page.evaluate(async base64=>{const img=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:'image/png'}));const c=new OffscreenCanvas(img.width,img.height),ctx=c.getContext('2d');ctx.drawImage(img,0,0);const data=ctx.getImageData(0,0,img.width,img.height).data;let dark=0,lastRed=0;for(let i=0;i<data.length;i+=4){if(data[i]<80&&data[i+1]<80&&data[i+2]<80)dark++;if(i/(4*img.width)>img.height/2&&data[i]>200&&data[i+1]<80&&data[i+2]<110)lastRed++}img.close();return {dark,lastRed}},bytes.toString('base64'))
   assert.ok(pixels.dark>50,id+' blank PNG');if(id==='terms')assert.ok(pixels.lastRed>1000,'last row raster missing from full PNG')
@@ -90,5 +101,5 @@ try{
  assert.deepEqual(captured.flatMap(x=>x.rows),Array.from({length:sheetRows},(_,i)=>'Long sheet term '+(sheetRows-i-1)))
  console.log('COLLECTION_MULTI_SHEET_ZIP_VERIFIED '+JSON.stringify({rows:sheetRows,sheets:members,zipBytes:zip.length,articleHeight:longPrint.articleHeight,offline:true}))
  await longWin.locator('header button[aria-label="Close window"]:visible').click();await longWin.waitFor({state:'hidden'})
- assert.deepEqual(offOrigin,[]);assert.deepEqual(errors,[]);console.log('FULL_COLLECTION_EXPORTS_VERIFIED')
+ if(process.env.STUDY_FORCE_PNG_DOM_FALLBACK==='1')assert.ok(await page.evaluate(()=>window.__foRejections>=16),'all single and multisheet PNGs exercised alternate DOM renderer');assert.deepEqual(offOrigin,[]);assert.deepEqual(errors,[]);console.log('FULL_COLLECTION_EXPORTS_VERIFIED')
 }finally{await context?.close();await browser?.close();server.closeAllConnections?.();await new Promise(ok=>server.close(ok))}

@@ -75,6 +75,17 @@ try{
   await win.locator('.notes-reading').waitFor()
   const readerFont=await win.locator('.notes-reader-body .rich').evaluate(el=>parseFloat(getComputedStyle(el).fontSize))
   assert.equal(readerFont,geo.body.font)
+  const readerGeo=await win.evaluate(w=>{
+   const box=s=>{const el=w.querySelector(s),r=el.getBoundingClientRect(),style=getComputedStyle(el);return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,font:parseFloat(style.fontSize),align:style.textAlign,text:el.textContent}}
+   return {heading:box('.notes-reader-heading'),title:box('.notes-reader-heading>h1'),meta:box('.notes-reader-heading>.notes-meta'),disclosure:box('.notes-reader-disclosure'),body:box('.notes-reader-body>.rich'),actions:box('.notes-detail-toolbar')}
+  })
+  assert.ok(readerGeo.title.font<=18&&readerGeo.title.align==='start'&&readerGeo.title.text==='QA note',JSON.stringify(readerGeo))
+  assert.ok(Math.abs(readerGeo.title.left-readerGeo.heading.left)<=1&&readerGeo.title.right<=readerGeo.disclosure.left&&readerGeo.meta.top>=readerGeo.title.bottom-1&&readerGeo.heading.height<=64,JSON.stringify(readerGeo))
+  assert.ok(readerGeo.heading.top-readerGeo.actions.bottom<=8&&readerGeo.body.top-readerGeo.heading.bottom<=3&&readerGeo.disclosure.width>=43.9&&readerGeo.disclosure.height>=43.9,JSON.stringify(readerGeo))
+  const collapse=btn(win,'Hide note content');await collapse.focus();await collapse.press('Enter');await win.locator('.notes-reader-body').waitFor({state:'hidden'});assert.equal(await win.locator('.notes-reader-heading h1').innerText(),'QA note')
+  await btn(win,'Show note content').press('Space');await win.locator('.notes-reader-body .rich').waitFor()
+  assert.ok(await btn(win,'Print / Save as PDF').isEnabled()&&await btn(win,'Save note as PNG').isEnabled());assert.ok(await win.getByRole('region',{name:'Linked sticky notes'}).isVisible())
+  console.log('PASS_NOTES_COMPACT_READER '+JSON.stringify({viewport:v,readerGeo}))
   await page.screenshot({path:join(dir,'notes-reader-'+v.width+'.png')})
   // Wave4 reading-scale remains visually meaningful in the reader and preview.
   await btn(win,'Large reading text').click()
