@@ -34,6 +34,9 @@ try{
   const win=page.locator('.window.active:not([hidden])[data-entry-id="stickies"]')
   await btn(win,'Edit sticky: Old sticky').click()
   const group=win.getByRole('group',{name:'Sticky colour'}),swatches=group.locator('button')
+  // Existing child navigation flushes and guards the previous editor
+  // asynchronously. evaluateAll alone returns [] before the form mounts.
+  await group.waitFor({state:'visible'});await swatches.nth(colors.length-1).waitFor({state:'attached'})
   assert.deepEqual(await swatches.evaluateAll(nodes=>nodes.map(b=>b.dataset.colour)),colors)
   assert.equal(await btn(group,'pink sticky colour').getAttribute('aria-pressed'),'true')
   const geometry=await swatches.evaluateAll(nodes=>nodes.map(b=>{const r=b.getBoundingClientRect(),s=getComputedStyle(b);return {width:r.width,height:r.height,left:r.left,right:r.right,bg:s.backgroundColor,fg:s.color,radius:s.borderRadius}}))
