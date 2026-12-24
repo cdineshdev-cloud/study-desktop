@@ -2,17 +2,18 @@
  * persistence; the saved note remains the input. */
 import {type Entry,clean,db,link,title} from '../../storage/store'
 import {rasterMime} from '../../shared/common'
+import {tamilExportFontCss} from '../../shared/tamil-font'
 import {LINKED_FLOWCHART_SELECTOR,savedFlowchart,renderLinkedFlowchart} from '../flowcharts/linked-flowchart'
 const WIDTH=800,MAX_HEIGHT=12000,MAX_PIXELS=12_000_000,MAX_HTML=1_000_000,MAX_IMAGES=80,MAX_IMAGE_BYTES=12*1024*1024
 export const VISUAL_EXPORT_STYLE=`
 *{box-sizing:border-box}html,body{margin:0;padding:0;background:white;color:#17212b}
 .collection-export-row{display:flow-root;padding-bottom:14px;border-bottom:1px solid #d6dde4;margin-bottom:14px}.collection-export-row h2{margin-top:0}.collection-export-group{font-size:18px;color:#344d64}.collection-export-row>section{min-width:0}.collection-export-row .meta{margin:0 0 8px}.collection-export-row img{max-width:100%;height:auto}.collection-export-field{white-space:pre-wrap;margin:.3em 0}.collection-export-row pre{break-inside:auto}.collection-export-heading{margin-bottom:16px}.collection-export-row h3{break-after:avoid}
-article{display:flow-root;width:100%;padding:32px;font:16px/1.55 system-ui,-apple-system,"Segoe UI","Noto Sans Tamil",sans-serif;overflow-wrap:anywhere;background:#fff;color:#17212b}
+article{display:flow-root;width:100%;padding:32px;font:16px/1.55 "Study Desktop Tamil",system-ui,-apple-system,"Segoe UI","Noto Sans Tamil",sans-serif;overflow-wrap:anywhere;background:#fff;color:#17212b}
 h1{font-size:28px;margin:0 0 8px;line-height:1.3;font-weight:700}h2,h3,h4,h5,h6{line-height:1.3;margin:1em 0 .4em}
 p{margin:.55em 0;white-space:pre-wrap}ul,ol{padding-inline-start:1.6em}li>p{margin:.15em 0}
 .meta{font-size:12px;color:#566375;border-bottom:1px solid #d6dde4;padding:0 0 12px;margin:0 0 16px;white-space:pre-wrap}
 pre{background:#f3f5f7;border-radius:5px;border:1px solid #d5dce3;padding:10px;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}
-code{font-family:ui-monospace,monospace}table{border-collapse:collapse;max-width:100%;width:100%;table-layout:fixed}th,td{border:1px solid #cad4dd;padding:6px;text-align:start;vertical-align:top;overflow-wrap:anywhere}th{background:#eef2f5}
+code{font-family:"Study Desktop Tamil",ui-monospace,monospace}pre{font-family:"Study Desktop Tamil",monospace}table{border-collapse:collapse;max-width:100%;width:100%;table-layout:fixed}th,td{border:1px solid #cad4dd;padding:6px;text-align:start;vertical-align:top;overflow-wrap:anywhere}th{background:#eef2f5}
 blockquote{border-left:3px solid #9caab5;padding-left:12px;margin:.5em 0;color:#415265}
 a{color:#205a9c;text-decoration:underline}figure{margin:12px 0;break-inside:avoid;max-width:100%}figure img{max-width:100%;height:auto;vertical-align:top}figcaption{font-size:13px;color:#415265;white-space:pre-wrap}
 .file-label{font-size:13px;border:1px solid #d5dce3;padding:10px;border-radius:5px;color:#435365;white-space:pre-wrap}
@@ -71,21 +72,27 @@ export async function prepareNoteExport(entry:Entry,linked:readonly Entry[]=[],s
  }
  return {article,images,nonVisual,imageBytes:total}
 }
-function docHtml(article:HTMLElement){return '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"><style>'+VISUAL_EXPORT_STYLE+'</style></head><body>'+article.outerHTML+'</body></html>'}
+function docHtml(article:HTMLElement,style:string){return '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; font-src data:; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"><style>'+style+'</style></head><body>'+article.outerHTML+'</body></html>'}
 async function mountFrame(article:HTMLElement){
+ const fontCss=await tamilExportFontCss(article.textContent??''),style=fontCss+VISUAL_EXPORT_STYLE
  const frame=document.createElement('iframe');frame.setAttribute('sandbox','allow-same-origin allow-modals');frame.title='Local note export';frame.tabIndex=-1;frame.setAttribute('aria-hidden','true')
  Object.assign(frame.style,{position:'fixed',left:'-10000px',top:'0',width:WIDTH+'px',height:'800px',border:'0',pointerEvents:'none'})
  try{
-  await bounded(new Promise<void>((resolve,reject)=>{frame.onload=()=>resolve();frame.onerror=()=>reject(Error('Unable to open export document.'));frame.srcdoc=docHtml(article);document.body.append(frame)}),'Export layout timed out.')
+  await bounded(new Promise<void>((resolve,reject)=>{frame.onload=()=>resolve();frame.onerror=()=>reject(Error('Unable to open export document.'));frame.srcdoc=docHtml(article,style);document.body.append(frame)}),'Export layout timed out.')
   const doc=frame.contentDocument;if(!doc||!frame.contentWindow)throw Error('This browser cannot prepare a local export.')
   await bounded(Promise.all(Array.from(doc.images,img=>img.decode().then(()=>{if(img.naturalWidth*img.naturalHeight>24_000_000)throw Error('An image is too large for visual export.')}))),'Image decoding timed out.')
-  // Wait for the browser's installed fonts/layout. No remote font files.
+  // Ensure the self-contained Tamil font actually loads before measuring or
+  // printing. Never silently render missing-glyph squares if decoding fails.
+  if(fontCss&&doc.fonts){
+   const faces=await bounded(doc.fonts.load('400 16px "Study Desktop Tamil"','தமிழ்'),'Tamil export font timed out.',5000)
+   if(!faces.length||faces.some(face=>face.status!=='loaded'))throw Error('Tamil export font could not load.')
+  }
   if(doc.fonts)await bounded(doc.fonts.ready,'Export fonts timed out.',5000)
-  return frame
+  return {frame,style}
  }catch(error){frame.remove();throw error}
 }
 export async function printPreparedArticle(article:HTMLElement,stillCurrent=()=>true){
- const frame=await mountFrame(article)
+ const {frame}=await mountFrame(article)
  if(!stillCurrent()){frame.remove();return null}
  const view=frame.contentWindow
  if(!view||typeof view.print!=='function'){frame.remove();throw Error('Printing is not available in this browser.')}
@@ -102,7 +109,7 @@ export async function printNotePdf(entry:Entry,stillCurrent=()=>true,linked:read
  return await printPreparedArticle(prepared.article,stillCurrent)?{nonVisual:prepared.nonVisual}:null
 }
 export async function encodePreparedPng(preparedArticle:HTMLElement,stillCurrent=()=>true):Promise<Blob|null>{
- const frame=await mountFrame(preparedArticle)
+ const {frame,style:css}=await mountFrame(preparedArticle)
  try{
   const article=frame.contentDocument?.querySelector('article');if(!article)throw Error('Export content is unavailable.')
   const height=Math.ceil(article.getBoundingClientRect().height)+2
@@ -112,7 +119,7 @@ export async function encodePreparedPng(preparedArticle:HTMLElement,stillCurrent
   // sentinel outside the captured document detects engines that silently skip
   // foreignObject rendering; it is cropped out before download.
   const root=document.createElement('div');root.setAttribute('xmlns','http://www.w3.org/1999/xhtml');root.style.cssText='width:'+WIDTH+'px;background:#fff;'
-  const style=document.createElement('style');style.textContent=VISUAL_EXPORT_STYLE
+  const style=document.createElement('style');style.textContent=css
   const marker=document.createElement('div');marker.style.cssText='height:2px;width:2px;background:rgb(17,137,211)'
   root.append(style,marker,preparedArticle.cloneNode(true))
   const serialized=new XMLSerializer().serializeToString(root)
@@ -144,7 +151,7 @@ export async function downloadNotePng(entry:Entry,stillCurrent=()=>true,linked:r
 }
 export function downloadVisualBlob(blob:Blob,name:string){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);try{a.click()}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000)}}
 export async function measurePreparedArticle(article:HTMLElement){
- const frame=await mountFrame(article)
+ const {frame}=await mountFrame(article)
  try{const rendered=frame.contentDocument?.querySelector('article');if(!rendered)throw Error('Export layout unavailable.')
   const top=rendered.getBoundingClientRect().top
   return {height:Math.ceil(rendered.getBoundingClientRect().height)+2,blocks:Array.from(rendered.children,el=>({top:el.getBoundingClientRect().top-top,bottom:el.getBoundingClientRect().bottom-top}))}

@@ -57,7 +57,7 @@ try{
  await build({stdin:{contents:"export * from './src/storage/store';export {bodyIndexCapabilityAllows} from './src/storage/body-index-client';",resolveDir:root,loader:'tsx',sourcefile:'body-audit.ts'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  m=await import(pathToFileURL(target).href)
  const seed=(id,fields={})=>({id,parentId:'',name:'Fixture '+id,type:'note',order:0,updated:42,...fields})
- const parent=seed('parent',{type:'folder'}),rows=[parent,...Array.from({length:5000},(_,i)=>seed('r'+String(i).padStart(5,'0'),{html:i===100?'rare needle ORIGINAL தமிழ்':i===250?'rare needle SECOND தமிழ்':'ordinary body',parentId:i===250?parent.id:''}))]
+ const parent=seed('parent',{type:'folder'}),rows=[parent,...Array.from({length:5000},(_,i)=>seed('r'+String(i).padStart(5,'0'),{html:i===100?'rare needle ORIGINAL தமிழ்':i===250?'rare needle SECOND தமிழ்':i>=500&&i<700?'paged selective marker தமிழ்':'ordinary body',parentId:i===250?parent.id:''}))]
  await m.db.open();await m.db.entries.bulkPut(rows);await m.db.preferences.put({...m.prefs});m.db.close();await m.init()
  const all=async(fn,q,after=null,limit=100,budget=96)=>{let a=[],count=0;do{const p=await fn(q,after,limit,budget);a.push(...p.rows.map(x=>x.id));after=p.next;count+=p.scanned}while(after);return {ids:a,scanned:count}}
  // Cold/unknown path must honor the fallback gate; no durable cursor until
@@ -70,6 +70,65 @@ try{
  await sleep(0)
  let prev=queries;r=await all(m.searchSelectiveCommittedPage,'rare needle');assert.ok(queries>prev);assert.deepEqual(r.ids,['r00100','r00250']);assert.ok(r.scanned<5000)
  console.log('PASS initial fallback and warm index actual IDs',r)
+ // A selective continuation can span many bounded pages with an identical
+ // worker candidate set. Read it once per uninterrupted generation; every
+ // page still performs durable content/visibility checks and exact ordering.
+ const expectedPaged=Array.from({length:200},(_,i)=>'r'+String(500+i).padStart(5,'0'))
+ const cStart=queries,cTime=performance.now()
+ r=await all(m.searchSelectiveCommittedPage,'paged selective marker',null,10,96)
+ assert.deepEqual(r.ids,expectedPaged);assert.ok(r.scanned<=2048)
+ console.log('SELECTIVE_CONTINUATION_WORKER_REQUESTS',queries-cStart,'elapsedMs',Math.round((performance.now()-cTime)*10)/10)
+ assert.equal(queries-cStart,1,'one worker request across unchanged selective continuation')
+ const firstPage=await m.searchSelectiveCommittedPage('paged selective marker',null,10,96)
+ assert.ok(firstPage.next)
+ await m.patch('r00500',{html:'different committed body'})
+ await assert.rejects(m.searchSelectiveCommittedPage('paged selective marker',firstPage.next,10,96),/continuation changed/)
+ r=await all(m.searchSelectiveCommittedPage,'paged selective marker',null,10,96)
+ assert.deepEqual(r.ids,expectedPaged.slice(1))
+ await m.patch('r00500',{html:'paged selective marker தமிழ்'})
+ const staleDelete=await m.searchSelectiveCommittedPage('paged selective marker',null,10,96)
+ assert.ok(staleDelete.next)
+ await m.patch('r00501',{trash:Date.now()});await m.purge('r00501')
+ await assert.rejects(m.searchSelectiveCommittedPage('paged selective marker',staleDelete.next,10,96),/continuation changed/)
+ r=await all(m.searchSelectiveCommittedPage,'paged selective marker',null,10,96)
+ assert.deepEqual(r.ids,expectedPaged.filter(x=>x!=='r00501'))
+ await m.put(seed('r00501',{html:'paged selective marker தமிழ்'}))
+ console.log('PASS selective continuation exact ordering, request count and stale edit/delete fences')
+ // New search (including same text) and a copied cursor cannot accidentally
+ // reuse the consumed cache; the optimization only accepts opaque identity.
+ const p1=await m.searchSelectiveCommittedPage('paged selective marker',null,10,96)
+ assert.ok(p1.next)
+ let beforeNew=queries
+ const fresh=await m.searchSelectiveCommittedPage('paged selective marker',null,10,96)
+ assert.ok(fresh.next);assert.equal(queries-beforeNew,1)
+ beforeNew=queries
+ const copied=await m.searchSelectiveCommittedPage('paged selective marker',{...fresh.next},10,96)
+ assert.deepEqual(copied.rows.map(x=>x.id),expectedPaged.slice(10,20));assert.equal(queries-beforeNew,1)
+ // Different concurrent logical searches may replace the single cache;
+ // their own cursors must still return exact results by re-probing as needed.
+ const [left,right]=await Promise.all([
+  m.searchSelectiveCommittedPage('paged selective marker',p1.next,10,96),
+  m.searchSelectiveCommittedPage('rare needle',null,100,96)
+ ])
+ assert.deepEqual(left.rows.map(x=>x.id),expectedPaged.slice(10,20))
+ if(right.next){const extra=await all(m.searchSelectiveCommittedPage,'rare needle',right.next,100,96);assert.deepEqual([...right.rows.map(x=>x.id),...extra.ids],['r00100','r00250'])}
+ else assert.deepEqual(right.rows.map(x=>x.id),['r00100','r00250'])
+ // A cached continuation still checks cancellation after its durable read.
+ const cachedPage=await m.searchSelectiveCommittedPage('paged selective marker',null,10,96)
+ assert.ok(cachedPage.next)
+ const cachedAbort=new AbortController,entryTable=m.db.entries,originalBulk=entryTable.bulkGet
+ let beganCachedRead=false,releaseCachedRead
+ entryTable.bulkGet=async function(...args){beganCachedRead=true;await new Promise(r=>releaseCachedRead=r);return originalBulk.apply(this,args)}
+ try{
+  const interrupted=m.searchSelectiveCommittedPage('paged selective marker',cachedPage.next,10,96,cachedAbort.signal)
+  await until(()=>beganCachedRead);cachedAbort.abort();releaseCachedRead()
+  await assert.rejects(interrupted,{name:'AbortError'})
+ }finally{entryTable.bulkGet=originalBulk}
+ const retry=await m.searchSelectiveCommittedPage('paged selective marker',cachedPage.next,10,96)
+ assert.deepEqual(retry.rows.map(x=>x.id),expectedPaged.slice(10,20))
+ console.log('PASS fresh/copy cursor, interleaved logical searches and cached durable-read abort/retry')
+
+
  const bypass=await m.searchSelectiveCommittedPage('rare needle',null,100,96,undefined,async()=>{throw Error('Selective index should not enter fallback gate')});assert.deepEqual(bypass.rows.map(x=>x.id),['r00100','r00250']);assert.equal(bypass.next,null)
  for(const query of ['or','ordinary body']){
   let invoked=false,done=false,release
@@ -101,10 +160,14 @@ try{
  holdQuery=true;const controller=new AbortController,aborted=m.searchSelectiveCommittedPage('rare needle',null,100,96,controller.signal);await until(()=>releaseQuery);controller.abort();await assert.rejects(aborted,{name:'AbortError'});holdQuery=false;releaseQuery();releaseQuery=undefined;await sleep(5);r=await all(m.searchSelectiveCommittedPage,'rare needle');assert.deepEqual(r.ids,['r00250'])
  console.log('PASS mutation in flight and abort/retry')
  // Selection is changed from another context while worker reply is pending.
+ // A prior candidate continuation belongs to the old selection, too.
+ const scopedPage=await m.searchSelectiveCommittedPage('paged selective marker',null,10,96)
+ assert.ok(scopedPage.next)
  holdQuery=true;const crossTab=m.searchSelectiveCommittedPage('rare needle',null,100,96);await until(()=>releaseQuery)
  const selectionKey='study.desktop.active-library.v1',prior=localStorage.getItem(selectionKey),priorTerminated=killed
  localStorage.setItem(selectionKey,'synthetic-other-selection');window.dispatchEvent(new Event('storage'))
  await assert.rejects(crossTab,{name:'AbortError'});assert.ok(killed>priorTerminated)
+ await assert.rejects(m.searchSelectiveCommittedPage('paged selective marker',scopedPage.next,10,96),{name:'AbortError'})
  if(prior===null)localStorage.removeItem(selectionKey);else localStorage.setItem(selectionKey,prior)
  holdQuery=false;releaseQuery();releaseQuery=undefined
  // A subsequent valid query uses fallback and rebuilds, without old library index.

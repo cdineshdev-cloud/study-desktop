@@ -1,9 +1,16 @@
 /* Study Desktop – original Finder-inspired presentation. One lightweight surface system. */
 @tailwind utilities;
 
+/* Noto Sans Tamil (SIL OFL 1.1), local Tamil-script variable subset.
+   Latin keeps the existing system stack. The offline manifest hashes the font. */
+@font-face {
+ font-family:"Study Desktop Tamil";font-style:normal;font-weight:100 900;font-display:swap;
+ src:url("./study-noto-sans-tamil.woff2") format("woff2");unicode-range:U+0B82-0BFA,U+200C-200D;
+}
+
 *,*::before,*::after{box-sizing:border-box}
 :root{
- font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,"Noto Sans Tamil","Tamil Sangam MN",sans-serif;
+ font-family:"Study Desktop Tamil",-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,"Noto Sans Tamil","Tamil Sangam MN",sans-serif;
  font-size:16px;line-height:1.5;color-scheme:light;
  --ink:#17243a;--sub:#59677a;--glass:#f4f7fcef;--sheet:#fff;--base:#fff;--line:#152e5026;--soft:#e9eff6;--active:#dceaff;--blue:#1463cd;--red:#ae2636;--edge:#ffffffa3;
  --shadow:0 14px 40px #07163745,0 2px 5px #0002;--radius:16px;
@@ -269,8 +276,8 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .editor li[data-type=taskItem],.rich li[data-type=taskItem]{display:flex;align-items:baseline;gap:7px}
 .editor li[data-type=taskItem]>div,.rich li[data-type=taskItem]>div{flex:1;min-width:0}
 .editor li[data-type=taskItem]>label,.rich li[data-type=taskItem]>label{flex:none}
-.editor code,.rich code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.9em;background:var(--soft);padding:2px 4px;border-radius:4px;white-space:pre-wrap}
-.editor pre,.rich pre{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;background:var(--soft);border:1px solid var(--line);padding:13px;border-radius:10px;margin:10px 0;max-width:100%;overflow:auto;white-space:pre}
+.editor code,.rich code{font-family:"Study Desktop Tamil",ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.9em;background:var(--soft);padding:2px 4px;border-radius:4px;white-space:pre-wrap}
+.editor pre,.rich pre{font-family:"Study Desktop Tamil",ui-monospace,SFMono-Regular,Consolas,monospace;background:var(--soft);border:1px solid var(--line);padding:13px;border-radius:10px;margin:10px 0;max-width:100%;overflow:auto;white-space:pre}
 .editor pre code,.rich pre code{padding:0;background:none;white-space:pre}
 .hljs-keyword,.hljs-selector-tag,.hljs-literal{color:#7c3eb2}.hljs-string,.hljs-attr{color:#1a8053}.hljs-number,.hljs-built_in{color:#a45520}.hljs-comment{color:var(--sub)}
 :root.dark .hljs-keyword,:root.dark .hljs-selector-tag,:root.dark .hljs-literal,:root[data-theme="dark" i] .hljs-keyword,:root[data-theme="dark" i] .hljs-selector-tag,:root[data-theme="dark" i] .hljs-literal,:root.focus .hljs-keyword,:root.focus .hljs-selector-tag,:root.focus .hljs-literal,:root[data-theme="focus" i] .hljs-keyword,:root[data-theme="focus" i] .hljs-selector-tag,:root[data-theme="focus" i] .hljs-literal{color:#c9a2ff}
@@ -821,7 +828,7 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .study-file-fields input{font-weight:550;min-height:34px;padding:5px 9px;font-size:.95rem}
 .study-file-caption{font-size:.75rem;margin:8px 14px 5px;color:var(--sub)}
 .flowchart-source-label{padding:10px 14px 4px;display:flex;flex-direction:column;gap:5px;color:var(--sub);font-size:.8rem;font-weight:650}
-.flowchart-source{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-weight:400;font-size:13px;line-height:1.45;min-height:122px;resize:vertical;width:100%;white-space:pre;overflow:auto}
+.flowchart-source{font-family:"Study Desktop Tamil",ui-monospace,SFMono-Regular,Consolas,monospace;font-weight:400;font-size:13px;line-height:1.45;min-height:122px;resize:vertical;width:100%;white-space:pre;overflow:auto}
 .flowchart-help{font-size:.75rem;margin:2px 14px 10px;color:var(--sub)}
 .flowchart-help p{margin:6px 0;overflow-wrap:anywhere}
 .flowchart-preview{display:flex;flex-direction:column;min-height:130px;flex:1 0 auto;margin:0 14px 9px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--base)}
@@ -832,7 +839,7 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .flowchart-diagram{display:block;max-width:none;max-height:none;color:var(--blue);margin:0 auto}
 .flowchart-edge{fill:none;stroke:currentColor;stroke-width:2}
 .flowchart-node{fill:var(--sheet);stroke:currentColor;stroke-width:1.5}
-.flowchart-label{fill:var(--ink);font-size:15px;font-family:system-ui,sans-serif}
+.flowchart-label{fill:var(--ink);font-size:15px;font-family:"Study Desktop Tamil",system-ui,sans-serif}
 .flowchart-error{margin:14px;color:var(--sub);overflow-wrap:anywhere}
 @media(max-width:650px){.study-file-fields{padding:7px 10px;gap:7px}.study-file-fields label{flex-basis:120px;min-width:0}.study-file-fields input{font-size:16px}.flowchart-source-label{padding:8px 10px 4px}.flowchart-source{font-size:16px}.flowchart-preview{margin-inline:10px}.flowchart-toolbar button{min-height:44px;min-width:44px}}
 /* Local persistence feedback without taking editor height away from content. */
@@ -852,7 +859,7 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .flowchart-export-actions{gap:6px;flex-wrap:wrap;padding:5px 8px;border-bottom:1px solid var(--line)}
 .flowchart-export-actions button{min-height:30px;padding:4px 8px}
 .flowchart-export-actions .muted{font-size:.72rem}
-.flowchart-help pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--base);border:1px solid var(--line);border-radius:6px;padding:8px;margin:6px 0;font:inherit;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.flowchart-help pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--base);border:1px solid var(--line);border-radius:6px;padding:8px;margin:6px 0;font:inherit;font-family:"Study Desktop Tamil",ui-monospace,SFMono-Regular,Consolas,monospace}
 .flowchart-canvas.pan-ready{cursor:grab;touch-action:pan-x pan-y;user-select:none}
 .flowchart-canvas.pan-ready:active{cursor:grabbing}
 .flowchart-canvas:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}

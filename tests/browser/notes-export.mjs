@@ -5,6 +5,8 @@ import {createServer} from 'node:http'
 import {readFile,stat} from 'node:fs/promises'
 import {resolve,join,extname} from 'node:path'
 import {createRequire} from 'node:module'
+import {spawnSync} from 'node:child_process'
+import {createHash} from 'node:crypto'
 import {vercelFixtureHeaders,assertVercelFrameHeaders} from './vercel-header-fixture.mjs'
 const require=createRequire(import.meta.url),{chromium}=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
 const dist=resolve(process.argv[2]||'dist'),prefix='/study-desktop/'
@@ -15,7 +17,7 @@ let browser,context
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 try{
  browser=await chromium.launch({headless:true});context=await browser.newContext({viewport:{width:1280,height:800},acceptDownloads:true});const page=await context.newPage();page.setDefaultTimeout(45000)
- const offOrigin=[];page.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith(url))offOrigin.push(r.url())})
+ const offOrigin=[],fontPolicyErrors=[];page.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith(url))offOrigin.push(r.url())});page.on('console',m=>{if(m.type()==='error'&&/font-src|refused to load the font|failed to decode downloaded font/i.test(m.text()))fontPolicyErrors.push(m.text())})
  const response=await page.goto(url);assert.ok(response?.ok());assertVercelFrameHeaders(response.headers());await page.locator('#desktop .finder-desktop[role="region"]').waitFor()
  await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000})
  await context.setOffline(true)
@@ -23,20 +25,50 @@ try{
  await openDesktopActions(page);await page.getByRole('menuitem',{name:'New Notes File (.notes)',exact:true}).click()
  const d=page.locator('dialog[open]');await d.locator('input[name=name]').fill('Export fixture');await d.getByRole('button',{name:'Create',exact:true}).click();await d.waitFor({state:'hidden'})
  await btn(page,'New note').click();await page.getByRole('textbox',{name:'Note title',exact:true}).fill('தமிழ் Study')
- const editor=page.locator('.editor.tiptap');await editor.waitFor();await editor.evaluate(el=>el.editor.commands.setContent('<h2>தமிழ் heading</h2><p><strong>Bold</strong> <em>italic</em></p><table><tbody><tr><th><p>Term</p></th><td><p>தமிழ்</p></td></tr></tbody></table><p><a href="https://example.invalid/private">External reference</a></p>',{emitUpdate:true}))
+ const editor=page.locator('.editor.tiptap');await editor.waitFor();await editor.evaluate(el=>el.editor.commands.setContent('<h2>தமிழ் heading</h2><p>தமிழ்மொழி வாழ்க</p><p><strong>Bold</strong> <em>italic</em></p><table><tbody><tr><th><p>Term</p></th><td><p>தமிழ்</p></td></tr></tbody></table><p><a href="https://example.invalid/private">External reference</a></p>',{emitUpdate:true}))
+ // Offline font must be a loaded application face AND actually supply Tamil
+ // glyphs, not merely a defined CSS fallback/system-installed Tamil font.
+ const editorFont=await page.evaluate(async()=>{
+  const faces=await document.fonts.load('400 16px "Study Desktop Tamil"','தமிழ்மொழி வாழ்க')
+  await document.fonts.ready
+  return {check:document.fonts.check('400 16px "Study Desktop Tamil"','தமிழ்'),loaded:faces.map(f=>({family:f.family,status:f.status,weight:f.weight}))}
+ })
+ assert.equal(editorFont.check,true);assert.ok(editorFont.loaded.length&&editorFont.loaded.every(f=>f.family.includes('Study Desktop Tamil')&&f.status==='loaded'))
+ const cdp=await context.newCDPSession(page);await cdp.send('DOM.enable');await cdp.send('CSS.enable')
+ const {root}=await cdp.send('DOM.getDocument');const {nodeId}=await cdp.send('DOM.querySelector',{nodeId:root.nodeId,selector:'.editor.tiptap h2'})
+ const platformFonts=(await cdp.send('CSS.getPlatformFontsForNode',{nodeId})).fonts
+ assert.ok(platformFonts.some(f=>f.isCustomFont&&/NotoSansTamil|Noto Sans Tamil|Study Desktop Tamil/i.test(f.familyName+' '+f.postScriptName)&&f.glyphCount>0),JSON.stringify(platformFonts))
+ await cdp.detach()
  const image=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=32;c.height=32;const g=c.getContext('2d');g.fillStyle='#f02040';g.fillRect(0,0,32,32);return c.toDataURL('image/png').split(',')[1]})
  const choose=page.waitForEvent('filechooser');await btn(page,'Insert image').click();await (await choose).setFiles({name:'fixture-red.png',mimeType:'image/png',buffer:Buffer.from(image,'base64')});await page.getByRole('dialog',{name:'Insert image',exact:true}).getByRole('button',{name:'Save',exact:true}).click()
  await page.waitForFunction(()=>document.querySelector('.editor.tiptap figure[data-asset]')||document.querySelector('.editor.tiptap figure .row'))
  await btn(page,'Save note').click();await btn(page,'Print / Save as PDF').waitFor()
  // Intercept native print only, inspect isolated self-contained frame. This
  // tests the actual application preparation but not physical printer dialogs.
- await page.evaluate(()=>{window.__printCapture=null;new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export'){node.addEventListener('load',()=>{node.contentWindow.print=()=>{const doc=node.contentDocument;window.__printCapture={text:doc.body.textContent,images:[...doc.images].map(i=>({src:i.src,naturalWidth:i.naturalWidth})),bold:!!doc.querySelector('strong'),table:!!doc.querySelector('table'),csp:doc.querySelector('meta[http-equiv="Content-Security-Policy"]').content};node.contentWindow.dispatchEvent(new Event('afterprint'))}},true)}}).observe(document.body,{childList:true})})
+ await page.evaluate(()=>{window.__printCapture=null;new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export'){node.addEventListener('load',()=>{node.contentWindow.print=()=>{const doc=node.contentDocument;const tamil=Array.from(doc.querySelectorAll('p')).find(p=>p.textContent==='தமிழ்மொழி வாழ்க'),range=doc.createRange();range.selectNodeContents(tamil);const r=range.getBoundingClientRect();window.__printCapture={text:doc.body.textContent,images:[...doc.images].map(i=>({src:i.src,naturalWidth:i.naturalWidth})),bold:!!doc.querySelector('strong'),table:!!doc.querySelector('table'),csp:doc.querySelector('meta[http-equiv="Content-Security-Policy"]').content,html:doc.documentElement.outerHTML,fontCheck:doc.fonts.check('400 16px "Study Desktop Tamil"','தமிழ்'),fontLoaded:[...doc.fonts].map(f=>({family:f.family,status:f.status,weight:f.weight})),tamilRect:{x:r.x,y:r.y,width:r.width,height:r.height}};node.contentWindow.dispatchEvent(new Event('afterprint'))}},true)}}).observe(document.body,{childList:true})})
  await btn(page,'Print / Save as PDF').click();await page.waitForFunction(()=>!!window.__printCapture)
  const printed=await page.evaluate(()=>window.__printCapture);assert.match(printed.text,/தமிழ் heading/);assert.match(printed.text,/https:\/\/example.invalid\/private/);assert.ok(printed.bold&&printed.table);assert.equal(printed.images.length,1);assert.ok(printed.images[0].src.startsWith('data:image/'));assert.equal(printed.images[0].naturalWidth,32);assert.match(printed.csp,/default-src 'none'/)
+ assert.match(printed.csp,/font-src data:/);assert.ok(printed.fontCheck&&printed.fontLoaded.some(f=>f.family.includes('Study Desktop Tamil')&&f.status==='loaded'))
+ const fontPayload=printed.html.match(/data:font\/woff2;base64,([A-Za-z0-9+/=]+)/)?.[1];assert.ok(fontPayload)
+ const fontHash=bytes=>createHash('sha256').update(bytes).digest('hex'),knownFont=fontHash(await readFile(join(dist,'study-noto-sans-tamil.woff2')))
+ assert.equal(fontHash(Buffer.from(fontPayload,'base64')),knownFont)
+ // Independently print the exact captured synthetic isolated document using
+ // Chromium's PDF engine. This does not claim a physical Save-as-PDF dialog.
+ const pdfPage=await context.newPage();await pdfPage.setContent('<!doctype html>'+printed.html);await pdfPage.evaluate(()=>document.fonts.ready)
+ const pdf=await pdfPage.pdf({printBackground:true});await pdfPage.close()
+ assert.equal(pdf.subarray(0,5).toString(),'%PDF-');assert.match(pdf.toString('latin1'),/NotoSansTamil/i);assert.match(pdf.toString('latin1'),/\/ToUnicode/)
+ let extracted='not available'
+ const txt=spawnSync('pdftotext',['-enc','UTF-8','-','-'],{input:pdf,encoding:'utf8',maxBuffer:4*1024*1024})
+ if(!txt.error){assert.equal(txt.status,0,txt.stderr);assert.ok(txt.stdout.normalize('NFC').includes('தமிழ்மொழி வாழ்க'),JSON.stringify(txt.stdout));extracted='exact Tamil line'}
+ else if(txt.error.code!=='ENOENT')throw txt.error
+ console.log('TAMIL_PDF_NATIVE_VERIFIED '+JSON.stringify({bytes:pdf.length,embeddedFont:true,selectableUnicodeMap:true,extraction:extracted,printPreparedDocument:true}))
+ // Inspect the actual PNG renderer's self-contained SVG payload; the decoded
+ // PNG below must also have nonblank ink in a Tamil-only text rectangle.
+ await page.evaluate(()=>{window.__pngTamilSource=null;const d=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src');Object.defineProperty(HTMLImageElement.prototype,'src',{...d,set(value){if(typeof value==='string'&&value.startsWith('data:image/svg+xml;charset=utf-8,')){const svg=decodeURIComponent(value.slice(value.indexOf(',')+1));const font=svg.match(/data:font\/woff2;base64,([A-Za-z0-9+/=]+)/)?.[1];if(font&&svg.includes('தமிழ்மொழி வாழ்க'))window.__pngTamilSource={font,tamil:true}};d.set.call(this,value)}})})
  await page.getByText('Choose Save as PDF in the print dialog.',{exact:false}).waitFor()
  const dl=page.waitForEvent('download');await btn(page,'Save note as PNG').click()
  const downloaded=await dl,bytes=await readFile(await downloaded.path());assert.ok(downloaded.suggestedFilename().endsWith('.png'));assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(bytes.readUInt32BE(16),800);assert.ok(bytes.readUInt32BE(20)>200)
  // Confirm visibly rendered red local image and dark text, not a blank PNG.
- const pixels=await page.evaluate(async base64=>{const img=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:'image/png'}));const c=new OffscreenCanvas(img.width,img.height),ctx=c.getContext('2d');ctx.drawImage(img,0,0);const rgba=ctx.getImageData(0,0,img.width,img.height).data;let red=0,dark=0,transparent=0;for(let i=0;i<rgba.length;i+=4){if(rgba[i+3]!==255)transparent++;if(rgba[i]>200&&rgba[i+1]<80&&rgba[i+2]<110)red++;if(rgba[i]<80&&rgba[i+1]<80&&rgba[i+2]<80)dark++}img.close();return {red,dark,transparent}},bytes.toString('base64'))
- assert.ok(pixels.red>1000&&pixels.dark>100,JSON.stringify(pixels));assert.equal(pixels.transparent,0,"white export must remain fully opaque");assert.deepEqual(offOrigin,[]);console.log('NOTES_EXPORT_VERIFIED '+JSON.stringify({pngBytes:bytes.length,pixels,offline:true,printPrepared:true,localRaster:true,tamil:true}))
+ const pixels=await page.evaluate(async ({base64,tamilRect})=>{const img=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:'image/png'}));const c=new OffscreenCanvas(img.width,img.height),ctx=c.getContext('2d');ctx.drawImage(img,0,0);const rgba=ctx.getImageData(0,0,img.width,img.height).data;let red=0,dark=0,transparent=0,tamilInk=0;for(let i=0;i<rgba.length;i+=4){const x=(i/4)%img.width,y=Math.floor((i/4)/img.width);if(x>=tamilRect.x&&x<tamilRect.x+tamilRect.width&&y>=tamilRect.y&&y<tamilRect.y+tamilRect.height&&rgba[i]<150&&rgba[i+1]<150&&rgba[i+2]<150)tamilInk++;if(rgba[i+3]!==255)transparent++;if(rgba[i]>200&&rgba[i+1]<80&&rgba[i+2]<110)red++;if(rgba[i]<80&&rgba[i+1]<80&&rgba[i+2]<80)dark++}img.close();return {red,dark,transparent,tamilInk}},{base64:bytes.toString('base64'),tamilRect:printed.tamilRect})
+ assert.ok(pixels.red>1000&&pixels.dark>100,JSON.stringify(pixels));assert.equal(pixels.transparent,0,"white export must remain fully opaque");assert.ok(pixels.tamilInk>30,JSON.stringify(pixels));const pngSource=await page.evaluate(()=>window.__pngTamilSource);assert.ok(pngSource?.tamil&&pngSource.font);assert.equal(fontHash(Buffer.from(pngSource.font,'base64')),knownFont);assert.deepEqual(offOrigin,[]);assert.deepEqual(fontPolicyErrors,[]);console.log('TAMIL_OFFLINE_FONT_NATIVE_VERIFIED '+JSON.stringify({editorFont,platformFonts,printFont:printed.fontLoaded,pngTamilInk:pixels.tamilInk,embeddedExact:true,offline:true,offOrigin:0}));console.log('NOTES_EXPORT_VERIFIED '+JSON.stringify({pngBytes:bytes.length,pixels,offline:true,printPrepared:true,localRaster:true,tamil:true}))
 }finally{await context?.close();await browser?.close();server.closeAllConnections?.();await new Promise(ok=>server.close(ok))}
