@@ -48,7 +48,11 @@ async function boundedJson(response:Response,signal:AbortSignal){
 async function lookupTamil(query:string,signal:AbortSignal):Promise<DictionaryLookup>{
  if(Date.now()<tamilRetryAt)throw new DictionaryError('Dictionary rate limit reached. Try again later, or keep editing.')
  const page=encodeURIComponent(query.normalize('NFC'))
- const response=await fetch(TAMIL_ORIGIN+'/api/rest_v1/page/definition/'+page,{signal,credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',redirect:'error',headers:{'Api-User-Agent':'StudyDesktop/1.0 (https://github.com/cdineshdev-cloud/study-desktop)'}})
+ // Anonymous browser GET using the browser's own User-Agent. Wikimedia's
+ // User-Agent policy permits this; optional Api-User-Agent is not CORS
+ // safelisted and can prevent an otherwise public GET on a preflight failure.
+ // No fallback, credentials, custom request headers or policy bypass.
+ const response=await fetch(TAMIL_ORIGIN+'/api/rest_v1/page/definition/'+page,{method:'GET',mode:'cors',signal,credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',redirect:'error'})
  rejectCancelled(response,signal)
  if(response.status===429){
   discardBody(response)
