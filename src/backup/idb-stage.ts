@@ -88,7 +88,8 @@ export class IdbSdeskStage implements Stage,StagedLookup {
    const chunk=rows.length<=RECORD_BATCH_COUNT?rows:rows.slice(i,i+RECORD_BATCH_COUNT)
    await this.write(table,s=>{for(const row of chunk)s.add(row)})
    const saved=await this.read<Row[]>(table,s=>s.getAll(IDBKeyRange.bound(chunk[0].id,chunk[chunk.length-1].id),chunk.length+1))
-   assert(JSON.stringify(saved)===JSON.stringify(chunk),'Stored record readback differs from verified archive')
+   const canonical=(v:unknown):unknown=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v as Record<string,unknown>).sort().filter(k=>(v as Record<string,unknown>)[k]!==undefined).map(k=>[k,canonical((v as Record<string,unknown>)[k])])):v
+   assert(JSON.stringify(canonical(saved))===JSON.stringify(canonical(chunk)),'Stored record readback differs from verified archive')
    if(i+RECORD_BATCH_COUNT<rows.length&&performance.now()-sliceStart>=8){
     await new Promise(resolve=>setTimeout(resolve,0))
     sliceStart=performance.now()

@@ -14,7 +14,7 @@ export type Review={id:string,card:string,level:Level,time:number,wrong:boolean}
 export type Asset={id:string,name:string,blob:Blob}
 export type Position={id:string,x:number,y:number,w:number,h:number,max:boolean,snap?:'left'|'right'}
 const defaults={id:'prefs',theme:'System',wall:'Lake',custom:'',size:74,gap:12,opacity:94,reduce:false,view:'grid',sort:'Manual',migrated:true}
-function allowedPrefs(imported:Partial<typeof defaults>){const valid={...defaults};for(const k of Object.keys(defaults) as (keyof typeof defaults)[])if(typeof imported[k]===typeof defaults[k])Object.assign(valid,{[k]:imported[k]});return valid}
+function allowedPrefs(imported:Partial<typeof defaults>){const valid={...defaults};for(const k of Object.keys(defaults) as (keyof typeof defaults)[])if(Object.hasOwn(imported,k)&&typeof imported[k]===typeof defaults[k])Object.assign(valid,{[k]:imported[k]});return valid}
 type WorkspaceDb=Dexie & {entries:Table<Entry,string>,assets:Table<Asset,string>,progress:Table<Progress,string>,history:Table<Review,string>,preferences:Table<typeof defaults,string>,positions:Table<Position,string>}
 function createWorkspaceDb(name:string):WorkspaceDb{const opened=new Dexie(name) as WorkspaceDb;opened.version(1).stores(name===DEFAULT_LIBRARY?CONTENT_SCHEMA:PORTABLE_SCHEMA);return opened}
 export const prefs={...defaults}
@@ -313,7 +313,7 @@ export async function searchCommittedPage(query:string,after:SearchCursor|null,l
  const check=()=>{if(signal?.aborted||db!==selected||!selectionMatches()||restoring||queryRevision!==revision)throw aborted()}
  check()
  const rows:Entry[]=[],visible=searchVisibleMemo()
- const units=(x:Entry)=>Object.values(x).reduce<number>((sum,v)=>typeof v==='string'?sum+v.length:v!==null&&typeof v==='object'?Infinity:sum,128)
+ const units=(x:Entry)=>{let sum=128;for(const k in x){const v=x[k as keyof Entry];if(typeof v==='string')sum+=v.length;else if(v!==null&&typeof v==='object')return Infinity}return sum}
  let last=after?.last,scanned=0,more=false
  const batch=(from:string|undefined,max:number)=>new Promise<{values:Entry[],more:boolean}>((resolve,reject)=>{
   const tx=connection.transaction('entries','readonly'),object=tx.objectStore('entries'),range=from===undefined?null:IDBKeyRange.lowerBound(from,true)
@@ -385,7 +385,7 @@ export async function searchSelectiveCommittedPage(query:string,after:SearchCurs
   const ids=await queryBodyWorker(q,[...bodyDirty],signal);if(!ids||!valid())return fallback()
   const candidates=ids.filter(id=>after===null||id>after.last)
   const rows:Entry[]=[],visible=searchVisibleMemo();let scanned=0,last=after?.last
-  const units=(x:Entry)=>Object.values(x).reduce<number>((n,v)=>typeof v==='string'?n+v.length:v!==null&&typeof v==='object'?Infinity:n,128)
+  const units=(x:Entry)=>{let sum=128;for(const k in x){const v=x[k as keyof Entry];if(typeof v==='string')sum+=v.length;else if(v!==null&&typeof v==='object')return Infinity}return sum}
   while(scanned<candidates.length&&scanned<budget&&rows.length<limit){
    if(!valid())return fallback()
    let total=0,end=scanned
@@ -431,7 +431,7 @@ function validEntryShape(x:Entry){
 }
 function sanitizeEntry(x:Entry):Entry{
  if(!validEntryShape(x))throw Error('Invalid study entry.')
- const y={...x};if(y.html!==undefined)y.html=clean(y.html);return y
+ const y={...x};if(y.html!==undefined&&get(x.id)?.html!==y.html)y.html=clean(y.html);return y
 }
 function validateUpdates(a:Entry[]){
  const next=new Map(a.map(x=>[x.id,x]))
@@ -667,7 +667,7 @@ export async function transfer(ids:string[],to:string,copy=false,guard?:()=>void
    if(copy)y.session=undefined
    map.set(k,y.id)
    if(k===id){y.updated=Date.now();y.order=y.updated+out.length/1000;if(y.type!=='card'||copy){
-    const base=title(x)+(copy&&to===x.parentId?' copy':'');let n=base,i=2;while(used.taken(n,y.type))n=base+' '+i++;used.add(n,y.type);y.name=n}}
+    const suffix=copy&&to===x.parentId?' copy':'',rawBase=title(x),base=(rawBase.length+suffix.length>160?rawBase.slice(0,Math.max(1,160-suffix.length)):rawBase)+suffix;let n=base,i=2;while(used.taken(n,y.type)){const tag=' '+i++;n=(base.length+tag.length>160?base.slice(0,Math.max(1,160-tag.length)):base)+tag}used.add(n,y.type);y.name=n}}
    out.push(y)
   }
  }
@@ -871,7 +871,7 @@ export async function readBackup(file:File){
   if(!allowedParent(x,map.get(x.parentId),x.parentId===''))bad()
   const seen=new Set<string>();let k=x.id;while(k&&!visited.has(k)){if(seen.has(k)||!map.has(k))bad();seen.add(k);k=map.get(k)!.parentId}for(const s of seen)visited.add(s)
  }
- for(const k of Object.keys(defaults) as (keyof typeof defaults)[])if(typeof d.prefs[k]!==typeof defaults[k])bad()
+ for(const k of Object.keys(defaults) as (keyof typeof defaults)[])if(!Object.hasOwn(d.prefs,k)||typeof d.prefs[k]!==typeof defaults[k])bad()
  if(d.prefs.id!=='prefs'||d.prefs.custom&&!assetIds.has(d.prefs.custom)||![d.prefs.gap,d.prefs.size,d.prefs.opacity].every(Number.isFinite)||d.prefs.gap<0||d.prefs.gap>60||d.prefs.size<36||d.prefs.size>130||d.prefs.opacity<0||d.prefs.opacity>100)bad()
  const positionIds=new Set<string>(),progressIds=new Set<string>(),historyIds=new Set<string>();for(const p of d.positions){if(!p||positionIds.has(p.id)||(!map.has(p.id)&&p.id!=='desktop')||![p.x,p.y,p.w,p.h].every(Number.isFinite)||p.w<=0||p.h<=0||typeof p.max!=='boolean'||(p.snap!==undefined&&(p.max||!['left','right'].includes(p.snap))))bad();positionIds.add(p.id)}
  for(const p of d.progress){if(!p||progressIds.has(p.id)||map.get(p.id)?.type!=='card'||!states.includes(p.level)||!Number.isFinite(p.due)||typeof p.wrong!=='boolean')bad();progressIds.add(p.id)}

@@ -29,10 +29,12 @@ const PortableBackupPanel=lazy(()=>import('../backup/portable-backup-panel').the
 const StartupLibraryRecovery=lazy(()=>import('../backup/portable-backup-panel').then(m=>({default:m.LibraryRecovery})))
 const mobile=()=>matchMedia('(max-width:650px), (max-height:480px) and (pointer:coarse)').matches
 type Win={key:string,id:string,childId?:string,termPrefill?:string,back:string[],forward:string[],min:boolean,p:Position,z:number}
-let serial=10
-function initialPos(key:string,i:number):Position{
- const old=positions.get(key),w=Math.min(innerWidth-24,Math.max(340,Math.min(880,innerWidth*.72))),h=Math.min(innerHeight-90,Math.max(310,innerHeight*.76))
- return old?{...old}:{id:key,x:Math.max(8,(innerWidth-w)/2+(i%5)*18),y:Math.max(8,(innerHeight-h)/2-20+(i%5)*12),w,h,max:false}
+let serial=10,cascade=0
+function initialPos(key:string,_i?:number):Position{
+ const old=positions.get(key)
+ if(old)return {...old}
+ const step=cascade++,w=Math.min(innerWidth-24,Math.max(340,Math.min(880,innerWidth*.72))),h=Math.min(innerHeight-90,Math.max(310,innerHeight*.76))
+ return fitPosition({id:key,x:Math.max(8,(innerWidth-w)/2+(step%5)*18),y:Math.max(8,(innerHeight-h)/2-20+(step%5)*12),w,h,max:false},innerWidth,innerHeight)
 }
 const availableFolder=(id:string)=>id===''||(get(id)?.type==='folder'&&!trashed(id))
 function historyIndex(ids:string[]){for(let i=ids.length-1;i>=0;i--)if(availableFolder(ids[i]))return i;return -1}
@@ -373,18 +375,16 @@ function App(){
   if(destination===undefined){if(kind==='back'&&phone)showDesktop();return}
   if(!availableFolder(destination)){toast('This folder is no longer available.');return}
   void flushWindow(current).then(allowed=>{if(!allowed||!sameWindow(current))return;setDockOpen(false)
-  setWins(a=>{
-   const existing=a.find(w=>w.id===destination&&w.key!==key)
-   // One document/folder per open window: a history destination already
-   // open elsewhere must raise that window rather than silently doing nothing.
-   if(existing)return a.map(w=>w.key===existing.key?{...w,min:false,z:++serial}:w)
-   return a.map(w=>{
-    if(w.key!==key||w.id===destination)return w
-    const backIndex=historyIndex(w.back),forwardIndex=historyIndex(w.forward)
-    return {...w,id:destination,childId:undefined,back:kind==='back'?w.back.slice(0,backIndex):[...w.back,w.id],forward:kind==='forward'?w.forward.slice(0,forwardIndex):kind==='back'?[...w.forward,w.id]:[]}
-   })
-  })}).catch(()=>toast('Save failed. Retry before changing files.'))
- },[phone,showDesktop])
+  const existing=latest.current.find(w=>w.id===destination&&w.key!==key)
+  // One document/folder per open window: a history destination already
+  // open elsewhere must raise and focus that window rather than silently doing nothing.
+  if(existing){raise(existing.key);focusActiveWindow();return}
+  setWins(a=>a.map(w=>{
+   if(w.key!==key||w.id===destination)return w
+   const backIndex=historyIndex(w.back),forwardIndex=historyIndex(w.forward)
+   return {...w,id:destination,childId:undefined,back:kind==='back'?w.back.slice(0,backIndex):[...w.back,w.id],forward:kind==='forward'?w.forward.slice(0,forwardIndex):kind==='back'?[...w.forward,w.id]:[]}
+  }))}).catch(()=>toast('Save failed. Retry before changing files.'))
+ },[phone,showDesktop,raise,focusActiveWindow])
  const close=(key:string)=>{
   if(document.querySelector('[data-win="'+key+'"] [data-attachment-busy]')){toast('Wait for the attachment to finish.');return}
   const w=latest.current.find(x=>x.key===key);if(!w||routeLocks.current.has(key))return

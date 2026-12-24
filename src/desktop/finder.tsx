@@ -196,7 +196,7 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
  }
  function properties(entry:Entry){
   const isFolder=entry.type==='folder'
-  modal('Properties',<><dl className="finder-properties"><dt>Type</dt><dd>{isSticky(entry)?'Sticky Note':displayKindName(entry.type)}</dd><dt>Location</dt><dd>{displayPath(entry.parentId)}</dd><dt>Modified</dt><dd>{new Date(entry.updated).toLocaleString()}</dd>{(isFolder||isCollection(entry.type))&&<><dt>Contains</dt><dd>{kids(entry.id).length} items</dd>{isFolder&&<><dt>Descendants</dt><dd>{tree([entry.id]).length-1}</dd></>}</>}</dl><label>Name<input name="name" required maxLength={160} defaultValue={title(entry)}/></label>{isFolder&&<label>Label (optional)<input name="label" defaultValue={entry.label??''} maxLength={80} placeholder="e.g. Subject"/></label>}<label className="row"><input type="checkbox" name="favorite" defaultChecked={entry.star}/>Favourite</label></>,'Apply',async f=>{
+  modal('Properties',<><dl className="finder-properties"><dt>Type</dt><dd>{isSticky(entry)?'Sticky Note':displayKindName(entry.type)}</dd><dt>Location</dt><dd>{displayPath(entry.parentId)}</dd><dt>Modified</dt><dd>{Number.isFinite(new Date(entry.updated).getTime())?new Date(entry.updated).toLocaleString():'—'}</dd>{(isFolder||isCollection(entry.type))&&<><dt>Contains</dt><dd>{kids(entry.id).length} items</dd>{isFolder&&<><dt>Descendants</dt><dd>{tree([entry.id]).length-1}</dd></>}</>}</dl><label>Name<input name="name" required maxLength={160} defaultValue={title(entry)}/></label>{isFolder&&<label>Label (optional)<input name="label" defaultValue={entry.label??''} maxLength={80} placeholder="e.g. Subject"/></label>}<label className="row"><input type="checkbox" name="favorite" defaultChecked={entry.star}/>Favourite</label></>,'Apply',async f=>{
    await flush();const x=get(entry.id);if(!x||trashed(x.id))throw Error('This item no longer exists.')
    const raw=field(f,'name'),name=raw===x.name?raw:collectionInputName(raw,x.type);if(!name)throw Error('Enter a name.')
    if(nameTaken(name,x.parentId,x.id,x.type))throw Error('This name is already used here.')
@@ -219,6 +219,7 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
   const c=sessionClipboard.currentFile();if(!c?.ids.length){toast('Nothing to paste.');return}
   const source=container.current
   const moved=await pasteFiles(c.id,to,()=>!!source?.isConnected&&source===container.current&&!source.closest('[hidden],[inert]')&&source.dataset.finderId===id)
+  if(!moved.length){toast('Nothing to paste.');return}
   if(to===id)setSelection(new Set(moved.filter(x=>x.parentId===id).map(x=>x.id)))
   toast(c.cut?'Moved':'Pasted')
  }
@@ -452,6 +453,7 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
    }
    toast('Already here');return
   }
+  if(!copy&&target?.type==='folder'&&ids.includes(target.id))return
   const moved=await transfer(ids,destination,copy)
   if(destination===id)setSelection(new Set(moved.filter(x=>x.parentId===id).map(x=>x.id)))
   toast(copy?'Copied':'Moved')
@@ -485,7 +487,9 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
   else if(meta&&k==='c'&&ids.length){e.preventDefault();e.stopPropagation();copy(ids)}
   else if(meta&&k==='x'&&ids.length){e.preventDefault();e.stopPropagation();copy(ids,true)}
   else if(meta&&k==='v'){e.preventDefault();e.stopPropagation();asyncAction(()=>paste())}
-  else if(e.key==='Delete'&&ids.length){e.preventDefault();e.stopPropagation();trash(ids)}
+  else if((e.key==='Delete'||(meta&&e.key==='Backspace'))&&ids.length){e.preventDefault();e.stopPropagation();trash(ids)}
+  else if(meta&&k==='d'&&ids.length){e.preventDefault();e.stopPropagation();duplicate(ids)}
+  else if(meta&&k==='i'&&selected.length===1){e.preventDefault();e.stopPropagation();properties(selected[0])}
   else if(e.key==='F2'&&selected.length===1){e.preventDefault();e.stopPropagation();rename(selected[0])}
   else if((e.shiftKey&&e.key==='F10')||e.key==='ContextMenu'){e.preventDefault();e.stopPropagation();const r=(e.target as HTMLElement).getBoundingClientRect();if(focused)itemMenu(undefined,focused,r.left,r.bottom);else showMenu(r.left,r.bottom,desktop&&target===container.current?backgroundActions():selected.length?itemActions(selected[0],ids):backgroundActions())}
   else if(meta&&e.shiftKey&&k==='n'){e.preventDefault();e.stopPropagation();newItem('folder')}

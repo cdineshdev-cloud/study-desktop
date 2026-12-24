@@ -17,7 +17,7 @@ export function Icon({x}:{x:Entry}){
  const gradientId=(name:string)=>id+'-'+name
  return <span className={'fileicon '+visual} data-icon-kind={sticky?'sticky':visual} aria-hidden="true">
  {visual==='folder'?<>
-  <svg className="folder fileicon-art" viewBox="0 0 96 82" focusable="false" style={Number(x.color)?{filter:'hue-rotate('+Number(x.color)+'deg)'}:undefined}>
+  <svg className="folder fileicon-art" viewBox="0 0 96 82" focusable="false" style={Number.isFinite(Number(x.color))&&Number(x.color)?{filter:'hue-rotate('+Number(x.color)+'deg)'}:undefined}>
    <defs>
     <linearGradient id={gradientId('back')} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#66c6f4"/><stop offset="1" stopColor="#2384c3"/></linearGradient>
     <linearGradient id={gradientId('front')} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#83d9fa"/><stop offset=".38" stopColor="#57baf0"/><stop offset="1" stopColor="#288fda"/></linearGradient>

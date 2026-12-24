@@ -19,7 +19,7 @@ const native:NativeDecoder|undefined=typeof createImageBitmap==='function'&&type
    if(bitmap.width!==w||bitmap.height!==h)throw Error('Image dimensions differ')
    const canvas=new OffscreenCanvas(w,h),ctx=canvas.getContext('2d',{willReadFrequently:true,colorSpace:'srgb'})
    if(!ctx)throw Error('Image pixel decoder unavailable')
-   try{ctx.drawImage(bitmap,0,0);const result=ctx.getImageData(0,0,w,h);return {width:w,height:h,data:new Uint8ClampedArray(result.data)}}finally{canvas.width=1;canvas.height=1}
+   try{ctx.drawImage(bitmap,0,0);const result=ctx.getImageData(0,0,w,h);return {width:w,height:h,data:result.data}}finally{canvas.width=1;canvas.height=1}
   }finally{bitmap.close()}
  }:undefined
 // Worker-only high-quality downsampling; never produce screen-specific variants.
@@ -30,7 +30,7 @@ const resize=typeof OffscreenCanvas==='function'?async(p:Pixels,w:number,h:numbe
   if(!a||!b)throw Error('Photo resizing unavailable')
   a.putImageData(new ImageData(p.data,p.width,p.height),0,0)
   b.imageSmoothingEnabled=true;b.imageSmoothingQuality='high';b.drawImage(source,0,0,w,h)
-  return {width:w,height:h,data:new Uint8ClampedArray(b.getImageData(0,0,w,h).data)}
+  return {width:w,height:h,data:b.getImageData(0,0,w,h).data}
  }finally{source.width=1;source.height=1;target.width=1;target.height=1}
 }:undefined
 let queue=Promise.resolve()
