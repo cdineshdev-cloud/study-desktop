@@ -93,17 +93,17 @@ export function DialogOperationPill(){
  </div>
 }
 type Body=React.ReactNode|((close:()=>void)=>React.ReactNode)
-export function modal(name:string,body:Body,submit?:string,action?:(data:FormData)=>unknown,danger=false,cls='',allowAccidentalClose?:()=>boolean){
+export function modal(name:string,body:Body,submit?:string,action?:(data:FormData)=>unknown,danger=false,cls='',allowAccidentalClose?:()=>boolean,focusAfterSubmit?:HTMLElement){
  const el=document.createElement('dialog'),root=createRoot(el);el.className=cls;const operationDialog=['Backups & storage','Replace this desktop?','Appearance','Add linked sticky','Paste SVG wallpaper'].includes(name);if(operationDialog)el.dataset.operationDialog='';document.body.append(el);el.setAttribute('aria-label',name)
  const previous=document.activeElement instanceof HTMLElement?document.activeElement:null
- let closed=false
+ let closed=false,submitted=false
  const close=()=>{if(el.open)el.close()}
  function Form(){
   const [msg,error]=useState(''),[busy,set]=useState(false)
   const running=React.useRef(false)
   useEffect(()=>{el.showModal();el.querySelector<HTMLInputElement>('input:not([type=hidden]),textarea')?.focus()},[])
   useEffect(()=>{const cancel=(e:Event)=>{if(running.current||allowAccidentalClose&&!allowAccidentalClose())e.preventDefault()};el.addEventListener('cancel',cancel);return ()=>el.removeEventListener('cancel',cancel)},[])
-  return <form onSubmit={async e=>{e.preventDefault();if(running.current||!submit)return;running.current=true;set(true);try{await action?.(new FormData(e.currentTarget));close()}catch(e){if(!closed){error((e as Error).message||'Unable to complete this action.');set(false)}running.current=false}}}>
+  return <form onSubmit={async e=>{e.preventDefault();if(running.current||!submit)return;running.current=true;set(true);try{await action?.(new FormData(e.currentTarget));submitted=true;close()}catch(e){if(!closed){error((e as Error).message||'Unable to complete this action.');set(false)}running.current=false}}}>
   <div className={'row justify-between mb-3'+(operationDialog?' operation-dialog-header':'')}><h2>{name}</h2><B label="Close dialog" disabled={busy} on={()=>{if(!allowAccidentalClose||allowAccidentalClose())close()}}><X/></B>{operationDialog&&<DialogOperationPill/>}</div>
   {typeof body==='function'?body(close):body}<div role="alert" className="delete">{msg}</div>
   {submit&&<div className="actions"><B label="Cancel" disabled={busy} on={close}>Cancel</B><button disabled={busy} className={danger?'danger':'primary'}>{busy?'Working…':submit}</button></div>}</form>
@@ -113,7 +113,16 @@ export function modal(name:string,body:Body,submit?:string,action?:(data:FormDat
   // Native close dispatches asynchronously. Preserve a newer focus target
   // acquired by the user between closing the dialog and this event.
   const active=document.activeElement,needsRestore=!active||active===document.body||active===document.documentElement||el.contains(active)
-  root.unmount();el.remove();if(needsRestore&&previous?.isConnected)previous.focus({preventScroll:true})
+  root.unmount();el.remove()
+  // A successful nested action can remove its invoking control (including
+  // immediately *after* the browser implicitly restores it). Callers may
+  // designate a stable control in the surviving topmost dialog. Never steal
+  // a newer user focus, and never use the success target on Cancel/Escape.
+  if(submitted&&focusAfterSubmit?.isConnected&&!focusAfterSubmit.matches(':disabled')){
+   const owner=focusAfterSubmit.closest('dialog[open]'),top=Array.from(document.querySelectorAll('dialog[open]')).at(-1)
+   if(owner&&top===owner&&(needsRestore||active===previous||active===owner)){focusAfterSubmit.focus({preventScroll:true});return}
+  }
+  if(needsRestore&&previous?.isConnected)previous.focus({preventScroll:true})
  };root.render(<Form/>);return close
 }
 export function field(f:FormData,k:string){return String(f.get(k)||'').trim()}

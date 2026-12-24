@@ -298,6 +298,45 @@ async function nativeListActionHitTest(page,scope,touch){
  console.log('PASS trusted list action edge and fresh tile open '+JSON.stringify({viewport:page.viewportSize(),touch,actionWidth:bounds.width,actionHeight:bounds.height}))
 }
 
+/** Native nested Trash confirmation: the synthetic invoking file row is
+ * removed only after explicit Delete, but focus must remain in Trash. */
+async function nativeTrashFocus(page,scope){
+ await btn(scope.locator(':scope > header'),'Close window').press('Enter')
+ await scope.waitFor({state:'detached'})
+ await createFolder(page,page,'Trash focus QA')
+ const tile=await wait(btn(page,'Trash focus QA — Folder')),id=await tile.evaluate(el=>el.closest('[data-file-id]').dataset.fileId)
+ await tile.focus();await page.keyboard.press('Shift+F10')
+ const menu=await wait(page.getByRole('menu',{name:'File actions'}))
+ await menu.getByRole('menuitem',{name:'Move to Trash',exact:true}).press('Enter')
+ const move=await wait(page.getByRole('dialog',{name:'Move to Trash?',exact:true}))
+ await btn(move,'Move to Trash').press('Enter');await move.waitFor({state:'detached'});await tile.waitFor({state:'detached'})
+ const desktop=page.locator('#desktop .finder-desktop[role="region"]'),trashButton=await wait(btn(desktop,'Trash'))
+ await trashButton.focus();await page.keyboard.press('Enter')
+ const trash=await wait(page.getByRole('dialog',{name:'Trash',exact:true})),opener=await wait(btn(trash,'Permanently delete Trash focus QA')),closeTrash=btn(trash,'Close dialog')
+ const openConfirm=async()=>{
+  await opener.focus();await page.keyboard.press('Enter')
+  return wait(page.getByRole('dialog',{name:'Permanently delete?',exact:true}))
+ }
+ let confirm=await openConfirm()
+ await btn(confirm,'Cancel').press('Enter');await confirm.waitFor({state:'detached'})
+ assert.ok(await opener.evaluate(el=>document.activeElement===el),'Cancel must restore originating Trash control')
+ confirm=await openConfirm();await page.keyboard.press('Escape');await confirm.waitFor({state:'detached'})
+ assert.ok(await opener.evaluate(el=>document.activeElement===el),'Escape must restore originating Trash control')
+ confirm=await openConfirm();await btn(confirm,'Delete permanently').press('Enter')
+ await confirm.waitFor({state:'detached'});await opener.waitFor({state:'detached'})
+ assert.ok(await trash.isVisible(),'successful nested delete must not close Trash')
+ assert.ok(await closeTrash.evaluate(el=>document.activeElement===el),'successful permanent delete must focus surviving Trash close control')
+ const durable=await page.evaluate(async id=>{
+  const pointer=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null')
+  const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(pointer?.active.name||'study-desktop');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Unexpected DB creation'))}})
+  try{return await new Promise((resolve,reject)=>{const r=db.transaction('entries','readonly').objectStore('entries').get(id);r.onsuccess=()=>resolve(r.result??null);r.onerror=()=>reject(r.error)})}finally{db.close()}
+ },id)
+ assert.equal(durable,null,'only explicitly confirmed synthetic folder is removed')
+ await page.keyboard.press('Enter');await trash.waitFor({state:'detached'})
+ assert.ok(await trashButton.evaluate(el=>document.activeElement===el),'closing Trash returns exact desktop opener')
+ console.log('NATIVE_TRASH_FOCUS_VERIFIED '+JSON.stringify({viewport:page.viewportSize(),cancel:true,escape:true,successTarget:'Trash close',durableSyntheticDeletion:true,parentFocus:true}))
+}
+
 let browser,context
 try{
  browser=await chromium.launch({headless:true})
@@ -323,6 +362,7 @@ try{
   if(touch)await nativeCompactToolbar(page,scope)
   await nativeGridActionHitTest(page,scope,touch,phone)
   await nativeListActionHitTest(page,scope,touch)
+  if(mode==='desktop'||mode==='phone')await nativeTrashFocus(page,scope)
   assert.deepEqual(errors,[]);assert.deepEqual(unexpectedRequests,[])
   await context.close();context=undefined
  }

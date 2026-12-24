@@ -78,16 +78,17 @@ async function uploadWallpaper(file:File,close:()=>void){
 function WallpaperUploadButton({close}:{close:()=>void}){
  const [busy,setBusy]=useState(false),alive=useRef(true)
  useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
- return <B label="Upload wallpaper" disabled={busy} on={()=>{
+ const label=busy?'Saving wallpaper…':'Upload & apply image'
+ return <B label={label} disabled={busy} on={()=>{
   if(wallpaperUploadInProgress){toast('Wait for the current wallpaper to finish saving.');return}
   pick('image/*',async f=>{if(alive.current)setBusy(true);try{await uploadWallpaper(f,close)}finally{if(alive.current)setBusy(false)}})
- }}>{busy?'Saving wallpaper…':'Upload & apply image'}</B>
+ }}>{label}</B>
 }
 /** The gallery is a transient form, never a preference write until Apply.
  * Preview reuses the live custom URL if possible; otherwise owns exactly its
  * own short-lived URL to the existing stored BLOB. */
 function SvgWallpaperButton({close}:{close:()=>void}){
- return <B label="Paste SVG wallpaper" on={()=>{
+ return <B label="Paste SVG code" on={()=>{
   if(wallpaperUploadInProgress){toast('Wait for the current wallpaper to finish saving.');return}
   if(document.querySelector('dialog[aria-label="Paste SVG wallpaper"]'))return
   modal('Paste SVG wallpaper',<><label>SVG code<textarea name="svg" aria-label="SVG code" required maxLength={65536} rows={8} spellCheck={false} autoCapitalize="off" placeholder={'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720">…</svg>'}/></label><p className="muted">Static shapes and solid colors only. Gradients, filters, scripts, images, animation and URLs are unavailable. The wallpaper is rasterized and saved locally as compressed WebP.</p></>,'Save wallpaper',async form=>{
@@ -206,7 +207,11 @@ function TrashDialog(){
   }
   await complete()
  }
- return <><p className="muted">Trash stays here until you permanently delete it. Restoring a folder restores its contents, except items separately placed in Trash.</p>{!rows.length?<p>No items in Trash.</p>:rows.map(x=><div className="trash-row row" key={x.id}><Icon x={x}/><div className="grow"><strong>{displayFileName(x)}</strong><small>{restoreLocation(x)==='missing'?'Original location unavailable':displayPath(x.parentId)}</small></div><B label={'Restore '+title(x)} on={()=>void restore(x.id).catch(e=>toast(e.message))}>Restore</B><B label={'Permanently delete '+title(x)} on={()=>modal('Permanently delete?',<p>{title(x)} and {tree([x.id]).length-1} nested items will be removed permanently.</p>,'Delete permanently',async()=>{await flushAll();await purge(x.id)},true)}>Delete</B></div>)}</>
+ function confirmDelete(x:Entry,opener:HTMLButtonElement){
+  const focusAfterDelete=opener.closest('dialog[open]')?.querySelector<HTMLButtonElement>('button[aria-label="Close dialog"]')??undefined
+  modal('Permanently delete?',<p>{title(x)} and {tree([x.id]).length-1} nested items will be removed permanently.</p>,'Delete permanently',async()=>{await flushAll();await purge(x.id)},true,'',undefined,focusAfterDelete)
+ }
+ return <><p className="muted">Trash stays here until you permanently delete it. Restoring a folder restores its contents, except items separately placed in Trash.</p>{!rows.length?<p>No items in Trash.</p>:rows.map(x=><div className="trash-row row" key={x.id}><Icon x={x}/><div className="grow"><strong>{displayFileName(x)}</strong><small>{restoreLocation(x)==='missing'?'Original location unavailable':displayPath(x.parentId)}</small></div><B label={'Restore '+title(x)} on={()=>void restore(x.id).catch(e=>toast(e.message))}>Restore</B><B label={'Permanently delete '+title(x)} on={e=>confirmDelete(x,e.currentTarget)}>Delete</B></div>)}</>
 }
 function spotlight(open:(id:string)=>void){
  function Results({close}:{close:()=>void}){
