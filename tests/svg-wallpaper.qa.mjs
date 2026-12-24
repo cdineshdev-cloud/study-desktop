@@ -98,7 +98,7 @@ try{
   assert.equal(svgUrls.length,0);assert.equal(rasterCalls,0)
  })
  const appearance=async()=>{await click('Desktop actions');await menu('Change Wallpaper / Appearance');return until(()=>document.querySelector('dialog[aria-label="Appearance"][open]'),'Appearance')}
- const paste=async(parent,code)=>{await click('Paste SVG wallpaper',parent);const d=await until(()=>document.querySelector('dialog[aria-label="Paste SVG wallpaper"][open]'),'SVG dialog');setValue(d.querySelector('textarea[name=svg]'),code);return d}
+ const paste=async(parent,code)=>{const button=parent.querySelector('button[aria-label="Paste SVG code"]');assert.equal(button?.textContent,'Paste SVG code');await click('Paste SVG code',parent);const d=await until(()=>document.querySelector('dialog[aria-label="Paste SVG wallpaper"][open]'),'SVG dialog');setValue(d.querySelector('textarea[name=svg]'),code);return d}
  const baseline=()=>module.db.preferences.get('prefs')
  let before,parent
  await test('Paste SVG Cancel never rasterizes or writes',async()=>{
