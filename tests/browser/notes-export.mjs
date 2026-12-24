@@ -64,11 +64,43 @@ try{
  console.log('TAMIL_PDF_NATIVE_VERIFIED '+JSON.stringify({bytes:pdf.length,embeddedFont:true,selectableUnicodeMap:true,extraction:extracted,printPreparedDocument:true}))
  // Inspect the actual PNG renderer's self-contained SVG payload; the decoded
  // PNG below must also have nonblank ink in a Tamil-only text rectangle.
- await page.evaluate(()=>{window.__pngTamilSource=null;const d=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src');Object.defineProperty(HTMLImageElement.prototype,'src',{...d,set(value){if(typeof value==='string'&&value.startsWith('data:image/svg+xml;charset=utf-8,')){const svg=decodeURIComponent(value.slice(value.indexOf(',')+1));const font=svg.match(/data:font\/woff2;base64,([A-Za-z0-9+/=]+)/)?.[1];if(font&&svg.includes('தமிழ்மொழி வாழ்க'))window.__pngTamilSource={font,tamil:true}};d.set.call(this,value)}})})
+ await page.evaluate(()=>{
+  window.__pngTamilSource=null;window.__pngForcedFailure=false;window.__pngForceRetry=false;window.__pngNoiseReads=0
+  const d=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src')
+  Object.defineProperty(HTMLImageElement.prototype,'src',{...d,set(value){
+   if(typeof value==='string'&&value.startsWith('data:image/svg+xml')){
+    let svg='';try{const data=value.slice(value.indexOf(',')+1);svg=value.includes(';base64,')?new TextDecoder().decode(Uint8Array.from(atob(data),x=>x.charCodeAt(0))):decodeURIComponent(data)}catch{}
+    const font=svg.match(/data:font\/woff2;base64,([A-Za-z0-9+/=]+)/)?.[1]
+    if(font&&svg.includes('தமிழ்மொழி வாழ்க')){
+     window.__pngTamilSource={font,tamil:true,base64:value.includes(';base64,')}
+     if(window.__pngForceRetry&&!window.__pngForcedFailure&&!value.includes(';base64,')){window.__pngForcedFailure=true;d.set.call(this,'data:image/svg+xml,%3Cinvalid');return}
+    }
+   }
+   d.set.call(this,value)
+  }})
+  const read=CanvasRenderingContext2D.prototype.getImageData
+  CanvasRenderingContext2D.prototype.getImageData=function(...args){
+   const image=read.apply(this,args)
+   if(args[0]===0&&args[1]===0&&args[2]===8&&args[3]===8){window.__pngNoiseReads++;for(let i=0;i<image.data.length;i+=4){image.data[i]+=2;image.data[i+1]-=1;image.data[i+2]+=1}}
+   return image
+  }
+ })
  await page.getByText('Choose Save as PDF in the print dialog.',{exact:false}).waitFor()
  const dl=page.waitForEvent('download');await btn(page,'Save note as PNG').click()
  const downloaded=await dl,bytes=await readFile(await downloaded.path());assert.ok(downloaded.suggestedFilename().endsWith('.png'));assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(bytes.readUInt32BE(16),800);assert.ok(bytes.readUInt32BE(20)>200)
  // Confirm visibly rendered red local image and dark text, not a blank PNG.
  const pixels=await page.evaluate(async ({base64,tamilRect})=>{const img=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:'image/png'}));const c=new OffscreenCanvas(img.width,img.height),ctx=c.getContext('2d');ctx.drawImage(img,0,0);const rgba=ctx.getImageData(0,0,img.width,img.height).data;let red=0,dark=0,transparent=0,tamilInk=0;for(let i=0;i<rgba.length;i+=4){const x=(i/4)%img.width,y=Math.floor((i/4)/img.width);if(x>=tamilRect.x&&x<tamilRect.x+tamilRect.width&&y>=tamilRect.y&&y<tamilRect.y+tamilRect.height&&rgba[i]<150&&rgba[i+1]<150&&rgba[i+2]<150)tamilInk++;if(rgba[i+3]!==255)transparent++;if(rgba[i]>200&&rgba[i+1]<80&&rgba[i+2]<110)red++;if(rgba[i]<80&&rgba[i+1]<80&&rgba[i+2]<80)dark++}img.close();return {red,dark,transparent,tamilInk}},{base64:bytes.toString('base64'),tamilRect:printed.tamilRect})
- assert.ok(pixels.red>1000&&pixels.dark>100,JSON.stringify(pixels));assert.equal(pixels.transparent,0,"white export must remain fully opaque");assert.ok(pixels.tamilInk>30,JSON.stringify(pixels));const pngSource=await page.evaluate(()=>window.__pngTamilSource);assert.ok(pngSource?.tamil&&pngSource.font);assert.equal(fontHash(Buffer.from(pngSource.font,'base64')),knownFont);assert.deepEqual(offOrigin,[]);assert.deepEqual(fontPolicyErrors,[]);console.log('TAMIL_OFFLINE_FONT_NATIVE_VERIFIED '+JSON.stringify({editorFont,platformFonts,printFont:printed.fontLoaded,pngTamilInk:pixels.tamilInk,embeddedExact:true,offline:true,offOrigin:0}));console.log('NOTES_EXPORT_VERIFIED '+JSON.stringify({pngBytes:bytes.length,pixels,offline:true,printPrepared:true,localRaster:true,tamil:true}))
+ assert.ok(pixels.red>1000&&pixels.dark>100,JSON.stringify(pixels));assert.equal(pixels.transparent,0,"white export must remain fully opaque");assert.ok(pixels.tamilInk>30,JSON.stringify(pixels));const pngSource=await page.evaluate(()=>window.__pngTamilSource);assert.ok(pngSource?.tamil&&pngSource.font);assert.equal(fontHash(Buffer.from(pngSource.font,'base64')),knownFont);assert.ok(await page.evaluate(()=>window.__pngNoiseReads>0),'tolerates simulated low-order canvas readback noise');
+ // Force the percent-encoded foreignObject source to fail decoding. The exact
+ // same full UTF-8 SVG is retried via base64, and decoded output must carry
+ // the same visible document rather than a blank/partial fallback.
+ await page.evaluate(()=>{window.__pngForceRetry=true;window.__pngTamilSource=null})
+ const retryEvent=page.waitForEvent('download');await btn(page,'Save note as PNG').click()
+ const retryDownload=await retryEvent,retryBytes=await readFile(await retryDownload.path())
+ assert.equal(retryBytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(retryBytes.readUInt32BE(16),800);assert.equal(retryBytes.readUInt32BE(20),bytes.readUInt32BE(20))
+ assert.ok(await page.evaluate(()=>window.__pngForcedFailure&&window.__pngTamilSource?.base64&&window.__pngTamilSource?.tamil),'actual alternate encoding used')
+ const alternateFont=await page.evaluate(()=>window.__pngTamilSource.font);assert.equal(fontHash(Buffer.from(alternateFont,'base64')),knownFont)
+ const retryPixels=await page.evaluate(async base64=>{const img=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:'image/png'}));const c=new OffscreenCanvas(img.width,img.height),g=c.getContext('2d');g.drawImage(img,0,0);const rgba=g.getImageData(0,0,img.width,img.height).data;img.close();let red=0,dark=0;for(let i=0;i<rgba.length;i+=4){if(rgba[i]>200&&rgba[i+1]<80&&rgba[i+2]<110)red++;if(rgba[i]<80&&rgba[i+1]<80&&rgba[i+2]<80)dark++}return {red,dark}},retryBytes.toString('base64'))
+ assert.ok(retryPixels.red>1000&&retryPixels.dark>100,JSON.stringify(retryPixels));console.log('RICH_PNG_ALTERNATE_ENCODING_VERIFIED '+JSON.stringify(retryPixels))
+ assert.deepEqual(offOrigin,[]);assert.deepEqual(fontPolicyErrors,[]);console.log('TAMIL_OFFLINE_FONT_NATIVE_VERIFIED '+JSON.stringify({editorFont,platformFonts,printFont:printed.fontLoaded,pngTamilInk:pixels.tamilInk,embeddedExact:true,offline:true,offOrigin:0}));console.log('NOTES_EXPORT_VERIFIED '+JSON.stringify({pngBytes:bytes.length,pixels,offline:true,printPrepared:true,localRaster:true,tamil:true}))
 }finally{await context?.close();await browser?.close();server.closeAllConnections?.();await new Promise(ok=>server.close(ok))}

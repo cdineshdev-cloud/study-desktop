@@ -2813,7 +2813,9 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
    the viewport, so resized desktop windows and landscape phones stay usable. */
 .terms-view .term-scroll{container:terms-grid / inline-size;padding-inline:8px}
 .terms-view .term-list{display:grid;grid-template-columns:minmax(0,1fr);width:100%;max-width:none;margin:0;gap:8px;align-items:start}
-.terms-view .term-date{grid-column:1 / -1}
+/* The date is a full-width grid row; the legacy 1px horizontal margins
+   otherwise shrink its border box by 2px even when the cards fit exactly. */
+.terms-view .term-date{grid-column:1 / -1;margin-inline:0}
 .terms-view .term-card{min-width:0;width:100%;max-width:440px;justify-self:start}
 .terms-view .term-card.term-flash{display:flex;flex-direction:column;align-self:stretch;max-width:340px}
 .terms-view .term-paper{flex:1;min-width:0;padding-inline:8px}

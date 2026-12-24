@@ -112,6 +112,46 @@ try{
  assert.equal(implicitConnected,true,'native implicit restoration had a connected origin at close')
  assert.ok(document.activeElement===closeTrash,'successful early close must focus surviving control')
  immediate=false
- focusClick(closeTrash);await until(()=>!trash.isConnected,'Trash closed');await until(()=>document.activeElement===desktopTrash,'desktop Trash focus restored');assert.equal(document.activeElement,desktopTrash)
+ // Observe the actual React DOM removal before the next animation frame.
+ // Native keyboard users must regain focus with the committed window close,
+ // not spend a frame on body (or unrelated controls) awaiting a timer.
+ const closeCommit=new Promise((resolve,reject)=>{
+  const timer=setTimeout(()=>{observer.disconnect();reject(Error('Trash close did not commit'))},15000)
+  const observer=new MutationObserver(()=>{if(!trash.isConnected){observer.disconnect();clearTimeout(timer);resolve(document.activeElement)}})
+  observer.observe(document.body,{subtree:true,childList:true})
+ })
+ focusClick(closeTrash);assert.ok((await closeCommit)===desktopTrash,'closing Trash must restore desktop opener in the same committed update before a frame');assert.equal(document.activeElement,desktopTrash)
  console.log('PASS successful early implicit restoration redirects before opener disappears; parent close returns to desktop Trash')
+ // A visible background Settings window must not steal focus from a
+ // desktop launch button merely because it becomes the next active window.
+ const settingsButton=btn(desktop,'Settings');focusClick(settingsButton)
+ const settings=await until(()=>document.querySelector('.window[data-system-window="Settings"]'),'Settings')
+ await until(()=>document.activeElement===settings.querySelector('header'),'Settings focused')
+ focusClick(desktopTrash);const secondTrash=await until(()=>document.querySelector('.window[data-system-window="Trash"]'),'Trash reopened')
+ const commitWithFocus=win=>new Promise((resolve,reject)=>{
+  const timer=setTimeout(()=>{observer.disconnect();reject(Error('System window close did not commit'))},15000)
+  const observer=new MutationObserver(()=>{if(!win.isConnected){observer.disconnect();clearTimeout(timer);resolve(document.activeElement)}})
+  observer.observe(document.body,{subtree:true,childList:true})
+ })
+ let closing=commitWithFocus(secondTrash);focusClick(btn(secondTrash,'Close window'))
+ assert.ok((await closing)===desktopTrash,'exact available desktop opener must beat surviving Settings header')
+ assert.ok(settings.isConnected&&!settings.hidden)
+ // Opening Shortcuts from its actual Settings tile restores that precise
+ // tile if present. If the launcher disappears before close, restore the
+ // surviving Settings header (never body or a stale detached tile).
+ const shortcutsTile=[...settings.querySelectorAll('.system-settings-tile')].find(el=>el.textContent.trim()==='Shortcuts')
+ focusClick(shortcutsTile);let shortcuts=await until(()=>document.querySelector('.window[data-system-window="Shortcuts"]'),'Shortcuts')
+ closing=commitWithFocus(shortcuts);focusClick(btn(shortcuts,'Close window'));assert.ok((await closing)===shortcutsTile,'Settings tile opener must be restored')
+ focusClick(shortcutsTile);shortcuts=await until(()=>document.querySelector('.window[data-system-window="Shortcuts"]'),'Shortcuts reopened')
+ // Simulate an opener becoming unavailable while its window remains.
+ shortcutsTile.setAttribute('hidden','');closing=commitWithFocus(shortcuts);focusClick(btn(shortcuts,'Close window'));assert.ok((await closing)===settings.querySelector('header'),'unavailable opener must leave focus on usable active header');shortcutsTile.removeAttribute('hidden')
+ closing=commitWithFocus(settings);focusClick(btn(settings,'Close window'));assert.ok((await closing)===settingsButton,'Settings closes to its desktop launcher')
+ console.log('PASS same-commit exact desktop and Settings tile restoration; unavailable opener falls back to surviving header')
+ focusClick(desktopTrash);const thirdTrash=await until(()=>document.querySelector('.window[data-system-window="Trash"]'),'Trash for newer focus test')
+ await until(()=>document.activeElement===thirdTrash.querySelector('header'),'Trash opened and settled')
+ const newer=btn(desktop,'Favourites');closing=commitWithFocus(thirdTrash);focusClick(btn(thirdTrash,'Close window'));newer.focus()
+ assert.ok((await closing)===newer,'deliberate newer desktop focus must survive close commit');await sleep(50);assert.ok(document.activeElement===newer,'no delayed frame may steal newer focus')
+ console.log('PASS newer deliberate focus survives normal system close without delayed focus theft')
+
+
 }finally{m?.db.close();dom.window.close();await rm(dir,{recursive:true,force:true})}

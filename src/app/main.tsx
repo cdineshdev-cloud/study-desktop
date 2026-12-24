@@ -346,7 +346,28 @@ function App(){
   return()=>{window.removeEventListener('pointerdown',freshPress,true);window.removeEventListener('click',trailingClick,true)}
  },[])
  const systemPositions=useRef(new Map<SystemWindow,Position>())
+ const systemOpeners=useRef(new Map<SystemWindow,HTMLElement>())
+ const closingSystemFocus=useRef<{key:string,system:SystemWindow,previous:Element|null}|null>(null)
  const latest=useRef(wins);latest.current=wins
+ // Restore focus in the React commit that removes the window. A native
+ // keyboard user can act immediately on detach, before requestAnimationFrame.
+ // If another deliberate focus target was acquired before commit, keep it.
+ useLayoutEffect(()=>{
+  const closing=closingSystemFocus.current
+  if(!closing||wins.some(w=>w.key===closing.key))return
+  closingSystemFocus.current=null
+  const opener=systemOpeners.current.get(closing.system)
+  systemOpeners.current.delete(closing.system)
+  const current=document.activeElement
+  if(current&&current!==document.body&&current!==closing.previous&&current.isConnected)return
+  const available=(el:HTMLElement|null|undefined)=>!!el?.isConnected&&!el.closest('[hidden],[inert]')&&getComputedStyle(el).display!=='none'&&getComputedStyle(el).visibility!=='hidden'&&!el.matches(':disabled')
+  const shortcut=document.querySelector<HTMLElement>('#desktop .desktop-'+systemSlug(closing.system)+'-shortcut')
+  const header=document.querySelector<HTMLElement>('.window.active:not([hidden])>header')
+  // Return to the original desktop shortcut or Settings/Finder control
+  // whenever it remains usable, even with a visible background window.
+  const target=available(opener)?opener:available(header)?header:available(shortcut)?shortcut:null
+  target?.focus({preventScroll:true})
+ },[wins])
  const shellRef=useRef(''),menuOpenRef=useRef(false);menuOpenRef.current=!!dockMenu;shellRef.current=shellSignature(wins,menuOpenRef.current)
  useEffect(()=>{const cleanupOffline=prepareOffline(),refresh=(event:Event)=>{const detail=(event as CustomEvent<StudyChange>).detail;if(detail?.kind==='progress')return;const signature=shellSignature(latest.current,menuOpenRef.current);if(!detail||signature!==shellRef.current){shellRef.current=signature;setTick(n=>n+1)}},resize=()=>{setPhone(mobile());setViewport(v=>v.width===innerWidth&&v.height===innerHeight?v:{width:innerWidth,height:innerHeight})};window.addEventListener('study-change',refresh);window.addEventListener('resize',resize);const dark=matchMedia('(prefers-color-scheme:dark)');dark.addEventListener('change',appearance)
   init().then(()=>{appearance();setReady(true)}).catch(e=>setError(e.message||'Unable to open local workspace'))
@@ -445,11 +466,8 @@ function App(){
   if(document.querySelector('[data-win="'+key+'"] [data-attachment-busy]')){toast('Wait for the attachment to finish.');return}
   const w=latest.current.find(x=>x.key===key);if(!w||routeLocks.current.has(key))return
   if(w.system){
-   setWins(a=>a.filter(x=>x.key!==key))
-   requestAnimationFrame(()=>{
-    const target=document.querySelector<HTMLElement>('.window.active:not([hidden])>header')??document.querySelector<HTMLElement>('#desktop .desktop-'+systemSlug(w.system!)+'-shortcut')
-    target?.focus({preventScroll:true})
-   });return
+   closingSystemFocus.current={key,system:w.system,previous:document.activeElement}
+   setWins(a=>a.filter(x=>x.key!==key));return
   }
   routeLocks.current.add(key)
   void flushWindow(w).then(allowed=>{if(allowed&&sameWindow(w))setWins(a=>a.filter(x=>x.key!==key))}).catch(()=>toast('Save failed. Keep the window open and retry.')).finally(()=>routeLocks.current.delete(key))
@@ -533,6 +551,8 @@ function App(){
   if(!delta)return;e.preventDefault();e.stopPropagation();raise(win.key);applyGeometry(win,transformPosition(win.p,'se',delta[0],delta[1],innerWidth,innerHeight))
  }
  const openSystem=useCallback((system:SystemWindow)=>{
+  const origin=document.activeElement
+  if(origin instanceof HTMLElement&&origin!==document.body&&origin.closest('.window')?.getAttribute('data-system-window')!==system)systemOpeners.current.set(system,origin)
   void flushAll().catch(()=>{});setDockOpen(false)
   setWins(a=>{const existing=a.find(w=>w.system===system);return existing?a.map(w=>w.key===existing.key?{...w,min:false,z:++serial}:w):[...a,{key:crypto.randomUUID(),id:'',system,back:[],forward:[],min:false,z:++serial,p:systemPositions.current.get(system)??initialPos('system-'+system,undefined,true)}]})
   focusActiveWindow()
