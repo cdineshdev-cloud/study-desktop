@@ -23,18 +23,32 @@ async function create(page,type,name,withinFinder=false){
 }
 async function rects(scope){return scope.locator('.file-tile').evaluateAll(els=>els.map(el=>{const rect=el.getBoundingClientRect(),art=el.querySelector('.fileicon'),r=art.getBoundingClientRect(),label=el.querySelector('.file-name');return{label:el.getAttribute('aria-label'),kind:art.dataset.iconKind,x:rect.x,y:rect.y,w:rect.width,h:rect.height,iw:r.width,ih:r.height,rx:r.x,font:parseFloat(getComputedStyle(label).fontSize),ariaHidden:art.getAttribute('aria-hidden'),radius:parseFloat(getComputedStyle(art).borderRadius)}}))}
 function validate(tiles,width,insets=0){assert.ok(tiles.length>=6);const x=new Set(tiles.map(t=>Math.round(t.x)));assert.equal(x.size,insets?3:4,JSON.stringify({width,tiles}));for(const t of tiles){assert.ok(t.w>=44&&t.h>=44&&t.iw>=44&&t.iw<=59&&Math.abs(t.iw-t.ih)<=1,JSON.stringify(t));assert.ok(t.font>=10&&t.font<=12&&t.radius>=9&&t.ariaHidden==='true');assert.ok(t.rx>=0&&t.rx+t.iw<=width+1);assert.ok(t.rx>=t.x&&t.rx+t.iw<=t.x+t.w+1)}}
+// The native text range for each known extension must be one fully visible
+// line, even when its title is ellipsized or the whole suffix wraps below.
+async function checkFileNames(scope,home=false){
+ const reports=await scope.locator('.file-name-with-extension').evaluateAll(labels=>labels.map(label=>{
+  const stem=label.querySelector('.file-name-stem'),suffix=label.querySelector('.file-name-suffix'),tile=label.closest('.file-tile')
+  const r=label.getBoundingClientRect(),t=tile.getBoundingClientRect(),range=document.createRange();range.selectNodeContents(suffix)
+  const lines=[...range.getClientRects()].map(b=>({x:b.x,y:b.y,w:b.width,h:b.height,right:b.right,bottom:b.bottom})),sr=stem?.getBoundingClientRect(),xr=suffix.getBoundingClientRect()
+  return {full:label.textContent,tip:tile.title,aria:tile.getAttribute('aria-label'),suffix:suffix.textContent,lines,within:lines.every(b=>b.x>=r.x-1&&b.right<=r.right+1&&b.y>=r.y-1&&b.bottom<=r.bottom+1&&b.bottom<=t.bottom+1),oneLine:!sr||Math.abs((sr.top+sr.height/2)-(xr.top+xr.height/2))<=3,ellipsis:stem?getComputedStyle(stem).textOverflow:'',clipped:stem?stem.scrollWidth>stem.clientWidth:false}
+ }))
+ assert.ok(reports.length>=5,JSON.stringify(reports))
+ for(const item of reports){assert.equal(item.tip,item.full);assert.ok(item.aria.startsWith(item.full+' — '));assert.ok(/^\.(terms|notes|concept|flowchart|sticky)$/i.test(item.suffix));assert.equal(item.lines.length,1,JSON.stringify(item));assert.ok(item.within&&item.ellipsis==='ellipsis'&&(!home||item.oneLine),JSON.stringify(item))}
+ return reports
+}
 // A newly created file is selected. Its normal center tap must reach the
 // file, not its sibling context-action button; the action is independently
 // usable at 44px when intentionally keyboard focused.
 async function selectedHit(tile){
+ const nested=await tile.evaluate(el=>!!el.closest('.finder-window'))
  await tile.waitFor();assert.equal(await tile.getAttribute('aria-pressed'),'true','fixture must be selected')
  const action=tile.locator('xpath=../button[contains(@class,"file-actions")]')
  const center=el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {ok:!!hit&&(el===hit||el.contains(hit)),x:r.x,y:r.y,w:r.width,h:r.height,hit:hit?.getAttribute('aria-label')}}
- assert.equal(await action.evaluate(el=>getComputedStyle(el).pointerEvents),'none','selection must not enable overlaid action')
+ assert.equal(await action.evaluate(el=>getComputedStyle(el).pointerEvents),nested?'auto':'none','nested rail is independent; Home overlay remains focus-only')
  assert.ok((await tile.evaluate(center)).ok,'selected tile center hit belongs to file')
  await action.focus()
  assert.equal(await action.evaluate(el=>getComputedStyle(el).pointerEvents),'auto');const focused=await action.evaluate(center);assert.ok(focused.ok&&focused.w>=44&&focused.h>=44,JSON.stringify(focused))
- await tile.focus();assert.equal(await action.evaluate(el=>getComputedStyle(el).pointerEvents),'none');assert.ok((await tile.evaluate(center)).ok,'file tap restored after action keyboard focus')
+ await tile.focus();assert.equal(await action.evaluate(el=>getComputedStyle(el).pointerEvents),nested?'auto':'none');assert.ok((await tile.evaluate(center)).ok,'file tap restored after action keyboard focus')
 }
 async function holdFile(page,tile){
  const rect=await tile.boundingBox();assert.ok(rect)
@@ -70,7 +84,7 @@ try{
  
  const fixtures=[['Terms File (.terms)','Terms'],['Notes File (.notes)','Notes'],['Concept File (.concept)','Ideas'],['Flowchart File (.flowchart)','Flows'],['Sticky File (.sticky)','Stickies']]
  for(const [type,name] of fixtures)await create(page,type,name)
- for(const width of [320,360,390,430]){await page.setViewportSize({width,height:844});await page.waitForFunction(w=>innerWidth===w,width);const tiles=await rects(grid);validate(tiles,width);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);await screenshot(page,'home-'+width)}
+ for(const width of [320,360,390,430]){await page.setViewportSize({width,height:844});await page.waitForFunction(w=>innerWidth===w,width);const tiles=await rects(grid);validate(tiles,width);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);await checkFileNames(grid,true);await screenshot(page,'home-'+width)}
  await page.setViewportSize({width:390,height:844});await btn(page,'Folder — Folder').tap()
  const finder=active(page);await finder.waitFor();await create(page,'Folder','Nested',true)
  const selectedNested=btn(finder,'Nested — Folder');await selectedHit(selectedNested);await selectedNested.tap()
@@ -78,7 +92,9 @@ try{
  await finder.locator('header button[aria-label="Back"]:visible').click();await page.waitForFunction(()=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')==='Folder')
  
  for(const [type,name] of fixtures)await create(page,type,name,true)
- const nested=finder.locator('.finder-grid');validate(await rects(nested),390);await screenshot(page,'finder-390')
+ const longName='தமிழ் Networking and very long recovery filename'
+ await create(page,'Flowchart File (.flowchart)',longName,true)
+ const nested=finder.locator('.finder-grid');validate(await rects(nested),390);await screenshot(page,'finder-390');await checkFileNames(nested)
  const folderArt=btn(finder,'Nested — Folder').locator('.fileicon'),termsArt=btn(finder,'Terms.terms — Terms File').locator('.fileicon')
  assert.equal(await folderArt.locator('[data-folder-flap]').count(),1);assert.equal(await folderArt.locator('[data-folder-front]').count(),1)
  assert.deepEqual(await termsArt.locator('[data-terms-letter]').evaluateAll(els=>els.map(e=>e.getAttribute('data-terms-letter'))),['A','a'])
@@ -91,6 +107,7 @@ try{
  // cancel the destructive dialog against an isolated synthetic duplicate.
  for(const width of [320,390]){
   await page.setViewportSize({width,height:844});await page.waitForFunction(w=>innerWidth===w,width)
+  const names=await checkFileNames(nested);assert.ok(names.find(x=>x.full===longName+'.flowchart')?.clipped,'Long name stem ellipsizes while suffix stays intact')
   const terms=btn(finder,'Terms.terms — Terms File')
   const existing=btn(finder,'Clear selection');if(await existing.isVisible())await existing.tap()
   await holdFile(page,terms);assert.equal(await terms.getAttribute('aria-pressed'),'true')
@@ -128,5 +145,15 @@ try{
  await page.setViewportSize({width:390,height:220});await page.waitForFunction(()=>innerHeight===220)
  const shortGrid=await nested.boundingBox();assert.ok(shortGrid.height>=88,'short Finder must retain a scrollable file region')
  await page.setViewportSize({width:390,height:844});await page.waitForFunction(()=>innerHeight===844)
+ // A real rename and subsequent open must retain the same record ID and
+ // display the full new filename in the actual title-bar tooltip.
+ const longTile=btn(finder,longName+'.flowchart — Flowchart File'),previousId=await longTile.evaluate(e=>e.closest('[data-file-id]').dataset.fileId)
+ await holdFile(page,longTile);await btn(finder,'Selected item actions').tap();await menu(page,'Rename').tap()
+ const longRename=page.getByRole('dialog',{name:'Rename Flowchart File'});await longRename.waitFor()
+ assert.equal(await longRename.locator('input[name=name]').inputValue(),longName);assert.match(await longRename.innerText(),/File extension: \.flowchart/)
+ const renamedName='தமிழ் Revised long recovery filename';await longRename.locator('input[name=name]').fill(renamedName+'.flowchart');await btn(longRename,'Rename').tap();await longRename.waitFor({state:'hidden'})
+ const renamed=btn(finder,renamedName+'.flowchart — Flowchart File');await renamed.waitFor();assert.equal(await renamed.evaluate(e=>e.closest('[data-file-id]').dataset.fileId),previousId);assert.equal(await renamed.getAttribute('title'),renamedName+'.flowchart')
+ await renamed.tap();const open=active(page);await page.waitForFunction(name=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')===name,renamedName+'.flowchart')
+ await open.locator('header button[aria-label="Close window"]:visible').tap();await page.waitForFunction(()=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')==='Folder')
  assert.ok(await btn(finder,'Create item').isVisible());assert.ok(await finder.getByRole('textbox',{name:'Search this folder'}).isVisible());console.log('MOBILE_ICONS_VERIFIED '+JSON.stringify({widths:[320,360,390,430],squareIcons:true,touchTargets:true,selectedFileTap:true,focusedAction44:true,longPressFileActions:true,searchOnly:true,focusNew:true,longPressNew:true,finder:true}))
 }finally{await context?.close();await browser?.close();server.closeAllConnections?.();await new Promise(ok=>server.close(ok))}

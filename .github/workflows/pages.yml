@@ -158,6 +158,12 @@ jobs:
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/cupertino-collection-targets.mjs dist
+      - name: Native Notes writing canvas and reader visual acceptance
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          STUDY_NOTES_SCREENSHOTS: ${{ runner.temp }}/study-finder-qa/notes
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/notes-writing-canvas.mjs dist
       - name: Upload synthetic Finder screenshots for PR visual review
         if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.browser_tooling.outcome == 'success' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

@@ -1,3 +1,4 @@
+import {verifyFlashcardMotion} from './flashcard-motion.mjs'
 import {openDesktopActions} from '../desktop-actions-helper.mjs'
 /** Focused actual Chromium collection touch layout; synthetic local-only fixture.
  * This does not repeat the full responsive matrix, persistence or backup suite.
@@ -18,10 +19,16 @@ const ts=1700000000000,row=(id,parentId,type,name,fields={})=>({id,parentId,type
 // Known synthetic floating geometry, equivalent to the original 390×844
 // default. React fits this saved rect per viewport while phone CSS fills it.
 const floating={x:25,y:81.28,w:340,h:641.44,max:false}
+const longQuestion='தமிழ் வினா · '+('Study concepts and examples in Tamil and English. '.repeat(2))+'UnbrokenLongTerm'.repeat(2)
+const longMemory='நினைவு · '+('Remember this through a story with an example. '.repeat(3))+'\nSecond line · '+'LongMemoryToken'.repeat(3)
+const fullAnswer='Private explanation only in Details'
+const extra='<p>Details raster:</p><figure data-asset="flash-raster" data-media="image" data-caption="QA raster"></figure>'
 const fixture={version:2,entries:[
  row('notes','','notes','QA Notes'),row('note','notes','note','QA note',{html:'<p>தமிழ் content</p>'}),
  row('terms','','deck','QA Terms'),row('term','terms','card','QA term',{trick:'தமிழ் memory',answer:'Meaning',html:'<p>Extra</p>'}),
+ row('long-term','terms','card',longQuestion,{trick:longMemory,answer:fullAnswer,html:extra}),
  row('concepts','','concepts','QA Concepts'),row('concept','concepts','concept','QA concept',{trick:'தமிழ் memory',html:'<p>Extra</p>'}),
+ row('long-concept','concepts','concept',longQuestion,{trick:longMemory,answer:fullAnswer,html:extra}),
  row('flows','','flowcharts','QA Flows'),row('flow','flows','flowchart','QA diagram',{answer:'flowchart LR\n A[தமிழ்] --> B[Review]'}),
  row('stickies','','stickies','QA Stickies'),row('sticky','stickies','note','QA sticky',{label:'Study Desktop Sticky Note v1',color:'yellow',html:'<p>தமிழ் sticky</p>'})
 ],prefs:{id:'prefs',theme:'Light',wall:'Lake',custom:'',size:74,gap:12,opacity:94,reduce:true,view:'grid',sort:'Manual',migrated:true},progress:[],positions:['notes','terms','concepts','flows','stickies'].map(id=>({id,...floating})),history:[],assets:[]}
@@ -179,12 +186,48 @@ try{
  browser=await chromium.launch({headless:true});context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1,reducedMotion:'reduce',serviceWorkers:'allow'})
  page=await context.newPage();page.setDefaultTimeout(45000);page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{const u=new URL(r.url());if(/^https?:$/.test(u.protocol)&&(u.origin!==origin||!u.pathname.startsWith(prefix)))offsite.push(r.url())})
  await page.goto(url);await page.locator('#files').waitFor();assert.equal(await page.locator('#files [data-file-id]').count(),0)
+ const red=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=32;c.height=32;const g=c.getContext('2d');g.fillStyle='#f02040';g.fillRect(0,0,32,32);return c.toDataURL('image/png').split(',')[1]})
+ fixture.assets.push({id:'flash-raster',name:'qa-flash-raster.png',mime:'image/png',data:red})
  await openDesktopActions(page);await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click()
  const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await btn(backup,'Import JSON backup').click();await (await chooser).setFiles({name:'touch-fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))})
  const replace=page.getByRole('dialog',{name:'Replace this desktop?'});await replace.waitFor();await btn(replace,'Replace').click()
  await btn(page,'QA Notes.notes — Notes File').waitFor()
 
  let win=await open('notes','QA Notes.notes','Notes File');await btn(win,'Open note QA note').click();await btn(win,'Edit note').click()
+ // Actual Chromium resize emulates the visual space lost to a soft keyboard;
+ // it does not claim to exercise a native Android/iOS keyboard.
+ phase='Note keyboard resize, focus and explicit Save/Cancel'
+ const phone={width:320,height:568,top:0,right:0,bottom:0,left:0}
+ await viewport(phone)
+ const editor=win.locator('.editor.tiptap[contenteditable=true]')
+ await editor.waitFor()
+ await editor.evaluate(el=>{el.focus({preventScroll:true});const range=document.createRange();range.selectNodeContents(el);range.collapse(false);const sel=window.getSelection();sel.removeAllRanges();sel.addRange(range)})
+ await page.keyboard.insertText(' — தமிழ் விசைப்பலகை')
+ const selection=()=>editor.evaluate(el=>{const sel=window.getSelection();return {focused:document.activeElement===el,text:el.textContent,anchor:sel?.anchorOffset,focus:sel?.focusOffset}})
+ const before=await selection()
+ assert.ok(before.focused&&before.text.endsWith('தமிழ் விசைப்பலகை'),'Tamil text and focus before shrink')
+ await viewport({...phone,height:295})
+ await page.waitForFunction(()=>{
+  const el=document.querySelector('.window.active:not([hidden]) .editor.tiptap[contenteditable=true]'),sel=window.getSelection(),vv=window.visualViewport
+  if(!el||document.activeElement!==el||!sel?.rangeCount||!el.contains(sel.focusNode))return false
+  const r=sel.getRangeAt(0).getBoundingClientRect(),top=vv?.offsetTop??0,bottom=top+(vv?.height??innerHeight)
+  return r.height>0&&r.top>=top-1&&r.bottom<=bottom+1
+ })
+ assert.deepEqual(await selection(),before,'resize must preserve focus, selection and Tamil text')
+ await page.keyboard.insertText(' தொடர்ந்து')
+ await viewport(phone)
+ assert.ok((await selection()).text.endsWith('தமிழ் விசைப்பலகை தொடர்ந்து'),'typing continues after resize')
+ await btn(win,'Save note').click();await btn(win,'Edit note').waitFor()
+ await btn(win,'Edit note').click()
+ await editor.waitFor();assert.ok((await editor.textContent()).endsWith('தமிழ் விசைப்பலகை தொடர்ந்து'),'manual Save survives reopening')
+ // Leave focus on a non-editor control. A subsequent synthetic shrink/restore
+ // must not steal it or alter the saved text.
+ const title=win.getByRole('textbox',{name:'Note title'})
+ await title.focus()
+ await viewport({...phone,height:295});await viewport(phone)
+ assert.ok(await title.evaluate(el=>document.activeElement===el),'non-editor focus retained')
+ assert.ok((await editor.textContent()).endsWith('தமிழ் விசைப்பலகை தொடர்ந்து'),'non-editor resize preserves saved text')
+ console.log('CUPERTINO_NOTE_KEYBOARD resize 320×568→295→568, Tamil caret and explicit Save passed')
  await checks('Note editor', [['Note title',win.getByRole('textbox',{name:'Note title'}),{font:true}],['Save note',btn(win,'Save note')],['Cancel note editing',btn(win,'Cancel note editing')],...await richControls(win)],{win})
  await btn(win,'Cancel note editing').click();await close(win)
 
@@ -192,11 +235,24 @@ try{
  const term=page.getByRole('dialog',{name:'Add term'});await term.waitFor()
  await term.getByRole('textbox',{name:'Text',exact:true}).fill('தமிழ் term');await term.getByRole('textbox',{name:'Memory Trick',exact:true}).fill('தமிழ் memory')
  await checks('Terms editor',[['Close term editor',btn(term,'Close term editor')],['Minimize Terms window',btn(term,'Minimize Terms window')],['Term Text',term.getByRole('textbox',{name:'Text',exact:true}),{font:true}],['Term Meaning',term.getByRole('textbox',{name:'Meaning',exact:true}),{font:true}],['Term Memory Trick',term.getByRole('textbox',{name:'Memory Trick',exact:true}),{font:true}],['Meaning chip',btn(term,'Meaning')],['Save term',btn(term,'Save')],['Cancel term',btn(term,'Cancel')],...await richControls(term)],{win,modal:true})
- await btn(term,'Cancel').click();await btn(term,'Discard').click();await term.waitFor({state:'hidden'});await close(win)
+ await btn(term,'Cancel').click();await btn(term,'Discard').click();await term.waitFor({state:'hidden'})
+ phase='Terms long-text tablet motion, details raster and native keyboard'
+ await viewport(viewports[3]);await settleWindow(win,viewports[3]);await win.getByRole('searchbox',{name:'Search terms'}).fill(longQuestion)
+ await win.getByRole('switch',{name:'Flashcard mode'}).check()
+ await win.locator('[data-card-id="long-term"] .term-paper[data-side=question]').waitFor()
+ await verifyFlashcardMotion(page,win,longQuestion,fullAnswer,false,{card:win.locator('[data-card-id="long-term"]'),memory:longMemory,detailsLabel:'Show all details for '+longQuestion})
+ await close(win)
 
  win=await open('concepts','QA Concepts.concept','Concept File');await btn(win,'Edit QA concept').click()
  await checks('Concept editor',[['Concept title',win.getByRole('textbox',{name:'Concept text'}),{font:true}],['Concept topic',win.getByRole('combobox',{name:'Concept topic',exact:true}),{font:true}],['Back to concepts',btn(win,'Back to concepts')],['Delete concept',btn(win,'Delete concept')],['Save concept',btn(win,'Save')],['Cancel concept edit',btn(win,'Cancel concept edit')],...await richControls(win)],{win})
- await measure(btn(win,'Cancel concept edit'),'Concept Cancel before pointer interaction');await btn(win,'Cancel concept edit').click();await btn(win,'Edit QA concept').waitFor();await close(win)
+ await measure(btn(win,'Cancel concept edit'),'Concept Cancel before pointer interaction');await btn(win,'Cancel concept edit').click();await btn(win,'Edit QA concept').waitFor()
+ phase='Concept long-text tablet motion, details raster and native keyboard'
+ await viewport(viewports[3]);await settleWindow(win,viewports[3]);await win.getByRole('searchbox',{name:'Search concepts'}).fill(longQuestion)
+ await btn(win,'Flashcard').click()
+ const longConcept=win.locator('.collection-concept-card').filter({has:btn(win,'Edit '+longQuestion)})
+ await longConcept.locator('.collection-turn-face[data-side=question]').waitFor()
+ await verifyFlashcardMotion(page,win,longQuestion,fullAnswer,false,{card:longConcept,faceSelector:'.collection-turn-face',flipSelector:'.collection-flip',memory:longMemory,detailsLabel:'Concept details: '+longQuestion,concept:true})
+ await close(win)
 
  win=await open('flows','QA Flows.flowchart','Flowchart File');await btn(win,'Open QA diagram').click();await btn(win,'Edit flowchart').click()
  await win.locator('.flowchart-diagram').waitFor()

@@ -159,6 +159,93 @@ async function keyboardFinderItems(page,scope,phone){
 }
 
 
+/** Real coarse-pointer toolbar geometry, including a narrow floating
+ * tablet window. Respect actual panel width rather than viewport alone. */
+async function nativeCompactToolbar(page,scope){
+ const panel=scope.locator('.finder-window')
+ const search=scope.getByRole('textbox',{name:'Search this folder'})
+ const measure=()=>panel.evaluate(el=>{
+  const rect=node=>{const r=node.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom,cy:r.top+r.height/2}}
+  const history=el.querySelector('.finder-history-bar'),toolbar=el.querySelector('.finder-toolbar'),search=el.querySelector('.finder-search'),path=el.querySelector('.finder-path-bar')
+  const controls=[...history.querySelectorAll('button'),...toolbar.querySelectorAll('button'),...search.querySelectorAll('input,button')].map(node=>{const r=rect(node),hit=document.elementFromPoint(r.x+r.w/2,r.y+r.h/2);return {label:node.getAttribute('aria-label'),disabled:node.disabled,...r,hit:!!hit&&(node===hit||node.contains(hit))}})
+  return {panel:rect(el),history:rect(history),toolbar:rect(toolbar),search:rect(search),path:rect(path),controls,overflow:el.scrollWidth>el.clientWidth+1,rootOverflow:document.documentElement.scrollWidth>innerWidth+1}
+ })
+ const check=state=>{
+  const report=JSON.stringify(state)
+  assert.ok(!state.overflow&&!state.rootOverflow,report)
+  assert.ok(Math.abs(state.history.cy-state.toolbar.cy)<=5&&state.toolbar.x>=state.history.right-1,report)
+  // The controls may take up a second row on narrow safe-area insets.
+  const sameRow=Math.abs(state.search.cy-state.toolbar.cy)<=5
+  if(sameRow)assert.ok(state.search.x>=state.toolbar.right-1,report)
+  else assert.ok(state.search.y>=state.toolbar.bottom-1,report)
+  if(state.panel.w>=440)assert.ok(sameRow,report)
+  assert.ok(state.search.right<=state.panel.right+1,report)
+  for(const control of state.controls)assert.ok(control.w>=44&&control.h>=44&&(control.disabled||control.hit),report)
+ }
+ assert.equal((await btn(scope,'Create item').innerText()).trim(),'')
+ check(await measure())
+ await search.fill('tablet search fixture');await btn(scope,'Clear search').waitFor()
+ check(await measure());await btn(scope,'Clear search').tap();assert.equal(await search.inputValue(),'')
+ console.log('COARSE_FINDER_TOOLBAR '+JSON.stringify({viewport:page.viewportSize(),minTarget:44}))
+}
+
+/** Grid overflow occupies its own reserved rail, not the tile's icon or name.
+ * Coarse pointers must be hittable before focus at standard phone and Android
+ * desktop-site widths. Fine pointers reveal the same rail on real hover. */
+async function nativeGridActionHitTest(page,scope,touch,phone){
+ const toggle=btn(scope,'Switch to grid view')
+ if(await toggle.isVisible()){if(touch)await toggle.tap();else await toggle.click()}
+ await wait(scope.locator('.finder-grid'))
+ const alpha=await wait(btn(scope,'Finder QA Alpha — Folder')),beta=await wait(btn(scope,'Finder QA Beta — Folder'))
+ const action=btn(scope,'Actions for Finder QA Beta'),parentId=await scope.getAttribute('data-entry-id'),betaId=await beta.evaluate(el=>el.closest('[data-file-id]').dataset.fileId)
+ const tapAt=async(x,y)=>{if(touch)await page.touchscreen.tap(x,y);else await page.mouse.click(x,y)}
+ const relativeGeometry=()=>scope.locator('.finder-grid').evaluate(el=>{const tiles=[...el.querySelectorAll('.file-tile')],base=tiles[0].getBoundingClientRect();return tiles.map(t=>{const r=t.getBoundingClientRect();return [r.x-base.x,r.y-base.y,r.width,r.height]})})
+ const before=await relativeGeometry()
+ if(!touch){const tile=await beta.boundingBox();await page.mouse.move(tile.x+tile.width/2,tile.y+tile.height/2)}
+ await action.scrollIntoViewIfNeeded()
+ const bounds=await action.evaluate(el=>{const r=el.getBoundingClientRect(),tile=el.previousElementSibling.getBoundingClientRect(),style=getComputedStyle(el);return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,tileBottom:tile.bottom,opacity:Number(style.opacity),pointerEvents:style.pointerEvents}})
+ assert.ok(bounds.width>=(touch?44:30)-1&&bounds.height>=(touch?44:30)-1,'independent grid overflow target dimensions')
+ assert.ok(bounds.tileBottom<=bounds.top+1,'grid overflow must not cover the file open button')
+ assert.equal(bounds.opacity,1,'grid action is visibly available without focusing');assert.notEqual(bounds.pointerEvents,'none')
+ const edge={x:bounds.right-2,y:bounds.bottom-2}
+ assert.ok(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest('.file-actions')?.getAttribute('aria-label')==='Actions for Finder QA Beta',edge),'grid action edge must hit the overflow button')
+ await tapAt(edge.x,edge.y)
+ const menu=await wait(page.getByRole('menu',{name:'File actions'}))
+ assert.equal(await scope.getAttribute('data-entry-id'),parentId,'grid overflow must never navigate to the folder')
+ assert.deepEqual(await relativeGeometry(),before,'selection cannot change relative file tile positions/sizes')
+ for(const name of ['Rename','Copy','Cut','Duplicate','Move to Trash'])assert.ok(await menu.getByRole('menuitem',{name,exact:true}).isVisible(),name+' missing from grid item menu')
+ assert.equal(await alpha.getAttribute('aria-pressed'),'false');assert.equal(await beta.getAttribute('aria-pressed'),'true')
+ if(touch){
+  const dismissPoint=await alpha.evaluate(el=>{const r=el.getBoundingClientRect();const candidates=[[r.left+2,r.top+2],[r.right-2,r.top+2],[r.left+2,r.bottom-2],[r.right-2,r.bottom-2],[r.left+r.width/2,r.top+r.height/2]];const point=candidates.find(([x,y])=>document.elementFromPoint(x,y)?.closest('.finder-menu-dismiss-shield'));return point?{x:point[0],y:point[1]}:null})
+  // A narrow phone menu can overlap the entire sibling. Fall back to a
+  // real underlying control (not arbitrary blank space) outside the menu.
+  const fallback=await scope.evaluate(el=>{
+   const nodes=el.querySelectorAll('.finder-toolbar button,.finder-history-bar button,.finder-path-bar button,header button')
+   for(const node of nodes){const r=node.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;if(document.elementFromPoint(x,y)?.closest('.finder-menu-dismiss-shield'))return {x,y}}
+   return null
+  })
+  const outside=dismissPoint||fallback
+  assert.ok(outside,'an underlying interactive target outside menu is owned by dismissal shield')
+  await tapAt(outside.x,outside.y);await menu.waitFor({state:'hidden'})
+  assert.equal(await scope.getAttribute('data-entry-id'),parentId,'dismissal must not open the underlying sibling')
+  assert.equal(await alpha.getAttribute('aria-pressed'),'false','dismissal must not select the underlying sibling')
+  await tapAt(edge.x,edge.y);await menu.waitFor({state:'visible'})
+ }
+ const properties=menu.getByRole('menuitem',{name:'Properties',exact:true});if(touch)await properties.tap();else await properties.click()
+ const info=await wait(page.getByRole('dialog',{name:'Properties',exact:true}));assert.equal(await info.locator('input[name=name]').inputValue(),'Finder QA Beta')
+ await page.keyboard.press('Escape');await info.waitFor({state:'hidden'})
+ const tile=await beta.boundingBox();assert.ok(tile)
+ const center={x:tile.x+tile.width/2,y:tile.y+tile.height/2}
+ assert.ok(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest('.file-tile')?.getAttribute('aria-label')==='Finder QA Beta — Folder',center),'grid center must still hit file')
+ if(touch)await tapAt(center.x,center.y);else await page.mouse.dblclick(center.x,center.y)
+ await page.waitForFunction(id=>document.querySelector('.window.active:not([hidden])')?.getAttribute('data-entry-id')===id,betaId)
+ assert.equal(await page.locator('[data-win]').count(),1)
+ const back=btn(scope.locator(phone?':scope > header':'.finder-breadcrumb'),'Back')
+ if(touch)await back.tap();else await back.click()
+ await page.waitForFunction(id=>document.querySelector('.window.active:not([hidden])')?.getAttribute('data-entry-id')===id,parentId)
+ console.log('PASS trusted grid overflow and fresh file open '+JSON.stringify({viewport:page.viewportSize(),touch,width:bounds.width,height:bounds.height}))
+}
+
 /** Regression: the visible row ellipsis occupies its own non-overlapping cell,
  * including Android Desktop-site mode (wide layout but coarse touch pointer).
  * Use trusted coordinate events, not locators touching the center by default. */
@@ -196,9 +283,9 @@ async function nativeListActionHitTest(page,scope,touch){
 let browser,context
 try{
  browser=await chromium.launch({headless:true})
- for(const mode of ['desktop','phone','desktop-site-touch']){
-  const phone=mode==='phone',touch=mode!=='desktop'
-  context=await browser.newContext({viewport:phone?{width:390,height:844}:touch?{width:980,height:844}:{width:1280,height:800},isMobile:touch,hasTouch:touch,deviceScaleFactor:touch?2:1,reducedMotion:'reduce',serviceWorkers:'allow'})
+ for(const mode of ['desktop','phone','phone-small','desktop-site-touch']){
+  const phone=mode.startsWith('phone'),touch=mode!=='desktop'
+  context=await browser.newContext({viewport:phone?{width:mode==='phone-small'?320:390,height:844}:touch?{width:980,height:844}:{width:1280,height:800},isMobile:touch,hasTouch:touch,deviceScaleFactor:touch?2:1,reducedMotion:'reduce',serviceWorkers:'allow'})
   const page=await context.newPage(),errors=[],unexpectedRequests=[];page.setDefaultTimeout(30000)
   page.on('pageerror',e=>errors.push(e.message))
   page.on('request',r=>{const u=new URL(r.url());if(/^https?:$/.test(u.protocol)&&(u.origin!==origin||!u.pathname.startsWith(prefix)))unexpectedRequests.push(r.url())})
@@ -210,11 +297,13 @@ try{
   const win=page.locator('.window.active:not([hidden])'),key=await win.getAttribute('data-win'),scope=page.locator('[data-win='+JSON.stringify(key)+']')
   await createFolder(page,scope,'Finder QA Alpha');await createFolder(page,scope,'Finder QA Beta')
   assert.equal(await page.locator('[data-win]').count(),1,'opening folder fixtures must not open other windows')
-  if(mode!=='desktop-site-touch'){
+  if(mode==='desktop'||mode==='phone'){
    await keyboardFinderItems(page,scope,phone)
    assert.equal(await scope.getAttribute('data-win'),key);assert.equal(await page.locator('[data-win]').count(),1)
    console.log('FINDER_KEYBOARD_VERIFIED '+JSON.stringify({viewport:page.viewportSize(),phone,trustedKeyboard:true,recordsUnchanged:true,focusEscapes:true}))
   }
+  if(touch)await nativeCompactToolbar(page,scope)
+  await nativeGridActionHitTest(page,scope,touch,phone)
   await nativeListActionHitTest(page,scope,touch)
   assert.deepEqual(errors,[]);assert.deepEqual(unexpectedRequests,[])
   await context.close();context=undefined

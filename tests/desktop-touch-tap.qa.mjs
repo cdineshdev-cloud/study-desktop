@@ -99,6 +99,20 @@ try{
   tile.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1,ctrlKey:true}));await sleep(50)
   assert.notEqual(tile.getAttribute('aria-pressed'),before);assert.equal(active(),null)
  })
+ await test('An outside touch dismisses Finder menu only; a fresh tap opens the tile',async()=>{
+  const action=tile.parentElement.querySelector('.file-actions')
+  action.click();await until(()=>document.querySelector('.finder-menu'),'file context menu')
+  const dismiss=document.querySelector('.finder-menu-dismiss-shield')||tile
+  // JSDOM cannot hit-test fixed overlays. Simulate screen routing to the
+  // dismissal layer if present; otherwise the actual underlying tile.
+  const dispatch=(target,type,id)=>{const ev=new MouseEvent(type,{bubbles:true,cancelable:true,clientX:50,clientY:90,button:0,detail:type==='click'?1:0});Object.defineProperties(ev,{pointerType:{value:'touch'},pointerId:{value:id},isPrimary:{value:true}});target.dispatchEvent(ev)}
+  dispatch(dismiss,'pointerdown',11);await sleep(30)
+  dispatch(dismiss,'pointerup',11);dispatch(dismiss,'click',11)
+  await until(()=>!document.querySelector('.finder-menu'),'outside menu dismissed')
+  await sleep(80)
+  assert.equal(active()?.dataset.entryId??null,null,'dismissal tap must not open underlying file')
+  ptr('pointerdown',12);ptr('pointerup',12);await until(()=>active()?.dataset.entryId===folder.id,'fresh tap after dismissal',3000);await closeActive()
+ })
  await test('Keyboard compatibility activation continues after most recent touch token',async()=>{
   ptr('pointerdown',6);ptr('pointercancel',6)
   tile.click();await until(()=>active()?.dataset.entryId===folder.id,'keyboard click',3000);await closeActive()

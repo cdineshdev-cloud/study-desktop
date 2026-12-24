@@ -110,6 +110,32 @@ export default function RichEditor({initial,flowchartLinkOwner,allowHd,onChange,
    return ed.commands.insertContentAt(ed.state.selection.to,{type:'media',attrs:{asset:asset.id,media:'image',caption:asset.name,width:'90',align:'center'}})
   }}):()=>{}
   syncActive(ed);onReadHtml?.(()=>ed.getHTML());setReady(true);onReady?.(true)
+  // A soft keyboard can shrink the visual viewport without changing focus.
+  // Only reveal the focused, visible editor on a shrink, never on expansion.
+  const vv=window.visualViewport
+  let lastHeight=vv?.height??window.innerHeight,keepFrame=0
+  const keepVisible=()=>{
+   keepFrame=0
+   const nextHeight=vv?.height??window.innerHeight,shrunk=nextHeight<lastHeight-1
+   lastHeight=nextHeight
+   if(!shrunk||!alive||ed.isDestroyed||!ed.isEditable||document.visibilityState==='hidden')return
+   const mobileViewport=window.innerWidth<=650||!!window.matchMedia?.('(pointer: coarse)').matches||(!!vv&&vv.height<window.innerHeight-40)
+   if(!mobileViewport||surface.closest('[inert],[hidden],fieldset[disabled]')||surface.offsetParent===null)return
+   const focused=document.activeElement
+   if(!focused||(focused!==ed.view.dom&&!ed.view.dom.contains(focused)))return
+   const top=vv?.offsetTop??0,bottom=top+nextHeight,rect=ed.view.dom.getBoundingClientRect()
+   if(rect.width<=0||rect.height<=0||(rect.top>=top&&rect.bottom<=bottom))return
+   // A document taller than the viewport cannot be entirely visible. Avoid
+   // disturbing reading/typing if its active caret is already in view.
+   if(rect.height>nextHeight){
+    const caret=ed.view.coordsAtPos(ed.state.selection.head)
+    if(caret.top>=top&&caret.bottom<=bottom)return
+   }
+   ed.view.dom.scrollIntoView({block:'nearest',inline:'nearest'})
+  }
+  const scheduleKeepVisible=()=>{if(!keepFrame&&alive&&!ed.isDestroyed)keepFrame=requestAnimationFrame(keepVisible)}
+  window.addEventListener('resize',scheduleKeepVisible)
+  vv?.addEventListener('resize',scheduleKeepVisible)
   const evt=(e:Event)=>{const f=(e as CustomEvent<File>).detail;if(f)enqueueFiles([f],ed)}
   const chooseEvt=(e:Event)=>{const f=(e as CustomEvent<File>).detail;if(f)enqueueFiles([f],ed,true)}
   const snippet=(e:Event)=>{
@@ -126,7 +152,7 @@ export default function RichEditor({initial,flowchartLinkOwner,allowHd,onChange,
    if(blocks.length&&ed.commands.insertContentAt(ed.state.doc.content.size,blocks)){e.preventDefault();ed.commands.focus('end')}
   }
   surface.addEventListener('insert-study-file',evt);surface.addEventListener('choose-study-image',chooseEvt);surface.addEventListener('insert-study-snippet',snippet);surface.addEventListener('insert-study-dictionary',dictionary)
-  return ()=>{alive=false;lifetime.abort();unregisterPaste();onReadHtml?.(undefined);surface.removeEventListener('insert-study-file',evt);surface.removeEventListener('choose-study-image',chooseEvt);surface.removeEventListener('insert-study-snippet',snippet);surface.removeEventListener('insert-study-dictionary',dictionary);ed.destroy();editor.current=null}
+  return ()=>{alive=false;if(keepFrame)cancelAnimationFrame(keepFrame);window.removeEventListener('resize',scheduleKeepVisible);vv?.removeEventListener('resize',scheduleKeepVisible);lifetime.abort();unregisterPaste();onReadHtml?.(undefined);surface.removeEventListener('insert-study-file',evt);surface.removeEventListener('choose-study-image',chooseEvt);surface.removeEventListener('insert-study-snippet',snippet);surface.removeEventListener('insert-study-dictionary',dictionary);ed.destroy();editor.current=null}
  },[])
  const run=(f:(e:Editor)=>unknown)=>{if(editor.current)f(editor.current)}
  const button=(label:string,f:(e:Editor)=>unknown,caption=label)=>{

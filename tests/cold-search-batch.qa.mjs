@@ -57,7 +57,15 @@ async function all(query,search=(q,after)=>m.searchCommittedPage(q,after,100,256
 }
 const until=async(fn,label)=>{const end=performance.now()+12000;while(performance.now()<end){const v=fn();if(v)return v;await new Promise(r=>setTimeout(r,10))}throw Error('Timed out: '+label)}
 try{
- startTrack();const exact=await all('boundary needle');const reads=stopTrack()
+ // Count actual durable scope reads through native-like Storage API. All async
+ // transaction and continuation fences remain; no redundant scope read per row.
+ const storageProto=dom.window.Storage.prototype,originalGetItem=storageProto.getItem
+ let scopeReads=0
+ storageProto.getItem=function(key){if(key==='study.desktop.active-library.v1')scopeReads++;return originalGetItem.call(this,key)}
+ let exact,reads
+ try{startTrack();exact=await all('boundary needle');reads=stopTrack()}finally{storageProto.getItem=originalGetItem}
+ assert.ok(scopeReads<=80,'scope checks scale with async boundaries, not row count: '+scopeReads)
+ console.log('PASS cold durable scope checks '+scopeReads+' for 1024 rows and four pages')
  assert.deepEqual(exact,{ids:expected,scanned:1024,pages:4});checkBatches(reads);assert.equal(reads.length,4);assert.ok(reads.every(r=>r.keys===257&&r.data===256))
  console.log('PASS 1024 rows, 4 same-transaction key+value batches, exact boundary ids and no duplicate or hidden result')
  // Direct Search API default/explicit budgets continue to be strict; only
@@ -86,6 +94,10 @@ try{
  startTrack();const abort=new AbortController();onRead=(_row,n)=>{if(n===2)abort.abort()}
  await assert.rejects(m.searchCommittedPage('absent',null,100,256,abort.signal),{name:'AbortError'});const aborted=stopTrack();assert.equal(aborted.length,2);assert.ok(aborted[0].complete)
  startTrack();onRead=(_row,n)=>{if(n===2)m.changed()};await assert.rejects(m.searchCommittedPage('absent',null,100,256),{name:'AbortError'});const revised=stopTrack();assert.equal(revised.length,2)
+ // A selected-library switch between request success and completion still aborts.
+ const pointerKey='study.desktop.active-library.v1',rawPointer=localStorage.getItem(pointerKey)
+ startTrack();onRead=(_row,n)=>{if(n===2)localStorage.setItem(pointerKey,'different-generation')}
+ try{await assert.rejects(m.searchCommittedPage('oversized needle',null,100,256),{name:'AbortError'});const switched=stopTrack();assert.equal(switched.length,2)}finally{rawPointer===null?localStorage.removeItem(pointerKey):localStorage.setItem(pointerKey,rawPointer)}
  const stale=await m.searchCommittedPage('absent',null,100,256);assert.ok(stale.next);await m.patch('n-0100',{name:'Renamed committed'});await assert.rejects(m.searchCommittedPage('absent',stale.next,100,256),/continuation changed/)
  proto.getAllKeys=undefined;try{assert.deepEqual((await all('oversized needle')).ids,['n-0000'])}finally{proto.getAllKeys=originalKeys===undefined?undefined:function(range,count){const req=originalKeys.call(this,range,count);if(tracking&&this.name==='entries')throw Error('Unexpected tracked read after cursor check');return req}}
  console.log('PASS Abort, revision and stale continuation fences; cursor compatibility')

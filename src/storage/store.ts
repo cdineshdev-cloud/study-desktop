@@ -310,7 +310,11 @@ export async function searchCommittedPage(query:string,after:SearchCursor|null,l
  if(!q)return {rows:[],next:null,scanned:0}
  const selected=db,connection=selected.backendDB(),expected=activeSelectionRaw
  const selectionMatches=()=>{try{return selectionRaw()===expected}catch{return false}}
- const check=()=>{if(signal?.aborted||db!==selected||!selectionMatches()||restoring||queryRevision!==revision)throw aborted()}
+ // Active-library selection is a synchronous localStorage read. Retain the
+ // durable scope fence at every asynchronous boundary and before returning,
+ // but check only in-memory cancellation/revision state within a row slice.
+ // Every legitimate library switch increments its persistent generation.
+ const check=(verifySelection=true)=>{if(signal?.aborted||db!==selected||restoring||queryRevision!==revision||(verifySelection&&!selectionMatches()))throw aborted()}
  check()
  const rows:Entry[]=[],visible=searchVisibleMemo()
  const units=(x:Entry)=>{let sum=128;for(const k in x){const v=x[k as keyof Entry];if(typeof v==='string')sum+=v.length;else if(v!==null&&typeof v==='object')return Infinity}return sum}
@@ -335,7 +339,7 @@ export async function searchCommittedPage(query:string,after:SearchCursor|null,l
  })
  while(scanned<budget&&rows.length<limit){check();const page=await batch(last,Math.min(256,budget-scanned));check();if(!page.values.length){more=false;break}
   let processed=0,start=performance.now()
-  for(const entry of page.values){check();const committed=get(entry.id);if(!committed)throw Error('Workspace changed during search. Try again.')
+  for(const entry of page.values){check(false);const committed=get(entry.id);if(!committed)throw Error('Workspace changed during search. Try again.')
    scanned++;processed++;last=entry.id
    if(!entry.trash&&visible(committed)&&content(entry).includes(q)){const {html:_,answer:__,trick:___,...summary}=entry;rows.push(summary)}
    if(scanned===budget||rows.length===limit)break
@@ -431,7 +435,10 @@ function validEntryShape(x:Entry){
 }
 function sanitizeEntry(x:Entry):Entry{
  if(!validEntryShape(x))throw Error('Invalid study entry.')
- const y={...x};if(y.html!==undefined&&get(x.id)?.html!==y.html)y.html=clean(y.html);return y
+ // An equal value in the hydrated map is not sanitizer provenance. Old local
+ // libraries may contain HTML from a previous sanitizer policy. Preserve the
+ // whole-record write boundary even for metadata-only saves.
+ const y={...x};if(y.html!==undefined)y.html=clean(y.html);return y
 }
 function validateUpdates(a:Entry[]){
  const next=new Map(a.map(x=>[x.id,x]))
@@ -655,6 +662,22 @@ export function restoreTrash(id:string,choice:{name?:string;destination?:string}
   return next
  })
 }
+/** Generated names respect the editable name budget without breaking a Tamil
+ * grapheme or surrogate pair. A nonconflicting historical name is never cut. */
+function generatedTransferName(stem:string,suffix:string){
+ const limit=Math.max(0,160-suffix.length)
+ if(stem.length<=limit)return stem+suffix
+ let head=''
+ if(typeof Intl.Segmenter==='function'){
+  for(const {segment} of new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(stem)){
+   if(head.length+segment.length>limit)break;head+=segment
+  }
+ }
+ // Older browsers, or one unusually long grapheme, still retain complete
+ // Unicode code points rather than emitting an isolated surrogate.
+ if(!head)for(const point of stem){if(head.length+point.length>limit)break;head+=point}
+ return head+suffix
+}
 export async function transfer(ids:string[],to:string,copy=false,guard?:()=>void){
  assertWrite();return enqueue(async()=>{
  assertWrite();assertNoFailedWrites();guard?.();const roots=topIds([...ids]);if(!roots.length||roots.some(id=>trashed(id)||!validParent(get(id)!,to)))throw Error('Choose another destination outside the selection.')
@@ -667,7 +690,7 @@ export async function transfer(ids:string[],to:string,copy=false,guard?:()=>void
    if(copy)y.session=undefined
    map.set(k,y.id)
    if(k===id){y.updated=Date.now();y.order=y.updated+out.length/1000;if(y.type!=='card'||copy){
-    const suffix=copy&&to===x.parentId?' copy':'',rawBase=title(x),base=(rawBase.length+suffix.length>160?rawBase.slice(0,Math.max(1,160-suffix.length)):rawBase)+suffix;let n=base,i=2;while(used.taken(n,y.type)){const tag=' '+i++;n=(base.length+tag.length>160?base.slice(0,Math.max(1,160-tag.length)):base)+tag}used.add(n,y.type);y.name=n}}
+    const suffix=copy&&to===x.parentId?' copy':'',rawBase=title(x);let n=suffix?generatedTransferName(rawBase,suffix):x.name,i=2;while(used.taken(n,y.type))n=generatedTransferName(rawBase,suffix+' '+i++);used.add(n,y.type);y.name=n}}
    out.push(y)
   }
  }
