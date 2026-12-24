@@ -721,13 +721,24 @@ export async function rate(id:string,level:Level,wrong=false){
  progress.set(id,p);changed({kind:'progress',parents:[get(id)!.parentId],ids:[id],structure:false})
  })
 }
-function assetRefs(html:string){if(!html.includes('data-asset'))return [];const doc=document.createElement('template');doc.innerHTML=html;return Array.from(doc.content.querySelectorAll('figure[data-asset]'),f=>f.getAttribute('data-asset')!).filter(Boolean)}
+// Portable archives preserve exact DOM-equivalent HTML, whose attribute
+// spelling may be upper/mixed case. Keep the cheap prefilter aligned with
+// the HTML parser so a surviving reference can never be overlooked.
+function assetRefs(html:string){if(!/data-asset/i.test(html))return [];const doc=document.createElement('template');doc.innerHTML=html;return Array.from(doc.content.querySelectorAll('figure[data-asset]'),f=>f.getAttribute('data-asset')!).filter(Boolean)}
 export async function purge(id:string){assertWrite();return enqueue(async()=>{
  assertNoFailedWrites();if(!get(id)||!trashed(id))throw Error('Only items in Trash can be permanently deleted.')
- const ids=tree([id]),gone=new Set(ids),refs=new Set([prefs.custom])
- for(const x of items.values())if(!gone.has(x.id))for(const a of assetRefs(x.html||''))refs.add(a)
- for(const x of recoverableEntries.values())if(!gone.has(x.id))for(const a of assetRefs(x.html||''))refs.add(a);for(const [id,x] of recoverablePatches)if(!gone.has(id))for(const a of assetRefs(x.html||''))refs.add(a)
- const dead=new Set<string>();for(const k of ids)for(const a of assetRefs(get(k)?.html||''))if(!refs.has(a))dead.add(a)
+ // Only attachments in the deleted subtree can become orphaned here.
+ // Subtract exact retained references from that candidate set, not a
+ // library-wide set of unrelated IDs. Text-only/shared deletions can stop
+ // without parsing every other saved document.
+ const ids=tree([id]),dead=new Set<string>();for(const k of ids)for(const a of assetRefs(get(k)?.html||''))dead.add(a)
+ dead.delete(prefs.custom)
+ if(dead.size){
+  const gone=new Set(ids),retain=(id:string,html:string|undefined)=>{if(!gone.has(id))for(const a of assetRefs(html||''))dead.delete(a)}
+  for(const x of items.values()){retain(x.id,x.html);if(!dead.size)break}
+  if(dead.size)for(const x of recoverableEntries.values()){retain(x.id,x.html);if(!dead.size)break}
+  if(dead.size)for(const [id,x] of recoverablePatches){retain(id,x.html);if(!dead.size)break}
+ }
  // The recovery queue must stay fenced through the atomic content delete.
  // A checkpoint can contain a shared saved-image reference without a staged
  // copy; never let it arrive between a clean journal check and asset removal.

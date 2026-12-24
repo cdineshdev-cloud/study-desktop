@@ -114,6 +114,10 @@ jobs:
       - name: Unicode saved Terms matcher regression
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         run: node --test tests/term-match.test.mjs
+      - name: Native portable legacy-cased asset references survive confirmed Trash purge
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/asset-purge-portable-case.mjs dist
       - name: Full saved collection PDF and PNG output
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 8

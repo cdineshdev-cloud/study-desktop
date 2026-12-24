@@ -87,6 +87,25 @@ try{
  console.log('PASS explicit current recovery discard allows last-ref permanent delete, other-library journal untouched')
  const plain=m.fresh('note','','No current recovery');await m.put(plain);await m.patch(plain.id,{trash:Date.now()});await m.purge(plain.id);assert.equal(await m.db.entries.get(plain.id),undefined)
  console.log('PASS no current recovery deletion and core data unchanged')
+ // Even a saved recovery draft whose owner is inside the deleted folder
+ // keeps the existing fail-closed last-reference fence. Explicit discard
+ // is still required; do not infer authorization from deleting its parent.
+ const subtreeAsset={...asset,id:'img-subtree-recovery'},subtreeMedia='<figure data-asset="'+subtreeAsset.id+'" data-media="image"></figure>'
+ const subtree=m.fresh('folder','','Recovery subtree'),subtreeOwner=m.fresh('notes',subtree.id,'Nested Recovery notes'),subtreeNote={...m.fresh('note',subtreeOwner.id,'Nested Recovery note'),html:subtreeMedia}
+ await m.saveAsset(subtreeAsset);await m.put(subtree,subtreeOwner,subtreeNote)
+ const nestedBase=m.get(subtreeNote.id),nestedHtml='<p>Nested saved recovery தமிழ்</p>'+subtreeMedia
+ const nestedJournal=m.createStudyRecoveryJournal(subtreeOwner.id,m.get(subtreeOwner.id),()=>({base:nestedBase,row:{...nestedBase,html:nestedHtml},html:nestedHtml,assets:new Map(),queued:[]}),()=>{})
+ assert.equal(await nestedJournal.checkpoint(),true);nestedJournal.abandon()
+ const nestedOffer=await m.studyRecoveryOffer(subtreeOwner.id);assert.equal(nestedOffer.restorable,true)
+ await m.patch(subtree.id,{trash:Date.now()})
+ await assert.rejects(m.purge(subtree.id),/Restore or explicitly discard Recovery drafts.*No files or attachments were deleted/)
+ assert.ok(await m.db.entries.get(subtree.id));assert.ok(await m.db.entries.get(subtreeOwner.id));assert.deepEqual(await m.db.entries.get(subtreeNote.id),subtreeNote)
+ assert.deepEqual(Buffer.from(await (await m.db.assets.get(subtreeAsset.id)).blob.arrayBuffer()),validWebp)
+ assert.ok((await m.currentRecoverySummaries()).some(x=>x.key===nestedOffer.summary.key))
+ await m.discardStudyRecovery(nestedOffer.summary);await m.purge(subtree.id)
+ assert.equal(await m.db.entries.get(subtree.id),undefined);assert.equal(await m.db.entries.get(subtreeOwner.id),undefined);assert.equal(await m.db.assets.get(subtreeAsset.id),undefined)
+ console.log('PASS recovery owner in deleted subtree still requires explicit draft discard before last-ref purge')
+
  // A checkpoint queued before deletion retains the image and vetoes purge.
  const makeRace=async suffix=>{
   const a={...asset,id:'race-asset-'+suffix};const html='<p>Copied draft '+suffix+'</p><figure data-asset="'+a.id+'" data-media="image"></figure>'
