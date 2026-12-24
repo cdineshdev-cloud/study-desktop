@@ -1,3 +1,4 @@
+import {portableFixture,activateVerifiedFixture} from './portable-fixture-helper.mjs'
 import {collectionSearch} from '../collection-search-helper.mjs'
 import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 /** Synthetic actual Chromium full collection visual export gate. No user data. */
@@ -40,9 +41,9 @@ try{
  // Current legacy JSON format uses the exact existing exported asset shape.
  // Seed on a fresh disposable origin through the actual restore UI.
  await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
- const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await backup.locator('summary').filter({hasText:'Import older backup'}).click();await btn(backup,'Import older backup').click();await (await chooser).setFiles({name:'full-export.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))})
- const replace=page.getByRole('dialog',{name:'Replace this desktop?'});await replace.waitFor();await btn(replace,'Replace').click();await btn(page,'Full Terms.terms — Terms File').waitFor()
- await page.evaluate(()=>{window.__printCapture=null;new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export'){node.addEventListener('load',()=>{node.contentWindow.print=()=>{const doc=node.contentDocument;window.__printCapture={text:doc.body.textContent,rows:doc.querySelectorAll('.collection-export-row').length,paper:[...doc.querySelectorAll('.sticky-export-card')].map(c=>({text:c.textContent,bg:c.ownerDocument.defaultView.getComputedStyle(c).backgroundColor})),headers:doc.querySelectorAll('article>header,article>h1,article>.meta').length,images:[...doc.images].map(i=>({src:i.src,naturalWidth:i.naturalWidth})),articleHeight:doc.querySelector('article')?.getBoundingClientRect().height,csp:doc.querySelector('meta[http-equiv="Content-Security-Policy"]').content};node.contentWindow.dispatchEvent(new Event('afterprint'))}},true)}}).observe(document.body,{childList:true})})
+ const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await btn(backup,'Import Study Desktop backup').click();await (await chooser).setFiles(await portableFixture(fixture,'full-export.json'))
+ await activateVerifiedFixture(page);await btn(page,'Full Terms.terms — Terms File').waitFor()
+ await page.evaluate(()=>{window.__printCapture=null;window.__visualCaptures=[];new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export'){node.addEventListener('load',()=>{const doc=node.contentDocument,article=doc?.querySelector('article');if(article){const rows=article.querySelectorAll(':scope>.term-export-card,:scope>.note-export-entry,:scope>.sticky-export-card,:scope>.collection-export-row');window.__visualCaptures.push({rows:rows.length,text:article.textContent,images:[...article.querySelectorAll('img')].map(i=>({src:i.src,naturalWidth:i.naturalWidth})),height:article.getBoundingClientRect().height,rawCode:article.querySelectorAll('pre').length,csp:doc.querySelector('meta[http-equiv="Content-Security-Policy"]')?.content})}node.contentWindow.print=()=>{const doc=node.contentDocument;window.__printCapture={text:doc.body.textContent,rows:doc.querySelectorAll('article>:is(.collection-export-row,.note-export-entry,.term-export-card)').length,paper:[...doc.querySelectorAll('.sticky-export-card')].map(c=>({text:c.textContent,bg:c.ownerDocument.defaultView.getComputedStyle(c).backgroundColor})),headers:doc.querySelectorAll('article>header,article>h1,article>.meta').length,images:[...doc.images].map(i=>({src:i.src,naturalWidth:i.naturalWidth})),articleHeight:doc.querySelector('article')?.getBoundingClientRect().height,csp:doc.querySelector('meta[http-equiv="Content-Security-Policy"]').content};node.contentWindow.dispatchEvent(new Event('afterprint'))}},true)}}).observe(document.body,{childList:true})})
  // The fallback must handle complete saved collections, including
  // local raster and linked previews, even with no SVG foreignObject support.
  if(process.env.STUDY_FORCE_PNG_DOM_FALLBACK==='1')await page.evaluate(()=>{
@@ -50,37 +51,25 @@ try{
   const descriptor=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src')
   Object.defineProperty(HTMLImageElement.prototype,'src',{...descriptor,set(value){
    if(typeof value==='string'&&value.startsWith('data:image/svg+xml')){let svg='';try{const data=value.slice(value.indexOf(',')+1);svg=value.includes(';base64,')?new TextDecoder().decode(Uint8Array.from(atob(data),x=>x.charCodeAt(0))):decodeURIComponent(data)}catch{}
-    if(svg.includes('<foreignObject')&&svg.includes('collection-export-row')){window.__foRejections++;descriptor.set.call(this,'data:image/svg+xml,%3Cinvalid');return}
+    if(svg.includes('<foreignObject')&&(svg.includes('collection-export-row')||svg.includes('note-export-entry')||svg.includes('term-export-card')||svg.includes('sticky-export-card'))){window.__foRejections++;descriptor.set.call(this,'data:image/svg+xml,%3Cinvalid');return}
    }descriptor.set.call(this,value)
   }})
  })
- const cases=[['terms','Full Terms.terms — Terms File',35,['Word 0','Word 34','Meaning 0','Memory 34','Extra 0']],['notes','Full Notes.notes — Notes File',2,['Note Alpha','Note Beta','Linked sticky Tamil reminder','Linked flowchart: Flow Alpha']],['stickies','Full Stickies.sticky — Sticky File',2,['Linked sticky Tamil reminder','Standalone content']],['concepts','Full Concepts.concept — Concept File',1,['Concept Alpha','Concept Hook','Concept Extra']],['flows','Full Flows.flowchart — Flowchart File',1,['Flow Alpha','Completion']]]
+ const cases=[['terms','Full Terms.terms — Terms File',35,['Word 0','Word 34','Meaning 0','Memory 34','Extra 0']],['notes','Full Notes.notes — Notes File',2,['Note Alpha','Note Beta','Linked sticky Tamil reminder','Flow Alpha']],['stickies','Full Stickies.sticky — Sticky File',2,['Linked sticky Tamil reminder','Standalone content']],['concepts','Full Concepts.concept — Concept File',1,['Concept Alpha','Concept Hook','Concept Extra']],['flows','Full Flows.flowchart — Flowchart File',1,['Flow Alpha']]]
  for(const [id,label,count,texts] of cases){
   const tile=btn(page,label);await tile.dblclick();const win=page.locator('.window.active:not([hidden])[data-entry-id='+JSON.stringify(id)+']');await win.waitFor()
   if(id==='terms'){await (await collectionSearch(win,'Search terms')).fill('Word 34');await win.getByRole('switch',{name:'Flashcard mode'}).check();await btn(win,'Tap here to flip Word 34').click()}
-  await page.evaluate(()=>window.__printCapture=null)
-  let printed
-  await btn(win,'Export collection').click()
-  if(id==='stickies'){
-   const pdfEvent=page.waitForEvent('download');await btn(page.getByRole('dialog',{name:'Export collection'}),'Export PDF').click()
-   const download=await pdfEvent,pdfBytes=await readFile(await download.path());assert.ok(download.suggestedFilename().endsWith('.pdf'));assert.equal(pdfBytes.subarray(0,5).toString(),'%PDF-')
-   const pdf=await PDFDocument.load(pdfBytes);assert.equal(pdf.getPageCount(),1)
-   const embedded=pdf.context.enumerateIndirectObjects().filter(([,o])=>o instanceof PDFRawStream&&o.dict.get(PDFName.of('Subtype'))?.toString()==='/Image')
-   assert.ok(embedded.length>=1);assert.equal(await page.evaluate(()=>window.__printCapture),null,'direct download must not open Print')
-   printed={articleHeight:0,rows:2};console.log('STICKY_DIRECT_PDF '+JSON.stringify({bytes:pdfBytes.length,pages:pdf.getPageCount(),embeddedImages:embedded.length}))
-  }else{
-   await btn(page.getByRole('dialog',{name:'Export collection'}),'Export PDF').click()
-   await page.waitForFunction(()=>!!window.__printCapture);printed=await page.evaluate(()=>window.__printCapture)
-   assert.equal(printed.rows,count,id+' PDF preparation row count');for(const txt of texts)assert.ok(printed.text.includes(txt),id+' missing '+txt)
-   assert.match(printed.csp,/default-src 'none'/)
-   if(id==='terms'){assert.equal(printed.images.length,1);assert.equal(printed.images[0].naturalWidth,32)}
-   if(id==='flows'||id==='notes')assert.ok(printed.images.some(x=>x.naturalWidth>0),'Missing rendered diagram')
-  }
-  const dl=page.waitForEvent('download');await btn(win,'Export collection').click();await btn(page.getByRole('dialog',{name:'Export collection'}),id==='notes'?'Export full PNG':'Export PNG').click()
+  await page.evaluate(()=>{window.__printCapture=null;window.__visualCaptures=[]})
+  const exportButton=btn(win,'Export'),pdfEvent=page.waitForEvent('download');await exportButton.click();await btn(page.getByRole('dialog',{name:'Export collection'}),'Export PDF').click()
+  const pdfDownload=await pdfEvent,pdfBytes=await readFile(await pdfDownload.path());assert.ok(pdfDownload.suggestedFilename().endsWith('.pdf'));assert.equal(pdfBytes.subarray(0,5).toString(),'%PDF-');const pdf=await PDFDocument.load(pdfBytes),embedded=pdf.context.enumerateIndirectObjects().filter(([,o])=>o instanceof PDFRawStream&&o.dict.get(PDFName.of('Subtype'))?.toString()==='/Image');assert.ok(pdf.getPageCount()>=1&&embedded.length>=1,id+' missing visual PDF');assert.equal(await page.evaluate(()=>window.__printCapture),null,id+' direct PDF must not open Print')
+  const captures=await page.evaluate(()=>window.__visualCaptures);assert.ok(captures.length,id+' missing mounted visual document');const whole=captures.find(c=>c.rows===count);assert.ok(whole,id+' missing all saved rows '+JSON.stringify(captures.map(c=>c.rows)));for(const text of texts)assert.ok(whole.text.includes(text),id+' missing '+text);assert.match(whole.csp,/default-src 'none'/);if(id==='flows'){assert.equal(whole.rawCode,0);assert.ok(whole.images.some(x=>x.naturalWidth>0&&x.src.startsWith('data:image/png')),'Missing raster diagram')}if(id==='notes')assert.ok(whole.images.some(x=>x.naturalWidth>0),'Missing linked diagram');if(id==='terms')assert.equal(whole.images.length,1)
+  let printed={articleHeight:whole.height,rows:count};if(['notes','terms','concepts'].includes(id)){await exportButton.click();await btn(page.getByRole('dialog',{name:'Export collection'}),'Print selectable PDF').click();await page.waitForFunction(()=>!!window.__printCapture);printed=await page.evaluate(()=>window.__printCapture);assert.equal(printed.rows,count,id+' selectable print row count');for(const text of texts)assert.ok(printed.text.includes(text),id+' print missing '+text)}
+  console.log('DIRECT_COLLECTION_PDF '+JSON.stringify({id,pages:pdf.getPageCount(),bytes:pdfBytes.length,rows:count,embedded:embedded.length}))
+  const dl=page.waitForEvent('download');await btn(win,'Export').click();await btn(page.getByRole('dialog',{name:'Export collection'}),id==='notes'?'Export full PNG':'Export PNG').click()
   const download=await dl,bytes=await readFile(await download.path());assert.ok(download.suggestedFilename().endsWith('.png'));assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(bytes.readUInt32BE(16),800);assert.ok(bytes.readUInt32BE(20)>=printed.articleHeight-2,id+' PNG height cropped')
   const pixels=await page.evaluate(async base64=>{const img=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:'image/png'}));const c=new OffscreenCanvas(img.width,img.height),ctx=c.getContext('2d');ctx.drawImage(img,0,0);const data=ctx.getImageData(0,0,img.width,img.height).data;let dark=0,lastRed=0,yellow=0,blue=0;for(let i=0;i<data.length;i+=4){if(data[i]<80&&data[i+1]<80&&data[i+2]<80)dark++;if(data[i]===255&&data[i+1]===243&&data[i+2]===170)yellow++;if(data[i]===213&&data[i+1]===233&&data[i+2]===255)blue++;if(i/(4*img.width)>img.height/2&&data[i]>200&&data[i+1]<80&&data[i+2]<110)lastRed++}img.close();return {dark,lastRed,yellow,blue}},bytes.toString('base64'))
-  assert.ok(pixels.dark>50,id+' blank PNG');if(id==='stickies')assert.equal(pixels.yellow+pixels.blue,0,'Sticky paper palette must not appear in export');if(id==='terms')assert.ok(pixels.lastRed>1000,'last row raster missing from full PNG')
-  console.log('COLLECTION_EXPORT_VERIFIED '+JSON.stringify({id,rows:count,pngBytes:bytes.length,pixels,offline:true,printPrepared:true}))
+  assert.ok(pixels.dark>50,id+' blank PNG');if(id==='stickies')assert.ok(pixels.yellow>1000&&pixels.blue>1000,'Each saved Sticky paper colour must appear in full export');if(id==='terms')assert.ok(pixels.lastRed>1000,'last row raster missing from full PNG')
+  console.log('COLLECTION_EXPORT_VERIFIED '+JSON.stringify({id,rows:count,pngBytes:bytes.length,pixels,offline:true,printPrepared:['notes','terms','concepts'].includes(id)}))
   await win.locator('header button[aria-label="Close window"]:visible').click();await win.waitFor({state:'hidden'})
  }
  // Actual multi-sheet ZIP download on a long Tamil title. Inspect each
@@ -88,12 +77,12 @@ try{
  // a mock ZIP function or the number of downloaded bytes.
  await page.locator('[data-file-id="long-sheet-terms"] .file-tile').dblclick()
  const longWin=page.locator('.window.active:not([hidden])[data-entry-id="long-sheet-terms"]');await longWin.waitFor()
- await page.evaluate(()=>{window.__printCapture=null;window.__sheetCaptures=[];const capturedNodes=new WeakSet();new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export')node.addEventListener('load',()=>{const article=node.contentDocument?.querySelector('article');if(!article)return;const header=article.querySelector(':scope>header')?.textContent??'',match=header.match(/Sheet (\d+) of (\d+)/);if(match&&!capturedNodes.has(node)){capturedNodes.add(node);window.__sheetCaptures.push({index:Number(match[1]),total:Number(match[2]),rows:[...article.querySelectorAll(':scope>.collection-export-row>h3')].map(h=>h.textContent)})}})}).observe(document.body,{childList:true})})
- await btn(longWin,'Export collection').click();await btn(page.getByRole('dialog',{name:'Export collection'}),'Export PDF').click()
+ await page.evaluate(()=>{window.__printCapture=null;window.__sheetCaptures=[];const capturedNodes=new WeakSet();new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export')node.addEventListener('load',()=>{const article=node.contentDocument?.querySelector('article');if(!article)return;const rows=[...article.querySelectorAll(':scope>.term-export-card>.term-export-head>h3')].map(h=>h.textContent);if(article.classList.contains('term-export')&&rows.length>0&&rows.length<40&&!capturedNodes.has(node)){capturedNodes.add(node);window.__sheetCaptures.push({rows,metadata:article.querySelectorAll(':scope>header,:scope>h1,:scope>.meta').length})}})}).observe(document.body,{childList:true})})
+ await btn(longWin,'Export').click();await btn(page.getByRole('dialog',{name:'Export collection'}),'Print selectable PDF').click()
  await page.waitForFunction(()=>!!window.__printCapture);const longPrint=await page.evaluate(()=>window.__printCapture)
  assert.equal(longPrint.rows,sheetRows);assert.ok(longPrint.articleHeight>12000,'Deterministic multi-sheet fixture must exceed single PNG height')
  assert.ok(longPrint.text.includes('Long sheet term 0')&&longPrint.text.includes('Long sheet term '+(sheetRows-1)))
- const zipEvent=page.waitForEvent('download');await btn(longWin,'Export collection').click();await btn(page.getByRole('dialog',{name:'Export collection'}),'Export PNG').click()
+ const zipEvent=page.waitForEvent('download');await btn(longWin,'Export').click();await btn(page.getByRole('dialog',{name:'Export collection'}),'Export PNG').click()
  const zipDownload=await zipEvent,zip=await readFile(await zipDownload.path());assert.ok(zipDownload.suggestedFilename().endsWith('.zip'),'Long collection must download actual PNG ZIP')
  const end=zip.length-22;assert.equal(zip.readUInt32LE(end),0x06054b50);const sheetCount=zip.readUInt16LE(end+10);assert.ok(sheetCount>=2&&sheetCount<=4,'Small deterministic fixture should need only a few sheets')
  let central=zip.readUInt32LE(end+16),priorLocal=-1;const members=[]
@@ -110,7 +99,7 @@ try{
   members.push({name,height:image.readUInt32BE(20),bytes:len,ink});central+=46+n
  }
  assert.equal(central,end);assert.equal(new Set(members.map(x=>x.name)).size,sheetCount)
- const captured=await page.evaluate(()=>window.__sheetCaptures);assert.equal(captured.length,sheetCount);assert.deepEqual(captured.map(x=>x.index),Array.from({length:sheetCount},(_,i)=>i+1));assert.ok(captured.every(x=>x.total===sheetCount))
+ const captured=await page.evaluate(()=>window.__sheetCaptures);assert.equal(captured.length,sheetCount);assert.ok(captured.every(x=>x.metadata===0),'Headerless themed cards must not add sheet metadata')
  assert.deepEqual(captured.flatMap(x=>x.rows),Array.from({length:sheetRows},(_,i)=>'Long sheet term '+(sheetRows-i-1)))
  console.log('COLLECTION_MULTI_SHEET_ZIP_VERIFIED '+JSON.stringify({rows:sheetRows,sheets:members,zipBytes:zip.length,articleHeight:longPrint.articleHeight,offline:true}))
  await longWin.locator('header button[aria-label="Close window"]:visible').click();await longWin.waitFor({state:'hidden'})

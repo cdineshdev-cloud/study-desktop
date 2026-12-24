@@ -1,6 +1,7 @@
 import {ImagePdfNote} from '../shared/pdf-note-assembler'
+import type {VisualPdfLink} from '../shared/pdf-note-links'
 
-type Job={id:number;kind:'begin';title:string}|{id:number;kind:'page';buffer:ArrayBuffer}|{id:number;kind:'finish'}
+type Job={id:number;kind:'begin';title:string}|{id:number;kind:'page';buffer:ArrayBuffer;links?:readonly VisualPdfLink[]}|{id:number;kind:'finish'}
 type Reply={id:number;ok:true;buffer?:ArrayBuffer}|{id:number;ok:false;error:string}
 const scope=globalThis as typeof globalThis&{onmessage:((e:MessageEvent<Job>)=>void)|null;postMessage:(r:Reply,transfer?:Transferable[])=>void}
 let note:ImagePdfNote|undefined,busy=false
@@ -15,7 +16,7 @@ scope.onmessage=async e=>{
    note=await ImagePdfNote.create(job.title);scope.postMessage({id:job.id,ok:true})
   }else if(job.kind==='page'){
    if(!note||!(job.buffer instanceof ArrayBuffer))throw Error('Invalid image-based PDF page.')
-   await note.addPage(job.buffer);scope.postMessage({id:job.id,ok:true})
+   await note.addPage(job.buffer,job.links);scope.postMessage({id:job.id,ok:true})
   }else if(job.kind==='finish'){
    if(!note)throw Error('No image-based PDF is being prepared.')
    const buffer=await note.finish();note=undefined;scope.postMessage({id:job.id,ok:true,buffer},[buffer])

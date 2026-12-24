@@ -1,3 +1,4 @@
+import {portableFixture,activateVerifiedFixture} from './portable-fixture-helper.mjs'
 import {collectionSearch} from '../collection-search-helper.mjs'
 import {verifyFlashcardMotion} from './flashcard-motion.mjs'
 import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
@@ -17,8 +18,10 @@ await stat(join(dist,'index.html'))
 const server=createServer(async(req,res)=>{try{const u=new URL(req.url,'http://localhost'),leaf=decodeURIComponent(u.pathname.slice(prefix.length))||'index.html';if(req.method!=='GET'||!u.pathname.startsWith(prefix)||leaf.includes('/')||leaf.includes('\\')||leaf==='.'||leaf==='..'){res.writeHead(404);return res.end('not found')}const bytes=await readFile(join(dist,leaf));res.writeHead(200,{'Content-Type':mime[extname(leaf)]||'application/octet-stream','Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});res.end(bytes)}catch{if(!res.headersSent)res.writeHead(404);res.end('not found')}})
 await new Promise((ok,bad)=>server.listen(0,'127.0.0.1',ok).once('error',bad));const url='http://127.0.0.1:'+server.address().port+prefix,origin=new URL(url).origin
 const ts=1700000000000,row=(id,parentId,type,name,fields={})=>({id,parentId,type,name,updated:ts,order:ts,...fields})
-// Known synthetic floating geometry, equivalent to the original 390×844
-// default. React fits this saved rect per viewport while phone CSS fills it.
+// Known synthetic destination-local floating geometry, equivalent to the
+// original 390×844 default. The historic archive below deliberately carries
+// these positions; verified replacement must omit them, then the test seeds
+// device-local positions to exercise deterministic fitting on later resizes.
 const floating={x:25,y:81.28,w:340,h:641.44,max:false}
 const longQuestion='தமிழ் வினா · '+('Study concepts and examples in Tamil and English. '.repeat(2))+'UnbrokenLongTerm'.repeat(2)
 const longMemory='நினைவு · '+('Remember this through a story with an example. '.repeat(3))+'\nSecond line · '+'LongMemoryToken'.repeat(3)
@@ -98,11 +101,12 @@ async function settleWindow(win,v){
   if(!Object.entries(fit).every(([k,n])=>Math.abs(inline[k]-n)<0.001))return false
   const rect=el.getBoundingClientRect()
   return Object.entries(expected).every(([k,n])=>Math.abs(rect[k]-n)<0.05)
- },{key,v,fit,expected,phone},{timeout:10000})
+ },{key,v,fit,expected,phone},{timeout:10000}).catch(async error=>{const observed=await win.evaluate(el=>{const r=el.getBoundingClientRect(),dock=document.querySelector('#dock-shell');return {inline:[el.style.left,el.style.top,el.style.width,el.style.height],rect:{x:r.x,y:r.y,width:r.width,height:r.height},dock:dock?.className,viewport:[innerWidth,innerHeight]}});console.error('CUPERTINO_WINDOW_SETTLE '+JSON.stringify({fit,expected,phone,observed}));throw error})
  assert.equal(await win.getAttribute('data-win'),key)
  return key
 }
 async function shellGeometry(win,label,v){
+ phase=label+' settle window geometry'
  const key=await settleWindow(win,v)
  phase=label+' shell geometry'
  const pill=page.locator('.island-pill'),header=win.locator(':scope > header'),handle=btn(page,'Show open windows'),dock=page.locator('#dock:not([hidden])')
@@ -248,8 +252,25 @@ try{
  const red=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=32;c.height=32;const g=c.getContext('2d');g.fillStyle='#f02040';g.fillRect(0,0,32,32);return c.toDataURL('image/png').split(',')[1]})
  fixture.assets.push({id:'flash-raster',name:'qa-flash-raster.png',mime:'image/png',data:red})
  await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
- const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await backup.locator('summary').filter({hasText:'Import older backup'}).click();await btn(backup,'Import older backup').click();await (await chooser).setFiles({name:'touch-fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))})
- const replace=page.getByRole('dialog',{name:'Replace this desktop?'});await replace.waitFor();await btn(replace,'Replace').click()
+ const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await btn(backup,'Import Study Desktop backup').click();await (await chooser).setFiles(await portableFixture(fixture,'touch-fixture.json'))
+ await activateVerifiedFixture(page);
+ // The portable contract no longer restores device-only window geometry.
+ // Assert the old archive positions were omitted, then put a deterministic
+ // local rectangle in the fresh synthetic destination, not in the backup.
+ // Reopen from IndexedDB exactly as a later same-device session would.
+ const localGeometry=await page.evaluate(async positions=>{
+  const pointer=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null')
+  if(!pointer?.active?.name)throw Error('Verified synthetic activation missing')
+  const db=await new Promise((ok,bad)=>{const r=indexedDB.open(pointer.active.name);r.onsuccess=()=>ok(r.result);r.onerror=()=>bad(r.error);r.onupgradeneeded=()=>{r.transaction.abort();bad(Error('Unexpected synthetic database creation'))}})
+  try{return await new Promise((ok,bad)=>{
+   const tx=db.transaction('positions','readwrite'),store=tx.objectStore('positions'),count=store.count();let previous=-1
+   count.onsuccess=()=>{previous=count.result;if(previous!==0){tx.abort();return}for(const pos of positions)store.put(pos)}
+   tx.oncomplete=()=>ok({imported:previous,seeded:positions.length});tx.onabort=()=>bad(Error('Synthetic destination positions not empty: '+previous));tx.onerror=()=>bad(tx.error)
+  })}finally{db.close()}
+ },fixture.positions)
+ assert.deepEqual(localGeometry,{imported:0,seeded:fixture.positions.length})
+ console.log('CUPERTINO_DEVICE_LOCAL_GEOMETRY '+JSON.stringify(localGeometry))
+ await page.reload();await page.locator('#desktop .finder-desktop[role="region"]').waitFor()
  await btn(page,'QA Notes.notes — Notes File').waitFor()
 
  let win=await open('notes','QA Notes.notes','Notes File');await assertCompactCollectionSearch(win,'Search notes');await btn(win,'Open note QA note').click();await btn(win,'Edit note').click()
@@ -337,7 +358,7 @@ try{
  await measure(btn(win,'Cancel concept edit'),'Concept Cancel before pointer interaction');await btn(win,'Cancel concept edit').click();await btn(win,'Edit QA concept').waitFor()
  phase='Concept long-text tablet motion, details raster and native keyboard'
  await viewport(viewports[3]);await settleWindow(win,viewports[3]);await (await collectionSearch(win,'Search concepts')).fill(longQuestion)
- await btn(win,'Flashcard').click()
+ await win.getByRole('switch',{name:'Flashcard mode'}).check()
  // Playwright's has locator starts at each candidate card, not the document.
  // The active-window ancestor is already scoped by win and must not be in has.
  const longConcept=win.locator('.collection-concept-card').filter({has:btn(page,'Edit '+longQuestion)})

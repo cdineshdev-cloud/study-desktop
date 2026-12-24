@@ -7,6 +7,7 @@ import {flushAll} from '../../shared/editor/drafts'
 import {collectDeckIds} from './deck-scale'
 import {TermEditor} from './term-editor'
 import {buildTermExportRow} from './term-export'
+import {groupedTermExtraHtml} from './term-extra-groups'
 import {CollectionExportButton} from '../../shared/collection-export-button'
 import {releaseRecoveryReservation} from '../../recovery/notes-recovery'
 import {useCollectionRecovery,CollectionRecoveryBanner,type RestoredCollectionDraft} from '../../recovery/collection-recovery'
@@ -22,10 +23,11 @@ const liveTerm=(key:string,id:string)=>{const x=get(key);return x?.type==='card'
 const dateKey=(n:number)=>new Date(n).toDateString()
 const dateLabel=(n:number)=>new Date(n).toLocaleDateString(undefined,{dateStyle:'medium'})
 function Details({x}:{x:Entry}){
+ const extra=React.useMemo(()=>x.html&&richContent(x.html)?groupedTermExtraHtml(x.html):[], [x.html])
  return <div className="term-details">
-  {visibleText(x.answer)&&<section><small>Meaning</small><p>{x.answer}</p></section>}
-  {visibleText(x.trick)&&<section className="term-memory"><small>Memory Trick</small><p>{x.trick}</p></section>}
-  {richContent(x.html)&&<section><small>Extra</small><Rich html={x.html!}/></section>}
+  {visibleText(x.answer)&&<section className="term-study-group"><small>Meaning</small><p>{x.answer}</p></section>}
+  {visibleText(x.trick)&&<section className="term-memory term-study-group"><small>Memory Trick</small><p>{x.trick}</p></section>}
+  {extra.length>0&&<section className="term-extra-details"><small>Extra</small><div className="term-extra-groups">{extra.map((html,i)=><div className="term-study-group" key={i}><Rich html={html}/></div>)}</div></section>}
   {!visibleText(x.name)||!visibleText(x.trick)?<small className="muted">Draft · Add Text and Memory Trick to complete this term.</small>:null}
  </div>
 }
@@ -106,7 +108,7 @@ export default function Deck({id,childId,onOpenChild,active=true,onMinimize,term
  }
  return <div className="deck-view panel terms-view" aria-label="Terms collection">
   <div className="term-toolbar"><CollectionSearch label="Search terms" value={query} onChange={value=>{setQuery(value);setPage(0);setFlipped(new Set());scroll.current?.scrollTo({top:0})}}/>
-   <CollectionExportButton ownerId={id} buildRow={buildTermExportRow}/><B label="Add term" cls="primary term-add" disabled={busy||blockedRecovery} on={()=>routeTerm(COLLECTION_NEW_ITEM)}><Plus/><span>Add term</span></B>
+   <div className="term-toolbar-actions collection-toolbar-actions"><CollectionExportButton ownerId={id} buildRow={buildTermExportRow} compact/><B label="Add term" cls="primary term-add" disabled={busy||blockedRecovery} on={()=>routeTerm(COLLECTION_NEW_ITEM)}><Plus/><span>Add term</span></B></div>
   </div>
   <CollectionRecoveryBanner recovery={recovery} onRestore={restoreTerm}/>
   {pendingRestore&&<div className="row"><small role="status">Opening recovery draft…</small><B label="Cancel recovery opening" on={closeTerm}>Cancel</B></div>}

@@ -3234,3 +3234,690 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
 .compact-editor-attachment{display:flex;justify-content:flex-end;padding:2px 6px;border-bottom:1px solid var(--line)}
 .compact-editor-attachment button{display:inline-flex;gap:5px;align-items:center;min-height:32px;padding:4px 8px;font-size:.78rem}
 @media(max-width:650px),(pointer:coarse){.compact-editor-attachment button{min-height:44px;min-width:44px}}
+
+/* Backup & Restore is a compact Settings material, not a dense nested form.
+   Color-coded original glyphs and grouped rows retain the real backup flow. */
+dialog:has(.portable-backup-settings){
+ width:min(660px,calc(100vw - 16px - var(--safe-left) - var(--safe-right)));
+ max-width:calc(100vw - 16px - var(--safe-left) - var(--safe-right));padding:16px;
+}
+dialog:has(.portable-backup-settings) .operation-dialog-header{
+ position:sticky;top:-16px;z-index:5;background:var(--sheet);padding:10px 0 8px;
+ margin:0 0 8px;border-bottom:1px solid var(--line)
+}
+.portable-backup-settings{display:grid;gap:12px;margin:12px 0;min-width:0}
+.backup-settings-card{display:grid;gap:8px;border:1px solid var(--line);border-radius:14px;padding:12px;background:var(--base);min-width:0}
+.backup-settings-card h3{font-size:.94rem;line-height:1.25;font-weight:650;letter-spacing:-.015em;margin:0}
+.backup-group-heading{display:flex;gap:9px;align-items:center;min-width:0}
+.backup-setting-icon{width:31px;height:31px;display:grid;place-items:center;flex:none;border-radius:8px;color:#fff;background:linear-gradient(145deg,#667b98,#365477);box-shadow:inset 0 1px 0 #ffffff3b}
+.backup-setting-icon svg{width:17px;height:17px;stroke-width:1.8}
+.backup-icon-storage{background:linear-gradient(145deg,#7c879a,#445264)}
+.backup-icon-download{background:linear-gradient(145deg,#3187dd,#1553a1)}
+.backup-icon-restore{background:linear-gradient(145deg,#259f91,#126c62)}
+.backup-icon-library{background:linear-gradient(145deg,#8064ce,#5236a0)}
+.backup-icon-history{background:linear-gradient(145deg,#bd771e,#8e4e0d)}
+.backup-icon-shield{background:linear-gradient(145deg,#308f69,#196443)}
+.backup-icon-warning{background:linear-gradient(145deg,#bd5654,#963534)}
+.backup-settings-card p,.backup-settings-card small{font-size:.78rem;line-height:1.4;margin:0;overflow-wrap:anywhere}
+.backup-settings-card .backup-row-copy strong,.backup-storage-total strong{font-size:.88rem;font-weight:650}
+.backup-storage-meter{display:grid;gap:5px;padding:4px 0 8px}
+.backup-storage-total{display:flex;align-items:baseline;gap:5px;flex-wrap:wrap;color:var(--sub);font-size:.78rem}
+.backup-storage-total strong{font-size:1.28rem;color:var(--ink);font-variant-numeric:tabular-nums}
+.backup-settings-card progress{appearance:none;width:100%;max-width:100%;height:10px;border:0;border-radius:20px;overflow:hidden;accent-color:var(--blue);background:var(--soft)}
+.backup-settings-card progress::-webkit-progress-bar{background:var(--soft);border-radius:20px}
+.backup-settings-card progress::-webkit-progress-value{background:var(--blue);border-radius:20px}
+.backup-settings-card progress::-moz-progress-bar{background:var(--blue);border-radius:20px}
+.backup-settings-card progress:indeterminate{appearance:auto}
+.backup-storage-labels{display:flex;gap:6px;justify-content:space-between;flex-wrap:wrap;font-size:.72rem;color:var(--sub)}
+.backup-storage-labels i{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--blue);margin-right:4px}
+.backup-list{display:grid;min-width:0}
+.backup-list-row{display:grid;grid-template-columns:31px minmax(0,1fr) auto;align-items:center;gap:9px;padding:9px 0;min-width:0;border-top:1px solid var(--line)}
+.backup-row-copy{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}
+.backup-row-copy>span{font-size:.83rem}
+.backup-row-copy small{display:block;color:var(--sub)}
+.backup-row-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:5px;min-width:0}
+.backup-row-actions button,.backup-settings-card .backup-operation-status>button{padding:6px 10px;border:1px solid var(--line);background:var(--sheet);min-height:34px;font-size:.78rem;border-radius:8px;white-space:normal}
+.backup-row-actions button.primary{background:var(--blue);color:var(--base);border-color:transparent}
+.backup-row-actions button.primary:hover:not(:disabled){background:var(--blue)}
+.backup-row-actions .backup-delete-action{color:var(--red)}
+.backup-row-actions button svg{width:14px;height:14px}
+.backup-settings-card .backup-row-actions button:not(.primary):hover:not(:disabled){background:var(--soft)}
+.backup-settings-card .backup-capability{padding-top:3px;color:var(--sub)}
+.backup-settings-card .backup-empty{background:var(--soft);border-radius:8px;padding:9px;color:var(--sub)}
+.backup-operation-status,.backup-confirmation{display:grid;gap:8px;background:var(--soft);border-radius:10px;padding:10px;min-width:0}
+.backup-operation-title{display:flex;justify-content:space-between;gap:6px;align-items:flex-start;font-size:.82rem}
+.backup-operation-title span{font-variant-numeric:tabular-nums;flex:none}
+.backup-inline-heading{display:flex;align-items:center;gap:6px;color:var(--ink);font-size:.88rem}
+.backup-inline-heading svg{color:var(--blue)}
+.backup-settings-card .backup-confirmation label{margin:0}
+.backup-settings-card .backup-confirmation .row{gap:5px}
+.backup-settings-card .backup-clear-choice{margin:0;font-size:.78rem;align-items:flex-start}
+.backup-settings-card .backup-clear-choice input{margin:2px 0 0;flex:none}
+.backup-settings-card .backup-success,.backup-settings-card .backup-error{padding:8px;border-radius:8px;background:var(--soft);color:var(--ink)}
+.backup-settings-card .backup-error{border:1px solid var(--red);color:var(--red)}
+@media(max-width:650px),(pointer:coarse){
+ dialog:has(.portable-backup-settings){padding:12px}
+ dialog:has(.portable-backup-settings) .operation-dialog-header{top:-12px}
+ .backup-settings-card{padding:10px}
+ .backup-row-actions button,.backup-settings-card button{min-height:44px}
+ .backup-row-actions{justify-content:flex-start}
+ .backup-list-row{grid-template-columns:31px minmax(0,1fr)}
+ .backup-list-row .backup-row-actions{grid-column:2;justify-content:flex-start}
+}
+@media(forced-colors:active){.backup-setting-icon{background:Canvas;color:CanvasText;border:1px solid CanvasText;box-shadow:none}}
+.backup-settings-other{margin:0 0 2px}
+.backup-older-import{border-top:1px solid var(--line);padding:8px 0 0}
+.backup-older-import summary{font-size:.84rem;font-weight:650;cursor:pointer}
+.backup-older-import[open] summary{margin-bottom:7px}
+.backup-older-import p{margin:7px 0}
+.backup-older-import button{border:1px solid var(--line);background:var(--sheet);font-size:.78rem;min-height:36px}
+@media(max-width:650px),(pointer:coarse){.backup-older-import summary,.backup-older-import button{min-height:44px}.backup-older-import summary{padding-block:10px}}
+@media(max-width:650px),(pointer:coarse){
+ dialog:has(.portable-backup-settings) .operation-dialog-header{padding:2px 0 6px;margin-bottom:6px}
+ dialog:has(.portable-backup-settings) .operation-dialog-header>button{min-width:44px;min-height:44px}
+}
+@media(min-width:360px) and (max-width:650px){
+ .backup-storage .backup-persistence,.backup-settings-card[aria-label="Portable backup operations"] .backup-list-row{
+  grid-template-columns:31px minmax(0,1fr) auto;gap:8px
+ }
+ .backup-storage .backup-persistence .backup-row-actions,.backup-settings-card[aria-label="Portable backup operations"] .backup-row-actions{grid-column:auto;justify-content:flex-end}
+}
+
+
+/* Optional Glassmorphism Dark. Wallpaper stays a separate preference. A bounded
+   slate scrim keeps light text readable even over a white custom wallpaper;
+   dense reading surfaces, menus, dialogs and form fields stay opaque. */
+:root[data-theme="Glassmorphism Dark" i]{
+ color-scheme:dark;
+ --ink:#f3f8ff;--sub:#e3edf9;--glass:#142337cc;--sheet:#20364d;--base:#172b41;
+ --line:#a8c9e348;--soft:#304b65;--active:#375b7a;--blue:#a5d5ff;--red:#ffacb6;--edge:#d5e8ff66;
+ --ui-chrome:#223a51e8;--ui-field:#254057;--ui-field-border:#9bb4c8;--ui-divider:#a8c9e354;
+ --shadow:0 16px 40px #0717287a,0 3px 9px #07172840;
+ --ui-floating-shadow:0 8px 24px #05152666,0 1px 4px #05152633;
+ --island-surface:#20364de8;--island-panel-surface:#192e43f2;--island-ink:#f3f8ff;
+ --island-muted:#e3edf9;--island-edge:#93b5ce;--island-hover:#31506a;--island-field:#294660;
+ --island-accent:#a5d5ff;--island-on-accent:#142337;--island-accent-hover:#c1e8ff;--island-focus:#a5d5ff;
+}
+:root[data-theme="Glassmorphism Dark" i] .primary,:root[data-theme="Glassmorphism Dark" i] .primary:not(:disabled):hover{background:var(--blue);color:#142337}
+:root[data-theme="Glassmorphism Dark" i] .window{background:var(--glass);background:color-mix(in srgb,var(--glass) var(--surface-opacity),transparent)}
+:root[data-theme="Glassmorphism Dark" i] .window>.panel{background:#1423371f}
+:root[data-theme="Glassmorphism Dark" i] .window:has(>.panel>.finder-window){--finder-chrome:var(--ui-chrome)}
+:root[data-theme="Glassmorphism Dark" i] .window .finder-window.panel{background:transparent}
+:root[data-theme="Glassmorphism Dark" i] .finder-window>.scroll{background:#1423371a}
+:root[data-theme="Glassmorphism Dark" i] :is(.notes-reader-body,.editor-surface){background:var(--base)}
+:root[data-theme="Glassmorphism Dark" i] :is(.term-card,.collection-concept-card,.notes-card,.collection-flow-card){border-color:#9bb4c866;box-shadow:inset 0 1px 0 #d5e8ff30,0 3px 10px #05152624}
+:root[data-theme="Glassmorphism Dark" i] #dock-shell:has(>#dock:not([hidden])){
+ background:var(--glass);border-color:var(--edge);box-shadow:var(--ui-floating-shadow),inset 0 1px 0 #e1f0ff55
+}
+/* Only one full-window frost layer (the focused desktop window). A pseudo
+   layer avoids making fixed descendants inherit a new containing block;
+   mobile uses lighter blur for Finder only and inexpensive tint elsewhere. */
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+ @media(min-width:651px) and (pointer:fine){
+  :root[data-theme="Glassmorphism Dark" i] .window.active{background:transparent}
+  :root[data-theme="Glassmorphism Dark" i] .window.active::before{
+   content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+   background:color-mix(in srgb,var(--glass) var(--surface-opacity),transparent);
+   -webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px)
+  }
+ }
+ @media(max-width:650px),(max-height:480px) and (pointer:coarse){
+  :root[data-theme="Glassmorphism Dark" i] .window.active:has(>.panel>.finder-window){background:transparent}
+  :root[data-theme="Glassmorphism Dark" i] .window.active:has(>.panel>.finder-window)::before{
+   content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+   background:color-mix(in srgb,var(--glass) var(--surface-opacity),transparent);
+   -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)
+  }
+ }
+ :root[data-theme="Glassmorphism Dark" i] #dock-shell:has(>#dock:not([hidden])){-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+}
+.theme-thumb[data-theme-preview="Glassmorphism Dark"]{
+ --mini-card:#20364db3;--mini-ink:#f3f8ff;--mini-accent:#a5d5ff;
+ background:radial-gradient(ellipse at 80% 20%,#9459ae 0,transparent 54%),radial-gradient(ellipse at 20% 90%,#64d4de 0,transparent 68%),linear-gradient(145deg,#244c91,#d8916a);
+}
+.theme-thumb[data-theme-preview="Glassmorphism Dark"] .theme-mini-card{border-color:#ffffffd9;box-shadow:inset 0 1px 1px #fff8,0 3px 8px #274f7b35}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
+ :root[data-theme="Glassmorphism Dark" i] .window,
+ :root[data-theme="Glassmorphism Dark" i] .window.active,
+ :root[data-theme="Glassmorphism Dark" i] .window.active:has(>.panel>.finder-window),
+ :root[data-theme="Glassmorphism Dark" i] .window>.panel,
+ :root[data-theme="Glassmorphism Dark" i] .window .finder-window.panel,
+ :root[data-theme="Glassmorphism Dark" i] .finder-window>.scroll,
+ :root[data-theme="Glassmorphism Dark" i] #dock-shell:has(>#dock:not([hidden])){
+  background:var(--sheet);-webkit-backdrop-filter:none;backdrop-filter:none
+ }
+ :root[data-theme="Glassmorphism Dark" i] .window.active::before,:root[data-theme="Glassmorphism Dark" i] .window.active:has(>.panel>.finder-window)::before{display:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+ :root[data-theme="Glassmorphism Dark" i]{--ui-chrome:#20364d;--ui-divider:var(--sub);--ui-field-border:var(--sub)}
+}
+@media(forced-colors:active){
+ :root[data-theme="Glassmorphism Dark" i]{--ink:CanvasText;--sub:CanvasText;--sheet:Canvas;--base:Canvas;--glass:Canvas;--soft:Canvas;--active:Highlight;--blue:Highlight;--red:CanvasText;--edge:CanvasText;--ui-chrome:Canvas;--ui-field:Canvas;--ui-field-border:CanvasText;--ui-divider:CanvasText}
+ :root[data-theme="Glassmorphism Dark" i] :is(.term-card,.collection-concept-card,.notes-card,.collection-flow-card){border-color:CanvasText;box-shadow:none}
+ :root[data-theme="Glassmorphism Dark" i] .primary{background:Highlight;color:HighlightText}
+}
+
+/* Optional Glassmorphism Light. Wallpaper stays a separate preference. A bounded
+   cool frosted scrim keeps dark ink readable even over a dark custom wallpaper;
+   dense reading surfaces, menus, dialogs and form fields stay opaque. */
+:root[data-theme="Glassmorphism Light" i]{
+ color-scheme:light;
+ --ink:#183048;--sub:#334d65;--glass:#eaf5ffcc;--sheet:#edf5fb;--base:#f5faff;
+ --line:#6d94af48;--soft:#dcecf7;--active:#c7e2f5;--blue:#15538a;--red:#9b2231;--edge:#ffffffa8;
+ --ui-chrome:#e2eff9f2;--ui-field:#f5faff;--ui-field-border:#577895;--ui-divider:#6589a454;
+ --shadow:0 16px 40px #264d713a,0 3px 9px #264d7128;
+ --ui-floating-shadow:0 8px 24px #264d7144,0 1px 4px #264d7120;
+ --island-surface:#edf5fbea;--island-panel-surface:#f0f8fff2;--island-ink:#183048;
+ --island-muted:#334d65;--island-edge:#577895;--island-hover:#dcecf7;--island-field:#e0edf7;
+ --island-accent:#15538a;--island-on-accent:#ffffff;--island-accent-hover:#0d4273;--island-focus:#15538a;
+}
+:root[data-theme="Glassmorphism Light" i] .primary,:root[data-theme="Glassmorphism Light" i] .primary:not(:disabled):hover{background:var(--blue);color:#ffffff}
+:root[data-theme="Glassmorphism Light" i] .window{background:var(--glass);background:color-mix(in srgb,var(--glass) var(--surface-opacity),transparent)}
+:root[data-theme="Glassmorphism Light" i] .window>.panel{background:#eaf5ff1f}
+:root[data-theme="Glassmorphism Light" i] .window:has(>.panel>.finder-window){--finder-chrome:var(--ui-chrome)}
+:root[data-theme="Glassmorphism Light" i] .window .finder-window.panel{background:transparent}
+:root[data-theme="Glassmorphism Light" i] .finder-window>.scroll{background:#eaf5ff1a}
+:root[data-theme="Glassmorphism Light" i] :is(.notes-reader-body,.editor-surface){background:var(--base)}
+:root[data-theme="Glassmorphism Light" i] :is(.term-card,.collection-concept-card,.notes-card,.collection-flow-card){border-color:#6589a466;box-shadow:inset 0 1px 0 #ffffff88,0 3px 10px #264d7124}
+:root[data-theme="Glassmorphism Light" i] #dock-shell:has(>#dock:not([hidden])){
+ background:var(--glass);border-color:var(--edge);box-shadow:var(--ui-floating-shadow),inset 0 1px 0 #e1f0ff55
+}
+/* Only one full-window frost layer (the focused desktop window). A pseudo
+   layer avoids making fixed descendants inherit a new containing block;
+   mobile uses lighter blur for Finder only and inexpensive tint elsewhere. */
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+ @media(min-width:651px) and (pointer:fine){
+  :root[data-theme="Glassmorphism Light" i] .window.active{background:transparent}
+  :root[data-theme="Glassmorphism Light" i] .window.active::before{
+   content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+   background:color-mix(in srgb,var(--glass) var(--surface-opacity),transparent);
+   -webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px)
+  }
+ }
+ @media(max-width:650px),(max-height:480px) and (pointer:coarse){
+  :root[data-theme="Glassmorphism Light" i] .window.active:has(>.panel>.finder-window){background:transparent}
+  :root[data-theme="Glassmorphism Light" i] .window.active:has(>.panel>.finder-window)::before{
+   content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+   background:color-mix(in srgb,var(--glass) var(--surface-opacity),transparent);
+   -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)
+  }
+ }
+ :root[data-theme="Glassmorphism Light" i] #dock-shell:has(>#dock:not([hidden])){-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+}
+.theme-thumb[data-theme-preview="Glassmorphism Light"]{
+ --mini-card:#edf5fbc9;--mini-ink:#183048;--mini-accent:#15538a;
+ background:radial-gradient(ellipse at 80% 20%,#9459ae 0,transparent 54%),radial-gradient(ellipse at 20% 90%,#64d4de 0,transparent 68%),linear-gradient(145deg,#244c91,#d8916a);
+}
+.theme-thumb[data-theme-preview="Glassmorphism Light"] .theme-mini-card{border-color:#ffffffd9;box-shadow:inset 0 1px 1px #fff8,0 3px 8px #274f7b35}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
+ :root[data-theme="Glassmorphism Light" i] .window,
+ :root[data-theme="Glassmorphism Light" i] .window.active,
+ :root[data-theme="Glassmorphism Light" i] .window.active:has(>.panel>.finder-window),
+ :root[data-theme="Glassmorphism Light" i] .window>.panel,
+ :root[data-theme="Glassmorphism Light" i] .window .finder-window.panel,
+ :root[data-theme="Glassmorphism Light" i] .finder-window>.scroll,
+ :root[data-theme="Glassmorphism Light" i] #dock-shell:has(>#dock:not([hidden])){
+  background:var(--sheet);-webkit-backdrop-filter:none;backdrop-filter:none
+ }
+ :root[data-theme="Glassmorphism Light" i] .window.active::before,:root[data-theme="Glassmorphism Light" i] .window.active:has(>.panel>.finder-window)::before{display:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+ :root[data-theme="Glassmorphism Light" i]{--ui-chrome:#edf5fb;--ui-divider:var(--sub);--ui-field-border:var(--sub)}
+}
+@media(forced-colors:active){
+ :root[data-theme="Glassmorphism Light" i]{--ink:CanvasText;--sub:CanvasText;--sheet:Canvas;--base:Canvas;--glass:Canvas;--soft:Canvas;--active:Highlight;--blue:Highlight;--red:CanvasText;--edge:CanvasText;--ui-chrome:Canvas;--ui-field:Canvas;--ui-field-border:CanvasText;--ui-divider:CanvasText}
+ :root[data-theme="Glassmorphism Light" i] :is(.term-card,.collection-concept-card,.notes-card,.collection-flow-card){border-color:CanvasText;box-shadow:none}
+ :root[data-theme="Glassmorphism Light" i] .primary{background:Highlight;color:HighlightText}
+}
+
+/* Bubble Glass: a second, intentionally warm and rounded material. Soft
+   radial highlights approximate the reference's glowing peach glass rather
+   than recoloring the separate cool Glassmorphism theme. No remote assets,
+   SVG filters, animated blur or extra per-record DOM. */
+:root[data-theme="Bubble Glass" i]{
+ color-scheme:light;--ink:#35251e;--sub:#604637;--glass:#fff3e5e8;--sheet:#fff4e8;--base:#fffaf4;
+ --line:#9f684846;--soft:#fce4ca;--active:#f8d5ac;--blue:#8a4219;--red:#a12735;--edge:#fff8eedb;
+ --radius:22px;--ui-card-radius:18px;--ui-control-radius:12px;--ui-dialog-radius:24px;
+ --ui-chrome:#fff2e1;--ui-field:#fffaf5;--ui-field-border:#8d6c51;--ui-divider:#ad76524f;
+ --shadow:0 16px 38px #ad592332,0 3px 8px #a74d201b;--ui-floating-shadow:0 7px 21px #bd672c30,0 1px 5px #ab552820;
+ --bubble-surface:radial-gradient(ellipse at 87% 88%,#ffb36b46 0%,transparent 54%),radial-gradient(ellipse at 6% 8%,#fffefaee 0%,transparent 56%),linear-gradient(145deg,#fff9f0db,#ffe7d0d9);
+ --bubble-card:radial-gradient(ellipse at 94% 96%,#ffbf803b 0%,transparent 58%),linear-gradient(145deg,#fffdf6,#fff1e0);
+ --bubble-icon:radial-gradient(ellipse at 75% 76%,#ff9f424f 0%,#ffad6373 19%,transparent 59%),radial-gradient(ellipse at 20% 16%,#fffdf7 0%,#fff2d9a3 38%,transparent 73%),linear-gradient(145deg,#ffe7b7,#ffce91);
+ --bubble-ink:#6b3517;--bubble-icon-shadow:inset 0 0 0 1px #fff9efc9,inset 0 2px 4px #fff9efb0,0 3px 9px #d6783660;
+ --island-surface:#fff0df;--island-panel-surface:#fff8ed;--island-ink:#35251e;--island-muted:#604637;--island-edge:#997254;
+ --island-hover:#fce2c8;--island-field:#fbe5d1;--island-accent:#8a4219;--island-on-accent:#fff;--island-accent-hover:#703414;--island-focus:#8a4219;
+}
+:root[data-theme="Bubble Glass" i] .primary,:root[data-theme="Bubble Glass" i] .primary:not(:disabled):hover{background:var(--blue);color:white}
+:root[data-theme="Bubble Glass" i] .window{background-color:color-mix(in srgb,var(--glass) var(--surface-opacity),transparent);background-image:var(--bubble-surface)}
+:root[data-theme="Bubble Glass" i] .window>.panel{background:#fff9f24d}
+:root[data-theme="Bubble Glass" i] .window:has(>.panel>.finder-window){--finder-chrome:#fff0deed}
+:root[data-theme="Bubble Glass" i] .window .finder-window.panel{background:transparent}
+:root[data-theme="Bubble Glass" i] .finder-window>.scroll{background:#fff5e733}
+:root[data-theme="Bubble Glass" i] :is(.notes-reader-body,.editor-surface){background:var(--base)}
+:root[data-theme="Bubble Glass" i] :is(.term-card,.collection-concept-card,.notes-card,.collection-flow-card,.system-settings-tile){
+ background:var(--bubble-card);border-color:#e3b88d8c;border-radius:18px;box-shadow:inset 0 1px 1px #fff8,0 5px 15px #db8b4330
+}
+:root[data-theme="Bubble Glass" i] .term-paper{background:var(--bubble-card);border-radius:17px 17px 0 0}
+:root[data-theme="Bubble Glass" i] .term-paper-back{background:linear-gradient(155deg,#fff4db,#ffe0bd)}
+:root[data-theme="Bubble Glass" i] .term-flash-footer{border-radius:0 0 17px 17px;background:#fff9f3}
+:root[data-theme="Bubble Glass" i] .collection-turn-face{border-radius:14px;background:#fff9ee}
+:root[data-theme="Bubble Glass" i] #dock-shell:has(>#dock:not([hidden])){background:var(--bubble-surface);background-color:#fff0dfd9;border-color:#fff8eedb;box-shadow:var(--ui-floating-shadow),inset 0 1px 0 #fff}
+:root[data-theme="Bubble Glass" i] :is(#desktop #files.finder-grid .fileicon[data-icon-kind],.finder-window .fileicon[data-icon-kind],#dock-shell .fileicon[data-icon-kind],.match .fileicon[data-icon-kind],.trash-row .fileicon[data-icon-kind]){
+ position:relative;isolation:isolate;background:var(--bubble-icon);border-radius:28%;box-shadow:var(--bubble-icon-shadow);filter:none;padding:0;color:var(--bubble-ink)
+}
+:root[data-theme="Bubble Glass" i] .fileicon:is([data-icon-kind="folder"],[data-icon-kind="note"],[data-icon-kind="deck"],[data-icon-kind="card"],[data-icon-kind="concept"],[data-icon-kind="flowchart"],[data-icon-kind="sticky"])>.fileicon-art{display:none}
+:root[data-theme="Bubble Glass" i] .fileicon[data-icon-kind]::before,
+:root[data-theme="Bubble Glass" i] :is(.desktop-settings-art,.desktop-trash-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art):has(>svg[data-system-art])::before{
+ content:"";position:absolute;inset:21%;background:var(--bubble-ink);pointer-events:none;z-index:0;
+ -webkit-mask:var(--bubble-glyph) center/contain no-repeat;mask:var(--bubble-glyph) center/contain no-repeat
+}
+:root[data-theme="Bubble Glass" i] .fileicon[data-icon-kind].folder>b{color:var(--bubble-ink);top:67%;font-size:clamp(7px,calc(var(--icon-size) * .15),11px)}
+:root[data-theme="Bubble Glass" i] .fileicon[data-icon-kind]>.fav{z-index:1}
+:root[data-theme="Bubble Glass" i] :is(.desktop-settings-art,.desktop-trash-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art):has(>svg[data-system-art]),
+:root[data-theme="Bubble Glass" i] :is(.dock-system-icon,.system-settings-art){
+ position:relative;isolation:isolate;border-radius:28%;background:var(--bubble-icon);box-shadow:var(--bubble-icon-shadow);color:var(--bubble-ink)
+}
+:root[data-theme="Bubble Glass" i] svg[data-system-art]{opacity:0}
+:root[data-theme="Bubble Glass" i] .system-settings-art .system-settings-accent{display:none}
+:root[data-theme="Bubble Glass" i] :is(.finder-toolbar,.finder-history-bar,.basic-editor-tools,.term-card-actions,.collection-card-top) button:has(>svg):not(.primary),
+:root[data-theme="Bubble Glass" i] .term-flash-footer>button:not(.term-flip-button):has(>svg),
+:root[data-theme="Bubble Glass" i] .study-collection-search:not(.expanded)>button{
+ color:var(--bubble-ink);background:linear-gradient(145deg,#fffaf3,#ffe7cc);border-radius:12px;
+ box-shadow:inset 0 0 0 1px #f2c79e8c,inset 0 1px 0 #fff8
+}
+:root[data-theme="Bubble Glass" i] :is(.finder-toolbar,.finder-history-bar,.basic-editor-tools,.term-card-actions,.collection-card-top) button:not(:disabled):is(:hover,[aria-pressed=true]),
+:root[data-theme="Bubble Glass" i] .term-flash-footer>button:not(.term-flip-button):hover:not(:disabled){background:var(--active)}
+.theme-thumb[data-theme-preview="Bubble Glass"]{
+ --mini-card:#fff2dad9;--mini-ink:#6b3517;--mini-accent:#e8974d;
+ background:radial-gradient(ellipse at 85% 82%,#ffab66 0%,transparent 60%),radial-gradient(ellipse at 18% 24%,#fffdf5 0%,transparent 62%),linear-gradient(145deg,#fff9eb,#ffe0bb)
+}
+.theme-thumb[data-theme-preview="Bubble Glass"] .theme-mini-card{border-radius:9px;border-color:#fff5e9db;box-shadow:inset 0 1px 1px #fff9f1,0 4px 9px #d7944b55}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
+ :root[data-theme="Bubble Glass" i]{--bubble-surface:none;--bubble-card:var(--sheet);--bubble-icon:var(--soft);--bubble-icon-shadow:inset 0 0 0 1px var(--sub);--ui-divider:var(--sub);--ui-field-border:var(--sub)}
+ :root[data-theme="Bubble Glass" i] .window,:root[data-theme="Bubble Glass" i] .window>.panel,
+ :root[data-theme="Bubble Glass" i] .window .finder-window.panel,:root[data-theme="Bubble Glass" i] .finder-window>.scroll,
+ :root[data-theme="Bubble Glass" i] #dock-shell:has(>#dock:not([hidden])){background:var(--sheet)}
+ :root[data-theme="Bubble Glass" i] .window:has(>.panel>.finder-window){--finder-chrome:var(--sheet)}
+}
+@media(forced-colors:active){
+ :root[data-theme="Bubble Glass" i]{--ink:CanvasText;--sub:CanvasText;--sheet:Canvas;--base:Canvas;--glass:Canvas;--soft:Canvas;--active:Highlight;--blue:Highlight;--red:CanvasText;--edge:CanvasText;--ui-chrome:Canvas;--ui-field:Canvas;--ui-field-border:CanvasText;--ui-divider:CanvasText;--bubble-ink:CanvasText;--bubble-icon-shadow:none}
+ :root[data-theme="Bubble Glass" i] :is(.term-card,.collection-concept-card,.notes-card,.collection-flow-card,.system-settings-tile){border-color:CanvasText;box-shadow:none}
+ :root[data-theme="Bubble Glass" i] .primary{background:Highlight;color:HighlightText}
+ :root[data-theme="Bubble Glass" i] :is(.fileicon[data-icon-kind],.desktop-settings-art,.desktop-trash-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art){outline:1px solid CanvasText}
+}
+:root[data-theme="Bubble Glass" i] .fileicon[data-icon-kind="folder"]{--bubble-glyph:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M3%207h7l2%203h9v9H3zM3%2010h18%22%2F%3E%3C%2Fsvg%3E")}
+:root[data-theme="Bubble Glass" i] .fileicon[data-icon-kind="note"]{--bubble-glyph:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M6%203h8l4%204v14H6zM14%203v5h4M9%2011h6M9%2015h6M9%2018h4%22%2F%3E%3C%2Fsvg%3E")}
+:root[data-theme="Bubble Glass" i] .fileicon[data-icon-kind="deck"]{--bubble-glyph:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M8%203h10a3%203%200%200%201%203%203v9M20%2015v2%22%2F%3E%3Crect%20x%3D%223%22%20y%3D%227%22%20width%3D%2214%22%20height%3D%2214%22%20rx%3D%223%22%2F%3E%3Cpath%20d%3D%22m6%2016%203-6%203%206m-5-2h4m3-2h1%22%2F%3E%3C%2Fsvg%3E")}
+:root[data-theme="Bubble Glass" i] .fileicon[data-icon-kind="card"]{--bubble-glyph:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Crect%20x%3D%223%22%20y%3D%225%22%20width%3D%2218%22%20height%3D%2214%22%20rx%3D%224%22%2F%3E%3Cpath%20d%3D%22M7%2010h6m-6%204h10%22%2F%3E%3C%2Fsvg%3E")}
+:root[data-theme="Bubble Glass" i] .fileicon[data-icon-kind="concept"]{--bubble-glyph:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M12%203a6%206%200%200%200-3.5%2011c1.1%201%201.6%202.1%201.7%203h3.6c.1-.9.7-2%201.7-3A6%206%200%200%200%2012%203ZM10%2020h4M12%201v1M4%206l2%201m12%200%202-1%22%2F%3E%3C%2Fsvg%3E")}
+:root[data-theme="Bubble Glass" i] .fileicon[data-icon-kind="flowchart"]{--bubble-glyph:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Crect%20x%3D%228%22%20y%3D%223%22%20width%3D%228%22%20height%3D%225%22%20rx%3D%221.5%22%2F%3E%3Crect%20x%3D%222%22%20y%3D%2216%22%20width%3D%228%22%20height%3D%225%22%20rx%3D%221.5%22%2F%3E%3Crect%20x%3D%2214%22%20y%3D%2216%22%20width%3D%228%22%20height%3D%225%22%20rx%3D%221.5%22%2F%3E%3Cpath%20d%3D%22M12%208v4m-6%204v-4h12v4%22%2F%3E%3C%2Fsvg%3E")}
+:root[data-theme="Bubble Glass" i] .fileicon[data-icon-kind="sticky"]{--bubble-glyph:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M5%204h14v10l-6%206H5zM13%2020v-6h6M8%208h8M8%2011h6%22%2F%3E%3C%2Fsvg%3E")}
+:root[data-theme="Bubble Glass" i] .desktop-settings-art{--bubble-glyph:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M10%203h4l.8%203%202%20.9%202.7-1%202%203.5-2.2%202.1v2l2.2%202-2%203.5-2.7-1-2%20.9-.8%203h-4l-.8-3-2-.9-2.7%201-2-3.5%202.2-2v-2L2.5%209.4l2-3.5%202.7%201%202-.9z%22%2F%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%223.5%22%2F%3E%3C%2Fsvg%3E")}
+:root[data-theme="Bubble Glass" i] .desktop-trash-art{--bubble-glyph:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M4%206h16M9%206V3h6v3M6%206l1%2014h10l1-14M10%2010v6m4-6v6%22%2F%3E%3C%2Fsvg%3E")}
+:root[data-theme="Bubble Glass" i] .desktop-shortcuts-art{--bubble-glyph:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m12%203%209%205-9%205-9-5zm-9%209%209%205%209-5M3%2016l9%205%209-5%22%2F%3E%3C%2Fsvg%3E")}
+:root[data-theme="Bubble Glass" i] .desktop-flowchart-documentation-art{--bubble-glyph:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M5%203h14v18H5zM8%203v18M11%207h5m-3%200v4m-2%200h5m-5%204v-4m5%204v-4%22%2F%3E%3C%2Fsvg%3E")}
+:root[data-theme="Bubble Glass" i] .desktop-favourites-art{--bubble-glyph:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m12%203%202.8%205.8%206.4.9-4.6%204.4%201.1%206.3-5.7-3-5.7%203%201.1-6.3L2.8%209.7l6.4-.9z%22%2F%3E%3C%2Fsvg%3E")}
+
+:root[data-theme="Bubble Glass" i] #desktop .finder-desktop .file-name,
+:root[data-theme="Bubble Glass" i] #desktop .desktop-system-shortcuts>button>span:last-child{
+ background:#fff4e8ed;color:var(--ink);text-shadow:none;border-radius:5px
+}
+@supports not ((mask-image:linear-gradient(black,black)) or (-webkit-mask-image:linear-gradient(black,black))){
+ :root[data-theme="Bubble Glass" i] .fileicon[data-icon-kind]>.fileicon-art{display:block}
+ :root[data-theme="Bubble Glass" i] .fileicon[data-icon-kind]::before,
+ :root[data-theme="Bubble Glass" i] :is(.desktop-settings-art,.desktop-trash-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art)::before{display:none}
+ :root[data-theme="Bubble Glass" i] svg[data-system-art]{opacity:1}
+}
+
+
+/* Settings > Info: measured site storage and active library statistics.
+   A separate app identity header and grouped icon rows, no backup actions. */
+dialog:has(.system-info){
+ width:min(600px,calc(100vw - 16px - var(--safe-left) - var(--safe-right)));
+ max-width:calc(100vw - 16px - var(--safe-left) - var(--safe-right));padding:16px
+}
+dialog:has(.system-info)>form>.row:first-child{
+ position:sticky;top:-16px;z-index:4;padding:3px 0 7px;margin:0 0 10px;
+ background:var(--sheet);border-bottom:1px solid var(--line)
+}
+.system-info{display:grid;gap:12px;min-width:0}
+.system-info-about{display:grid;grid-template-columns:48px minmax(0,1fr) auto;align-items:center;gap:10px;min-width:0;padding:0 2px 4px}
+.system-info-app-icon{width:48px;height:48px;object-fit:contain;border-radius:11px;box-shadow:0 2px 8px #0002;flex:none}
+.system-info-about-copy{min-width:0}
+.system-info-about h2{font-size:1.08rem;font-weight:650;letter-spacing:-.025em;line-height:1.2}
+.system-info-about p{font-size:.76rem;line-height:1.4;margin:4px 0 0}
+.system-info-refresh{border:1px solid var(--line);border-radius:9px;background:var(--base);min-height:36px;padding:6px 10px;font-size:.78rem;gap:5px;white-space:nowrap}
+.system-info-refresh svg{width:15px;height:15px}
+.system-info-card{display:grid;gap:8px;min-width:0;padding:12px;background:var(--base);border:1px solid var(--line);border-radius:14px}
+.system-info-group-heading{display:flex;align-items:center;gap:8px;min-width:0}
+.system-info-group-heading h3{font-weight:650;font-size:.93rem;line-height:1.25;overflow-wrap:anywhere}
+.system-info-art{display:grid;place-items:center;width:30px;height:30px;flex:none;color:white;border-radius:8px;background:linear-gradient(145deg,#6286b4,#395c97);box-shadow:inset 0 1px 0 #ffffff38}
+.system-info-art svg{width:17px;height:17px;stroke-width:1.8}
+.info-tone-blue{background:linear-gradient(145deg,#3187dd,#1553a1)}
+.info-tone-gray{background:linear-gradient(145deg,#7c879a,#445264)}
+.info-tone-violet{background:linear-gradient(145deg,#8064ce,#5236a0)}
+.info-tone-gold{background:linear-gradient(145deg,#bd771e,#8e4e0d)}
+.info-tone-green{background:linear-gradient(145deg,#308f69,#196443)}
+.info-tone-teal{background:linear-gradient(145deg,#259f91,#126c62)}
+.system-info-storage{display:grid;gap:6px;min-width:0;padding:2px 0}
+.system-info-storage-values{display:flex;align-items:flex-start;justify-content:space-between;gap:7px;flex-wrap:wrap;min-width:0}
+.system-info-storage-values>div{display:grid;gap:1px;min-width:0}
+.system-info-storage-values>div:last-child{text-align:end}
+.system-info-storage-values span,.system-info-meter-labels{color:var(--sub);font-size:.75rem;line-height:1.3}
+.system-info-storage-values strong{font-size:1.2rem;font-variant-numeric:tabular-nums;line-height:1.3;overflow-wrap:anywhere}
+.system-info-storage progress{appearance:none;width:100%;height:11px;border:0;border-radius:20px;overflow:hidden;background:var(--soft);accent-color:var(--blue)}
+.system-info-storage progress::-webkit-progress-bar{background:var(--soft);border-radius:20px}
+.system-info-storage progress::-webkit-progress-value{background:var(--blue);border-radius:20px}
+.system-info-storage progress::-moz-progress-bar{background:var(--blue);border-radius:20px}
+.system-info-meter-labels{display:flex;justify-content:space-between;gap:4px;flex-wrap:wrap}
+.system-info-meter-labels i{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--blue);margin-right:4px}
+.system-info-card p{font-size:.78rem;line-height:1.4;margin:0;overflow-wrap:anywhere}
+.system-info-caption{color:var(--sub)}
+.system-info-note{display:flex;align-items:center;gap:7px;background:var(--soft);padding:7px;border-radius:9px}
+.system-info-note .system-info-art{width:25px;height:25px;border-radius:7px}
+.system-info-note .system-info-art svg{width:14px;height:14px}
+.system-info-rows{margin:0;display:grid;min-width:0}
+.system-info-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;min-width:0;padding:6px 0;border-top:1px solid var(--line)}
+.system-info-row dt{display:flex;align-items:center;gap:8px;font-size:.83rem;font-weight:550;min-width:0}
+.system-info-row dt>span:last-child{min-width:0;overflow-wrap:anywhere}
+.system-info-row dd{margin:0;text-align:end;font-size:.86rem;font-weight:650;line-height:1.3;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;max-width:128px}
+.system-info-row dd small{display:block;font-size:.7rem;color:var(--sub);font-weight:400}
+.system-info-row .system-info-art{width:26px;height:26px;border-radius:7px}
+.system-info-row .system-info-art svg{width:15px;height:15px}
+.system-info-kind-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;min-width:0}
+.system-info-kind-group{min-width:0}
+.system-info-kind-group h4{margin:2px 0 5px;font-size:.75rem;font-weight:650;color:var(--sub)}
+.system-info-kind-group .system-info-row dt{font-size:.77rem;gap:6px}
+.system-info-kind-group .system-info-row dd{font-size:.79rem;max-width:90px}
+.system-info-kind-group .system-info-art{width:23px;height:23px;border-radius:6px}
+.system-info-kind-group .system-info-art svg{width:13px;height:13px}
+.system-info-state{padding:12px;border:1px solid var(--line);background:var(--base);border-radius:11px;font-size:.82rem}
+.system-info-state[role=alert]{border-color:var(--red);color:var(--red)}
+@media(max-width:650px),(pointer:coarse){
+ dialog:has(.system-info){padding:12px}
+ dialog:has(.system-info)>form>.row:first-child{top:-12px;padding:0 0 6px;margin-bottom:8px}
+ dialog:has(.system-info)>form>.row:first-child>button,.system-info-refresh{min-width:44px;min-height:44px}
+ .system-info-card{padding:10px}
+ .system-info-about{grid-template-columns:42px minmax(0,1fr) auto;gap:8px}
+ .system-info-app-icon{width:42px;height:42px}
+ .system-info-about h2{font-size:1rem}
+ .system-info-refresh{padding:5px 8px}
+ .system-info-kind-grid{gap:8px}
+}
+@media(max-width:360px){
+ .system-info-about{grid-template-columns:42px minmax(0,1fr)}
+ .system-info-refresh{grid-column:2;justify-self:start}
+ .system-info-kind-grid{grid-template-columns:1fr}
+}
+@media(forced-colors:active){.system-info-art{background:Canvas;color:CanvasText;border:1px solid CanvasText;box-shadow:none}}
+:root[data-theme="Sketch" i] .system-info-art{filter:grayscale(1)}
+
+
+/* Display & Offline: compact system-setting groups, driven by existing theme
+   tokens and native inputs. The browser can still handle range/checkbox keys. */
+dialog.display-offline-dialog{width:min(500px,calc(100vw - 24px - var(--safe-left) - var(--safe-right)));padding:16px 18px;max-height:calc(94dvh - var(--safe-top) - var(--safe-bottom))}
+.display-offline-settings{display:grid;gap:12px;min-width:0;font-size:.875rem;line-height:1.3}
+.display-setting-section{min-width:0}
+.display-setting-section h3{font-size:.78rem;font-weight:650;color:var(--sub);margin:0 0 5px 5px}
+.display-setting-card{min-width:0;border:1px solid var(--line);border-radius:13px;background:var(--ui-chrome);overflow:hidden}
+.display-setting-row{display:grid;grid-template-columns:32px minmax(0,1fr);align-items:start;gap:10px;padding:9px 12px}
+.display-setting-row+.display-setting-row{border-top:1px solid var(--line)}
+.display-setting-icon{display:grid;place-items:center;width:32px;height:32px;border-radius:8px;background:var(--active);color:var(--blue);flex:none}
+.display-setting-icon>svg{width:18px;height:18px;stroke-width:1.8}
+.display-setting-control{min-width:0;display:grid}
+dialog.display-offline-dialog .display-setting-head{display:flex;justify-content:space-between;align-items:center;gap:8px;min-width:0;margin:0;font-size:.87rem;font-weight:600}
+.display-setting-head output{font-variant-numeric:tabular-nums;font-size:.81rem;color:var(--sub);white-space:nowrap}
+dialog.display-offline-dialog .display-setting-control input[type=range]{accent-color:var(--blue);min-height:32px;height:32px;width:100%;padding:4px 0;margin:0;background:transparent;border:0;box-shadow:none}
+dialog.display-offline-dialog .display-setting-control input[type=range]:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+.display-range-endpoints{display:flex;justify-content:space-between;gap:8px;color:var(--sub);font-size:.69rem;line-height:1.15;margin-top:-3px}
+dialog.display-offline-dialog .display-reduce-row{grid-template-columns:32px minmax(0,1fr) 24px;align-items:center;min-height:54px;margin:0;padding-block:8px;cursor:pointer}
+.display-motion-copy{display:grid;gap:2px;min-width:0;font-size:.87rem}
+.display-motion-copy strong{font-weight:600}
+.display-motion-copy small{font-size:.75rem;font-weight:400}
+dialog.display-offline-dialog .display-reduce-row input{width:21px;height:21px;margin:0;justify-self:end}
+.display-offline-card{padding:9px 12px}
+.display-offline-head{display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap}
+.display-offline-head strong{font-size:.87rem;font-weight:600;flex:1}
+.display-offline-status{font-size:.73rem;font-weight:600;border:1px solid var(--line);border-radius:999px;padding:4px 7px;color:var(--ink);white-space:nowrap;background:var(--base)}
+.display-offline-status[data-state=ready],.display-offline-status[data-state=update-waiting]{background:var(--active)}
+dialog.display-offline-dialog .display-offline-card p{font-size:.76rem;line-height:1.4;overflow-wrap:anywhere;margin:7px 0;color:var(--sub)}
+.display-update-link{display:flex;justify-content:space-between;width:100%;min-height:36px;padding:8px 0 0;margin-top:7px;border-top:1px solid var(--line);border-radius:0;color:var(--blue);font-size:.85rem;text-align:left}
+.display-update-link:not(:disabled):hover{background:transparent;text-decoration:underline}
+dialog.display-offline-dialog .actions{margin-top:12px}
+@media(pointer:coarse),(max-width:650px){
+ dialog.display-offline-dialog{padding:12px}
+ .display-setting-row{padding:7px 9px;gap:8px}
+ dialog.display-offline-dialog .display-setting-control input[type=range]{min-height:44px;height:44px;padding-block:8px}
+ .display-update-link{min-height:44px}
+ .display-offline-card{padding:8px 9px}
+}
+@media(forced-colors:active){.display-setting-icon,.display-offline-status{border:1px solid CanvasText}}
+
+
+/* Opt-in visual shortcuts; never participate in Finder's real file slots. */
+.desktop-app-groups{flex:none;grid-column:1/-1;min-width:0;margin:10px 0 4px;padding:5px 7px;align-self:stretch;color:white;text-shadow:0 1px 4px #000}.app-groups-grid{display:flex;flex-wrap:wrap;gap:6px}.app-group-tile{width:82px;min-width:44px;min-height:92px;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:4px;background:transparent;border:0;color:white;padding:3px;text-shadow:0 1px 4px #000;touch-action:pan-y}.app-group-preview{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:1fr;gap:2px;align-content:start;width:68px;height:68px;padding:6px;border-radius:17px;background:#d9e7f06b;border:1px solid #ffffff60;box-shadow:inset 0 1px 1px #fff5,0 3px 9px #0004;backdrop-filter:blur(12px);overflow:hidden}.app-group-tile-name{display:block;max-width:100%;font-size:.75rem;font-weight:600;line-height:1.15;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.app-group-shortcut-art{display:grid;place-items:center;min-width:0;min-height:0;overflow:hidden;aspect-ratio:1}.app-group-shortcut-art>.fileicon,.app-group-shortcut-art>svg{width:100%;height:100%;max-width:100%;max-height:100%}.app-group-shortcut-art .fileicon>svg{width:100%;height:100%}.app-group-preview .fileicon>b{display:none}
+dialog.app-group-popover{width:min(430px,calc(100vw - 24px - var(--safe-left) - var(--safe-right)));padding:16px;border-radius:28px;background:var(--sheet);color:var(--ink);box-shadow:var(--shadow);border:1px solid var(--edge)}@supports(background:color-mix(in srgb,white,transparent)){dialog.app-group-popover{background:color-mix(in srgb,var(--sheet) 93%,transparent);backdrop-filter:blur(18px) saturate(1.12)}}dialog.app-group-popover::backdrop{background:#07152555;backdrop-filter:blur(4px)}.app-group-title{font-size:1.15rem;text-align:center;margin:0 0 12px}.app-group-launch-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:6px}.app-group-launch-grid>button{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;min-width:44px;min-height:80px;padding:6px;gap:4px;border:0;background:transparent;font-size:.78rem;line-height:1.15;text-align:center;overflow-wrap:anywhere}.app-group-launch-grid>button .app-group-shortcut-art{width:52px;height:52px;flex:none}.app-group-launch-grid>button:hover,.app-group-launch-grid>button:focus-visible{background:var(--soft)}.app-group-launch-grid>button:disabled{opacity:.65}.app-group-manage{flex-wrap:wrap;margin-top:12px;justify-content:center}.app-group-manage button{min-height:44px;display:inline-flex;align-items:center;gap:5px;font-size:.78rem}.app-group-manage svg{width:16px;height:16px}.app-group-local{text-align:center;font-size:.75rem!important}.app-group-editor input[type=search],.app-group-editor input[aria-label="App Group name"]{width:100%;min-height:44px}.app-group-choices{max-height:min(42dvh,300px);overflow:auto;overscroll-behavior:contain;margin:8px 0}.app-group-editor .app-group-choice{margin:0;display:flex;align-items:center;gap:8px;min-height:48px;padding:5px;border-bottom:1px solid var(--line);cursor:pointer}.app-group-editor .app-group-choice input{flex:none;width:22px;height:22px;margin:0}.app-group-choice .app-group-shortcut-art{width:32px;height:32px;flex:none}.app-group-choice span:last-child{min-width:0;overflow-wrap:anywhere}.app-group-choice small{display:block;color:var(--sub);font-size:.75rem}.app-group-editor .actions button{min-height:44px}.app-group-editor .actions{flex-wrap:wrap}.app-group-popover [aria-label="Close dialog"]{min-width:44px;min-height:44px}@media(forced-colors:active){.app-group-preview,.app-group-tile{background:Canvas;color:CanvasText;border:1px solid CanvasText;text-shadow:none;backdrop-filter:none}.app-group-popover{backdrop-filter:none}}@media(prefers-reduced-transparency:reduce){dialog.app-group-popover,.app-group-preview{backdrop-filter:none;background:var(--sheet)}}
+
+
+.finder-app-groups{color:var(--ink);text-shadow:none;background:transparent;margin:0;padding:3px 8px;max-height:108px;overflow:auto}.finder-app-groups .app-group-tile{color:var(--ink);text-shadow:none}.finder-app-groups .app-groups-grid{flex-wrap:nowrap;overflow-x:auto;max-width:100%}.finder-app-groups .app-group-tile{flex:none}.desktop-app-groups .app-groups-grid{flex-wrap:nowrap;overflow-x:auto;max-width:100%;overscroll-behavior-inline:contain}.desktop-app-groups .app-group-tile{flex:none}
+/* Groups sit above the fixed system icon strip, without shifting real grid origin. */
+#root #desktop:has(.finder-desktop>.desktop-app-groups){padding-bottom:calc(104px + var(--safe-bottom));scroll-padding-bottom:calc(104px + var(--safe-bottom))}
+#root:has(>#dock-shell.mobile-dock) #desktop:has(.finder-desktop>.desktop-app-groups){padding-bottom:calc(176px + var(--safe-bottom));scroll-padding-bottom:calc(176px + var(--safe-bottom))}
+#root:not(:has(#dock-shell)) #desktop:has(.finder-desktop>.desktop-app-groups){padding-bottom:calc(104px + var(--safe-bottom));scroll-padding-bottom:calc(104px + var(--safe-bottom))}
+
+
+/* Desktop Dock: a compact icon-and-name row, not a second/taller taskbar.
+   Keep the existing mobile capsule, gesture targets and overlay geometry. */
+#dock-shell:not(.mobile-dock) #dock .dock-items>button{
+ flex:0 0 auto;width:auto;min-width:64px;max-width:118px;height:44px;min-height:44px;
+ flex-direction:row;justify-content:flex-start;gap:5px;padding:3px 6px 7px 4px
+}
+#dock-shell:not(.mobile-dock) #dock .dock-items>button :is(.fileicon,.dock-system-icon,.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art){
+ flex:none;width:34px;height:34px
+}
+#dock-shell:not(.mobile-dock) #dock .dock-items>button .dock-label{
+ display:block;min-width:0;max-width:69px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+ font-size:11px;font-weight:600;line-height:1.2;text-align:left
+}
+#dock-shell:not(.mobile-dock) #dock .dock-window:after{
+ left:19px;bottom:2px
+}
+#dock-shell:not(.mobile-dock) #dock .dock-window.min{
+ opacity:1
+}
+#dock-shell:not(.mobile-dock) #dock .dock-window.min> :is(.fileicon,.dock-system-icon,.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art){
+ opacity:.82
+}
+#dock-shell:not(.mobile-dock) #dock .dock-window.min:after{
+ background:transparent;border:1px solid var(--sub)
+}
+/* Avoid covering the five fixed system shortcuts. Keep centered whenever
+   possible; shift only the portion required for actual Dock width. A wide
+   open-window list scrolls inside the remaining safe desktop width. */
+#dock-shell:not(.mobile-dock):has(>#dock:not([hidden])){
+ max-width:calc(100% - 461px - var(--safe-left) - var(--safe-right));
+ transform:translateX(max(-50%,calc(453px - 50vw + (var(--safe-left) + var(--safe-right)) / 2)))
+}
+
+
+/* Notes full formatting only. Text style, size and More remain fixed within
+   the primary group, while the common controls can scroll on narrow panes.
+   Compact Terms/Concepts/Sticky profiles retain their original toolbars. */
+.rich-editor.notes-full-editor>.editor-tools.notes-main-tools,.notes-collection .notes-editor-fields>.rich-editor.notes-full-editor>.editor-tools.notes-main-tools{display:flex;flex-wrap:wrap;align-items:center;gap:4px;overflow:visible;min-width:0}
+.notes-primary-format{display:flex;align-items:center;gap:4px;flex:0 0 auto;min-width:0;max-width:100%}
+.notes-primary-format>select{width:104px;min-width:78px;max-width:104px}
+.rich-editor.notes-full-editor .notes-font-size{display:flex;align-items:center;gap:3px;margin:0;min-width:0;font-size:.72rem;font-weight:600}
+.notes-font-size select{width:84px;min-width:84px;max-width:92px;padding-left:7px;padding-right:20px}
+.notes-more-format{white-space:nowrap}
+.notes-format-actions{display:flex;align-items:center;gap:3px;flex:1 1 300px;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;overscroll-behavior-inline:contain}
+.notes-format-actions>button{flex:none;white-space:nowrap}
+.rich-editor.notes-full-editor>.editor-tools.notes-advanced-tools,.notes-collection .notes-editor-fields>.rich-editor.notes-full-editor>.editor-tools.notes-advanced-tools{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));align-items:start;gap:7px;padding:6px;max-height:min(45dvh,420px);overflow:auto;overscroll-behavior:contain}
+.notes-format-group{min-width:0;border:1px solid var(--ui-divider);border-radius:10px;background:var(--sheet);padding:7px}
+.notes-format-group h3{display:flex;align-items:center;gap:6px;margin:0 0 5px 2px;color:var(--sub);font-size:.76rem;font-weight:650;line-height:1.25}
+.notes-format-group h3 svg{width:15px;height:15px}
+.notes-format-group-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0}
+.rich-editor.notes-full-editor .notes-format-group-actions button{justify-content:flex-start;text-align:left;gap:5px;max-width:100%;min-width:0;white-space:normal;padding:6px 8px;border:1px solid var(--ui-divider)!important;border-radius:8px}
+.notes-format-group-actions button>svg{width:16px;height:16px}
+.rich-editor.notes-full-editor .notes-format-group-actions label{white-space:normal;margin:0;gap:5px;flex:1 1 auto}
+.notes-format-group-actions label>svg{width:15px;height:15px}
+.notes-format-hint{display:block;flex:1 1 100%;font-size:.71rem;color:var(--sub);line-height:1.3;margin:2px 0}
+.notes-context-table-actions{display:flex;flex-wrap:wrap;gap:4px;width:100%;border-top:1px solid var(--line);padding-top:4px}
+@media(max-width:650px),(pointer:coarse){
+ .notes-primary-format{flex:1 0 100%;gap:3px}
+ .notes-primary-format>select{flex:1 1 100px;width:auto;min-width:96px;max-width:126px;padding-inline-start:6px}
+ .notes-font-size select{width:88px;min-width:88px;max-width:88px;padding-left:7px;padding-right:20px}
+ .notes-more-format{margin-left:auto}
+ .notes-format-actions{flex-basis:100%}
+ .rich-editor.notes-full-editor>.editor-tools.notes-advanced-tools,.notes-collection .notes-editor-fields>.rich-editor.notes-full-editor>.editor-tools.notes-advanced-tools{max-height:36dvh}
+ .rich-editor.notes-full-editor .notes-format-group-actions button{min-width:44px;min-height:44px}
+}
+@media(max-width:350px){.notes-more-format>span{display:none}.notes-primary-format>select{max-width:104px}.notes-font-size select{min-width:88px}}
+
+
+/* Waiting worker activation requires actual browser/app-window closure.
+   Present a small actionable review, not a misleading Yes-to-reload prompt. */
+.restart-review-dialog .update-close-steps{list-style:decimal;padding-inline-start:1.5rem;margin:10px 0;font-size:.875rem;line-height:1.5}
+.restart-review-dialog .update-close-steps li{margin-block:7px;padding-inline-start:3px}
+.restart-review-dialog .actions>button{min-height:44px}
+
+
+/* Terms only: compact search stays leading; the original Export/Add controls
+   move together to the trailing edge, including when the expanded search
+   needs a separate row. The count and Flashcard mode keep their own row. */
+.terms-view .term-toolbar>.study-collection-search{align-self:center}
+.terms-view .term-toolbar-actions{
+ display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;
+ flex:0 1 auto;gap:inherit;min-width:0;max-width:100%;margin-inline-start:auto
+}
+.terms-view .term-toolbar-actions>.row{justify-content:flex-end;min-width:0;max-width:100%}
+.terms-view .term-toolbar-actions>.row>small{overflow-wrap:anywhere;text-align:end}
+.terms-view .term-status-row>.term-switch{flex:0 0 auto;margin-inline-start:auto}
+.terms-view .term-status-row>small{min-width:0;overflow-wrap:anywhere}
+/* Flowchart collection's separate search/documentation row uses the same
+   leading/trailing alignment without changing docs, preview or editor routes. */
+.flowcharts-collection>.flowchart-search-controls>.study-collection-search{align-self:center}
+.flowcharts-collection>.flowchart-search-controls>button[aria-label="Flowchart Documentation"]{
+ margin-inline-start:auto;flex:0 1 auto;min-width:0;max-width:100%
+}
+/* Concepts uses the same native switch as Terms, not a second button style. */
+.concepts-collection>.concept-search-controls>.study-collection-search{align-self:center}
+.concepts-collection>.concept-search-controls>.concept-flash-switch{
+ margin-inline-start:auto;flex:0 0 auto
+}
+@media(pointer:coarse),(max-width:650px){.concepts-collection>.concept-search-controls>.concept-flash-switch{min-height:44px}}
+
+/* Collection list toolbar actions only: common trailing group and an actual
+   icon-only download button. Format dialogs and detail exporters stay unchanged. */
+:is(.term-toolbar,.notes-list-toolbar,.sticky-collection-list-head,.collection-list-header)>.collection-toolbar-actions{
+ display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;
+ flex:0 1 auto;gap:inherit;min-width:0;max-width:100%;margin-inline-start:auto
+}
+:is(.term-toolbar,.notes-list-toolbar,.sticky-collection-list-head,.collection-list-header)>.collection-toolbar-actions>.row{
+ justify-content:flex-end;min-width:0;max-width:100%
+}
+.collection-toolbar-actions>.row>small{overflow-wrap:anywhere;text-align:end}
+.notes-list-toolbar,.sticky-collection-list-head{justify-content:flex-start}
+:is(.notes-list-toolbar,.sticky-collection-list-head)>.study-collection-search{align-self:center}
+.collection-export-compact-wrap .collection-export-icon{
+ display:grid!important;place-items:center;min-width:36px;width:36px;min-height:36px;height:36px;padding:0;flex:none
+}
+.collection-export-compact-wrap .collection-export-icon svg{width:18px;height:18px}
+@media(pointer:coarse),(max-width:650px){
+ .collection-export-compact-wrap .collection-export-icon{min-width:44px;width:44px;min-height:44px;height:44px}
+ :is(.term-toolbar,.notes-list-toolbar,.sticky-collection-list-head,.collection-list-header)>.collection-toolbar-actions button{min-width:44px;min-height:44px}
+}
+
+
+/* Sticky text is a small study field, not the spacious Notes canvas.
+   One modest writing gutter, with no redundant outer frame inset or
+   additional blank surface below the editable body. Applies to both
+   standalone rich Sticky and linked/queued Sticky; toolbar and actions
+   retain their existing touch dimensions and all formatting. */
+.sticky-collection-format{padding:4px}
+.sticky-collection-format .sticky-collection-editor[contenteditable]{
+ max-width:none;margin-inline:0;padding:4px 4px 6px
+}
+.sticky-collection-format .sticky-rich-fieldset .editor-surface{min-height:115px}
+
+
+/* Notes links are recognizable regardless of a theme's general accent color.
+   These are UI styles only; saved rich HTML and export rendering stay intact.
+   Read/Preview retain sanitized anchors; editing still places the caret. */
+:root{--notes-link-blue:#0754b8}
+:root.dark,:root[data-theme="Dark" i],:root[data-theme="Focus" i],:root[data-theme="Glassmorphism Dark" i]{--notes-link-blue:#a1ceff}
+:is(.notes-reader-body,.notes-draft-preview)>.rich a[href],
+:is(.notes-editor-fields,.notes-full-editor,.document:has(.doc-title-label input[aria-label="Note title"])) .tiptap a[href]{
+ color:var(--notes-link-blue)!important;
+ text-decoration:underline;
+ text-underline-offset:.14em;
+ text-decoration-thickness:from-font;
+ text-decoration-skip-ink:auto;
+}
+:is(.notes-reader-body,.notes-draft-preview)>.rich a[href] :where(span,b,strong,i,em,u,s,strike,mark,code),
+:is(.notes-editor-fields,.notes-full-editor,.document:has(.doc-title-label input[aria-label="Note title"])) .tiptap a[href] :where(span,b,strong,i,em,u,s,strike,mark,code){color:inherit!important}
+:is(.notes-reader-body,.notes-draft-preview)>.rich a[href]{cursor:pointer}
+:is(.notes-reader-body,.notes-draft-preview)>.rich a[href]:focus-visible{outline:2px solid currentColor;outline-offset:2px;border-radius:2px}
+:is(.notes-editor-fields,.notes-full-editor,.document:has(.doc-title-label input[aria-label="Note title"])) .tiptap a[href]{cursor:text}
+@media(forced-colors:active){:root,:root.dark,:root[data-theme="Dark" i],:root[data-theme="Focus" i],:root[data-theme="Glassmorphism Dark" i]{--notes-link-blue:LinkText}}
+/* Sanitization retains text but strips an unsafe href; without a destination,
+   display the anchor as ordinary text, not a falsely interactive blue link. */
+:is(.notes-reader-body,.notes-draft-preview)>.rich a:not([href]),
+:is(.notes-editor-fields,.notes-full-editor,.document:has(.doc-title-label input[aria-label="Note title"])) .tiptap a:not([href]){color:inherit;text-decoration:none;cursor:inherit}
+
+
+/* Saved Terms details: retain authored labels/HTML but visually group each
+   explicit section instead of showing one large undifferentiated paragraph. */
+.term-details .term-study-group{
+ min-width:0;border:1px solid var(--line);border-radius:8px;padding:7px 8px;background:var(--base);overflow-wrap:anywhere
+}
+.term-details .term-memory.term-study-group{
+ border-inline-start:3px solid var(--blue);background:var(--soft);border-radius:8px
+}
+.term-details .term-extra-details>.term-extra-groups{display:grid;gap:6px}
+.term-details .term-extra-details .term-study-group>.rich>:first-child{margin-top:0}
+.term-details .term-extra-details .term-study-group>.rich>:last-child{margin-bottom:0}
+
+
+/* Idle Island face: original inline vector; existing pill dimensions, hit
+   target and active/expanded status rendering are unchanged. */
+.dynamic-island.idle:not(.expanded) .island-pill>.island-idle-cat{
+ width:64px;height:20px;max-width:100%;max-height:20px;min-width:0;flex:0 1 64px;
+ color:var(--island-ink);color:color-mix(in srgb,var(--island-focus) 65%,var(--island-ink));
+ --island-cat-pupil:var(--island-surface);pointer-events:none;
+}
+.island-idle-cat[data-motion=running] .island-cat-pupil{transition:transform .17s ease-out}
+.island-idle-cat[data-motion=paused] .island-cat-pupil,.reduce-motion .island-idle-cat .island-cat-pupil{transition:none}
+@media(prefers-reduced-motion:reduce){.island-idle-cat .island-cat-pupil{transition:none!important}}
+@media(max-width:650px),(max-height:480px) and (pointer:coarse){
+ .dynamic-island.idle:not(.expanded) .island-pill>.island-idle-cat{height:22px;max-height:22px;color:#d8f1ff;--island-cat-pupil:#111113}
+}
+.dynamic-island .island-panel .island-idle-toggle{
+ display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;min-height:44px;
+ border:1px solid var(--island-edge);padding:6px 9px;border-radius:12px;text-align:left;
+}
+.island-idle-toggle-state{display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:.7rem;color:var(--island-muted)}
+.island-idle-switch{position:relative;display:inline-block;width:34px;height:20px;flex:none;border-radius:999px;background:var(--island-field);border:1px solid var(--island-edge)}
+.island-idle-switch::before{content:'';position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:var(--island-ink)}
+.island-idle-toggle[aria-checked=true] .island-idle-switch{background:var(--island-accent)}
+.island-idle-toggle[aria-checked=true] .island-idle-switch::before{left:16px;background:var(--island-on-accent)}
+@media(forced-colors:active){
+ .dynamic-island.idle:not(.expanded) .island-pill>.island-idle-cat{color:CanvasText;--island-cat-pupil:Canvas}
+ .island-idle-toggle-state{color:ButtonText}.island-idle-switch{border-color:ButtonText;background:ButtonFace}
+ .island-idle-switch::before{background:ButtonText}.island-idle-toggle[aria-checked=true] .island-idle-switch{background:Highlight}.island-idle-toggle[aria-checked=true] .island-idle-switch::before{background:HighlightText}
+}
+
+/* Temporary app-local Pomodoro break. Native modal top layer protects
+   underlying editing/operation state; no OS or browser fullscreen request. */
+dialog.focus-break-overlay[open]{
+ position:fixed;inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;
+ box-sizing:border-box;border:0;border-radius:0;box-shadow:none;background:#000;color:#fff;
+ display:grid;grid-template-rows:1fr auto 1fr;justify-items:center;align-items:center;gap:0;
+ padding:var(--safe-top,0px) var(--safe-right,0px) var(--safe-bottom,0px) var(--safe-left,0px);
+ animation:none;overflow:hidden;forced-color-adjust:none;
+}
+dialog.focus-break-overlay::backdrop{background:#000;backdrop-filter:none}
+.focus-break-clock{grid-row:2;font-variant-numeric:tabular-nums;font-size:clamp(3.5rem,min(20vw,28dvh),10rem);font-weight:300;line-height:1;letter-spacing:-.035em;white-space:nowrap;color:#fff}
+dialog.focus-break-overlay .focus-break-stop{
+ grid-row:3;align-self:start;margin-top:clamp(12px,5dvh,32px);height:64px;width:64px;min-height:44px;min-width:44px;
+ display:grid;place-items:center;padding:0;border:1px solid #777;border-radius:50%;
+ color:#fff;background:#151515;box-shadow:none;
+}
+dialog.focus-break-overlay .focus-break-stop svg{width:24px;height:24px}
+dialog.focus-break-overlay .focus-break-stop:hover{background:#333;color:#fff}
+dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #fff;outline-offset:4px}

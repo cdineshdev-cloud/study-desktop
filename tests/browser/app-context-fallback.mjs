@@ -1,3 +1,4 @@
+import {portableFixture,activateVerifiedFixture} from './portable-fixture-helper.mjs'
 import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 /** Focused actual Chromium collection touch layout; synthetic local-only fixture.
  * This does not repeat the full responsive matrix, persistence or backup suite.
@@ -36,7 +37,7 @@ try{
   page=await context.newPage();page.setDefaultTimeout(25000);page.on('pageerror',e=>errors.push(e.message))
   await page.goto(url);await page.locator('#files').waitFor();await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
   const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser')
-  await backup.locator('summary').filter({hasText:'Import older backup'}).click();await btn(backup,'Import older backup').click();await (await chooser).setFiles({name:'context-fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))});await btn(page.getByRole('dialog',{name:'Replace this desktop?'}),'Replace').click()
+  await btn(backup,'Import Study Desktop backup').click();await (await chooser).setFiles(await portableFixture(fixture,'context-fixture.json'));await activateVerifiedFixture(page)
   const tile=btn(page,'Context Terms.terms — Terms File');await tile.waitFor()
   // Finder has first refusal; fallback must not replace or duplicate it.
   await tile.click({button:'right'});const finder=page.getByRole('menu',{name:'File actions'});await finder.waitFor();assert.equal(await menu().count(),0)
@@ -74,7 +75,7 @@ try{
   }
   // A blank list area offers only real collection commands.
   const blank=win.locator('.term-scroll');await blank.click({button:'right',position:{x:15,y:Math.max(100,(await blank.boundingBox()).height-30)}});await menu().waitFor()
-  for(const label of ['Search','Add term','Export collection'])assert.ok(await item(label).isVisible(),label)
+  for(const label of ['Search','Add term','Export'])assert.ok(await item(label).isVisible(),label)
   assert.equal(await page.getByRole('menu').count(),1)
   assert.equal(await menu().getByRole('menuitem',{name:/reload|inspect|browser back/i}).count(),0)
   await item('Search').click();const input=win.getByRole('searchbox',{name:'Search terms'});await input.waitFor();assert.ok(await input.evaluate(el=>document.activeElement===el))

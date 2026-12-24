@@ -7,7 +7,7 @@ import {rasterIdentity,exactStoredRaster} from '../storage/asset-dedup'
 import Dexie,{type Table} from 'dexie'
 import {type Entry,type Asset,assertWrite,db,get,trashed,isCollection,stickyLinkedNoteId,STICKY_LABEL} from '../storage/store'
 import {inspectRaster} from '../features/media/raster-inspect'
-import {parseSelection,selectionRaw} from '../storage/library-pointer'
+import {DEFAULT_LIBRARY,isPortableName,parseSelection,selectionRaw} from '../storage/library-pointer'
 const MAX_DRAFT=16*1024*1024,MAX_TOTAL=64*1024*1024,MAX_COUNT=32
 export const RECOVERY_DB='study-desktop-recovery-v1'
 type Reservation=Readonly<{slot:string;token:symbol;revision:number}>
@@ -292,6 +292,102 @@ export async function prepareRecoveryReplacement(expectedRaw:string|null,bumpEpo
   // Hold the serialized recovery fence until the separate content transaction
   // commits. Journal checkpoint/restore/discard cannot interleave.
   if(guardedAssetDelete){checkIdentity(i);await guardedAssetDelete()}
+ })
+}
+
+
+/** Inactive library deletion must never erase (or orphan) a recovery draft
+ * from any generation. Read only bounded primary/index keys, not draft bodies
+ * or image bytes. Opening an absent journal aborts creation. */
+async function existingRecoveryConnection(signal?:AbortSignal):Promise<IDBDatabase|null>{
+ signal?.throwIfAborted()
+ return new Promise((resolve,reject)=>{
+  const r=indexedDB.open(RECOVERY_DB);let absent=false,settled=false
+  const clean=()=>signal?.removeEventListener('abort',abort)
+  const finish=(value:IDBDatabase|null)=>{if(settled){value?.close();return}settled=true;clean();resolve(value)}
+  const fail=(error:unknown)=>{if(settled)return;settled=true;clean();reject(error)}
+  const abort=()=>fail(signal?.reason??new DOMException('Compaction cancelled','AbortError'))
+  // IDB open is non-cancellable while queued. Still abort any late creation
+  // and close any late success, including after an optional budget expires.
+  r.onupgradeneeded=()=>{absent=true;r.transaction?.abort()}
+  r.onblocked=()=>fail(Error('Recovery storage is blocked; the retained library was not deleted.'))
+  r.onerror=()=>{if(absent)finish(null);else fail(Error('Recovery storage could not be verified; the retained library was not deleted.'))}
+  r.onsuccess=()=>{if(absent){r.result.close();finish(null)}else finish(r.result)}
+  signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort()
+ })
+}
+function recoveryKeyLibrary(key:IDBValidKey,indexScope?:IDBValidKey){
+ const bad=()=>Error('Recovery journal identity is unreadable; the retained library was not deleted.')
+ try{
+  if(typeof key!=='string'||key.length>2048)throw bad()
+  const outer=JSON.parse(key)
+  if(!Array.isArray(outer)||outer.length!==2||typeof outer[0]!=='string'||!validId(outer[1])||indexScope!==undefined&&indexScope!==outer[0])throw bad()
+  const scope=JSON.parse(outer[0])
+  if(!Array.isArray(scope)||scope.length!==2||typeof scope[0]!=='string'||!Number.isSafeInteger(scope[1])||scope[1]<0)throw bad()
+  const identity=JSON.parse(scope[0])
+  if(!Array.isArray(identity)||identity.length!==3||!Number.isSafeInteger(identity[2])||identity[2]<0||!((identity[0]===DEFAULT_LIBRARY&&identity[1]===null)||(isPortableName(identity[0])&&typeof identity[1]==='string'&&/^[0-9a-f]{64}$/.test(identity[1])&&identity[2]>=1)))throw bad()
+  return identity[0] as string
+ }catch{throw bad()}
+}
+function recoveryKeyPairs(source:IDBObjectStore|IDBIndex,indexed=false):Promise<{key:IDBValidKey;indexScope?:IDBValidKey}[]>{
+ return new Promise((resolve,reject)=>{
+  const rows:{key:IDBValidKey;indexScope?:IDBValidKey}[]=[],request=source.openKeyCursor()
+  request.onerror=()=>reject(request.error??Error('Recovery journal key read failed.'))
+  request.onsuccess=()=>{
+   const cursor=request.result;if(!cursor){resolve(rows);return}
+   if(rows.length>=MAX_COUNT){reject(Error('Recovery journal exceeds safe bounds; the retained library was not deleted.'));return}
+   try{rows.push({key:cursor.primaryKey,...(indexed?{indexScope:cursor.key}:{})});cursor.continue()}catch(e){reject(e)}
+  }
+ })
+}
+/** Read only bounded primary/index keys and identify every library with any
+ * unresolved draft, including orphan records and old generations. */
+async function protectedRecoveryLibraries(signal?:AbortSignal){
+ const protectedNames=new Set<string>(),connection=await existingRecoveryConnection(signal)
+ try{
+  signal?.throwIfAborted()
+  if(connection){
+   if(connection.objectStoreNames.length!==3||!['drafts','summaries','epochs'].every(t=>connection.objectStoreNames.contains(t)))throw Error('Recovery storage schema is unreadable; the retained library was not deleted.')
+   const tx=connection.transaction(['drafts','summaries','epochs'],'readonly')
+   const done=new Promise<void>((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error??Error('Recovery journal read failed.'));tx.onerror=()=>{}})
+   const abort=()=>{try{tx.abort()}catch{/* transaction may already be complete */}}
+   signal?.addEventListener('abort',abort,{once:true})
+   try{
+    if(signal?.aborted){abort();signal.throwIfAborted()}
+    const epochs=tx.objectStore('epochs'),stores=['drafts','summaries'].map(table=>tx.objectStore(table))
+    if(epochs.keyPath!=='id'||epochs.autoIncrement||epochs.indexNames.length!==0)throw Error('Recovery storage schema is unreadable; the retained library was not deleted.')
+    for(const store of stores)if(store.keyPath!=='key'||store.autoIncrement||store.indexNames.length!==1||!store.indexNames.contains('scope')||store.index('scope').keyPath!=='scope'||store.index('scope').unique||store.index('scope').multiEntry)throw Error('Recovery storage schema is unreadable; the retained library was not deleted.')
+    const reads=stores.map(store=>Promise.all([recoveryKeyPairs(store),recoveryKeyPairs(store.index('scope'),true)]))
+    const pairs=await Promise.all(reads);await done;signal?.throwIfAborted()
+    for(const [primary,indexed] of pairs){
+     const seen=new Set(primary.map(x=>x.key))
+     if(primary.length!==indexed.length||indexed.some(x=>!seen.delete(x.key)))throw Error('Recovery journal index is inconsistent; the retained library was not deleted.')
+     for(const row of indexed)protectedNames.add(recoveryKeyLibrary(row.key,row.indexScope))
+    }
+   }catch(e){await done.catch(()=>{});throw e}finally{signal?.removeEventListener('abort',abort)}
+  }
+ }finally{connection?.close()}
+ return protectedNames
+}
+/** A normal selection switch may compact only confirmed-missing metadata refs
+ * without unresolved recovery. Any unreadable/uncertain journal throws so the
+ * caller preserves every prior ref. No journal/selection writes. */
+export async function recoveryProtectedLibraryNames(check:()=>void,signal?:AbortSignal){
+ // Optional only: the normal switch already passed the serialized active
+ // recovery check, and its exclusive writer freeze excludes new app writes.
+ // This readonly abortable scan must not extend the recovery writer queue.
+ check();signal?.throwIfAborted()
+ const names=await protectedRecoveryLibraries(signal)
+ check();signal?.throwIfAborted();return names
+}
+/** Called only with the existing exclusive workspace lock plus committed
+ * writers frozen. Keep the recovery queue fenced until the IDB deletion
+ * fully settles; do not touch any recovery tables or the selection pointer. */
+export async function guardRetainedLibraryDeletion(name:string,check:()=>void,remove:()=>Promise<void>){
+ return serialize(async()=>{
+  check()
+  if((await protectedRecoveryLibraries()).has(name))throw Error('This retained library has unresolved Recovery drafts. Preserve or resolve them before deleting it.')
+  check();await remove()
  })
 }
 

@@ -1,3 +1,4 @@
+import {portableFixture,activateVerifiedFixture} from './portable-fixture-helper.mjs'
 import {collectionSearch} from '../collection-search-helper.mjs'
 import {verifyFlashcardMotion} from './flashcard-motion.mjs'
 import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
@@ -45,7 +46,7 @@ let browser,context,page,phase='launch';const results=[],errors=[],offsite=[]
 
 async function compact(page,win,id,shortId,mode,touch,width){
  const term=mode==='terms',faceSelector=term?'.term-paper':'.collection-turn-face',flipSelector=term?'.term-flip-button':'.collection-flip'
- if(term)await win.getByRole('switch',{name:'Flashcard mode'}).check();else await btn(win,'Flashcard').click()
+ await win.getByRole('switch',{name:'Flashcard mode'}).check()
  const cards=win.locator(term?'.term-flash':'.collection-concept-card.collection-flash');await cards.nth(1).waitFor()
  const first=win.locator('[data-card-id="'+shortId+'"]'),long=win.locator('[data-card-id="'+id+'"]')
  const geometry=async(card,side)=>{
@@ -81,8 +82,8 @@ try {
  const red=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=32;c.height=32;const g=c.getContext('2d');g.fillStyle='#f02040';g.fillRect(0,0,32,32);return c.toDataURL('image/png').split(',')[1]})
  fixture.assets.push({id:'flash-raster',name:'qa-flash-raster.png',mime:'image/png',data:red})
  await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
- const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await backup.locator('summary').filter({hasText:'Import older backup'}).click();await btn(backup,'Import older backup').click();await (await chooser).setFiles({name:'touch-fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))})
- const replace=page.getByRole('dialog',{name:'Replace this desktop?'});await replace.waitFor();await btn(replace,'Replace').click()
+ const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await btn(backup,'Import Study Desktop backup').click();await (await chooser).setFiles(await portableFixture(fixture,'touch-fixture.json'))
+ await activateVerifiedFixture(page);
  await btn(page,'QA Notes.notes — Notes File').waitFor()
 
 

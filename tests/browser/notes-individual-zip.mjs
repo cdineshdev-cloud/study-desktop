@@ -1,3 +1,4 @@
+import {portableFixture,activateVerifiedFixture} from './portable-fixture-helper.mjs'
 import {collectionSearch} from '../collection-search-helper.mjs'
 import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 /** Synthetic actual Chromium full collection visual export gate. No user data. */
@@ -17,7 +18,7 @@ await new Promise((ok,bad)=>server.listen(0,'127.0.0.1',ok).once('error',bad));c
 let browser,context
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 try{
- browser=await chromium.launch({headless:true});context=await browser.newContext({viewport:{width:1280,height:800},acceptDownloads:true});const page=await context.newPage();page.setDefaultTimeout(45000)
+ browser=await chromium.launch({headless:true,...(process.env.STUDY_CHROMIUM?{executablePath:process.env.STUDY_CHROMIUM,args:['--no-sandbox']}:{})});context=await browser.newContext({viewport:{width:1280,height:800},acceptDownloads:true});const page=await context.newPage();page.setDefaultTimeout(45000)
  const offOrigin=[],errors=[],pdfWorkers=[];page.on('worker',worker=>{if(worker.url().endsWith('/pdf-note-worker.js')){const record={worker,closed:false};pdfWorkers.push(record);worker.on('close',()=>record.closed=true)}});page.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith(url))offOrigin.push(r.url())});page.on('pageerror',e=>errors.push(e.message))
  const response=await page.goto(url);assert.ok(response?.ok());assertVercelFrameHeaders(response.headers());await page.locator('#desktop .finder-desktop[role="region"]').waitFor()
  await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000})
@@ -29,23 +30,23 @@ try{
  const noteTitle='தமிழ் Note',parts=420
  const fixture={version:2,entries:[
  row('notes','','notes','Export Notes'),
- row('note-a','notes','note',noteTitle,{updated:ts+3,html:'<p><strong>Unique Alpha தமிழ்</strong></p><figure data-flowchart="flow-a"></figure>'}),
+ row('note-a','notes','note',noteTitle,{updated:ts+3,label:'Networking தமிழ்',html:'<p><strong>Unique Alpha தமிழ்</strong></p><p><a href="https://example.invalid/alpha" rel="noopener noreferrer" target="_blank">Reference alpha</a></p><figure data-flowchart="flow-a"></figure>'}),
  row('note-b','notes','note',noteTitle,{updated:ts+2,html:'<p>Unique Beta தமிழ்</p>'}),
- row('note-long','notes','note','Long study',{updated:ts+1,html:Array.from({length:parts},(_,i)=>'<p>தமிழ் Study long segment '+i+'</p>').join('')}),
+ row('note-long','notes','note','Long study',{updated:ts+1,html:Array.from({length:parts},(_,i)=>i===0||i===parts-1?'<p><a href="https://example.invalid/part-'+i+'" rel="noopener noreferrer" target="_blank">தமிழ் Study long segment '+i+'</a></p>':'<p>தமிழ் Study long segment '+i+'</p>').join('')}),
  row('single','','notes','Single Notes'),row('only','single','note','Only note',{html:'<p>One note தமிழ்</p>'}),
  row('stickies','','stickies','Linked Stickies'),row('sticky-a','stickies','note','Sticky Alpha',{label:'Study Desktop Sticky Note v1',trick:'study-note-link:v1:note-b',color:'yellow',html:'<p>Unique Sticky Tamil</p><figure data-asset="red" data-media="image" data-caption="Linked raster"></figure>'}),
  row('flows','','flowcharts','Linked Flows'),row('flow-a','flows','flowchart','Flow Alpha',{answer:'flowchart LR\n A[தமிழ்] --> B[Completion]'})],
  prefs:{id:'prefs',theme:'Light',wall:'Lake',custom:'',size:74,gap:12,opacity:94,reduce:true,view:'grid',sort:'Manual',migrated:true},progress:[],positions:[],history:[],assets:[{id:'red',name:'legacy-red.png',mime:'image/png',data:red}]}
  await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
- const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await backup.locator('summary').filter({hasText:'Import older backup'}).click();await btn(backup,'Import older backup').click();await (await chooser).setFiles({name:'notes-export.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))})
- const replace=page.getByRole('dialog',{name:'Replace this desktop?'});await replace.waitFor();await btn(replace,'Replace').click()
+ const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await btn(backup,'Import Study Desktop backup').click();await (await chooser).setFiles(await portableFixture(fixture,'notes-export.json'))
+ await activateVerifiedFixture(page);
  const tile=btn(page,'Export Notes.notes — Notes File');await tile.waitFor();await tile.dblclick()
  const win=page.locator('.window.active:not([hidden])[data-entry-id="notes"]');await win.waitFor()
  await (await collectionSearch(win,'Search notes')).fill('Unique Alpha');await page.waitForFunction(()=>document.querySelectorAll('.window.active .notes-card').length===1)
- await page.evaluate(()=>{window.__notesExportCaptures=[];new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export')node.addEventListener('load',()=>{const article=node.contentDocument?.querySelector('article');if(!article)return;window.__notesExportCaptures.push({title:article.querySelector(':scope>h1')?.textContent,meta:article.querySelector(':scope>.meta')?.textContent,text:article.textContent,paragraphs:[...article.querySelectorAll(':scope>section>p')].map(p=>p.textContent),images:[...article.querySelectorAll('img')].map(i=>({alt:i.alt,src:i.getAttribute('src')}))})})}).observe(document.body,{childList:true})})
+ await page.evaluate(()=>{window.__notesExportCaptures=[];new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export')node.addEventListener('load',()=>{const article=node.contentDocument?.querySelector('article');if(!article)return;window.__notesExportCaptures.push({title:article.querySelector(':scope>h1')?.textContent,meta:article.querySelector(':scope>.meta')?.textContent,topic:article.querySelector(':scope>.note-export-topic')?.textContent,text:article.textContent,paragraphs:[...article.querySelectorAll(':scope>section>p')].map(p=>p.textContent),images:[...article.querySelectorAll('img')].map(i=>({alt:i.alt,src:i.getAttribute('src')}))})})}).observe(document.body,{childList:true})})
  async function downloadZip(scope,action='Export PNG'){
   const event=page.waitForEvent('download',{timeout:120000})
-  await btn(scope,'Export collection').click();const dlg=page.getByRole('dialog',{name:'Export collection'});await btn(dlg,action).click()
+  await btn(scope,'Export').click();const dlg=page.getByRole('dialog',{name:'Export collection'});await btn(dlg,action).click()
   const dl=await event,bytes=await readFile(await dl.path());assert.ok(dl.suggestedFilename().endsWith('.zip'));return bytes
  }
  async function members(zip){
@@ -67,9 +68,9 @@ try{
  const long=out.slice(2);assert.ok(long.length>=2,'Long note must explicitly split into sheets')
  assert.ok(long.every((v,i)=>v.name==='Long study - Sheet '+String(i+1).padStart(3,'0')+' of '+String(long.length).padStart(3,'0')+'.png'))
  const captures=await page.evaluate(()=>window.__notesExportCaptures)
- assert.ok(captures.some(c=>c.title===noteTitle&&c.text.includes('Unique Alpha தமிழ்')&&c.images.some(i=>i.src?.startsWith('data:image/svg+xml'))&&!c.text.includes('flowchart LR')))
+ assert.ok(captures.some(c=>c.title===noteTitle&&c.topic==='Networking தமிழ்'&&!c.meta&&c.text.includes('Unique Alpha தமிழ்')&&c.images.some(i=>i.src?.startsWith('data:image/svg+xml'))&&!c.text.includes('flowchart LR')))
  assert.ok(captures.some(c=>c.text.includes('Unique Sticky Tamil')&&c.images.some(i=>i.src==='data:image/png;base64,'+red)))
- const sheets=captures.filter(c=>c.title==='Long study'&&/Sheet \d+ of \d+/.test(c.meta??''))
+ const sheets=captures.filter(c=>c.title==='Long study'&&c.paragraphs.length>0&&c.paragraphs.length<parts)
  assert.deepEqual(sheets.flatMap(c=>c.paragraphs),Array.from({length:parts},(_,i)=>'தமிழ் Study long segment '+i),'every long note paragraph present once')
  // The explicit image-based PDF option is a real, independent binary
  // PDF per note. Native print remains a separate selectable-text route.
@@ -80,14 +81,17 @@ try{
  assert.ok(pdfWorkers[0].closed,'Finished export must terminate PDF worker')
 
  const endPdf=pdfZip.length-22;assert.equal(pdfZip.readUInt32LE(endPdf),0x06054b50);assert.equal(pdfZip.readUInt16LE(endPdf+10),3)
- const {PDFDocument}=require('pdf-lib');let central=pdfZip.readUInt32LE(endPdf+16)
+ const {PDFDocument,PDFName,PDFArray,PDFDict,PDFHexString}=require('pdf-lib');let central=pdfZip.readUInt32LE(endPdf+16)
  const pdfMembers=[],temp=await mkdtemp(join(tmpdir(),'study-individual-pdf-')),poppler=spawnSync('pdftoppm',['-v']).status===0
  try{
   for(let i=0;i<3;i++){
    assert.equal(pdfZip.readUInt32LE(central),0x02014b50);const n=pdfZip.readUInt16LE(central+28),l=pdfZip.readUInt32LE(central+42),name=new TextDecoder('utf-8',{fatal:true}).decode(pdfZip.subarray(central+46,central+46+n)),ln=pdfZip.readUInt16LE(l+26),len=pdfZip.readUInt32LE(l+18)
    assert.equal(pdfZip.readUInt32LE(l),0x04034b50);assert.equal(pdfZip.readUInt16LE(l+6),0x800);assert.equal(pdfZip.readUInt32LE(l+14),pdfZip.readUInt32LE(central+16));assert.equal(n,ln)
    const bytes=pdfZip.subarray(l+30+n,l+30+n+len);assert.equal(bytes.subarray(0,5).toString(),'%PDF-');assert.ok(bytes.subarray(-16).toString().includes('%%EOF'))
-   const doc=await PDFDocument.load(bytes);const pages=doc.getPageCount();assert.ok(pages>=1);assert.equal(doc.getSubject(),'Image-based note export');assert.ok(doc.getPages().every(p=>p.getWidth()>590&&p.getWidth()<600&&p.getHeight()>=840&&p.getHeight()<9000))
+   const doc=await PDFDocument.load(bytes);const pages=doc.getPageCount();const links=doc.getPages().map(p=>p.node.Annots()?.asArray().map(ref=>{const ann=doc.context.lookup(ref,PDFDict),action=ann.lookup(PDFName.of('A'),PDFDict),rect=ann.lookup(PDFName.of('Rect'),PDFArray).asArray().map(x=>Number(x.toString()));assert.equal(ann.lookup(PDFName.of('Subtype'),PDFName).toString(),'/Link');assert.equal(action.lookup(PDFName.of('S'),PDFName).toString(),'/URI');assert.ok(rect[0]>=0&&rect[1]>=0&&rect[2]>rect[0]&&rect[3]>rect[1]&&rect[2]<=p.getWidth()&&rect[3]<=p.getHeight());return action.lookup(PDFName.of('URI'),PDFHexString).decodeText()})??[])
+   if(i===0)assert.deepEqual(links.flat(),['https://example.invalid/alpha'])
+   if(i===2){assert.deepEqual(links[0],['https://example.invalid/part-0']);assert.deepEqual(links.at(-1),['https://example.invalid/part-'+(parts-1)])}
+   assert.ok(pages>=1);assert.equal(doc.getSubject(),'Image-based note export');assert.ok(doc.getPages().every(p=>p.getWidth()>590&&p.getWidth()<600&&p.getHeight()>=840&&p.getHeight()<9000))
    let ink=null,lastInk=null
    if(poppler){
     const file=join(temp,'note-'+i+'.pdf'),outbase=join(temp,'render-'+i);await writeFile(file,bytes)
@@ -107,20 +111,20 @@ try{
  assert.equal(central,endPdf)
  assert.deepEqual(pdfMembers.map(p=>p.name),[noteTitle+'.pdf',noteTitle+' (2).pdf','Long study.pdf'])
  assert.ok(pdfMembers[2].pages>3,'Long note PDF must have readable multiple pages')
- const pdfCaptures=await page.evaluate(()=>window.__notesExportCaptures),pdfSheets=pdfCaptures.filter(c=>c.title==='Long study'&&/Sheet \d+ of \d+/.test(c.meta??''))
+ const pdfCaptures=await page.evaluate(()=>window.__notesExportCaptures),pdfSheets=pdfCaptures.filter(c=>c.title==='Long study'&&c.paragraphs.length>0&&c.paragraphs.length<parts)
  assert.deepEqual(pdfSheets.flatMap(c=>c.paragraphs),Array.from({length:parts},(_,i)=>'தமிழ் Study long segment '+i))
  console.log('INDIVIDUAL_NOTES_PDF_ZIP_VERIFIED '+JSON.stringify({members:pdfMembers,zipBytes:pdfZip.length,popplerRendering:poppler,sourceParagraphs:parts,offline:true,imageBased:true}))
  // Abort after the worker has already completed two notes; the pending
  // third note must not produce a partial archive and the worker must close.
  const extraDownloads=[];const recordDownload=d=>extraDownloads.push(d.suggestedFilename());page.on('download',recordDownload)
- await btn(win,'Export collection').click();await btn(page.getByRole('dialog',{name:'Export collection'}),'Export individual PDF ZIP').click()
+ await btn(win,'Export').click();await btn(page.getByRole('dialog',{name:'Export collection'}),'Export individual PDF ZIP').click()
  await page.waitForFunction(()=>[...document.querySelectorAll('.window.active [role=status]')].some(e=>e.textContent==='Preparing note 3 of 3…'))
  assert.equal(pdfWorkers.length,2)
  await btn(win,'Cancel export').click();await page.waitForFunction(()=>[...document.querySelectorAll('.window.active [role=status]')].some(e=>e.textContent==='Export cancelled.'))
  for(let i=0;i<100&&!pdfWorkers[1].closed;i++)await new Promise(ok=>setTimeout(ok,20))
  assert.ok(pdfWorkers[1].closed,'Cancelled PDF export must terminate worker')
  await page.waitForTimeout(500);assert.deepEqual(extraDownloads,[],'Cancelled work must never download a partial archive');page.off('download',recordDownload)
- assert.ok(await btn(win,'Export collection').isEnabled())
+ assert.ok(await btn(win,'Export').isEnabled())
  console.log('PDF_WORKER_LIFECYCLE_VERIFIED two starts, two closes, cancellation no partial ZIP')
  assert.equal(await (await collectionSearch(win,'Search notes')).inputValue(),'Unique Alpha')
  await (await collectionSearch(win,'Search notes')).fill('');await page.waitForFunction(()=>document.querySelectorAll('.window.active .notes-card').length===3)

@@ -264,9 +264,8 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  // Select the untouched previous library through real retention UI, then select
  // the verified exported library again for the remaining offline browser tests.
  async function chooseRetained(target){
-  const modal=await openBackup(),select=modal.getByRole('combobox',{name:'Choose retained library',exact:true})
-  await select.waitFor({state:'visible',timeout:30000});await select.selectOption(target)
-  await click(modal,'Open retained library')
+  const modal=await openBackup(),row=modal.locator('[data-library-key='+JSON.stringify(target)+']')
+  await row.waitFor({state:'visible',timeout:30000});await row.getByRole('button',{name:/^Open /}).click()
   const confirm=page.locator('dialog[open]').last();await confirm.getByRole('heading',{name:'Open retained library?',exact:true}).waitFor()
   await reloadClick(page,()=>click(confirm,'Open library'))
  }

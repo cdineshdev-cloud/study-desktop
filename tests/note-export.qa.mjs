@@ -67,7 +67,7 @@ async function selectFile(file){
 async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
 async function backupPanel(){await click('Desktop actions');await openSettingsTileDOM('Backup & Restore',until);await until(dialog,'backup panel')}
 try{
- await build({stdin:{contents:"export * from './src/features/notes/note-export';export * from './src/storage/store';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-note-export.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
+ await build({stdin:{contents:"export * from './src/features/notes/note-export';export * from './src/features/notes/note-export-theme';export * from './src/storage/store';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-note-export.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href);await module.init()
  await test('Prepared local visual note preserves Unicode/rich structure and safe raster while stripping remote CSS/script',async()=>{
   const owner=module.fresh('notes','','QA export');await module.put(owner)
@@ -79,4 +79,20 @@ try{
   const art=result.article;assert.match(art.textContent,/தமிழ் exported/);assert.match(art.textContent,/Unknown date/);assert.ok(art.querySelector('strong'));assert.ok(art.querySelector('table'));assert.ok(art.querySelector('p[style]').style.color);assert.equal(art.querySelector('p[style]').style.backgroundImage,'');assert.equal(art.querySelector('p[style]').style.position,'')
   assert.equal(art.querySelectorAll('img').length,1);assert.equal(art.querySelector('img').src,'data:image/png;base64,'+png.toString('base64'));assert.match(art.textContent,/Image unavailable: spoof.png/);assert.match(art.textContent,/https:\/\/example.invalid\/video/);assert.equal(art.querySelector('a').hasAttribute('href'),false);assert.equal(art.querySelector('script'),null);assert.deepEqual(await module.db.entries.get(row.id),before)
  })
+ await test('Themed reading note preserves authored content and tags only, safe href, no date or blank dark-paper success',async()=>{
+  document.documentElement.dataset.theme='Dark';document.documentElement.style.setProperty('--sheet','#192131');document.documentElement.style.setProperty('--ink','#f1f4fa')
+  const owner=module.fresh('notes','','DO NOT SHOW FILE');await module.put(owner)
+  const row={...module.fresh('note',owner.id,'தமிழ் reading'),label:'Networking தமிழ்',updated:1700000000000,html:'<h2>Authored heading</h2><p><strong>Bold text</strong> <a href="https://example.invalid/a?x=1">Reference</a> <a href="javascript:alert(1)">Unsafe</a></p>'}
+  await module.put(row);const before=await module.db.entries.get(row.id),theme=module.captureReadingNoteTheme()
+  const prepared=await module.prepareNoteExport(module.get(row.id),[],new AbortController().signal,theme),a=prepared.article
+  assert.equal(a.querySelector('h1').textContent,row.name);assert.equal(a.querySelector('.note-export-topic').textContent,row.label)
+  assert.equal(a.className,'note-export-themed');assert.equal(a.style.getPropertyValue('--note-paper'),'#192131')
+  assert.equal(a.querySelector('.meta'),null);assert.doesNotMatch(a.textContent,/DO NOT SHOW FILE|Topic \/ tags|Updated|2023|https:\/\/example.invalid/)
+  assert.equal(a.querySelector('strong').textContent,'Bold text');assert.equal(a.querySelectorAll('a[href]').length,1);assert.equal(a.querySelector('a[href]').getAttribute('href'),'https://example.invalid/a?x=1');assert.match(a.textContent,/Unsafe/)
+  const blank=new Uint8ClampedArray(64*4);for(let i=0;i<blank.length;i+=4){blank[i]=25;blank[i+1]=33;blank[i+2]=49;blank[i+3]=255}assert.equal(module.visibleReadingNoteInk(blank,theme.paper,theme.ink),false)
+  for(let i=0;i<12*4;i+=4){blank[i]=241;blank[i+1]=244;blank[i+2]=250}assert.equal(module.visibleReadingNoteInk(blank,theme.paper,theme.ink),true)
+  assert.deepEqual(await module.db.entries.get(row.id),before)
+  document.documentElement.removeAttribute('data-theme');document.documentElement.removeAttribute('style')
+ })
+
 }finally{module?.db.close();console.log(JSON.stringify(results,null,2));dom.window.close();await rm(bundleDir,{recursive:true,force:true});process.exit(results.some(r=>r.status==='FAIL')?1:0)}

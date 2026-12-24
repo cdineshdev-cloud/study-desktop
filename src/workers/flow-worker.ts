@@ -10,7 +10,7 @@ scope.onmessage=async(event)=>{
   const blocked=validateDiagramSource(data.source)
   if(blocked)throw new Error(blocked)
   const {renderMermaid}=await import('../features/flowcharts/mermaid-engine')
-  const diagram=await renderMermaid(data.source,data.id)
+  const diagram=await renderMermaid(data.source,data.id,data.palette)
   scope.postMessage({kind:'result',id:data.id,diagram})
  }catch(error){scope.postMessage({kind:'error',id:data.id,message:diagramError(error)})}
 }

@@ -2,7 +2,7 @@ export type OfflinePreparation='preparing'|'ready'|'not-ready'|'update-waiting'|
 let current:OfflinePreparation='preparing'
 let activeRevision:string|undefined
 let manualCheck:undefined|(()=>Promise<string>)
-type UpdateGuard={blocked:()=>string|undefined;recovery:()=>Promise<string|undefined>;isCurrent:()=>boolean}
+type UpdateGuard={blocked:()=>string|undefined;recovery:()=>Promise<string|undefined>;isCurrent:()=>boolean;mode?:'close-only'|'reload'}
 let waitingCheck:undefined|(()=>Promise<string|undefined>)
 let safeReload:undefined|((guard:UpdateGuard)=>Promise<string>)
 const closeToUpdate='Save your work, close every Study Desktop tab and installed app window, then reopen online. A waiting update cannot be activated safely by reloading this tab.'
@@ -124,6 +124,9 @@ export function prepareOffline(){
   // atomically guarantee that another old client does not open before its
   // activation. The supported path is close-all/reopen, including old workers.
   if(waiting)return 'This window is safe to close. '+closeToUpdate
+  // Checking whether to close is deliberately read-only. If the waiting
+  // state changed while that review was open, never turn it into a reload.
+  if(guard.mode==='close-only')return 'No waiting update remains. Close this dialog to continue. You can choose Restart separately.'
   if(reg.active!==worker||controller!==worker||!activeRevision||expected!==versionPrefix+activeRevision)return 'The active release changed. Check again.'
   // Reload only the user-selected current document. No controllerchange
   // reloads, no content saves, no cache/data deletion, no worker activation.

@@ -1,3 +1,4 @@
+import {portableFixture,activateVerifiedFixture} from './portable-fixture-helper.mjs'
 import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 import assert from 'node:assert/strict'
 import {PDFDocument,PDFName,PDFRawStream,decodePDFRawStream} from 'pdf-lib'
@@ -32,6 +33,20 @@ async function database(page){
  return {entries:results[0],assets:results[1].map(a=>({id:a.id,bytes:a.blob.size}))}}finally{db.close()}})
 }
 async function waitForDatabase(page,fn){for(let n=0;n<120;n++){const data=await database(page);if(fn(data))return data;await page.waitForTimeout(100)}throw Error('Expected committed rows were not found')}
+// Inspect actual decoded RGB pixels, not just export markup or file names.
+function pixelProof(data,w,h,channels,full){
+ assert.equal(w,800);assert.equal(data.length,w*h*channels)
+ let dark=0,red=0,pink=0,blue=0,white=0
+ for(let i=0;i<data.length;i+=channels){const [r,g,b]=[data[i],data[i+1],data[i+2]];if(r<80&&g<80&&b<80)dark++;if(r>200&&g<80&&b<110)red++;if(r===255&&g===214&&b===229)pink++;if(r===213&&g===233&&b===255)blue++;if(r===255&&g===255&&b===255)white++}
+ assert.ok(dark>100&&red>1000&&white>1000&&pink>1000);assert.equal(blue>1000,full)
+ const at=(x,y)=>Array.from(data.slice((y*w+x)*channels,(y*w+x)*channels+3))
+ // Outside margin and rounded corner remain paper white; inside top edge
+ // is the saved colour, independently of author's text or image.
+ assert.deepEqual(at(4,4),[255,255,255])
+ assert.deepEqual(at(12,12),[255,255,255])
+ assert.deepEqual(at(100,15),[255,214,229])
+ return {width:w,height:h,dark,red,pink,blue,white,roundedCorner:true}
+}
 async function proofDownload(page,download,format,full){
  const bytes=await readFile(await download.path())
  assert.ok(download.suggestedFilename().endsWith('.'+format))
@@ -42,20 +57,16 @@ async function proofDownload(page,download,format,full){
   assert.equal(images.length,1)
   const w=Number(images[0].dict.get(PDFName.of('Width')).toString()),h=Number(images[0].dict.get(PDFName.of('Height')).toString())
   const pixels=decodePDFRawStream(images[0]).decode()
-  assert.equal(w,800);assert.equal(pixels.length,w*h*3)
-  let dark=0,red=0,pink=0,white=0
-  for(let i=0;i<pixels.length;i+=3){const [r,g,b]=[pixels[i],pixels[i+1],pixels[i+2]];if(r<80&&g<80&&b<80)dark++;if(r>200&&g<80&&b<110)red++;if(r===255&&g===214&&b===229)pink++;if(r===255&&g===255&&b===255)white++}
-  assert.ok(dark>100&&red>1000&&white>1000&&pink===0)
-  return {bytes:bytes.length,pages:1,width:w,height:h,dark,red,white}
+  return {bytes:bytes.length,pages:1,...pixelProof(pixels,w,h,3,full)}
  }
  assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a')
- const pixels=await page.evaluate(async base64=>{const bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:'image/png'}));const c=new OffscreenCanvas(bitmap.width,bitmap.height),ctx=c.getContext('2d');ctx.drawImage(bitmap,0,0);const data=ctx.getImageData(0,0,c.width,c.height).data;let dark=0,red=0,pink=0;for(let i=0;i<data.length;i+=4){if(data[i]<80&&data[i+1]<80&&data[i+2]<80)dark++;if(data[i]>200&&data[i+1]<80&&data[i+2]<110)red++;if(data[i]===255&&data[i+1]===214&&data[i+2]===229)pink++}bitmap.close();return {width:c.width,height:c.height,dark,red,pink}},bytes.toString('base64'))
- assert.equal(pixels.width,800);assert.ok(pixels.dark>100&&pixels.red>1000&&pixels.pink===0)
- return {bytes:bytes.length,...pixels}
+ const pixels=await page.evaluate(async base64=>{const bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:'image/png'}));const c=new OffscreenCanvas(bitmap.width,bitmap.height),ctx=c.getContext('2d');ctx.drawImage(bitmap,0,0);const data=ctx.getImageData(0,0,c.width,c.height).data;bitmap.close();return {width:c.width,height:c.height,data:Array.from(data)}},bytes.toString('base64'))
+ return {bytes:bytes.length,...pixelProof(pixels.data,pixels.width,pixels.height,4,full)}
 }
 try{
  browser=await chromium.launch({headless:true,...(process.env.STUDY_CHROMIUM?{executablePath:process.env.STUDY_CHROMIUM,args:['--no-sandbox']}:{})})
  for(const width of [1280,390]){
+  const theme=process.env.STUDY_STICKY_THEME||(width<650?'Dark':'Light')
   const touch=width<650;context=await browser.newContext({viewport:{width,height:touch?844:800},hasTouch:touch,isMobile:touch,acceptDownloads:true,reducedMotion:'reduce'})
   const page=await context.newPage();page.setDefaultTimeout(60000)
   await page.goto(url);await page.locator('#desktop .finder-desktop').waitFor()
@@ -63,26 +74,30 @@ try{
   await context.setOffline(true)
   const red=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=32;c.height=32;const g=c.getContext('2d');g.fillStyle='#f02040';g.fillRect(0,0,32,32);return c.toDataURL('image/png').split(',')[1]})
   const stamp=1700000000000,row=(id,parentId,type,name,fields={})=>({id,parentId,type,name,updated:stamp,order:stamp,...fields})
-  const fixture={version:2,entries:[row('notes','','notes','Linked note file'),row('note','notes','note','NOT_FOR_EXPORT_LINK',{html:'<p>Target note</p>'}),row('stickies','','stickies','NOT_FOR_EXPORT_FILE'),row('sticky-a','stickies','note','NOT_FOR_EXPORT_TITLE_A',{label:'Study Desktop Sticky Note v1',trick:'study-note-link:v1:note',color:'pink',html:'<h2>Own authored heading</h2>'+stickyHtml,updated:stamp+1}),row('sticky-b','stickies','note','NOT_FOR_EXPORT_TITLE_B',{label:'Study Desktop Sticky Note v1',color:'blue',html:'<p>Second authored card body</p>'})],prefs:{id:'prefs',theme:'Light',wall:'Lake',custom:'',size:74,gap:12,opacity:94,reduce:true,view:'grid',sort:'Manual',migrated:true},progress:[],positions:[],history:[],assets:[{id:'red',name:'legacy-red.png',mime:'image/png',data:red}]}
+  const fixture={version:2,entries:[row('notes','','notes','Linked note file'),row('note','notes','note','NOT_FOR_EXPORT_LINK',{html:'<p>Target note</p>'}),row('stickies','','stickies','NOT_FOR_EXPORT_FILE'),row('sticky-a','stickies','note','NOT_FOR_EXPORT_TITLE_A',{label:'Study Desktop Sticky Note v1',trick:'study-note-link:v1:note',color:'pink',html:'<h2>Own authored heading</h2>'+stickyHtml,updated:stamp+1}),row('sticky-b','stickies','note','NOT_FOR_EXPORT_TITLE_B',{label:'Study Desktop Sticky Note v1',color:'blue',html:'<p>Second authored card body</p>'})],prefs:{id:'prefs',theme,wall:'Lake',custom:'',size:74,gap:12,opacity:94,reduce:true,view:'grid',sort:'Manual',migrated:true},progress:[],positions:[],history:[],assets:[{id:'red',name:'legacy-red.png',mime:'image/png',data:red}]}
   await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
-  const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await backup.locator('summary').filter({hasText:'Import older backup'}).click();await btn(backup,'Import older backup').click();await (await chooser).setFiles({name:'sticky-fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))})
-  await btn(page.getByRole('dialog',{name:'Replace this desktop?'}),'Replace').click()
+  const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await btn(backup,'Import Study Desktop backup').click();await (await chooser).setFiles(await portableFixture(fixture,'sticky-fixture.json'))
+  await activateVerifiedFixture(page)
   await btn(page,'NOT_FOR_EXPORT_FILE.sticky — Sticky File').waitFor()
-  await page.evaluate(()=>{window.__cardContextEvents=[];document.addEventListener('contextmenu',event=>setTimeout(()=>window.__cardContextEvents.push({trusted:event.isTrusted,prevented:event.defaultPrevented}),0),true);window.__stickyCaptures=[];window.__printed=0;new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export')node.addEventListener('load',()=>{const d=node.contentDocument,a=d.querySelector('article.sticky-export');if(!a)return;node.contentWindow.print=()=>{window.__printed++};window.__stickyCaptures.push({text:a.textContent,rows:a.querySelectorAll(':scope>.sticky-export-card').length,bg:[...a.children].map(c=>c.ownerDocument.defaultView.getComputedStyle(c).backgroundColor),metadata:a.querySelectorAll(':scope>header,:scope>h1,:scope>.meta,.collection-export-group,.collection-export-field').length,heading:a.querySelector('h2')?.textContent,images:a.querySelectorAll('img').length})},true)}).observe(document.body,{childList:true})})
+  await page.evaluate(()=>{window.__cardContextEvents=[];document.addEventListener('contextmenu',event=>setTimeout(()=>window.__cardContextEvents.push({trusted:event.isTrusted,prevented:event.defaultPrevented}),0),true);window.__stickyCaptures=[];window.__printed=0;new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export')node.addEventListener('load',()=>{const d=node.contentDocument,a=d.querySelector('article.sticky-export');if(!a)return;node.contentWindow.print=()=>{window.__printed++};window.__stickyCaptures.push({text:a.textContent,rows:a.querySelectorAll(':scope>.sticky-export-card').length,styles:[...a.children].map(c=>{const s=c.ownerDocument.defaultView.getComputedStyle(c);return {bg:s.backgroundColor,ink:s.color,border:s.borderTopColor,radius:s.borderRadius}}),imageSrc:a.querySelector('img')?.src,metadata:a.querySelectorAll(':scope>header,:scope>h1,:scope>.meta,.collection-export-group,.collection-export-field').length,heading:a.querySelector('h2')?.textContent,images:a.querySelectorAll('img').length})},true)}).observe(document.body,{childList:true})})
   const tile=btn(page,'NOT_FOR_EXPORT_FILE.sticky — Sticky File');await tile.waitFor();if(touch)await tile.tap();else await tile.dblclick()
   const win=page.locator('.window.active:not([hidden])[data-entry-id="stickies"]');await win.waitFor()
   const original=await database(page),results=[]
+  assert.equal(await page.locator('html').getAttribute('data-theme'),theme)
+  await win.locator("[data-sticky-id=sticky-a]").waitFor({state:"visible"});await win.locator("[data-sticky-id=sticky-b]").waitFor({state:"visible"})
+  const actual=await win.locator('.sticky-collection-paper').evaluateAll(cards=>cards.map(c=>{const s=getComputedStyle(c);return {bg:s.backgroundColor,ink:s.color,border:s.borderTopColor,radius:s.borderRadius}}))
+  assert.deepEqual(actual.map(x=>x.bg),['rgb(255, 214, 229)','rgb(213, 233, 255)']);assert.ok(actual.every(x=>x.ink==='rgb(48, 46, 32)'&&x.radius==='8px'))
   for(const full of [true,false])for(const format of ['pdf','png']){
    await page.evaluate(()=>window.__stickyCaptures=[])
    const event=page.waitForEvent('download')
-   if(full){await btn(win,'Export collection').click();await btn(page.getByRole('dialog',{name:'Export collection'}),format==='pdf'?'Export PDF':'Export PNG').click()}
+   if(full){await btn(win,'Export').click();await btn(page.getByRole('dialog',{name:'Export collection'}),format==='pdf'?'Export PDF':'Export PNG').click()}
    else{const card=win.locator('[data-sticky-id="sticky-a"] .sticky-collection-hit');await openCardMenu(page,card,touch);await choose(page,format==='pdf'?'Save PDF':'Save PNG',touch)}
    const download=await event,proof=await proofDownload(page,download,format,full)
    const captures=await page.evaluate(()=>window.__stickyCaptures)
-   assert.ok(captures.length);for(const c of captures){assert.equal(c.metadata,0);assert.equal(c.rows,full?2:1);assert.ok(c.bg.every(x=>x==='rgb(255, 255, 255)'));assert.equal(c.heading,'Own authored heading');assert.equal(c.images,1);assert.match(c.text,/தமிழ் Alpha sticky body/);assert.doesNotMatch(c.text,/NOT_FOR_EXPORT|Standalone|Linked note:|Colour:|Updated:|saved entries/);assert.equal(c.text.includes('Second authored card body'),full)}
+   assert.ok(captures.length);for(const c of captures){assert.equal(c.metadata,0);assert.equal(c.rows,full?2:1);assert.deepEqual(c.styles,actual.slice(0,full?2:1));assert.equal(c.imageSrc,'data:image/png;base64,'+red);assert.equal(c.heading,'Own authored heading');assert.equal(c.images,1);assert.match(c.text,/தமிழ் Alpha sticky body/);assert.doesNotMatch(c.text,/NOT_FOR_EXPORT|Standalone|Linked note:|Colour:|Updated:|saved entries/);assert.equal(c.text.includes('Second authored card body'),full)}
    assert.equal(await page.evaluate(()=>window.__printed),0);results.push({format,full,proof})
   }
-  assert.deepEqual(await database(page),original);console.log('STICKY_BODY_EXPORT_NATIVE '+JSON.stringify({width,touch,offline:true,results,unchanged:true}))
+  assert.deepEqual(await database(page),original);console.log('STICKY_BODY_EXPORT_NATIVE '+JSON.stringify({width,theme,touch,offline:true,actual,results,unchanged:true}))
   await context.close();context=undefined
  }
 }finally{await context?.close();await browser?.close();server.closeAllConnections?.();await new Promise(ok=>server.close(ok))}

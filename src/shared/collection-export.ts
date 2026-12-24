@@ -4,11 +4,15 @@ import {getCollectionDraftActionsSnapshot,displayFileName,displayPath} from '../
 import {prepareNoteExport,printPreparedArticle,encodePreparedPng,measurePreparedArticle,downloadVisualBlob,VISUAL_EXPORT_MAX_HEIGHT} from '../features/notes/note-export'
 import {sanitizeDiagram} from '../features/flowcharts/mermaid-svg'
 import {linkedFlowchartIds,savedFlowchart} from '../features/flowcharts/linked-flowchart'
-import {stickyExportArticle,stickyExportCard} from './sticky-visual-export'
+import {captureTermExportAppearance,termExportArticle,termExportCard} from '../features/terms/term-visual-export'
+import {stickyExportArticle,stickyExportCard,stickyExportAppearance} from './sticky-visual-export'
 import {createPdfNoteClient} from './pdf-note-worker-client'
+import {captureReadingNoteTheme,applyReadingNoteTheme} from '../features/notes/note-export-theme'
+import type {VisualPdfLink} from './pdf-note-links'
+import {appendConceptExportDetails,type ConceptExportContent} from '../features/concepts/concept-collection-export'
 import type {RawDiagram} from '../features/flowcharts/mermaid-policy'
 
-export type CollectionExportRow={id:string;title:string;group?:string;fields?:readonly {label:string;value:string}[];richHtml?:string;linkedNotes?:readonly {title:string;html:string}[];diagram?:{source:string;raw?:RawDiagram;warning?:string}}
+export type CollectionExportRow={id:string;title:string;group?:string;concept?:ConceptExportContent;fields?:readonly {label:string;value:string}[];richHtml?:string;linkedNotes?:readonly {title:string;html:string}[];diagram?:{source:string;raw?:RawDiagram;warning?:string}}
 export type CollectionExportBuilder=(row:Entry,ctx:{signal:AbortSignal})=>Promise<CollectionExportRow>
 const MAX_ROWS=5000,MAX_IMAGES=240,MAX_MEDIA_BYTES=48*1024*1024,MAX_HTML=8_000_000,MAX_SHEETS=150,MAX_ZIP_BYTES=160*1024*1024
 const order=(a:Entry,b:Entry)=>b.updated-a.updated||a.id.localeCompare(b.id)
@@ -45,8 +49,11 @@ export async function prepareCollectionExport(ownerId:string,{buildRow,signal=ne
  const snap=snapshotCollectionExportRows(ownerId),name=displayFileName(snap.owner)
  assertCurrent(signal,snap.stillCurrent)
  if(!snap.rows.length)throw Error('This file has no saved entries to export.')
- const sticky=snap.owner.type==='stickies'
- const article=sticky?stickyExportArticle():newArticle(name,snap.rows.length+' saved entries · Full file')
+ const sticky=snap.owner.type==='stickies',terms=snap.owner.type==='deck',termAppearance=terms?captureTermExportAppearance():undefined
+ const stickyAppearance=sticky?stickyExportAppearance(snap.rows.map(row=>row.color)):undefined
+ const notes=snap.owner.type==='notes',concept=snap.owner.type==='concepts',readingTheme=notes||concept?captureReadingNoteTheme():undefined
+ const article=termAppearance?termExportArticle(termAppearance):sticky?stickyExportArticle():readingTheme?applyReadingNoteTheme(el('article'),readingTheme):newArticle(name,snap.rows.length+' saved entries · Full file')
+ if(concept)article.classList.add('concept-export')
  let images=0,imageBytes=0,htmlBytes=0
  const groups=new Map<string,HTMLElement[]>()
  for(const [index,saved] of snap.rows.entries()){
@@ -54,20 +61,35 @@ export async function prepareCollectionExport(ownerId:string,{buildRow,signal=ne
   const row=await buildRow(saved,{signal})
   if(row.id!==saved.id)throw Error('Export row identity does not match the saved item.')
   const rich=row.richHtml??saved.html??'',linked=snap.linked.get(saved.id)??[]
-  htmlBytes+=rich.length+row.title.length+(row.group?.length??0)+(row.diagram?.source.length??0)+(row.diagram?.warning?.length??0)+(row.fields?.reduce((n,f)=>n+f.label.length+f.value.length,0)??0)+linked.reduce((n,x)=>n+(x.html?.length??0)+x.name.length,0)
+  htmlBytes+=rich.length+row.title.length+(row.group?.length??0)+(row.diagram?.source.length??0)+(row.diagram?.warning?.length??0)+(row.concept?row.concept.topic.length+row.concept.memory.length+row.concept.explanation.length:0)+(row.fields?.reduce((n,f)=>n+f.label.length+f.value.length,0)??0)+linked.reduce((n,x)=>n+(x.html?.length??0)+x.name.length,0)
   if(htmlBytes>MAX_HTML)throw Error('This collection is too large for a single safe visual export. Split the collection or use a workspace backup.')
   // The original per-note renderer handles rich HTML and exact local raster
   // assets. Linked rows come from the committed snapshot, not visible UI.
-  const prepared=await prepareNoteExport({...saved,name:row.title,html:rich},linked,signal)
+  const prepared=await prepareNoteExport({...saved,name:row.title,html:rich,...(concept?{label:''}:{})},linked,signal,termAppearance?.theme??readingTheme)
   signal.throwIfAborted()
   images+=prepared.images;imageBytes+=prepared.imageBytes
   if(images>MAX_IMAGES||imageBytes>MAX_MEDIA_BYTES)throw Error('Too many image bytes for a safe full-file export; use a workspace backup or split this file.')
   const invalid=Array.from(prepared.article.querySelectorAll('.file-label')).find(x=>x.textContent?.startsWith('Image unavailable:'))
   if(invalid)throw Error('Export stopped: '+invalid.textContent+'. Restore the image first; no partial export was produced.')
+  if(termAppearance){
+   if(prepared.nonVisual)throw Error('Export stopped: a Terms attachment is unavailable. Restore it first; no partial export was produced.')
+   const body=prepared.article.querySelector<HTMLElement>(':scope>section');if(!body)throw Error('Terms export content is unavailable.')
+   article.append(termExportCard(row,body,termAppearance));continue
+  }
   if(sticky){
    if(prepared.nonVisual)throw Error('Export stopped: a sticky attachment is unavailable. Restore it first; no partial export was produced.')
    const body=prepared.article.querySelector<HTMLElement>(':scope>section');if(!body)throw Error('Sticky export body is unavailable.')
-   article.append(stickyExportCard(body));continue
+   article.append(stickyExportCard(body,stickyAppearance!(saved.color)));continue
+  }
+  if(concept){
+   if(!row.concept||prepared.nonVisual)throw Error('Export stopped: a concept attachment or content is unavailable. Restore it first; no partial export was produced.')
+   const body=prepared.article.querySelector<HTMLElement>(':scope>section');if(!body)throw Error('Concept export body is unavailable.')
+   const details=el('div');appendConceptExportDetails(details,row.concept);body.prepend(...Array.from(details.children))
+   const block=el('section',undefined,'note-export-entry collection-export-row');block.append(...Array.from(prepared.article.children));article.append(block);continue
+  }
+  if(notes){
+   if(prepared.nonVisual)throw Error('Export stopped: a saved note attachment or linked diagram is unavailable. Restore it first; no partial export was produced.')
+   const block=el('section',undefined,'note-export-entry');block.append(...Array.from(prepared.article.children));article.append(block);continue
   }
   const block=el('section',undefined,'collection-export-row')
   const group=row.group??'';let groupRows=groups.get(group);if(!groupRows){groupRows=[];groups.set(group,groupRows);if(group)block.append(el('h2',group,'collection-export-group'))}
@@ -89,7 +111,7 @@ export async function prepareCollectionExport(ownerId:string,{buildRow,signal=ne
  }
  for(const blocks of groups.values())article.append(...blocks)
  assertCurrent(signal,snap.stillCurrent)
- return {article,name,rows:snap.rows.length,stillCurrent:snap.stillCurrent,signal,sticky}
+ return {article,name,rows:snap.rows.length,stillCurrent:snap.stillCurrent,signal,terms,sticky,notes,concept}
 }
 /** ZIP STORE, UTF-8 filenames; all sheets complete before a single download. */
 const crcTable=Array.from({length:256},(_,n)=>{let c=n;for(let j=0;j<8;j++)c=(c>>>1)^((c&1)?0xedb88320:0);return c>>>0})
@@ -144,10 +166,10 @@ function uniqueNoteFileName(title:string,sheet:number,total:number,used:Set<stri
  }
  throw Error('Too many duplicate note filenames.')
 }
-async function notePngPages(article:HTMLElement,signal:AbortSignal,stillCurrent:()=>boolean,maxHeight=VISUAL_EXPORT_MAX_HEIGHT,allowTallBlock=false){
+export async function notePngPages(article:HTMLElement,signal:AbortSignal,stillCurrent:()=>boolean,maxHeight=VISUAL_EXPORT_MAX_HEIGHT,allowTallBlock=false){
  const valid=()=>!signal.aborted&&stillCurrent()
- const body=article.querySelector(':scope>section'),heading=article.querySelector(':scope>h1'),meta=article.querySelector(':scope>.meta')
- if(!body||!heading||!meta)throw Error('Note export content is unavailable.')
+ const body=article.querySelector(':scope>section'),heading=article.querySelector(':scope>h1'),meta=article.querySelector(':scope>.note-export-topic,:scope>.meta')
+ if(!body||!heading)throw Error('Note export content is unavailable.')
  const layout=await measurePreparedArticle(article);assertCurrent(signal,stillCurrent)
  if(layout.height<=maxHeight)return [article]
  // A note longer than one canvas is divided at complete authored block boundaries.
@@ -158,7 +180,8 @@ async function notePngPages(article:HTMLElement,signal:AbortSignal,stillCurrent:
  const measured=await measurePreparedArticle(article,'article > section > *');assertCurrent(signal,stillCurrent)
  if(measured.blocks.length!==blocks.length)throw Error('Note sheet layout mismatch.')
  const groups:Element[][]=[];let group:Element[]=[],height=0
- const reserve=allowTallBlock?Math.max(140,Math.ceil(layout.blocks[1].bottom)+70):Math.max(260,Math.ceil(layout.blocks[1].bottom)+120)
+ const headerBottom=layout.blocks[Array.from(article.children).indexOf(body)-1]?.bottom??0
+ const reserve=allowTallBlock?Math.max(140,Math.ceil(headerBottom)+70):Math.max(260,Math.ceil(headerBottom)+120)
  for(let i=0;i<blocks.length;i++){
   const b=measured.blocks[i],next=measured.blocks[i+1],h=allowTallBlock?Math.ceil(Math.max(b.bottom-b.top,next?next.top-b.top:0))+4:Math.ceil(b.bottom-b.top)+32
   if(h>VISUAL_EXPORT_MAX_HEIGHT-reserve)throw Error('One note block is too large for a safe image export. Use Print / Save as PDF; nothing was cropped.')
@@ -174,10 +197,9 @@ async function notePngPages(article:HTMLElement,signal:AbortSignal,stillCurrent:
  const pages:HTMLElement[]=[]
  for(const [i,nodes] of groups.entries()){
   if(!valid())throw Error('Export cancelled or changed.')
-  const page=el('article'),details=meta.cloneNode(true) as HTMLElement,section=el('section')
-  details.append(document.createTextNode('  ·  Sheet '+(i+1)+' of '+groups.length))
+  const page=article.cloneNode(false) as HTMLElement,section=body.cloneNode(false) as HTMLElement
   section.append(...nodes.map(n=>n.cloneNode(true)))
-  page.append(heading.cloneNode(true),details,section);pages.push(page)
+  page.append(heading.cloneNode(true));if(meta)page.append(meta.cloneNode(true));page.append(section);pages.push(page)
  }
  return pages
 }
@@ -189,7 +211,7 @@ async function exportNotesVisualZip(ownerId:string,format:'png'|'pdf',{signal=ne
  if(snap.owner.type!=='notes')throw Error('Individual visual ZIP is available for Notes collections.')
  if(!snap.rows.length)throw Error('This file has no saved notes to export.')
  if(snap.rows.length>MAX_SHEETS)throw Error('Too many notes for a safe visual ZIP. Split the collection or use full-file PDF.')
- const valid=()=>!signal.aborted&&snap.stillCurrent(),files:NamedVisual[]=[],used=new Set<string>()
+ const valid=()=>!signal.aborted&&snap.stillCurrent(),files:NamedVisual[]=[],used=new Set<string>(),readingTheme=captureReadingNoteTheme()
  const pdf=format==='pdf'?createPdfNoteClient(signal):undefined
  let bytes=0,images=0,imageBytes=0,htmlBytes=0,pageCount=0
  try{for(const [index,row] of snap.rows.entries()){
@@ -197,7 +219,7 @@ async function exportNotesVisualZip(ownerId:string,format:'png'|'pdf',{signal=ne
   const linked=snap.linked.get(row.id)??[]
   htmlBytes+=(row.html?.length??0)+row.name.length+linked.reduce((n,x)=>n+(x.html?.length??0)+x.name.length,0)
   if(htmlBytes>MAX_HTML)throw Error('This collection is too large for a safe visual ZIP. Use a workspace backup or split the file.')
-  const prepared=await prepareNoteExport(row,linked,signal);assertCurrent(signal,snap.stillCurrent)
+  const prepared=await prepareNoteExport(row,linked,signal,readingTheme);assertCurrent(signal,snap.stillCurrent)
   images+=prepared.images;imageBytes+=prepared.imageBytes
   if(images>MAX_IMAGES||imageBytes>MAX_MEDIA_BYTES)throw Error('Too many image bytes for a safe full-file export; use a workspace backup or split this file.')
   if(prepared.nonVisual)throw Error('Export stopped: '+(prepared.article.querySelector('.file-label')?.textContent||'A linked attachment is unavailable')+'. Restore the attachment first; no partial export was produced.')
@@ -206,8 +228,9 @@ async function exportNotesVisualZip(ownerId:string,format:'png'|'pdf',{signal=ne
   if(pdf)await pdf.begin(title(row))
   for(const [i,page] of pages.entries()){
    assertCurrent(signal,snap.stillCurrent)
-   const png=await encodePreparedPng(page,valid);if(!png)throw Error('Export cancelled or changed.')
-   if(pdf){await pdf.page(await png.arrayBuffer());assertCurrent(signal,snap.stillCurrent)}else{files.push({name:uniqueNotePngName(title(row),i+1,pages.length,used),blob:png});bytes+=png.size}
+   let links:readonly VisualPdfLink[]=[]
+   const png=await encodePreparedPng(page,valid,pdf?value=>{links=value}:undefined);if(!png)throw Error('Export cancelled or changed.')
+   if(pdf){await pdf.page(await png.arrayBuffer(),links);assertCurrent(signal,snap.stillCurrent)}else{files.push({name:uniqueNotePngName(title(row),i+1,pages.length,used),blob:png});bytes+=png.size}
    if(files.length>MAX_SHEETS||bytes>MAX_ZIP_BYTES)throw Error('Too many visual files or bytes. Split the collection or use full-file PDF.')
   }
   if(pdf){
@@ -222,6 +245,59 @@ async function exportNotesVisualZip(ownerId:string,format:'png'|'pdf',{signal=ne
  return {notes:snap.rows.length,files:files.length,bytes:zip.size}
  }finally{pdf?.dispose()}
 }
+/** Notes-only direct local download. Every sheet uses the same captured
+ * reading palette and actual link fragment rectangles for PDF URI annotations. */
+export async function exportReadingPages(pages:readonly HTMLElement[],name:string,format:'pdf'|'png',signal:AbortSignal,stillCurrent:()=>boolean){
+ if(!pages.length||pages.length>MAX_SHEETS)throw Error('Too many note pages. Split the Notes file or use printable PDF.')
+ const valid=()=>!signal.aborted&&stillCurrent(),pdf=format==='pdf'?createPdfNoteClient(signal):undefined,sheets:Blob[]=[];let bytes=0
+ try{
+  if(pdf)await pdf.begin(name.slice(0,1000))
+  for(const page of pages){
+   assertCurrent(signal,stillCurrent);let links:readonly VisualPdfLink[]=[]
+   const png=await encodePreparedPng(page,valid,pdf?value=>{links=value}:undefined);if(!png)throw Error('Export cancelled or changed.')
+   if(pdf){await pdf.page(await png.arrayBuffer(),links);assertCurrent(signal,stillCurrent)}else{sheets.push(png);bytes+=png.size;if(bytes>MAX_ZIP_BYTES)throw Error('Too many PNG sheet bytes. Split the Notes file.')}
+  }
+  assertCurrent(signal,stillCurrent)
+  if(pdf){const data=await pdf.finish();assertCurrent(signal,stillCurrent);downloadVisualBlob(new Blob([data],{type:'application/pdf'}),fileName(name,'pdf'))}
+  else if(sheets.length===1)downloadVisualBlob(sheets[0],fileName(name,'png'))
+  else{const zip=await zipPngSheets(sheets,name);assertCurrent(signal,stillCurrent);downloadVisualBlob(zip,fileName(name+'-PNG-sheets','zip'))}
+  return {nonVisual:0,pages:pages.length}
+ }finally{pdf?.dispose()}
+}
+export async function exportReadingNoteVisual(entry:Entry,linked:readonly Entry[],format:'pdf'|'png',stillCurrent=()=>true,signal=new AbortController().signal){
+ const diagramIds=[...new Set([entry,...linked].flatMap(row=>linkedFlowchartIds(row.html??'')))],snapshot=signature(diagramIds.map(id=>[id,savedFlowchart(id)??null]))
+ const valid=()=>!signal.aborted&&!unsaved()&&stillCurrent()&&get(entry.id)===entry&&!trashed(entry.id)&&snapshot===signature(diagramIds.map(id=>[id,savedFlowchart(id)??null]))
+ assertCurrent(signal,valid)
+ const prepared=await prepareNoteExport(entry,linked,signal,captureReadingNoteTheme());assertCurrent(signal,valid)
+ if(prepared.nonVisual)throw Error('A saved note attachment or linked diagram is unavailable. Restore it first; nothing was downloaded.')
+ const pages=await notePngPages(prepared.article,signal,valid,format==='pdf'?1100:VISUAL_EXPORT_MAX_HEIGHT,format==='pdf')
+ return exportReadingPages(pages,title(entry),format,signal,valid)
+}
+export async function exportReadingCollectionArticle(article:HTMLElement,name:string,format:'pdf'|'png',signal:AbortSignal,stillCurrent:()=>boolean){
+ const max=format==='pdf'?1100:VISUAL_EXPORT_MAX_HEIGHT,layout=await measurePreparedArticle(article);assertCurrent(signal,stillCurrent)
+ if(layout.height<=max)return exportReadingPages([article],name,format,signal,stillCurrent)
+ const notes=Array.from(article.children)
+ if(layout.blocks.length!==notes.length)throw Error('Notes collection layout mismatch.')
+ const pages:HTMLElement[]=[],limit=max-160
+ let page=article.cloneNode(false) as HTMLElement,used=0
+ const flush=()=>{if(page.children.length){pages.push(page);page=article.cloneNode(false) as HTMLElement;used=0}}
+ for(const [i,note] of notes.entries()){
+  assertCurrent(signal,stillCurrent)
+  const block=layout.blocks[i],h=Math.ceil(block.bottom-block.top)+32
+  if(h>limit){
+   flush()
+   const one=article.cloneNode(false) as HTMLElement;one.append(...Array.from(note.children,n=>n.cloneNode(true)))
+   pages.push(...await notePngPages(one,signal,stillCurrent,max,format==='pdf'))
+  }else{
+   if(page.children.length&&used+h>limit)flush()
+   page.append(note.cloneNode(true));used+=h
+  }
+  if(pages.length>MAX_SHEETS)throw Error('Too many note pages. Split the Notes file or use printable PDF.')
+ }
+ flush()
+ return exportReadingPages(pages,name,format,signal,stillCurrent)
+}
+
 /** Sticky visual pages contain only authored body blocks. Small cards stay
  * intact. Long cards split on complete rich blocks; indivisible oversized
  * blocks fail closed rather than losing text or images. */
@@ -277,8 +353,11 @@ export async function exportStickyArticleVisual(article:HTMLElement,name:string,
   throw error
  }finally{pdf?.dispose()}
 }
-export async function exportCollectionVisual(ownerId:string,format:'pdf'|'png',options:{buildRow:CollectionExportBuilder;signal?:AbortSignal}){
+export async function exportCollectionVisual(ownerId:string,format:'pdf'|'png'|'print',options:{buildRow:CollectionExportBuilder;signal?:AbortSignal}){
  const p=await prepareCollectionExport(ownerId,options),valid=()=>!p.signal.aborted&&p.stillCurrent();assertCurrent(p.signal,p.stillCurrent)
+ if(format==='print'){if(!p.notes&&!p.concept&&!p.terms)throw Error('Printable export is only available for Notes, Terms and Concepts collections.');if(!await printPreparedArticle(p.article,valid))throw Error('Export cancelled or changed.');return}
+ if(p.notes||p.concept)return exportReadingCollectionArticle(p.article,p.name,format,p.signal,p.stillCurrent)
+ if(p.terms){const {termVisualPages}=await import('../features/terms/term-export-pages');return exportReadingPages(await termVisualPages(p.article,format,p.signal,p.stillCurrent),p.name,format,p.signal,p.stillCurrent)}
  if(p.sticky)return exportStickyArticleVisual(p.article,p.name,format,p.signal,p.stillCurrent)
  if(format==='pdf'){if(!await printPreparedArticle(p.article,valid))throw Error('Export cancelled or changed.');return}
  const layout=await measurePreparedArticle(p.article);assertCurrent(p.signal,p.stillCurrent)

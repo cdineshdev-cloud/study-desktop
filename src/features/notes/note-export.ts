@@ -1,10 +1,15 @@
 /** User-triggered local document export. No remote resources, scripts or new
  * persistence; the saved note remains the input. */
+import {CONCEPT_EXPORT_STYLE} from '../concepts/concept-collection-export'
 import {type Entry,clean,db,link,title} from '../../storage/store'
 import {rasterMime} from '../../shared/common'
 import {tamilExportFontCss} from '../../shared/tamil-font'
 import {PNG_MARKER_SIZE,visiblePngMarker,visiblePngInk} from './png-render-validation'
 import {LINKED_FLOWCHART_SELECTOR,savedFlowchart,renderLinkedFlowchart} from '../flowcharts/linked-flowchart'
+import {showPaperTitle} from '../sticky/sticky-text'
+import {applyReadingNoteTheme,noteExportPaper,visibleReadingNoteInk,type ReadingNoteTheme} from './note-export-theme'
+import {safePdfLinkUrl,MAX_PDF_LINKS_PER_PAGE,type VisualPdfLink} from '../../shared/pdf-note-links'
+import {TERM_VISUAL_EXPORT_STYLE} from '../terms/term-visual-export-style'
 const WIDTH=800,MAX_HEIGHT=12000,MAX_PIXELS=12_000_000,MAX_HTML=1_000_000,MAX_IMAGES=80,MAX_IMAGE_BYTES=12*1024*1024
 export const VISUAL_EXPORT_STYLE=`
 *{box-sizing:border-box}
@@ -52,16 +57,36 @@ figcaption{font-size:9pt;color:#566375;line-height:1.4;margin:.45em 0 0;white-sp
 /* Sticky-only visual export: just the authored body in compact paper boxes.
    Ordinary Notes/other collection articles keep their existing styles. */
 article.sticky-export{padding:12px;background:#fff;color:#302e20}
-article.sticky-export>.sticky-export-card{display:flow-root;min-width:0;padding:14px 18px;margin:0 0 12px;border:1px solid #d6d9de;border-radius:8px;background:#fff;color:#20232a;overflow-wrap:anywhere}
-article.sticky-export>.sticky-export-card:last-child{margin-bottom:0;border:1px solid #d6d9de}
+article.sticky-export>.sticky-export-card{display:flow-root;min-width:0;padding:14px 18px;margin:0 0 12px;border:1px solid #68532340;border-radius:8px;background:#fff3aa;color:#302e20;overflow-wrap:anywhere}
+article.sticky-export>.sticky-export-card:last-child{margin-bottom:0;border-width:1px;border-style:solid}
 .sticky-export-card>:first-child{margin-top:0}
 .sticky-export-card>:last-child{margin-bottom:0}
 .sticky-export-card figure{break-inside:avoid}
+
+/* Only Notes reading exports inherit the selected app theme. The isolated
+   document uses opaque paper tokens, not app chrome, wallpaper or metadata. */
+article.note-export-themed{background:var(--note-paper);color:var(--note-ink);font-size:12pt;line-height:1.72;padding:40px 48px}
+article.note-export-themed>h1,article.note-export-themed .note-export-entry>h1{font-size:25pt;line-height:1.24;letter-spacing:-.025em;color:var(--note-ink);font-weight:750;margin:0 0 12px}
+article.note-export-themed .note-export-topic{display:inline-block;background:var(--note-soft);color:var(--note-ink);font-size:10pt;font-weight:550;line-height:1.4;padding:4px 10px;border-radius:999px;margin:0 0 15px;white-space:pre-wrap;overflow-wrap:anywhere}
+article.note-export-themed .note-export-entry{display:flow-root;border-bottom:1px solid var(--note-line);padding:0 0 25px;margin:0 0 26px}
+article.note-export-themed .note-export-entry:last-child{border:0;margin:0;padding:0}
+article.note-export-themed :is(h1,h2,h3,h4,h5,h6){color:var(--note-ink)}
+article.note-export-themed .note-export-body>p{margin:0 0 .9em}
+article.note-export-themed .note-export-body>:first-child{margin-top:0}
+article.note-export-themed a{color:var(--note-link);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px}
+article.note-export-themed :is(code,pre,blockquote,th,.linked-paper){background:var(--note-soft);color:var(--note-ink)}
+article.note-export-themed pre code{background:none}
+article.note-export-themed :is(pre,td,th,hr,.file-label,.linked-paper){border-color:var(--note-line)}
+article.note-export-themed :is(blockquote,.linked-paper){border-inline-start-color:var(--note-accent)}
+article.note-export-themed figcaption{color:var(--note-muted)}
+article.note-export-themed .linked-paper h3{color:var(--note-ink)}
+article.note-export-themed input[type=checkbox]{accent-color:var(--note-accent)}
 
 @media print{
  @page{margin:15mm}
  article{padding:0;width:auto}
  article.sticky-export{padding:0}
+ article.note-export-themed{padding:0}
  article.sticky-export>.sticky-export-card{break-inside:auto;box-decoration-break:clone}
  figure img,.collection-export-row>img{max-height:222mm;object-fit:contain}
  pre{break-inside:auto}
@@ -70,23 +95,31 @@ article.sticky-export>.sticky-export-card:last-child{margin-bottom:0;border:1px 
  .linked-paper{break-inside:auto}
  body{print-color-adjust:exact;-webkit-print-color-adjust:exact}
 }
-`
+`+TERM_VISUAL_EXPORT_STYLE
 const CSS_PROPS=['color','background-color','font-size','font-weight','font-style','text-decoration','text-align','margin-left','font-family','white-space'] as const
 const safeFile=(name:string,ext:string)=>(name.trim().replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g,'_').slice(0,120)||'Note')+'.'+ext
 function bounded<T>(p:Promise<T>,message:string,ms=15000){let alarm:ReturnType<typeof setTimeout>;return Promise.race([p,new Promise<never>((_,reject)=>{alarm=setTimeout(()=>reject(Error(message)),ms)})]).finally(()=>clearTimeout(alarm!))}
 function dataUrl(blob:Blob){return bounded(new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(Error('Unable to read an attachment.'));reader.readAsDataURL(blob)}),'Attachment read timed out.')}
 function makeLabel(text:string){const p=document.createElement('div');p.className='file-label';p.textContent=text;return p}
-export async function prepareNoteExport(entry:Entry,linked:readonly Entry[]=[],signal=new AbortController().signal){
+export async function prepareNoteExport(entry:Entry,linked:readonly Entry[]=[],signal=new AbortController().signal,readingTheme?:ReadingNoteTheme){
  const html=entry.html??'';if(html.length+linked.reduce((size,x)=>size+(x.html?.length??0)+x.name.length,0)>MAX_HTML)throw Error('This note is too large for visual export. Export a workspace backup to keep all content.')
  const article=document.createElement('article'),heading=document.createElement('h1'),meta=document.createElement('p'),body=document.createElement('section')
- heading.textContent=title(entry);meta.className='meta';const date=new Date(entry.updated);meta.textContent=[Number.isFinite(date.getTime())?date.toLocaleDateString():'Unknown date',entry.label??''].filter(Boolean).join('  ·  ')
- body.innerHTML=clean(html);article.append(heading,meta,body)
- if(linked.length){const h=document.createElement('h2');h.textContent='Sticky Notes';body.append(h);for(const sticky of linked){const paper=document.createElement('section'),label=document.createElement('h3'),content=document.createElement('div');paper.className='linked-paper';label.textContent=title(sticky);content.innerHTML=clean(sticky.html??'');paper.append(label,content);body.append(paper)}}
+ heading.textContent=title(entry)
+ body.innerHTML=clean(html)
+ if(readingTheme){
+  applyReadingNoteTheme(article,readingTheme);body.className='note-export-body';article.append(heading)
+  if(entry.label?.trim()){meta.className='note-export-topic';meta.textContent=entry.label;article.append(meta)}
+  article.append(body)
+ }else{
+  meta.className='meta';const date=new Date(entry.updated);meta.textContent=[Number.isFinite(date.getTime())?date.toLocaleDateString():'Unknown date',entry.label??''].filter(Boolean).join('  ·  ')
+  article.append(heading,meta,body)
+ }
+ if(linked.length){const h=document.createElement('h2');h.textContent='Sticky Notes';body.append(h);for(const sticky of linked){const paper=document.createElement('section'),label=document.createElement('h3'),content=document.createElement('div');paper.className='linked-paper';label.textContent=title(sticky);content.innerHTML=clean(sticky.html??'');if(!readingTheme||showPaperTitle(sticky))paper.append(label);paper.append(content);body.append(paper)}}
  // Whitelist inline presentation properties; never allow source-bearing CSS
  // values, arbitrary URLs, custom properties or document-position tricks.
  for(const element of body.querySelectorAll<HTMLElement>('*')){
   if(element.hasAttribute('style')){const declarations=CSS_PROPS.map(p=>[p,element.style.getPropertyValue(p)] as const);element.removeAttribute('style');for(const [p,v] of declarations)if(v&&!/[{};]|url\s*\(|expression\s*\(|@import/i.test(v))element.style.setProperty(p,v)}
-  if(element.tagName==='A'){const href=link(element.getAttribute('href')??'');element.removeAttribute('href');if(href){const u=document.createElement('span');u.textContent=' ('+href+')';element.append(u)}}
+  if(element.tagName==='A'){const href=link(element.getAttribute('href')??'');element.removeAttribute('href');if(href){if(readingTheme){const safe=safePdfLinkUrl(href);if(!safe)throw Error('A saved link exceeds visual export safety limits.');element.setAttribute('href',safe)}else{const u=document.createElement('span');u.textContent=' ('+href+')';element.append(u)}}}
   if(element.tagName==='INPUT'){if(element.getAttribute('type')!=='checkbox'){element.remove();continue}element.setAttribute('disabled','');element.removeAttribute('value')}
  }
  let images=0,total=0,nonVisual=0
@@ -102,7 +135,7 @@ export async function prepareNoteExport(entry:Entry,linked:readonly Entry[]=[],s
    if(row&&diagram){
     if(++images>MAX_IMAGES||(total+=new TextEncoder().encode(diagram.svg).length)>MAX_IMAGE_BYTES)throw Error('Too many or too-large images for visual export. Export a workspace backup instead.')
     const image=document.createElement('img');image.alt=title(row)+' diagram';image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(diagram.svg);image.style.width='100%';image.style.height='auto'
-    const label=document.createElement('figcaption');label.textContent='Linked flowchart: '+title(row);figure.replaceChildren(image,label)
+    const label=document.createElement('figcaption');label.textContent=readingTheme?title(row):'Linked flowchart: '+title(row);figure.replaceChildren(image,label)
    }else{nonVisual++;figure.replaceChildren(makeLabel(row?'Linked flowchart preview unavailable: '+title(row):'Linked flowchart unavailable.'))}
    for(const attr of Array.from(figure.attributes))if(attr.name.startsWith('data-'))figure.removeAttribute(attr.name)
    continue
@@ -124,7 +157,7 @@ export async function prepareNoteExport(entry:Entry,linked:readonly Entry[]=[],s
 }
 function docHtml(article:HTMLElement,style:string){return '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; font-src data:; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"><style>'+style+'</style></head><body>'+article.outerHTML+'</body></html>'}
 async function mountFrame(article:HTMLElement){
- const fontCss=await tamilExportFontCss(article.textContent??''),style=fontCss+VISUAL_EXPORT_STYLE
+ const fontCss=await tamilExportFontCss(article.textContent??''),style=fontCss+VISUAL_EXPORT_STYLE+CONCEPT_EXPORT_STYLE
  const frame=document.createElement('iframe');frame.setAttribute('sandbox','allow-same-origin allow-modals');frame.title='Local note export';frame.tabIndex=-1;frame.setAttribute('aria-hidden','true')
  Object.assign(frame.style,{position:'fixed',left:'-10000px',top:'0',width:WIDTH+'px',height:'800px',border:'0',pointerEvents:'none'})
  try{
@@ -161,6 +194,32 @@ export async function printNotePdf(entry:Entry,stillCurrent=()=>true,linked:read
 /** Alternate DOM renderer for engines that do not support SVG
  * foreignObject. Only the already isolated, sanitized, self-contained article
  * is passed in. A fallback must prove visible heading and local image pixels. */
+function hasHeadingInk(data:Uint8ClampedArray,article:HTMLElement){
+ return article.classList.contains('note-export-themed')?visibleReadingNoteInk(data,noteExportPaper(article),article.style.getPropertyValue('--note-ink')):visiblePngInk(data)
+}
+function verifyVisualImagePixels(article:HTMLElement,result:HTMLCanvasElement,offsetY=0){
+ // Compare downsampled opaque source pixels to the rendered image region.
+ // This catches primary or fallback renderers silently dropping local photos
+ // or diagrams, while allowing ordinary rasterization/readback differences.
+  const originalBounds=article.getBoundingClientRect(),sampleSize=16,images=Array.from(article.querySelectorAll('img')),height=result.height-offsetY
+  if(!images.length)return
+  const reference=document.createElement('canvas'),rendered=document.createElement('canvas')
+  reference.width=reference.height=rendered.width=rendered.height=sampleSize
+  const rg=reference.getContext('2d'),gg=rendered.getContext('2d');if(!rg||!gg)throw Error('Cannot verify local image pixels.')
+  try{for(const img of images){
+   const b=img.getBoundingClientRect(),x=b.left-originalBounds.left,y=b.top-originalBounds.top,w=b.width,h=b.height
+   if(w<1||h<1||x<-.25||y<-.25||x+w>WIDTH+.25||y+h>height+.25)throw Error('Visual PNG could clip a local image.')
+   rg.clearRect(0,0,sampleSize,sampleSize);gg.clearRect(0,0,sampleSize,sampleSize)
+   rg.drawImage(img,0,0,sampleSize,sampleSize);gg.drawImage(result,x,y+offsetY,w,h,0,0,sampleSize,sampleSize)
+   const a=rg.getImageData(0,0,sampleSize,sampleSize).data,bits=gg.getImageData(0,0,sampleSize,sampleSize).data
+   let opaque=0,matches=0,sum=0
+   for(let i=0;i<a.length;i+=4)if(a[i+3]>=240){
+    const delta=Math.max(Math.abs(a[i]-bits[i]),Math.abs(a[i+1]-bits[i+1]),Math.abs(a[i+2]-bits[i+2]))
+    opaque++;sum+=delta;if(delta<=45&&bits[i+3]>=224)matches++
+   }
+   if(opaque&&((matches/opaque)<.70||sum/opaque>32))throw Error('Visual PNG did not preserve a local image or diagram.')
+  }}finally{reference.width=reference.height=rendered.width=rendered.height=0}
+}
 async function renderRichArticleFallback(article:HTMLElement,height:number,stillCurrent:()=>boolean){
  const doc=article.ownerDocument,images=Array.from(article.querySelectorAll('img'))
  if(images.some(img=>!img.src.startsWith('data:')||!img.complete||!img.naturalWidth))throw Error('A local image is not available for PNG export.')
@@ -168,7 +227,7 @@ async function renderRichArticleFallback(article:HTMLElement,height:number,still
  if(!stillCurrent())return null
  const fontCss=doc.fonts&&Array.from(doc.fonts).some(face=>face.family.includes('Study Desktop Tamil'))
  const task=html2canvas(article,{
-  foreignObjectRendering:false,backgroundColor:'#fff',scale:1,width:WIDTH,height,x:0,y:0,
+  foreignObjectRendering:false,backgroundColor:noteExportPaper(article),scale:1,width:WIDTH,height,x:0,y:0,
   windowWidth:WIDTH,windowHeight:doc.defaultView?.innerHeight??800,scrollX:0,scrollY:0,
   logging:false,allowTaint:false,useCORS:false,imageTimeout:15000,removeContainer:true,
   onclone:async(clone,clonedArticle)=>{
@@ -189,31 +248,32 @@ async function renderRichArticleFallback(article:HTMLElement,height:number,still
  try{
   if(!stillCurrent()){result.width=result.height=0;return null}
   if(result.width!==WIDTH||result.height!==height)throw Error('Alternate PNG dimensions changed.')
-  const context=result.getContext('2d');if(!context||!visiblePngInk(context.getImageData(0,0,WIDTH,Math.min(height,220)).data))throw Error('Alternate PNG has no visible document heading.')
-  // Compare downsampled opaque source pixels to the rendered image region.
-  // This catches an alternate renderer silently dropping local photos/diagrams,
-  // while permitting ordinary rasterization rounding and small readback noise.
-  const originalBounds=article.getBoundingClientRect(),sampleSize=16
-  const reference=document.createElement('canvas'),rendered=document.createElement('canvas')
-  reference.width=reference.height=rendered.width=rendered.height=sampleSize
-  const rg=reference.getContext('2d'),gg=rendered.getContext('2d');if(!rg||!gg)throw Error('Cannot verify local image pixels.')
-  try{for(const img of images){
-   const b=img.getBoundingClientRect(),x=b.left-originalBounds.left,y=b.top-originalBounds.top,w=b.width,h=b.height
-   if(w<1||h<1||x<-.25||y<-.25||x+w>WIDTH+.25||y+h>height+.25)throw Error('Alternate PNG could clip a local image.')
-   rg.clearRect(0,0,sampleSize,sampleSize);gg.clearRect(0,0,sampleSize,sampleSize)
-   rg.drawImage(img,0,0,sampleSize,sampleSize);gg.drawImage(result,x,y,w,h,0,0,sampleSize,sampleSize)
-   const a=rg.getImageData(0,0,sampleSize,sampleSize).data,bits=gg.getImageData(0,0,sampleSize,sampleSize).data
-   let opaque=0,matches=0,sum=0
-   for(let i=0;i<a.length;i+=4)if(a[i+3]>=240){
-    const delta=Math.max(Math.abs(a[i]-bits[i]),Math.abs(a[i+1]-bits[i+1]),Math.abs(a[i+2]-bits[i+2]))
-    opaque++;sum+=delta;if(delta<=45&&bits[i+3]>=224)matches++
-   }
-   if(opaque&&((matches/opaque)<.70||sum/opaque>32))throw Error('Alternate PNG did not preserve a local image or diagram.')
-  }}finally{reference.width=reference.height=rendered.width=rendered.height=0}
+  const context=result.getContext('2d');if(!context||!hasHeadingInk(context.getImageData(0,0,WIDTH,Math.min(height,220)).data,article))throw Error('Alternate PNG has no visible document heading.')
+  verifyVisualImagePixels(article,result)
   return result
  }catch(error){result.width=result.height=0;throw error}
 }
-export async function encodePreparedPng(preparedArticle:HTMLElement,stillCurrent=()=>true):Promise<Blob|null>{
+/** Read the exact mounted page's link fragments, not approximate character
+ * widths. Wrapped links get one annotation per line; safe URLs only. */
+function measuredPdfLinks(article:HTMLElement,height:number):VisualPdfLink[]{
+ const box=article.getBoundingClientRect(),links:VisualPdfLink[]=[]
+ for(const anchor of article.querySelectorAll<HTMLAnchorElement>('a[href]')){
+  const uri=safePdfLinkUrl(anchor.getAttribute('href')??'');if(!uri)throw Error('A saved link cannot be exported safely.')
+  let fragments=0
+  for(const r of Array.from(anchor.getClientRects())){
+   if(r.width<=0||r.height<=0)continue
+   const x=r.left-box.left,y=r.top-box.top,right=r.right-box.left,bottom=r.bottom-box.top
+   if(x<-.5||y<-.5||right>WIDTH+.5||bottom>height+.5)throw Error('A saved link extends outside the safe PDF page.')
+   const left=Math.max(0,x),top=Math.max(0,y),width=Math.min(WIDTH,right)-left,h=Math.min(height,bottom)-top
+   if(width<=0||h<=0)continue
+   if(links.length>=MAX_PDF_LINKS_PER_PAGE)throw Error('Too many links on one visual PDF page. Split the note.')
+   links.push({uri,x:left,y:top,width,height:h});fragments++
+  }
+  if(!fragments&&anchor.textContent?.trim())throw Error('A saved link could not be laid out in the PDF.')
+ }
+ return links
+}
+export async function encodePreparedPng(preparedArticle:HTMLElement,stillCurrent=()=>true,capturePdfLinks?:(links:readonly VisualPdfLink[])=>void):Promise<Blob|null>{
  const {frame,style:css}=await mountFrame(preparedArticle)
  let canvas:HTMLCanvasElement|undefined,cropped:HTMLCanvasElement|undefined
  try{
@@ -221,10 +281,11 @@ export async function encodePreparedPng(preparedArticle:HTMLElement,stillCurrent
   const height=Math.ceil(article.getBoundingClientRect().height)+2
   if(height<1||height>MAX_HEIGHT||height*WIDTH>MAX_PIXELS)throw Error('This note is too long for a single PNG. Use Print / Save as PDF instead.')
   if(!stillCurrent())return null
+  const pdfLinks=capturePdfLinks?measuredPdfLinks(article,height):undefined
   // Self-contained XHTML with exactly the measured CSS, font and local assets.
   // The sizable marker tolerates benign low-order readback noise but is fully
   // cropped away. A separate heading ink gate rejects blank or marker-only output.
-  const root=document.createElement('div');root.setAttribute('xmlns','http://www.w3.org/1999/xhtml');root.style.cssText='width:'+WIDTH+'px;background:#fff;'
+  const root=document.createElement('div');root.setAttribute('xmlns','http://www.w3.org/1999/xhtml');root.style.cssText='width:'+WIDTH+'px;background:'+noteExportPaper(preparedArticle)+';'
   const style=document.createElement('style');style.textContent=css
   const marker=document.createElement('div');marker.style.cssText='display:block;height:'+PNG_MARKER_SIZE+'px;width:'+PNG_MARKER_SIZE+'px;background:rgb(17,137,211)'
   root.append(style,marker,preparedArticle.cloneNode(true))
@@ -239,7 +300,8 @@ export async function encodePreparedPng(preparedArticle:HTMLElement,stillCurrent
   const render=async(src:string)=>{
    const image=await load(src);if(!stillCurrent())return false
    ctx.clearRect(0,0,WIDTH,renderHeight);ctx.drawImage(image,0,0)
-   if(!visiblePngMarker(ctx.getImageData(0,0,PNG_MARKER_SIZE,PNG_MARKER_SIZE).data)||!visiblePngInk(ctx.getImageData(0,PNG_MARKER_SIZE,WIDTH,Math.min(height,220)).data))throw Error('Rich document rendering could not be verified.')
+   if(!visiblePngMarker(ctx.getImageData(0,0,PNG_MARKER_SIZE,PNG_MARKER_SIZE).data)||!hasHeadingInk(ctx.getImageData(0,PNG_MARKER_SIZE,WIDTH,Math.min(height,220)).data,preparedArticle))throw Error('Rich document rendering could not be verified.')
+   verifyVisualImagePixels(article as HTMLElement,canvas!,PNG_MARKER_SIZE)
    return true
   }
   try{
@@ -264,12 +326,13 @@ export async function encodePreparedPng(preparedArticle:HTMLElement,stillCurrent
   }
   if(!cropped){
    cropped=document.createElement('canvas');cropped.width=WIDTH;cropped.height=height;const target=cropped.getContext('2d');if(!target)throw Error('PNG export is unavailable in this browser.')
-   target.fillStyle='#fff';target.fillRect(0,0,WIDTH,height)
+   target.fillStyle=noteExportPaper(preparedArticle);target.fillRect(0,0,WIDTH,height)
    target.drawImage(canvas,0,PNG_MARKER_SIZE,WIDTH,height,0,0,WIDTH,height)
   }
   canvas.width=canvas.height=0
   const blob=await bounded(new Promise<Blob>((resolve,reject)=>cropped!.toBlob(value=>value?resolve(value):reject(Error('Unable to create PNG.')),'image/png')),'PNG encoding timed out.')
   if(!stillCurrent())return null
+  if(pdfLinks)capturePdfLinks?.(pdfLinks)
   return blob
  }catch(error){if(error instanceof DOMException&&error.name==='SecurityError')throw Error('This browser cannot safely export rich PNG. No image was downloaded. Use Print / Save as PDF instead.');throw error}
  finally{if(canvas)canvas.width=canvas.height=0;if(cropped)cropped.width=cropped.height=0;frame.remove()}

@@ -1,4 +1,5 @@
-import {TABLES,type Table,type Row,type Asset,type Source,type Counts} from './sdesk'
+import {TABLES,validateRow,type Table,type Row,type Asset,type Source,type Counts} from './sdesk'
+import {portablePreferences} from '../storage/workspace-preferences'
 const req=<T>(r:IDBRequest<T>)=>new Promise<T>((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error??Error('Unable to read snapshot'))})
 const completed=(tx:IDBTransaction)=>new Promise<void>((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error??Error('Snapshot transaction aborted'));tx.onerror=()=>{/* final abort */}})
 async function read<T>(db:IDBDatabase,table:string,fn:(store:IDBObjectStore)=>IDBRequest<T>){
@@ -25,7 +26,7 @@ async function* pageRows<T extends {id:string}>(db:IDBDatabase,table:string,page
 export async function sourceFromFrozenIdb(db:IDBDatabase,assertFrozen:()=>void):Promise<Source>{
  const counts={} as Counts
  for(const table of [...TABLES,'assets'] as const){
-  assertFrozen();counts[table]=await read<number>(db,table,s=>s.count())
+  assertFrozen();counts[table]=table==='positions'?0:await read<number>(db,table,s=>s.count())
  }
  let mediaBytes=0,assetCount=0
  // IndexedDB yields bounded pages of Blob handles; the bytes stay file-backed.
@@ -40,7 +41,16 @@ export async function sourceFromFrozenIdb(db:IDBDatabase,assertFrozen:()=>void):
  if(assetCount!==counts.assets)throw Error('Asset snapshot changed')
  return{
   manifest:{schema:'study-desktop-v2',counts,mediaBytes},
-  records(table:Table){return pageRows<Row>(db,table,16,assertFrozen)},
+  async *records(table:Table){
+   // Window geometry is transient device UI, not the persistent Entry.slot
+   // or Entry.order that determines the user's actual folder/file arrangement.
+   if(table==='positions')return
+   if(table==='preferences'){
+    assertFrozen();const p=await read<unknown>(db,table,s=>s.get('prefs'));assertFrozen()
+    yield validateRow('preferences',portablePreferences(p));return
+   }
+   yield* pageRows<Row>(db,table,16,assertFrozen)
+  },
   assets(){return pageRows<Asset>(db,'assets',assetPage,assertFrozen)}
  }
 }

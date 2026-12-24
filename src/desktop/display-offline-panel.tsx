@@ -1,0 +1,55 @@
+import React,{useState} from 'react'
+import {Grid2X2,MoveHorizontal,PanelsTopLeft,Accessibility,CloudDownload,ChevronRight} from 'lucide-react'
+import {prefs} from '../storage/store'
+import OfflinePreparationStatus,{useOfflinePreparation} from '../pwa/offline-status'
+
+type RangeSettings={name:'size'|'gap'|'opacity';label:string;min:number;max:number;value:number;unit:'px'|'%';onChange:(value:number)=>void;icon:React.ReactNode;low:string;high:string}
+function DisplayRange({name,label,min,max,value,unit,onChange,icon,low,high}:RangeSettings){
+ return <div className="display-setting-row">
+  <span aria-hidden="true" className="display-setting-icon">{icon}</span>
+  <div className="display-setting-control">
+   <label htmlFor={'display-'+name} className="display-setting-head"><span>{label}</span><output htmlFor={'display-'+name} aria-live="off">{value}{unit==='px'?' px':'%'}</output></label>
+   <input id={'display-'+name} type="range" name={name} min={min} max={max} value={value} aria-label={label} aria-valuetext={value+(unit==='px'?' pixels':' percent')} onChange={event=>onChange(Number(event.target.value))}/>
+   <div className="display-range-endpoints" aria-hidden="true"><span>{low}</span><span>{high}</span></div>
+  </div>
+ </div>
+}
+
+/** Settings form controls stage the values until the existing Apply action.
+ * Offline UI reads the verified PWA state; it never downloads or restarts
+ * automatically and does not alter the app's backup/storage contract. */
+export default function DisplayOfflinePanel({onSoftwareUpdate}:{onSoftwareUpdate:()=>void}){
+ const [size,setSize]=useState(prefs.size),[gap,setGap]=useState(prefs.gap),[opacity,setOpacity]=useState(prefs.opacity),[reduce,setReduce]=useState(prefs.reduce)
+ const state=useOfflinePreparation()
+ const changed=size!==prefs.size||gap!==prefs.gap||opacity!==prefs.opacity||reduce!==prefs.reduce
+ const status={ready:'Ready offline',preparing:'Preparing','update-waiting':'Update ready','not-ready':'Not verified',unsupported:'Unavailable'}[state]
+ return <div className="display-offline-settings">
+  <section aria-labelledby="display-desktop-heading" className="display-setting-section">
+   <h3 id="display-desktop-heading">Desktop</h3>
+   <div className="display-setting-card">
+    <DisplayRange name="size" label="Icon size" unit="px" min={45} max={100} value={size} onChange={setSize} icon={<Grid2X2/>} low="Small" high="Large"/>
+    <DisplayRange name="gap" label="Grid spacing" unit="px" min={4} max={28} value={gap} onChange={setGap} icon={<MoveHorizontal/>} low="Compact" high="Spacious"/>
+   </div>
+  </section>
+  <section aria-labelledby="display-windows-heading" className="display-setting-section">
+   <h3 id="display-windows-heading">Windows & motion</h3>
+   <div className="display-setting-card">
+    <DisplayRange name="opacity" label="Window opacity" unit="%" min={85} max={100} value={opacity} onChange={setOpacity} icon={<PanelsTopLeft/>} low="More transparent" high="Opaque"/>
+    <label className="display-setting-row display-reduce-row">
+     <span aria-hidden="true" className="display-setting-icon"><Accessibility/></span>
+     <span className="display-motion-copy"><strong>Reduce motion</strong><small>Limit interface animations.</small></span>
+     <input type="checkbox" name="reduce" aria-label="Reduce motion" checked={reduce} onChange={e=>setReduce(e.target.checked)}/>
+    </label>
+   </div>
+  </section>
+  <section aria-labelledby="display-offline-heading" className="display-setting-section">
+   <h3 id="display-offline-heading">Offline & updates</h3>
+   <div className="display-setting-card display-offline-card">
+    <div className="display-offline-head"><span aria-hidden="true" className="display-setting-icon"><CloudDownload/></span><strong>Offline files</strong><span className="display-offline-status" data-state={state}>{status}</span></div>
+    <OfflinePreparationStatus/>
+    <button type="button" className="display-update-link" onClick={onSoftwareUpdate} disabled={changed} title={changed?'Apply or cancel your display changes first':undefined}><span>Software Update</span><ChevronRight aria-hidden="true"/></button>
+    {changed&&<p className="display-update-help muted">Apply or cancel display changes before opening Software Update.</p>}
+   </div>
+  </section>
+ </div>
+}

@@ -1,0 +1,32 @@
+import {get,trashed,unsaved,title,type Entry} from '../../storage/store'
+import {displayFileName,getCollectionDraftActionsSnapshot} from '../../desktop/collection-routing'
+import {beginOperationProgress} from '../../shared/operation-progress'
+import {snapshotCollectionExportRows,exportReadingCollectionArticle} from '../../shared/collection-export'
+import {prepareNoteExport} from '../notes/note-export'
+import {captureReadingNoteTheme,applyReadingNoteTheme,type ReadingNoteTheme} from '../notes/note-export-theme'
+import {diagramPalette} from './diagram-theme'
+import {renderForExport} from './flowchart-collection-export'
+import {rasterizeDiagramPng,diagramBlobDataUrl} from './mermaid-export'
+
+/** Saved flowchart visual export. Real diagram pixels are prepared independently
+ * of the open preview; no code, generated dates, fake placeholders or races. */
+async function prepareFlowchart(row:Entry,theme:ReadingNoteTheme,signal:AbortSignal,check:()=>void){
+ check();const titleText=title(row);let diagram
+ try{diagram=await renderForExport(row.answer??'',signal,diagramPalette(theme))}catch(e){signal.throwIfAborted();throw Error('Diagram unavailable: '+titleText+'. '+(e instanceof Error?e.message:String(e))+' Nothing was downloaded.')}
+ check();const blob=await rasterizeDiagramPng(diagram,()=>{try{check();return true}catch{return false}},theme.paper,1408);check();if(!blob)throw Error('Diagram export cancelled or changed.')
+ const prepared=await prepareNoteExport(row,[],signal,theme);check();if(prepared.nonVisual)throw Error('A saved flowchart attachment or linked diagram is unavailable. Nothing was downloaded.')
+ const section=prepared.article.querySelector('section');if(!section)throw Error('Flowchart export content is unavailable.')
+ if(row.trick?.trim()){const p=document.createElement('p');p.textContent=row.trick;section.prepend(p)}
+ const figure=document.createElement('figure'),img=document.createElement('img');img.alt=titleText+' diagram';img.src=await diagramBlobDataUrl(blob);check();img.style.cssText='display:block;width:100%;height:auto;max-width:100%;object-fit:contain';figure.style.cssText='margin:0 0 14px 0';figure.append(img);section.prepend(figure)
+ const wrapper=document.createElement('section');wrapper.className='note-export-entry';wrapper.append(...Array.from(prepared.article.children));return {wrapper,bytes:blob.size+prepared.imageBytes}
+}
+function individual(ownerId:string,row:Entry){const owner=get(ownerId);if(!owner||owner.type!=='flowcharts'||trashed(ownerId)||get(row.id)!==row||row.parentId!==ownerId||row.type!=='flowchart'||trashed(row.id))throw Error('This saved flowchart changed or is unavailable.');return {owner,name:title(row),rows:[{...row}],valid:()=>get(ownerId)===owner&&get(row.id)===row&&!trashed(row.id)&&!trashed(ownerId)&&!unsaved()&&!getCollectionDraftActionsSnapshot().some(x=>x.ownerId===ownerId)}}
+export async function exportFlowchartVisual(ownerId:string,format:'pdf'|'png',row?:Entry,signal=new AbortController().signal){
+ const selected=row?individual(ownerId,row):undefined,snap=selected?null:snapshotCollectionExportRows(ownerId),owner=selected?.owner??snap!.owner,rows=selected?.rows??snap!.rows,name=selected?.name??displayFileName(owner),valid=selected?.valid??snap!.stillCurrent
+ const check=()=>{signal.throwIfAborted();if(!valid())throw Error('Save or cancel changes before exporting the saved flowchart. Nothing was downloaded.')}
+ check();if(owner.type!=='flowcharts'||!rows.length)throw Error('This file has no saved flowcharts to export.');if(rows.length>150)throw Error('Too many diagrams for a single visual export. Split the file.')
+ const progress=beginOperationProgress('export','Preparing diagram preview',name),theme=captureReadingNoteTheme(),article=applyReadingNoteTheme(document.createElement('article'),theme);let bytes=0
+ try{for(const saved of rows){check();const prepared=await prepareFlowchart(saved,theme,signal,check);bytes+=prepared.bytes;if(bytes>48*1024*1024)throw Error('Too many diagram image bytes. Split the flowchart file; nothing was downloaded.');article.append(prepared.wrapper)}
+  check();await exportReadingCollectionArticle(article,name,format,signal,valid)
+ }catch(e){if(e instanceof Error&&/Notes file|note pages|Print \/ Save as PDF/i.test(e.message))throw Error('The complete diagram preview could not be exported safely. Split large diagrams or retry. Nothing was downloaded.');throw e}finally{progress.end()}
+}

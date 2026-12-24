@@ -101,7 +101,7 @@ function relevantActions(scope:HTMLElement,target:HTMLElement):Action[]{
   else {const trigger=Array.from(win.querySelectorAll<HTMLButtonElement>('.study-collection-search>button[aria-expanded=false]')).find(enabled);if(trigger)add({label:'Search',icon:<Search/>,run:()=>{if(enabled(trigger)){trigger.focus({preventScroll:true});trigger.click()}}})}
   add(command(win,['Add term','New note','Add concept','Create flowchart','Add sticky','Create item','Create an item'],<Plus/>))
   add(command(win,['Folder actions'],<Folder/>))
-  add(command(win,['Export collection','Export PDF','Export PNG'],<Download/>))
+  add(command(win,['Export','Export collection','Export PDF','Export PNG'],<Download/>))
   add(command(win,['Flowchart Documentation']))
   if(header)add(command(header,['Minimize window'],<Minus/>))
  }else if(scope.matches('dialog[open]')){
@@ -156,6 +156,11 @@ export default function AppContextFallback(){
   const trackKeyboard=()=>{touchActivation=undefined}
   const accidentalTouchContext=(e:MouseEvent,target:Element)=>{
    const touch=touchActivation,now=performance.now()
+   // A stationary App Group long-press opens its own modal on pointerup.
+   // Some Chromium builds then deliver the same gesture's contextmenu to
+   // the new dialog (not the original tile). No fresh pointerdown or key
+   // has occurred, so it is still the tile's gesture, not editor actions.
+   if(touch?.end!==undefined&&now-touch.end<800&&touch.control.closest('.app-group-tile')&&document.querySelector('dialog.app-group-popover[open]'))return true
    return !!(e.isTrusted&&touch&&touch.control===target.closest(activationControl)&&((touch.end??now)-touch.start)<350&&now-(touch.end??now)<800)
   }
   const handledMenu=()=>!!document.querySelector(appMenuSelector)

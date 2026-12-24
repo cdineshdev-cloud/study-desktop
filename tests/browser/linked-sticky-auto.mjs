@@ -1,3 +1,4 @@
+import {portableFixture,activateVerifiedFixture} from './portable-fixture-helper.mjs'
 import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 /** Focused actual Chromium collection touch layout; synthetic local-only fixture.
  * This does not repeat the full responsive matrix, persistence or backup suite.
@@ -26,13 +27,13 @@ try{
  await page.goto(url);await page.locator('#files').waitFor()
  await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
  const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser')
- await backup.locator('summary').filter({hasText:'Import older backup'}).click();await btn(backup,'Import older backup').click()
- await (await chooser).setFiles({name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))})
- const replacement=page.getByRole('dialog',{name:'Replace this desktop?'});await btn(replacement,'Replace').click()
+ await btn(backup,'Import Study Desktop backup').click()
+ await (await chooser).setFiles(await portableFixture(fixture,'fixture.json'))
+ await activateVerifiedFixture(page);
  const tile=btn(page,'தமிழ் Notes.notes — Notes File');await tile.waitFor();await tile.tap()
  const win=page.locator('.window.active:not([hidden])[data-entry-id="notes"]');await btn(win,'Open note QA note').click()
  const dlg=page.getByRole('dialog',{name:'Add linked sticky'}),open=async()=>{await btn(win,'Add sticky (linked to this note)').click();await dlg.waitFor();await dlg.getByRole('textbox',{name:'Sticky text'}).waitFor()}
- const read=()=>page.evaluate(()=>new Promise((resolve,reject)=>{const r=indexedDB.open('study-desktop');r.onerror=()=>reject(r.error);r.onsuccess=()=>{const db=r.result,tx=db.transaction('entries','readonly'),q=tx.objectStore('entries').getAll();q.onsuccess=()=>{db.close();resolve(q.result)};q.onerror=()=>reject(q.error)}}))
+ const read=()=>page.evaluate(()=>new Promise((resolve,reject)=>{const r=indexedDB.open(JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null')?.active.name||'study-desktop');r.onerror=()=>reject(r.error);r.onsuccess=()=>{const db=r.result,tx=db.transaction('entries','readonly'),q=tx.objectStore('entries').getAll();q.onsuccess=()=>{db.close();resolve(q.result)};q.onerror=()=>reject(q.error)}}))
  await open();assert.equal(await dlg.locator('select:not([aria-label="Heading"])').count(),0);assert.equal(await dlg.getByRole('textbox',{name:'Linked sticky title'}).count(),0);const marks=dlg.getByRole('toolbar',{name:'Sticky formatting'});assert.deepEqual(await marks.getByRole('button').evaluateAll(b=>b.map(x=>x.getAttribute('aria-label'))),['Bold','Italic','Underline','Strikethrough','Quote','Checklist','Bullets','Numbered list'])
  const close=await btn(dlg,'Close dialog').boundingBox();assert.ok(close.width>=43.9&&close.height>=43.9,JSON.stringify(close))
  await dlg.getByRole('textbox',{name:'Sticky text'}).fill('தமிழ் Cancel draft');await btn(dlg,'Cancel').click();await dlg.waitFor({state:'hidden'});assert.deepEqual((await read()).map(x=>x.id).sort(),['note','notes'])
@@ -52,7 +53,7 @@ try{
   page=await context.newPage();page.setDefaultTimeout(30000);page.on('pageerror',e=>errors.push(e.message))
   await page.goto(url);await page.locator('#files').waitFor()
   const seed={...fixture,entries:[row('sticky-root','','stickies','Quick'),row('subject','','folder','Subject'),row('nested','subject','folder','தமிழ்'),row('nested-notes','nested','notes','Lesson'),row('target-note','nested-notes','note','Memory',{html:'<p>தமிழ் saved note</p>'}),row('other-notes','','notes','Other'),row('other-note','other-notes','note','Memory'),row('trashed-folder','','folder','Trash branch',{trash:ts}),row('hidden-notes','trashed-folder','notes','Hidden'),row('hidden-note','hidden-notes','note','Memory')]}
-  await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore');const backupTree=page.getByRole('dialog',{name:'Backups & storage'}),pickerFile=page.waitForEvent('filechooser');await backupTree.locator('summary').filter({hasText:'Import older backup'}).click();await btn(backupTree,'Import older backup').click();await (await pickerFile).setFiles({name:'tree-fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(seed))});await btn(page.getByRole('dialog',{name:'Replace this desktop?'}),'Replace').click()
+  await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore');const backupTree=page.getByRole('dialog',{name:'Backups & storage'}),pickerFile=page.waitForEvent('filechooser');await btn(backupTree,'Import Study Desktop backup').click();await (await pickerFile).setFiles(await portableFixture(seed,'tree-fixture.json'));await activateVerifiedFixture(page)
   const stickyTile=btn(page,'Quick.sticky — Sticky File');await stickyTile.waitFor();if(phone)await stickyTile.tap();else await stickyTile.dblclick()
   const sticky=page.locator('.window.active:not([hidden])[data-entry-id="sticky-root"]');await btn(sticky,'Add sticky').click();assert.equal(await sticky.getByRole('textbox',{name:'Sticky title'}).count(),0)
   const rich=sticky.locator('.sticky-collection-editor[contenteditable=true],.sticky-collection-editor .tiptap[contenteditable=true]').first();await rich.fill('Tree linked sticky');const toolbar=sticky.getByRole('toolbar',{name:'Formatting'});assert.deepEqual(await toolbar.getByRole('button').evaluateAll(b=>b.map(x=>x.getAttribute('aria-label'))),['Bold','Italic','Underline','Strikethrough','Quote','Checklist','Bullets','Numbered list']);assert.equal(await sticky.locator('.extra-tools').count(),0);await toolbar.getByRole('combobox',{name:'Heading'}).selectOption('2');await rich.press('End');await rich.press('Enter');await page.keyboard.insertText('தமிழ் standalone rich text')

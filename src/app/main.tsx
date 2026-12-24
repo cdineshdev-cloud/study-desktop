@@ -1,12 +1,12 @@
 import CollectionSearch from '../shared/collection-search'
-import {beginOperationProgress} from '../shared/operation-progress'
 import React,{useEffect,useLayoutEffect,useState,useRef,useMemo,useCallback,lazy,Suspense} from 'react'
 import {createRoot} from 'react-dom/client'
-import {ArrowLeft,ChevronLeft,ChevronRight,Settings,Trash2,FileText,Layers3,Folder,Plus,X,Maximize2,Minus,Copy,Upload,Monitor,Keyboard,GitBranch} from 'lucide-react'
-import {type Entry,type Position,type StudyChange,isCollection,items,groups,positions,prefs,db,init,get,kids,title,path,chain,searchTitlePreview,searchSelectiveCommittedPage,norm,type SearchCursor,put,fresh,pos,unsaved,toast,warning,changed,trashed,readBackup,patch,setPrefs,beginAttachmentIngestion,purge,purgeTrash,topIds,tree,link,restoreLocation,restoreNameTaken,restoreTrash,restoreSuggestedName} from '../storage/store'
+import {ArrowLeft,ChevronLeft,ChevronRight,Settings,Trash2,FileText,Layers3,Folder,Plus,X,Maximize2,Minus,Copy,Monitor,Keyboard,GitBranch} from 'lucide-react'
+import {type Entry,type Position,type StudyChange,isCollection,items,groups,positions,prefs,db,init,get,kids,title,path,chain,searchTitlePreview,searchSelectiveCommittedPage,norm,type SearchCursor,put,fresh,pos,unsaved,toast,warning,changed,trashed,patch,setPrefs,beginAttachmentIngestion,purge,purgeTrash,topIds,tree,link,restoreLocation,restoreNameTaken,restoreTrash,restoreSuggestedName} from '../storage/store'
 import {B,Icon,modal,field,pick,storeFile,wallpaper} from '../shared/common'
 import Finder,{ShortcutsContent} from '../desktop/finder'
 import SystemSettings from '../desktop/system-settings'
+import DisplayOfflinePanel from '../desktop/display-offline-panel'
 import SystemInfo from '../desktop/system-info'
 import SystemAppIcon from '../desktop/system-app-icon'
 import {isInlineStickyDraftOwner} from '../features/sticky/sticky'
@@ -24,7 +24,7 @@ import {draft,saveDraft,flushAll} from '../shared/editor/drafts'
 import {LegacyDocument} from '../features/legacy/manual-document'
 import LazyOutletBoundary from '../shared/lazy-outlet-boundary'
 import {prepareOffline} from '../pwa/pwa'
-import {applyThemeChrome,readThemePaintHint,type ChromeTheme} from '../pwa/theme-chrome'
+import {applyThemeChrome,normalizeChromeTheme,readThemePaintHint,type ChromeTheme} from '../pwa/theme-chrome'
 import OfflinePreparationStatus,{OfflineUpdateAnnouncement} from '../pwa/offline-status'
 import {openRestartPrompt} from '../pwa/restart-review'
 import {fitPosition,transformPosition,displayPosition,fitSplitBoundary,splitBoundaryBounds,snapTarget,snappedPosition,floatingPosition,resizeEdges,type ResizeEdge,type SnapTarget} from '../desktop/window-geometry'
@@ -186,23 +186,15 @@ function WallpaperGallery(){
   {custom&&!loading&&!preview&&<small role="status">Custom image unavailable; the Lake background is used until a supported image is selected.</small>}
  </fieldset>
 }
-const themeChoices=['System','Light','Dark','Focus','Retro','Sketch','Notebook','Index Cards'] as const
+const themeChoices=['System','Light','Dark','Focus','Retro','Sketch','Notebook','Index Cards','Glassmorphism Light','Glassmorphism Dark','Bubble Glass'] as const
 function ThemeGallery(){
  return <fieldset className="wallpaper-gallery appearance-themes"><legend>Themes</legend>
   <div className="wallpaper-tiles">{themeChoices.map(name=><label key={name} className="wallpaper-choice">
-   <input type="radio" name="theme" value={name} aria-label={name+' theme'} defaultChecked={prefs.theme===name}/>
+   <input type="radio" name="theme" value={name} aria-label={name+' theme'} defaultChecked={normalizeChromeTheme(prefs.theme)===name}/>
    <span className="theme-thumb" data-theme-preview={name} aria-hidden="true"><span className="theme-mini-card"><i/><i/><i/></span><span className="theme-mini-accent"/></span>
    <span className="wallpaper-name">{name}<span className="wallpaper-tick" aria-hidden="true">✓</span></span>
   </label>)}</div>
  </fieldset>
-}
-function AppearanceSliders(){
- const [size,setSize]=useState(prefs.size),[gap,setGap]=useState(prefs.gap),[opacity,setOpacity]=useState(prefs.opacity)
- return <>
-  <label><span className="appearance-range-head"><span>Icon size</span><output aria-live="off">{size} px</output></span><input type="range" name="size" min="45" max="100" value={size} aria-valuetext={size+' pixels'} onChange={e=>setSize(Number(e.target.value))}/></label>
-  <label><span className="appearance-range-head"><span>Grid spacing</span><output aria-live="off">{gap} px</output></span><input type="range" name="gap" min="4" max="28" value={gap} aria-valuetext={gap+' pixels'} onChange={e=>setGap(Number(e.target.value))}/></label>
-  <label><span className="appearance-range-head"><span>Window opacity</span><output aria-live="off">{opacity}%</output></span><input type="range" name="opacity" min="85" max="100" value={opacity} aria-valuetext={opacity+' percent'} onChange={e=>setOpacity(Number(e.target.value))}/></label>
- </>
 }
 /** Each Settings destination applies only its own controls. This avoids
  * changing a wallpaper when switching themes (or the converse) and retains
@@ -229,8 +221,7 @@ function wallpapers(){
 function softwareUpdate(){modal('Software Update',close=><OfflinePreparationStatus softwareUpdate onRestart={()=>{close();setTimeout(openRestartPrompt,0)}}/>,undefined,undefined,false,'software-update-dialog')}
 function preferences(){
  if(!settingsAvailable())return
- modal('Display & Offline',<><AppearanceSliders/>
- <label className="row"><input type="checkbox" name="reduce" defaultChecked={prefs.reduce}/> Reduce motion</label><OfflinePreparationStatus/></>,'Apply',f=>applySettings({size:Number(f.get('size')),gap:Number(f.get('gap')),opacity:Number(f.get('opacity')),reduce:f.has('reduce')}),false,'wallpaper-dialog')
+ modal('Display & Offline',close=><DisplayOfflinePanel onSoftwareUpdate={()=>{close();setTimeout(softwareUpdate,0)}}/>,'Apply',f=>applySettings({size:Number(f.get('size')),gap:Number(f.get('gap')),opacity:Number(f.get('opacity')),reduce:f.has('reduce')}),false,'wallpaper-dialog display-offline-dialog')
 }
 
 function RecoveryStartup({onOpen}:{onOpen:(id:string)=>void}){
@@ -239,28 +230,14 @@ function RecoveryStartup({onOpen}:{onOpen:(id:string)=>void}){
  return null
 }
 function BackupPanel({close}:{close:()=>void}){
- const [busy,setBusy]=useState(false),[portableBusy,setPortableBusy]=useState(false)
- const alive=useRef(true),legacyBusy=useRef(false),portableBlocked=useRef(false)
- useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
- const blocked=busy||portableBusy
- const restoreOlder=()=>pick('.parquet,.json,application/json,application/vnd.apache.parquet',async file=>{
-  if(!alive.current||legacyBusy.current||portableBlocked.current)return
-  if(document.querySelector('[data-attachment-busy]'))throw Error('Wait for attachments to finish before importing.')
-  legacyBusy.current=true;setBusy(true)
-  const inspecting=beginOperationProgress('import','Reading older backup')
-  let candidate:Awaited<ReturnType<typeof readBackup>>
-  try{
-   const header=new Uint8Array(await file.slice(0,4).arrayBuffer()),parquet=String.fromCharCode(...header)==='PAR1'
-   if(parquet)candidate=await (await import('../backup/parquet')).readParquet(file)
-   else if(/\.json$/i.test(file.name)||file.type==='application/json')candidate=await readBackup(file)
-   else throw Error('Unsupported older backup. Choose a valid Study Desktop JSON or Parquet backup.')
-  }finally{inspecting.end();legacyBusy.current=false;if(alive.current)setBusy(false)}
-  if(!alive.current)return
-  close()
-  modal('Replace this desktop?',closeConfirmation=><><p>This older backup contains {candidate.count} validated items. Import replaces the current local workspace, including Trash and study progress.</p><p>Export your current .dc backup before replacing, if you have not already saved it.</p><B label="Return to .dc backup" on={()=>{closeConfirmation();backups()}}>Return to backups</B></>,'Replace',async()=>{if(document.querySelector('[data-attachment-busy]'))throw Error('Wait for attachments to finish before importing.');await flushAll();if(document.querySelector('[data-attachment-busy]'))throw Error('Wait for attachments to finish before importing.');const applying=beginOperationProgress('import','Restoring older backup');try{await candidate.restore()}finally{applying.end()}},true)
- })
- return <><p>Your folders, notes, cards and attachments stay in this browser. Keep a .dc backup before clearing browser data or switching devices.</p><B label="Review recovery drafts" disabled={blocked} on={()=>{close();void import('../recovery/recovery-review').then(mod=>mod.showRecoveryReview()).catch(e=>toast((e as Error).message))}}>Recovery drafts</B><LazyOutletBoundary label="Portable backup tools"><Suspense fallback={<p role="status">Opening portable backup tools…</p>}><PortableBackupPanel disabled={busy} onBlockLegacy={value=>{portableBlocked.current=value;setPortableBusy(value)}}/></Suspense></LazyOutletBoundary>
- <details className="backup-receipt"><summary>Import older backup</summary><p className="muted">Only for backups created with older versions. New backups use .dc.</p><B label="Import older backup" disabled={blocked} on={restoreOlder}><Upload/> Choose older backup</B></details></>
+ const [portableBusy,setPortableBusy]=useState(false)
+ const blocked=portableBusy
+ return <><LazyOutletBoundary label="Portable backup tools"><Suspense fallback={<p role="status">Opening portable backup tools…</p>}><PortableBackupPanel disabled={false} onBusy={setPortableBusy}/></Suspense></LazyOutletBoundary>
+ <section className="backup-settings-card backup-settings-other" aria-label="Other backup options">
+  <header className="backup-group-heading"><span aria-hidden="true" className="backup-setting-icon backup-icon-history"><Settings/></span><h3>Other backup options</h3></header>
+  <div className="backup-list-row"><span aria-hidden="true" className="backup-setting-icon backup-icon-history"><FileText/></span><div className="backup-row-copy"><strong>Recovery drafts</strong><small>Review unsaved work recovered after an interruption.</small></div><div className="backup-row-actions"><B label="Review recovery drafts" disabled={blocked} on={()=>{close();void import('../recovery/recovery-review').then(mod=>mod.showRecoveryReview()).catch(e=>toast((e as Error).message))}}>Review drafts</B></div></div>
+  <small>Your folders, notes, cards and attachments stay in this browser. Keep a .dc backup before clearing browser data or switching devices.</small>
+ </section></>
 }
 function backups(){
  if(document.querySelector('[data-attachment-busy]')){toast('Wait for the attachment to finish.');return}
@@ -363,8 +340,8 @@ function spotlight(open:(id:string)=>void){
  modal('Spotlight',close=><Results close={close}/>,undefined,undefined,false,'spotlight')
 }
 type NavKind='direct'|'back'|'forward'
-type WindowContentProps={id:string,standaloneNote?:boolean,noteEditRequest?:string,onOpenNoteWindow:(id:string)=>void,onEditNote:(id:string)=>void,childId?:string,termPrefill?:string,windowKey:string,flowActive:boolean,collectionActive:boolean,back:string|undefined,forward:string|undefined,onOpen:(id:string)=>void,onOpenFolderTab:(id:string,key?:string)=>void,folderTabPanel?:string,onNav:(key:string,to:string,kind?:NavKind)=>void,onChild:(key:string,childId?:string)=>void,onMinimize:(key:string)=>void,onTrash:()=>void,onFavourites:()=>void,onSettings:()=>void,onAppearance:()=>void,onThemes:()=>void,onWallpapers:()=>void,onBackup:()=>void,onSpotlight:()=>void}
-const WindowContent=React.memo(function WindowContent({id,standaloneNote,noteEditRequest,onOpenNoteWindow,onEditNote,childId,termPrefill,windowKey,flowActive,collectionActive,back,forward,onOpen,onOpenFolderTab,folderTabPanel,onNav,onChild,onMinimize,onTrash,onFavourites,onSettings,onAppearance,onThemes,onWallpapers,onBackup,onSpotlight}:WindowContentProps){
+type WindowContentProps={id:string,standaloneNote?:boolean,noteEditRequest?:string,onOpenNoteWindow:(id:string)=>void,onEditNote:(id:string)=>void,childId?:string,termPrefill?:string,windowKey:string,flowActive:boolean,collectionActive:boolean,back:string|undefined,forward:string|undefined,onOpen:(id:string)=>void,onOpenFolderTab:(id:string,key?:string)=>void,folderTabPanel?:string,onNav:(key:string,to:string,kind?:NavKind)=>void,onChild:(key:string,childId?:string)=>void,onMinimize:(key:string)=>void,onTrash:()=>void,onFavourites:()=>void,onSettings:()=>void,onShortcuts:()=>void,onFlowDocumentation:()=>void,onAppearance:()=>void,onThemes:()=>void,onWallpapers:()=>void,onBackup:()=>void,onSpotlight:()=>void}
+const WindowContent=React.memo(function WindowContent({id,standaloneNote,noteEditRequest,onOpenNoteWindow,onEditNote,childId,termPrefill,windowKey,flowActive,collectionActive,back,forward,onOpen,onOpenFolderTab,folderTabPanel,onNav,onChild,onMinimize,onTrash,onFavourites,onSettings,onShortcuts,onFlowDocumentation,onAppearance,onThemes,onWallpapers,onBackup,onSpotlight}:WindowContentProps){
  const x=useEntrySnapshot(id)
  const openTab=useCallback((to:string)=>onOpenFolderTab(to,windowKey),[windowKey,onOpenFolderTab])
  const navigate=useCallback((to:string)=>onNav(windowKey,to),[windowKey,onNav])
@@ -373,7 +350,7 @@ const WindowContent=React.memo(function WindowContent({id,standaloneNote,noteEdi
  const onOpenChild=useCallback((target?:string)=>onChild(windowKey,target),[windowKey,onChild])
  const minimizeOwner=useCallback(()=>onMinimize(windowKey),[windowKey,onMinimize])
  if(id&&!x)return null
- if(!x||x.type==='folder')return <Finder key={id} id={id} onOpen={onOpen} onOpenTab={openTab} folderTabPanel={folderTabPanel} onNavigate={navigate} onBack={goBack} onForward={goForward} canBack={back!==undefined} canForward={forward!==undefined} onTrash={onTrash} onFavourites={onFavourites} onSettings={onSettings} onAppearance={onAppearance} onThemes={onThemes} onWallpapers={onWallpapers} onBackup={onBackup} onSpotlight={onSpotlight}/>
+ if(!x||x.type==='folder')return <Finder key={id} id={id} onOpen={onOpen} onOpenTab={openTab} folderTabPanel={folderTabPanel} onNavigate={navigate} onBack={goBack} onForward={goForward} canBack={back!==undefined} canForward={forward!==undefined} onTrash={onTrash} onFavourites={onFavourites} onSettings={onSettings} onShortcuts={onShortcuts} onFlowDocumentation={onFlowDocumentation} onAppearance={onAppearance} onThemes={onThemes} onWallpapers={onWallpapers} onBackup={onBackup} onSpotlight={onSpotlight}/>
  if(standaloneNote&&x.type==='note')return <LazyOutletBoundary label={title(x)}><Suspense fallback={<p role="status">Opening note…</p>}><StandaloneNoteWindow id={id} onOpenFile={onOpen} onOpenCollection={()=>onOpen(id)} onEdit={()=>onEditNote(id)}/></Suspense></LazyOutletBoundary>
  if(isCollection(x.type)){
   const props:CollectionViewProps={id,childId,onOpenChild,active:collectionActive,onMinimize:minimizeOwner,onOpenFile:onOpen}
@@ -390,14 +367,15 @@ const WindowContent=React.memo(function WindowContent({id,standaloneNote,noteEdi
 // of shell identity. Body, answer, session and progress are not.
 function iconVersion(x:Entry|undefined){return x?JSON.stringify([x.type,x.color,x.symbol,x.type==='note'&&x.label==='Study Desktop Sticky Note v1',!!x.star]):''}
 function shellSignature(wins:Win[],menuOpen:boolean){
- return JSON.stringify(wins.map(w=>{const x=get(w.id);return [w.key,w.id,!!x,x?displayFileName(x):'',iconVersion(x),!!w.id&&trashed(w.id),w.childId!==undefined?availableCollectionRoute(w.id,w.childId):null,historyTarget(w.back),historyTarget(w.forward),menuOpen?displayPath(w.id):'',menuOpen?x?.parentId:undefined,folderTabs(w).map(t=>[t.key,t.id,availableFolder(t.id),t.id?get(t.id)?.name:'Desktop'])]}))
+ const labels=new Map<string,number>();for(const w of wins){const x=get(w.id),label=w.system??(x?displayFileName(x):'Desktop folder');labels.set(label,(labels.get(label)??0)+1)}
+ return JSON.stringify(wins.map(w=>{const x=get(w.id);return [w.key,w.id,!!x,x?displayFileName(x):'',iconVersion(x),!!w.id&&trashed(w.id),w.childId!==undefined?availableCollectionRoute(w.id,w.childId):null,historyTarget(w.back),historyTarget(w.forward),menuOpen||(x&&(labels.get(displayFileName(x))??0)>1)?displayPath(w.id):'',menuOpen?x?.parentId:undefined,folderTabs(w).map(t=>[t.key,t.id,availableFolder(t.id),t.id?get(t.id)?.name:'Desktop'])]}))
 }
 const DockHome=React.memo(function DockHome({mobile,onShow}:{mobile:boolean,onShow:(keyboard:boolean)=>void}){
  return <DockDesktopButton mobile={mobile} onShow={onShow}><span className="dock-system-icon"><Monitor/></span><span className="dock-label">Desktop</span></DockDesktopButton>
 })
-const DockItem=React.memo(function DockItem({windowKey,entryId,system,label,iconKey:_,active,minimized,expanded,mobile,onRaise,onFocus,onMenu}:{windowKey:string,entryId:string,system?:SystemWindow,label:string,iconKey:string,active:boolean,minimized:boolean,expanded:boolean,mobile:boolean,onRaise:(key:string)=>void,onFocus:()=>void,onMenu:(request:DockMenuRequest)=>void}){
+const DockItem=React.memo(function DockItem({windowKey,entryId,system,label,location,iconKey:_,active,minimized,expanded,mobile,onRaise,onFocus,onMenu}:{windowKey:string,entryId:string,system?:SystemWindow,label:string,location?:string,iconKey:string,active:boolean,minimized:boolean,expanded:boolean,mobile:boolean,onRaise:(key:string)=>void,onFocus:()=>void,onMenu:(request:DockMenuRequest)=>void}){
  const x=get(entryId)
- return <DockWindowButton windowKey={windowKey} label={label} active={active} minimized={minimized} expanded={expanded} mobile={mobile} onShow={keyboard=>{onRaise(windowKey);if(keyboard)onFocus()}} onMenu={onMenu}>{system?<span className={'desktop-'+systemSlug(system)+'-art'} aria-hidden="true"><SystemAppIcon kind={system}/></span>:x?<Icon x={x}/>:<span className="dock-system-icon"><Folder/></span>}<span className="dock-label">{label}</span><span className="dock-state" aria-hidden="true">{active?'Active':minimized?'Minimized':'Open'}</span></DockWindowButton>
+ return <DockWindowButton windowKey={windowKey} label={label} location={location} active={active} minimized={minimized} expanded={expanded} mobile={mobile} onShow={keyboard=>{onRaise(windowKey);if(keyboard)onFocus()}} onMenu={onMenu}>{system?<span className={'desktop-'+systemSlug(system)+'-art'} aria-hidden="true"><SystemAppIcon kind={system}/></span>:x?<Icon x={x}/>:<span className="dock-system-icon"><Folder/></span>}<span className="dock-label">{label}</span><span className="dock-state" aria-hidden="true">{active?'Active':minimized?'Minimized':'Open'}</span></DockWindowButton>
 })
 
 function App(){
@@ -818,6 +796,7 @@ function App(){
   if(!g.moved&&Math.hypot(e.clientX-g.x,e.clientY-g.y)<=12)hideDock()
  }
  const dockCollapsible=phone||!!top?.p.max,dockShown=!dockCollapsible||dockOpen
+ const dockLabels=new Map<string,number>();if(!phone)for(const w of wins){const x=get(w.id),label=w.system??(x?displayFileName(x):'Desktop folder');dockLabels.set(label,(dockLabels.get(label)??0)+1)}
  const closeDockMenu=(restoreFocus:boolean)=>{const anchor=dockMenu?.anchor;setDockMenu(null);if(restoreFocus&&anchor?.isConnected&&!anchor.closest('[hidden]'))anchor.focus({preventScroll:true})}
  const showDockMenu=useCallback((request:DockMenuRequest)=>{setDockOpen(true);setDockMenu(request)},[])
  const menuWin=dockMenu?wins.find(w=>w.key===dockMenu.key):undefined
@@ -854,7 +833,7 @@ function App(){
  {dockShown&&!!top&&<div className="dock-heading dock-shell-actions" role="group" aria-label="Desktop and window controls"><DockHome mobile={phone} onShow={showDesktopFromDock}/></div>}
  <nav id="dock" aria-label="Open windows" hidden={!dockShown}>
  <div className="dock-items">
- {wins.map(w=>{const x=get(w.id),label=w.system??(x?displayFileName(x):'Desktop folder'),active=top?.key===w.key;return <DockItem key={w.key} windowKey={w.key} entryId={w.id} system={w.system} label={label} iconKey={iconVersion(x)} active={active} minimized={w.min} expanded={dockMenu?.key===w.key} mobile={phone} onRaise={raise} onFocus={focusActiveWindow} onMenu={showDockMenu}/>})}
+ {wins.map(w=>{const x=get(w.id),label=w.system??(x?displayFileName(x):'Desktop folder'),active=top?.key===w.key;return <DockItem key={w.key} windowKey={w.key} entryId={w.id} system={w.system} label={label} location={!phone&&x&&(dockLabels.get(label)??0)>1?displayPath(x.parentId):undefined} iconKey={iconVersion(x)} active={active} minimized={w.min} expanded={dockMenu?.key===w.key} mobile={phone} onRaise={raise} onFocus={focusActiveWindow} onMenu={showDockMenu}/>})}
  </div></nav>
  {dockShown&&phone&&<button type="button" className="dock-dismiss" aria-label="Hide open windows" title="Hide open windows" onPointerDown={startDockDismiss} onPointerMove={moveDockDismiss} onPointerUp={finishDockDismiss} onPointerCancel={cancelDockDismiss} onLostPointerCapture={cancelDockDismiss} onClick={hideDock}><X/></button>}
  {phone&&!dockShown&&<button ref={dockHandleRef} id="dock-trigger" type="button" aria-label="Show open windows" aria-description="Swipe up anywhere along the bottom edge to open the Dock, tap the center dash, or swipe left or right to switch windows" title="Show open windows" aria-expanded={false} aria-controls="dock" onPointerDown={startDockGesture} onPointerMove={moveDockGesture} onPointerUp={finishDockGesture} onPointerCancel={cancelDockGesture} onLostPointerCapture={cancelDockGesture} onContextMenu={e=>e.preventDefault()} onClick={e=>{if(e.detail!==0&&!inDockTapTarget(e.currentTarget,e.clientX))return;setDockOpen(true);if(e.detail===0)requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock .dock-items button')?.focus({preventScroll:true}))}}><span className="dock-handle-dash" aria-hidden="true"/></button>}

@@ -1,11 +1,11 @@
 import {title,type Entry} from '../../storage/store'
 import type {CollectionExportRow} from '../../shared/collection-export'
-import {validateDiagramSource,validRawDiagram,RENDER_TIMEOUT_MS,type RawDiagram,type RenderRequest,type RenderResponse} from './mermaid-policy'
+import {validateDiagramSource,validRawDiagram,RENDER_TIMEOUT_MS,type RawDiagram,type DiagramPalette,type RenderRequest,type RenderResponse} from './mermaid-policy'
 import {sanitizeDiagram} from './mermaid-svg'
 
 /** Independent local renderer for committed exports. No dependency on visible
  * preview state, and never more than one worker per sequential row. */
-export async function renderForExport(source:string,signal:AbortSignal):Promise<RawDiagram>{
+export async function renderForExport(source:string,signal:AbortSignal,palette?:DiagramPalette):Promise<RawDiagram>{
  signal.throwIfAborted()
  const blocked=validateDiagramSource(source);if(blocked)throw Error(blocked)
  return new Promise((resolve,reject)=>{
@@ -28,7 +28,7 @@ export async function renderForExport(source:string,signal:AbortSignal):Promise<
    worker.onerror=()=>finish(Error('Unable to start the local diagram renderer.'))
    worker.onmessageerror=()=>finish(Error('Unable to read the local diagram response.'))
    timer=setTimeout(()=>finish(Error('Local diagram rendering exceeded its safe time limit.')),RENDER_TIMEOUT_MS)
-   worker.postMessage({kind:'render',id:1,source} satisfies RenderRequest)
+   worker.postMessage({kind:'render',id:1,source,palette} satisfies RenderRequest)
   }catch(e){finish(e)}
  })
 }

@@ -1,6 +1,6 @@
 import React,{useEffect,useState,useRef} from 'react'
 import {offlinePreparation,offlinePreparationLabel,activeOfflineRevision,checkOfflineUpdate,verifiedWaitingRevision} from './pwa'
-function useOfflinePreparation(){
+export function useOfflinePreparation(){
  const [state,setState]=useState(offlinePreparation)
  useEffect(()=>{const update=()=>setState(offlinePreparation());window.addEventListener('study-offline-status',update);update();return()=>window.removeEventListener('study-offline-status',update)},[])
  return state
@@ -26,8 +26,8 @@ export default function OfflinePreparationStatus({softwareUpdate=false,onRestart
   <p className="muted">Active app version: {revision??'Not verified'}</p>
   {softwareUpdate&&waiting&&<p className="muted">Waiting app version: {waitingRevision??'Not verified yet'}</p>}
   {softwareUpdate&&<>
-   <p>{waiting?'A new version is ready.':'Check for a new version or restart the app.'}</p>
-   <div className="row software-update-actions"><button type="button" disabled={checking||state==='unsupported'} onClick={()=>void check()}>Check for updates</button><button type="button" className="primary" disabled={checking||!waiting&&state!=='ready'} onClick={onRestart}>Restart</button></div>
+   <p>{waiting?'A new version is ready. Save and close all Study Desktop tabs and app windows, then reopen online.':'Check for a new version or restart the app.'}</p>
+   <div className="row software-update-actions"><button type="button" disabled={checking||state==='unsupported'} onClick={()=>void check()}>Check for updates</button><button type="button" className="primary" disabled={checking||!waiting&&state!=='ready'} onClick={onRestart}>{waiting?'Finish update':'Restart'}</button></div>
    {message&&<p className="muted" role="status">{message}</p>}
   </>}
  </div>

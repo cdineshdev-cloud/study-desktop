@@ -175,7 +175,7 @@ try{
   set('speechSynthesis',speech);Object.defineProperty(dom.window,'speechSynthesis',{value:speech,configurable:true});set('SpeechSynthesisUtterance',class{constructor(text){this.text=text}})
   await click('Pronounce தமிழ் concept',active());assert.equal(spoken.length,1);assert.equal(spoken[0].voice,localVoice);assert.equal(spoken[0].text,'தமிழ் concept')
   speech.getVoices=()=>[cloudVoice];await click('Pronounce தமிழ் concept',active());assert.equal(spoken.length,1)
-  await click('Flashcard',active());await until(()=>!active().textContent.includes('Memory phrase'),'front hides details');assert.equal(button('Concept details: தமிழ் concept',active()),null)
+  const flashSwitch=active().querySelector('input[role=switch][aria-label="Flashcard mode"]');assert.ok(flashSwitch);flashSwitch.click();assert.equal(flashSwitch.checked,true);await until(()=>!active().textContent.includes('Memory phrase'),'front hides details');assert.equal(button('Concept details: தமிழ் concept',active()),null)
   const frontFlip=button('Tap here to flip — to details: தமிழ் concept',active());assert.equal(frontFlip.querySelector('.flip-label-wide').textContent,'Tap here to flip');assert.equal(frontFlip.querySelector('.flip-label-short').textContent,'Flip')
   assert.ok(frontFlip.getAttribute('aria-label').startsWith(frontFlip.querySelector('.flip-label-wide').textContent)&&frontFlip.getAttribute('aria-label').toLowerCase().includes(frontFlip.querySelector('.flip-label-short').textContent.toLowerCase()),'Voice access must match concept front caption')
   await click('Tap here to flip — to details: தமிழ் concept',active());await until(()=>active().textContent.includes('Memory phrase'),'back memory')
@@ -186,7 +186,7 @@ try{
   const region=dialog().querySelector('[aria-label="Extra details"]');assert.match(region.textContent,/தமிழ் Extra/);assert.ok(region.querySelector('strong'));assert.ok(region.querySelector('[data-asset]'));assert.doesNotMatch(region.textContent,/Memory phrase/)
   assert.equal(draftRow(c.id),undefined);assert.equal(module.get(concept.id).html,html);assert.equal(await module.db.assets.count(),1)
   await click('Close dialog',dialog());await until(()=>!dialog(),'details closed');assert.equal(document.activeElement,info);assert.ok(active().textContent.includes('Memory phrase'))
-  await click('Flashcard',active())
+  flashSwitch.click();assert.equal(flashSwitch.checked,false);await until(()=>active().textContent.includes('தமிழ் Extra'),'normal concept restored')
   const original=module.get(concept.id),node=id=>active().querySelector('[data-card-id="'+id+'"]')
   const openMenu=async(row,keyboard=false)=>{const target=node(row.id);assert.ok(target);const e=keyboard?new KeyboardEvent('keydown',{key:'ContextMenu',bubbles:true,cancelable:true}):new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:40,clientY:40});target.dispatchEvent(e);assert.equal(e.defaultPrevented,true);return until(()=>document.querySelector('[role=menu][aria-label="Actions for '+row.name+'"]'),'exact concept menu')}
   const choose=async(menu,label)=>{[...menu.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label).click();await sleep(45)}
