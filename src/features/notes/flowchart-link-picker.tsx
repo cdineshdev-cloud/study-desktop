@@ -1,3 +1,4 @@
+import CollectionSearch from '../../shared/collection-search'
 import React,{useEffect,useState} from 'react'
 import {get,items,norm,path,title,type Entry,type StudyChange} from '../../storage/store'
 import {B} from '../../shared/common'
@@ -27,7 +28,7 @@ export function FlowchartLinkPicker({ownerId,onSelect}:{ownerId:string;onSelect:
   timer=setTimeout(step,0)
   return()=>{disposed=true;if(timer)clearTimeout(timer)}
  },[ownerId,query,limit,revision])
- return <section aria-label="Saved flowchart picker"><label>Search any folder<input type="search" aria-label="Search saved flowcharts" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Diagram or folder name"/></label><small className="muted">Choose any saved diagram. Diagrams in this folder appear first.</small>
+ return <section aria-label="Saved flowchart picker"><CollectionSearch size="small" label="Search saved flowcharts" value={query} onChange={setQuery} placeholder="Diagram or folder name"/><small className="muted">Choose any saved diagram. Diagrams in this folder appear first.</small>
  {!result?<p role="status">Finding saved flowcharts…</p>:!result.rows.length?<p>No saved flowcharts match.</p>:<><p role="status">{result.total} saved diagrams</p>{result.rows.map(row=><B key={row.id} label={'Link '+title(row)+' — '+path(row.id)} on={()=>{const current=savedFlowchart(row.id);if(current)onSelect(current)}}><span>{title(row)} · {path(row.id)}</span></B>)}{result.total>result.rows.length&&<B label="Show more saved flowcharts" on={()=>setLimit(n=>n+48)}>Show more</B>}</>}
  </section>
 }

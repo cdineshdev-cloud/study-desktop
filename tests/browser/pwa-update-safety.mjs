@@ -112,7 +112,7 @@ async function closeWin(win){const key=await win.getAttribute('data-win'),p=win.
 async function seedLegacyNote(page,name){
  await page.evaluate(async name=>{
   const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('study-desktop');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Expected existing synthetic DB'))}})
-  try{await new Promise((resolve,reject)=>{const tx=db.transaction('entries','readwrite'),store=tx.objectStore('entries'),count=store.count();count.onsuccess=()=>{if(count.result!==0){tx.abort();return}store.add({id:'qa-legacy-update-note',type:'note',parentId:'',name,html:'',updated:1,order:1})};tx.oncomplete=resolve;tx.onabort=()=>reject(Error('Synthetic legacy seed refused'));tx.onerror=()=>reject(tx.error)})}finally{db.close()}
+  try{await new Promise((resolve,reject)=>{const tx=db.transaction('entries','readwrite'),store=tx.objectStore('entries'),count=store.count();count.onsuccess=()=>{if(count.result!==0){tx.abort();return}store.add({id:'qa-legacy-update-note',type:'note',parentId:'',name,html:'',updated:1,order:1});store.add({id:'qa-discard-owner',type:'notes',parentId:'',name:'QA discard',updated:2,order:2});store.add({id:'qa-discard-child',type:'note',parentId:'qa-discard-owner',name:'QA discard child',html:'<p>Exact saved discard child தமிழ்</p>',updated:3,order:3})};tx.oncomplete=resolve;tx.onabort=()=>reject(Error('Synthetic legacy seed refused'));tx.onerror=()=>reject(tx.error)})}finally{db.close()}
  },name)
 }
 async function exactFlowSource(chart,source){
@@ -228,15 +228,45 @@ async function recordDirtyDuringWaiting(page,win,editor,text,before){
  assert.ok(proof.some(x=>/Unsaved changes|Saving locally/.test(x.status)&&x.waiting==='installed'&&x.unchangedController),'Could not observe a dirty editor under waiting B and unchanged A')
  console.log('PWA_DIRTY_DURING_WAITING '+JSON.stringify(proof))
  assert.equal((await editor.innerText()).trim(),text)
- const dirtyTime=await page.evaluate(()=>performance.timeOrigin)
- await click(page,'Update ready');const dirtyDialog=page.getByRole('dialog',{name:'Software Update',exact:true});await dirtyDialog.waitFor()
- await click(dirtyDialog,'Review safe reload');await dirtyDialog.getByText('Unsaved changes exist. Save or Cancel your work explicitly before reloading.',{exact:true}).waitFor()
+ const legacyKey=await win.getAttribute('data-win'),legacyWindow=page.locator('[data-win='+JSON.stringify(legacyKey)+']')
+ const readDiscard=()=>page.evaluate(async()=>{const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('study-desktop');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Unexpected DB'))}});try{return await new Promise((resolve,reject)=>{const r=db.transaction('entries','readonly').objectStore('entries').get('qa-discard-child');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}finally{db.close()}})
+ const exactDiscard=await readDiscard()
+ await click(page.locator('#dock-shell'),'Show desktop');await page.waitForFunction(()=>!document.querySelector('.window.active:not([hidden])'));assert.deepEqual(await legacyCommitted(legacyWindow),before)
+ const second=await openRoot(page,'QA discard.notes','Notes File')
+ await click(second,'Open note QA discard child');await click(second,'Edit note')
+ const secondEditor=second.locator('.editor.tiptap[contenteditable=true]');await secondEditor.waitFor();await secondEditor.fill('Unsaved discard candidate தமிழ்')
+ const dirtyTime=await page.evaluate(()=>performance.timeOrigin),name=before.row.name
+ const restart=()=>page.getByRole('dialog',{name:'Restart Study Desktop',exact:true})
+ const review=()=>page.getByRole('dialog',{name:'Unsaved files',exact:true})
+ await click(page,'Update ready');await restart().waitFor();await restart().getByText('Study Desktop needs to restart.',{exact:true}).waitFor()
+ assert.equal(await page.getByRole('dialog',{name:'Software Update',exact:true}).count(),0,'Top-right Update ready must go directly to restart')
+ await click(restart(),'No');await restart().waitFor({state:'hidden'})
+ assert.equal(await page.evaluate(()=>performance.timeOrigin),dirtyTime);assert.deepEqual(await legacyCommitted(legacyWindow),before);assert.deepEqual(await readDiscard(),exactDiscard)
+ await click(page,'Update ready');await click(restart(),'Yes');await review().waitFor()
+ assert.equal(await review().locator('li').count(),2)
+ await review().getByText(name,{exact:true}).waitFor();await review().getByText('QA discard.notes',{exact:true}).waitFor();await review().getByText('QA discard child',{exact:true}).waitFor()
+ assert.deepEqual(await legacyCommitted(legacyWindow),before,'Review must not auto-save')
+ assert.deepEqual(await readDiscard(),exactDiscard)
+ const secondName='QA discard.notes · QA discard child'
+ // Open takes the user to the actual owning collection editor, retaining draft.
+ await click(review(),'Open '+secondName);await review().waitFor({state:'hidden'});await secondEditor.waitFor();assert.equal((await secondEditor.innerText()).trim(),'Unsaved discard candidate தமிழ்')
+ await click(page,'Update ready');await click(restart(),'Yes');await review().waitFor()
+ // Negative and affirmative confirmations on the exact selected item.
+ let confirmation=page.waitForEvent('dialog'),intent=click(review(),'Discard '+secondName)
+ let dialog=await confirmation;assert.match(dialog.message(),/QA discard\.notes · QA discard child/);await dialog.dismiss();await intent
+ assert.equal(await review().locator('li').count(),2)
+ confirmation=page.waitForEvent('dialog');intent=click(review(),'Discard '+secondName);dialog=await confirmation;assert.match(dialog.message(),/QA discard\.notes · QA discard child/);await dialog.accept();await intent
+ await page.waitForFunction(()=>document.querySelectorAll('dialog[open][aria-label="Unsaved files"] li').length===1);await review().getByText(name,{exact:true}).waitFor();await review().getByText('QA discard child',{exact:true}).waitFor({state:'hidden'})
+ assert.equal(await review().locator('li').count(),1);assert.deepEqual(await readDiscard(),exactDiscard);assert.deepEqual(await legacyCommitted(legacyWindow),before)
+ await click(review(),'Save '+name);await review().waitFor();await review().getByText('No unsaved files.',{exact:true}).waitFor()
+ const after=await legacyCommitted(legacyWindow);assert.notDeepEqual(after,before);assert.ok(after.row.html.includes(text));assert.deepEqual(await readDiscard(),exactDiscard)
  assert.equal(await page.evaluate(()=>performance.timeOrigin),dirtyTime)
- assert.deepEqual(await legacyCommitted(win),before,'Dirty update must not auto-save the old committed content')
- await click(dirtyDialog,'Close dialog');await dirtyDialog.waitFor({state:'hidden'})
- assert.equal((await editor.innerText()).trim(),text)
- console.log('PWA_DIRTY_RELOAD_REFUSED')
- await save(win,before)
+ await click(review(),'Cancel');await review().waitFor({state:'hidden'})
+ // Close the discarded collection window, leaving the exact saved original.
+ const discardWin=page.locator('.window[data-entry-id="qa-discard-owner"]');await btn(page.locator('#dock'),'Show QA discard.notes').click();await discardWin.waitFor({state:'visible'});await closeWin(discardWin)
+ await btn(page.locator('#dock'),'Show '+name).click();await legacyWindow.waitFor();assert.equal((await legacyWindow.locator('.editor.tiptap').innerText()).trim(),text)
+ console.log('PWA_DIRTY_RELOAD_REFUSED_AND_TWO_FILE_REVIEW_PASS')
+
 }
 try{
  let {context,page}=await launch();await navigate(page);await ready(page,versionA,assetsA.length)
@@ -299,10 +329,10 @@ try{
  await blockedTab.getByText('No local database was cleared during this startup failure.',{exact:true}).waitFor()
  assert.equal(await blockedTab.locator('#desktop .finder-desktop[role="region"]').count(),0)
  await page.bringToFront();const beforeSecond=await page.evaluate(()=>performance.timeOrigin)
- await click(page,'Update ready');const twoDialog=page.getByRole('dialog',{name:'Software Update',exact:true});await twoDialog.waitFor()
- await click(twoDialog,'Review safe reload');await twoDialog.getByText(/Another Study Desktop tab or app window is open/).waitFor()
+ await click(page,'Update ready');const twoDialog=page.getByRole('dialog',{name:'Restart Study Desktop',exact:true});await twoDialog.waitFor()
+ await click(twoDialog,'Yes');await twoDialog.getByText(/Another Study Desktop tab or app window is open/).waitFor()
  assert.equal(await page.evaluate(()=>performance.timeOrigin),beforeSecond)
- await click(twoDialog,'Close dialog');await twoDialog.waitFor({state:'hidden'})
+ await click(twoDialog,'No');await twoDialog.waitFor({state:'hidden'})
  await assertShell(page,versionA,assetsA.length,{waiting:true})
  await blockedTab.close();await page.bringToFront()
  assert.equal((await editor.innerText()).trim(),finalText);await assertShell(page,versionA,assetsA.length,{waiting:true})
@@ -317,6 +347,8 @@ try{
  const updateCue=await wait(btn(page,'Update ready'));assert.match(await updateCue.getAttribute('title'),/Save changes first/)
  assert.ok(await updateCue.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return r.width>0&&r.height>0&&!!hit&&el.contains(hit)}),'Waiting update Home cue is not reachable')
  await updateCue.click()
+ const noPrompt=page.getByRole('dialog',{name:'Restart Study Desktop',exact:true});await noPrompt.waitFor();await click(noPrompt,'No');await noPrompt.waitFor({state:'hidden'})
+ await openDesktopActions(page);await openSettingsTile(page,'Software Update')
  const updateDialog=page.getByRole('dialog',{name:'Software Update',exact:true})
  await updateDialog.getByText('Offline update prepared. Save changes first, then close all Study Desktop tabs and installed app windows, then reopen online.',{exact:true}).waitFor()
  await updateDialog.getByText('Active app version: '+revA,{exact:true}).waitFor()
@@ -331,10 +363,10 @@ try{
  assert.equal(await page.evaluate(()=>performance.timeOrigin),beforeManual.timeOrigin,'Manual check reloaded the old client')
  assert.equal(await page.evaluate(()=>navigator.serviceWorker.controller===window.__studyUpdateAttempt.controller),true)
  await assertShell(page,versionA,assetsA.length,{waiting:true})
- await click(updateDialog,'Review safe reload');await updateDialog.getByText(/This window is safe to close/).waitFor();assert.equal(await page.evaluate(()=>performance.timeOrigin),beforeManual.timeOrigin);await assertShell(page,versionA,assetsA.length,{waiting:true})
+ await click(updateDialog,'Restart');await updateDialog.waitFor({state:'hidden'});const waitingPrompt=page.getByRole('dialog',{name:'Restart Study Desktop',exact:true});await waitingPrompt.waitFor();await click(waitingPrompt,'Yes');await waitingPrompt.getByText(/This window is safe to close/).waitFor();assert.equal(await page.evaluate(()=>performance.timeOrigin),beforeManual.timeOrigin);await assertShell(page,versionA,assetsA.length,{waiting:true})
  console.log('PWA_SINGLE_WAITING_CLOSE_ONLY_PASS')
  console.log('PWA_MANUAL_WAITING_CHECK_PASS '+JSON.stringify({activeRevision:revA,waitingRevision:revB,controllerUnchanged:true,noReload:true}))
- await click(updateDialog,'Close dialog');await updateDialog.waitFor({state:'hidden'})
+ await click(waitingPrompt,'No');await waitingPrompt.waitFor({state:'hidden'});await closeSettingsWindow(page)
  await assertShell(page,versionA,assetsA.length,{waiting:true})
  // Chromium's browser-level worker update check is not always affected by
   // Playwright context.setOffline. Stop the actual HTTP origin as well, so
@@ -385,7 +417,8 @@ try{
  const reloadDialog=page.getByRole('dialog',{name:'Software Update',exact:true});await reloadDialog.waitFor()
  await reloadDialog.getByText('Active app version: '+revB,{exact:true}).waitFor()
  const reloadStart=await page.evaluate(()=>performance.timeOrigin)
- await click(reloadDialog,'Reload safely');await page.waitForFunction(start=>performance.timeOrigin!==start,reloadStart)
+ await click(reloadDialog,'Restart');await reloadDialog.waitFor({state:'hidden'});const activePrompt=page.getByRole('dialog',{name:'Restart Study Desktop',exact:true});await activePrompt.waitFor();await click(activePrompt,'No');await activePrompt.waitFor({state:'hidden'});assert.equal(await page.evaluate(()=>performance.timeOrigin),reloadStart)
+ await btn(page.locator('.window[data-system-window="Settings"]'),'Software Update').click();await reloadDialog.waitFor();await click(reloadDialog,'Restart');await activePrompt.waitFor();await click(activePrompt,'Yes');await page.waitForFunction(start=>performance.timeOrigin!==start,reloadStart)
  await ready(page,versionB,assetsB.length);const reloadedUnrelated=await page.evaluate(async()=>{const r=await(await caches.open('qa-unrelated-synthetic-cache')).match(new URL('qa-unrelated.txt',location.href));return r?.text()});assert.equal(reloadedUnrelated,'preserve unrelated synthetic cache')
  win=await openRoot(page,note,'Note');editor=await wait(win.locator('.editor.tiptap[contenteditable=true]'));assert.equal((await editor.innerText()).trim(),finalText);await closeWin(win)
  console.log('PWA_SINGLE_ACTIVE_RELOAD_PASS')

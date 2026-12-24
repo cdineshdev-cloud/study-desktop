@@ -7,6 +7,7 @@ import {createPortal} from 'react-dom'
 import {BookOpen,Copy,Minus,X} from 'lucide-react'
 import {prepareStagedAttachment,DialogOperationPill} from '../../shared/common'
 import {get,fresh,markDraftPending,markDraftSaved,toast,type Entry,type Asset} from '../../storage/store'
+import {copyText} from '../../desktop/clipboard'
 import {COLLECTION_NEW_ITEM,registerCollectionGuard,registerCollectionDraftActions,notifyCollectionDraftActions,displayFileName} from '../../desktop/collection-routing'
 
 const RichEditor=lazy(()=>import('../../shared/editor/editor'))
@@ -46,9 +47,9 @@ export function TermEditor({ownerId,childId,onClose,active=true,onMinimize,initi
   busy.current=true;setSaving(true)
   try{await finishRecovery();cleanDraft();return true}catch{setError('Recovery could not be discarded. Keep editing or retry.');return false}finally{busy.current=false;setSaving(false)}
  }
- async function closeNow(){
-  if(busy.current)return;busy.current=true;setSaving(true)
-  try{await finishRecovery();cleanDraft();lookupAbort.current?.abort();onClose()}catch{setError('Recovery could not be discarded. Keep editing or retry.')}finally{busy.current=false;if(mounted.current)setSaving(false)}
+ async function closeNow():Promise<boolean>{
+  if(busy.current||dialog.current?.querySelector('[data-attachment-busy]'))return false;busy.current=true;setSaving(true)
+  try{await finishRecovery();cleanDraft();lookupAbort.current?.abort();onClose();return true}catch{setError('Recovery could not be discarded. Keep editing or retry.');return false}finally{busy.current=false;if(mounted.current)setSaving(false)}
  }
  function requestClose(){if(busy.current)return;if(dirty.current)setDiscard(true);else void closeNow()}
  useEffect(()=>{
@@ -59,7 +60,7 @@ export function TermEditor({ownerId,childId,onClose,active=true,onMinimize,initi
  // but must not leave a native top-layer modal blocking other windows.
  useEffect(()=>{const el=dialog.current;if(!el)return;if(active){if(!el.open)el.showModal();input.current?.focus()}else if(el.open)el.close()},[active])
  useEffect(()=>registerCollectionGuard(ownerId,{canLeave:canDiscard,handleBack:()=>{requestClose();return true}}),[ownerId,onClose])
- useEffect(()=>registerCollectionDraftActions(ownerId,{getDraft:()=>{const owner=get(ownerId);return dirty.current&&owner?{name:displayFileName(owner),childName:draftName.current.trim()||'Untitled term',childId}:undefined},save:()=>saveAction.current()}),[ownerId,childId])
+ useEffect(()=>registerCollectionDraftActions(ownerId,{getDraft:()=>{const owner=get(ownerId);return dirty.current&&owner?{name:displayFileName(owner),childName:draftName.current.trim()||'Untitled term',childId}:undefined},save:()=>saveAction.current(),discard:()=>closeNow()}),[ownerId,childId])
  async function save():Promise<boolean>{
   if(busy.current||!ready||!liveForm.current){setError('Wait for the editor or attachment to finish before saving.');return false}
   const fields=new FormData(liveForm.current),currentText=String(fields.get('termText')??text),currentMeaning=String(fields.get('termMeaning')??meaning),currentTrick=String(fields.get('termTrick')??trick)
@@ -118,8 +119,9 @@ export function TermEditor({ownerId,childId,onClose,active=true,onMinimize,initi
  }
  async function copyPrompt(){
   const prompt='Word: '+draftName.current.trim()+'\n\nAutomatically correct spelling mistakes and return only the following:\n\nTamil: Short Tamil meaning.\nSynonyms: 3–4 words.\nAntonyms: 2–3 words.\nExamples: One simple English sentence with its Tamil translation.\nMemory trick: One short, easy-to-remember phrase.\n\nKeep everything short, accurate, and beginner-friendly. Do not include introductions, additional explanations, extra sections, or follow-up questions. If no direct antonym exists, mention contextual opposites or N/A.'
+  const local=copyText(prompt)
   try{await navigator.clipboard.writeText(prompt);if(mounted.current)setCopyStatus('Prompt copied. No AI service was contacted.')}
-  catch{if(mounted.current)setCopyStatus(prompt)}
+  catch{if(mounted.current)setCopyStatus(local?'Prompt copied to temporary Study Clipboard. No AI service was contacted.':prompt)}
  }
  return createPortal(<dialog ref={dialog} className="term-editor-dialog" data-operation-dialog="" aria-label={base?'Edit term':'Add term'} onCancel={e=>{e.preventDefault();requestClose()}}>
  <form ref={liveForm} onSubmit={e=>{e.preventDefault();void save()}} onKeyDown={e=>{if((e.metaKey||e.ctrlKey)&&!e.altKey&&e.key.toLowerCase()==='s'){e.preventDefault();e.stopPropagation();if(!discard&&ready&&!saving&&!attachmentBusy)void save()}}} className="term-editor-form">

@@ -794,13 +794,15 @@ export async function rate(id:string,level:Level,wrong=false){
 // spelling may be upper/mixed case. Keep the cheap prefilter aligned with
 // the HTML parser so a surviving reference can never be overlooked.
 function assetRefs(html:string){if(!/data-asset/i.test(html))return [];const doc=document.createElement('template');doc.innerHTML=html;return Array.from(doc.content.querySelectorAll('figure[data-asset]'),f=>f.getAttribute('data-asset')!).filter(Boolean)}
-export async function purge(id:string){assertWrite();return enqueue(async()=>{
- assertNoFailedWrites();if(!get(id)||!trashed(id))throw Error('Only items in Trash can be permanently deleted.')
+export async function purge(id:string){return purgeTrash([id])}
+/** Delete only the confirmed items, in one atomic transaction. */
+export async function purgeTrash(roots:string[]){assertWrite();const confirmed=[...new Set(roots)];return enqueue(async()=>{
+ assertNoFailedWrites();if(!confirmed.length)return;if(confirmed.some(id=>!get(id)||!trashed(id)))throw Error('Trash changed. Review its current contents before permanently deleting.')
  // Only attachments in the deleted subtree can become orphaned here.
  // Subtract exact retained references from that candidate set, not a
  // library-wide set of unrelated IDs. Text-only/shared deletions can stop
  // without parsing every other saved document.
- const ids=tree([id]),dead=new Set<string>();for(const k of ids)for(const a of assetRefs(get(k)?.html||''))dead.add(a)
+ const ids=tree(confirmed),dead=new Set<string>();for(const k of ids)for(const a of assetRefs(get(k)?.html||''))dead.add(a)
  dead.delete(prefs.custom)
  if(dead.size){
   const gone=new Set(ids),retain=(id:string,html:string|undefined)=>{if(!gone.has(id))for(const a of assetRefs(html||''))dead.delete(a)}

@@ -1,3 +1,4 @@
+import {isStickyColour} from '../features/sticky/sticky-palette'
 import {rasterIdentity,exactStoredRaster} from '../storage/asset-dedup'
 /** A bounded recovery journal, NOT committed library data and never exported.
  * This module uses the existing verified single-writer lock and current
@@ -60,7 +61,7 @@ function snapshotBytes(r:Pick<Record,'ownerBase'|'childBase'|'row'|'html'|'asset
  let bytes=(r.ownerBase.length+(r.childBase?.length??0)+JSON.stringify(r.row).length+r.html.length+JSON.stringify(r.queued).length)*2
  if(r.nestedSticky!==undefined){
   const n=r.nestedSticky
-  if(!n||typeof n.destination!=='string'||n.destination!==''&&!validId(n.destination)||typeof n.name!=='string'||n.name.length>160||typeof n.colour!=='string'||!['yellow','pink','mint','blue','lavender'].includes(n.colour)||typeof n.html!=='string'||n.html.length>MAX_DRAFT/2||n.destination!==''&&typeof n.destinationBase!=='string'||n.destination===''&&n.destinationBase!==undefined)throw Error('Invalid nested sticky recovery.')
+  if(!n||typeof n.destination!=='string'||n.destination!==''&&!validId(n.destination)||typeof n.name!=='string'||n.name.length>160||typeof n.colour!=='string'||!isStickyColour(n.colour)||typeof n.html!=='string'||n.html.length>MAX_DRAFT/2||n.destination!==''&&typeof n.destinationBase!=='string'||n.destination===''&&n.destinationBase!==undefined)throw Error('Invalid nested sticky recovery.')
   bytes+=JSON.stringify(n).length*2
  }
  if(r.linkedOnly!==undefined&&(r.linkedOnly!==true||!validId(r.stickyId)||!r.nestedSticky))throw Error('Invalid linked sticky recovery mode.')

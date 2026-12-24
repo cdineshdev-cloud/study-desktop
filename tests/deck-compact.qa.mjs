@@ -187,6 +187,20 @@ try{
   sw.click();await until(()=>dw.querySelector('.term-card-head'),'normal list')
   await click('More actions for QA Question',dw);await click('Duplicate term',dialog());await until(()=>module.kids(deck.id).length===2,'term duplicated')
   assert.equal(module.progress.get(card.id)?.level,'Remembered')
+  const cardNode=id=>dw.querySelector('[data-card-id="'+id+'"]'),original=module.get(card.id),copy=module.kids(deck.id).find(x=>x.id!==card.id)
+  await until(()=>cardNode(copy.id),'copied card')
+  const right=async item=>{const ev=new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:30,clientY:30});cardNode(item.id).dispatchEvent(ev);assert.equal(ev.defaultPrevented,true);return until(()=>document.querySelector('[role=menu][aria-label="Actions for '+item.name+'"]'),'exact card menu')}
+  const action=async(menu,label)=>{[...menu.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label).click();await sleep(45)}
+  let menu=await right(copy);assert.ok([...menu.querySelectorAll('[role=menuitem]')].some(e=>e.textContent==='Save as PDF'));await action(menu,'Open details')
+  const details=await until(()=>document.querySelector('dialog.term-info-dialog[open]'),'copied Details');assert.equal(details.getAttribute('aria-label'),copy.name);assert.match(details.textContent,/QA Answer|QA Trick/);await click('Close dialog',details)
+  const tile=cardNode(card.id);tile.focus();tile.dispatchEvent(new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true}));menu=await until(()=>document.querySelector('[role=menu][aria-label="Actions for QA Question"]'),'keyboard exact menu')
+  await action(menu,'Duplicate term');await until(()=>module.kids(deck.id).length===3,'context duplicate')
+  const newCopy=module.kids(deck.id).find(x=>x.id!==copy.id&&x.id!==card.id);await until(()=>cardNode(newCopy.id),'new copied card');assert.equal(newCopy.html,original.html);assert.equal(newCopy.trick,original.trick)
+  menu=await right(newCopy);await action(menu,'Move term to Trash');const confirm=await until(()=>document.querySelector('dialog[aria-label="Move term to Trash?"][open]'),'Trash confirmation')
+  await click('Cancel',confirm);assert.equal(module.get(newCopy.id).trash,undefined)
+  menu=await right(newCopy);await action(menu,'Move term to Trash');await submit('Move to Trash');await until(()=>!!module.get(newCopy.id).trash,'exact copy trashed')
+  assert.deepEqual(module.get(card.id),original);assert.equal(module.kids(deck.id).length,2)
+
   await closeActive();await closeActive();assert.equal(document.querySelector('#dock'),null)
  })
 }finally{

@@ -15,7 +15,7 @@ export async function runClipboardNativeGate({page,win}){
  assert.equal(await trigger.count(),0,'new session must have no clipboard history')
  await editor.click();await editor.press('Control+a');await page.keyboard.insertText(fixture)
  await editor.press('Control+a');await editor.press('Control+c')
- await trigger.waitFor();assert.equal(await trigger.getAttribute('aria-expanded'),'false','copy never forces tray open')
+ await trigger.waitFor();assert.equal(await trigger.getAttribute('aria-expanded'),'false','copy never forces tray open');assert.equal(await trigger.locator('span').textContent(),'1','one trusted rich Copy is captured exactly once')
  const hit=await trigger.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {w:r.width,h:r.height,left:r.left,right:r.right,width:innerWidth,hit:el.contains(hit)}})
  assert.ok(hit.w>=43.9&&hit.h>=43.9&&hit.left>=0&&hit.right<=hit.width+1&&hit.hit,JSON.stringify(hit))
  const original=await win.boundingBox()

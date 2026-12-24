@@ -136,6 +136,70 @@ async function assertHeaderClear(win,pill,phase){
  }
 }
 
+
+// Two actual dirty collections deliberately share both file and note names.
+// Only the folder path and exact owner id distinguish the direct actions.
+async function verifyDirectUnsavedList(page,touch,viewports){
+ const pill=page.locator('.island-pill'),panel=page.getByRole('region',{name:'Activity and focus timer'}),list=panel.getByRole('list',{name:'Unsaved draft list'})
+ const trigger=async control=>touch?control.tap():control.click()
+ const rowAction=async control=>{if(touch)await control.tap();else{await control.focus();assert.ok(await control.evaluate(el=>document.activeElement===el),'direct row keyboard focus');await control.press('Enter')}}
+ const create=async(scope,kind,name)=>{
+  if(scope===page)await openDesktopActions(page);else await trigger(btn(scope,'Create item'))
+  await trigger(page.getByRole('menuitem',{name:await openNewFiles(page,kind),exact:true}))
+  const dialog=page.locator('dialog[open]');await dialog.locator('input[name=name]').fill(name);await trigger(btn(dialog,'Create'));await dialog.waitFor({state:'hidden'})
+ }
+ const active=()=>page.locator('.window.active:not([hidden])')
+ const nested=async(folder,body)=>{
+  await create(page,'New Folder',folder);const tile=btn(page,folder+' — Folder');await tile.waitFor();if(touch)await tile.tap();else await tile.dblclick()
+  await page.waitForFunction(name=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')===name,folder)
+  await create(active(),'New Notes File (.notes)','Shared')
+  await page.waitForFunction(()=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')==='Shared.notes')
+  const key=await active().getAttribute('data-win'),win=page.locator('[data-win='+JSON.stringify(key)+']'),id=await win.getAttribute('data-entry-id')
+  await trigger(btn(win,'New note'));await win.getByRole('textbox',{name:'Note title',exact:true}).fill('Same note');await win.locator('.editor.tiptap').fill(body)
+  await page.waitForFunction(()=>document.querySelector('.island-pill')?.textContent.includes('unsaved'))
+  return {id,win,folder,label:'Shared.notes · Same note — Desktop / '+folder,body}
+ }
+ const readState=ids=>page.evaluate(async ids=>{
+  const read=async(name,store)=>{if(!(await indexedDB.databases()).some(x=>x.name===name))return [];const db=await new Promise((r,j)=>{const a=indexedDB.open(name);a.onsuccess=()=>r(a.result);a.onerror=()=>j(a.error);a.onupgradeneeded=()=>{a.transaction.abort();j(Error('Unexpected database creation'))}});try{return await new Promise((r,j)=>{const q=db.transaction(store,'readonly').objectStore(store).getAll();q.onsuccess=()=>r(q.result);q.onerror=()=>j(q.error)})}finally{db.close()}}
+  const pointer=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null'),entries=await read(pointer?.active.name||'study-desktop','entries'),drafts=await read('study-desktop-recovery-v1','drafts')
+  return {children:ids.map(id=>entries.filter(row=>row.parentId===id&&!row.trash).map(r=>({name:r.name,html:r.html}))),drafts:ids.map(id=>drafts.filter(row=>row.ownerId===id).map(r=>({title:r.title,html:r.html})))}
+ },ids)
+ const until=async(fn,label)=>{const end=Date.now()+20000;while(Date.now()<end){const result=await fn();if(result)return result;await new Promise(r=>setTimeout(r,50))}throw Error('Timed out '+label)}
+ const a=await nested('Island A','First draft தமிழ்')
+ // Show Desktop without closing or committing the first manual editor.
+ if(touch)await trigger(btn(a.win,'Minimize window'));else await trigger(btn(page.locator('#dock-shell'),'Show desktop'))
+ await a.win.waitFor({state:'hidden'});const b=await nested('Island B','Second draft தமிழ்')
+ await page.waitForFunction(()=>document.querySelector('.island-pill')?.textContent.includes('2 unsaved'))
+ const ids=[a.id,b.id];assert.notEqual(a.id,b.id)
+ const before=await until(async()=>{const data=await readState(ids);return data.drafts.every(x=>x.length===1)&&data},'both real recovery checkpoints')
+ assert.deepEqual(before.children,[[],[]]);assert.match(before.drafts[0][0].html,/First draft தமிழ்/);assert.match(before.drafts[1][0].html,/Second draft தமிழ்/)
+ await trigger(pill);await list.waitFor()
+ const rows=()=>list.getByRole('listitem')
+ assert.equal(await list.locator('select').count(),0);assert.equal(await panel.getByRole('combobox').count(),0)
+ for(const {width,height} of viewports){
+  await page.setViewportSize({width,height});await page.waitForFunction(v=>innerWidth===v.width&&innerHeight===v.height,{width,height});await list.waitFor()
+  assert.equal(await rows().count(),2);assert.match(await rows().first().innerText(),/Shared.notes/);await assertIntegratedIsland(page,'direct unsaved '+width)
+  const geometry=await list.evaluate(el=>({height:el.getBoundingClientRect().height,overflow:getComputedStyle(el).overflowY,scrollWidth:el.scrollWidth,clientWidth:el.clientWidth}));assert.ok(geometry.height<=169&&geometry.overflow==='auto'&&geometry.scrollWidth<=geometry.clientWidth+1,JSON.stringify(geometry))
+  for(const row of [a,b])for(const verb of ['Open','Save']){const control=btn(list,verb+' '+row.label);await control.scrollIntoViewIfNeeded();const r=await bounds(control);assert.ok(r.width>=(touch?44:30)&&r.height>=(touch?44:30));await assertReachable(control,verb+' '+row.folder+' '+width)}
+  await btn(panel,'Start timer').scrollIntoViewIfNeeded();assert.ok(await btn(panel,'Start timer').isVisible());console.log('DIRECT_UNSAVED_LIST_GEOMETRY '+JSON.stringify({width,height,touch,geometry}))
+ }
+ // Open the exact first owner and leave both untouched; then save only it.
+ await rowAction(btn(list,'Open '+a.label));await list.waitFor({state:'detached'});await a.win.waitFor({state:'visible'});assert.match(await a.win.locator('.editor.tiptap').innerText(),/First draft தமிழ்/);assert.deepEqual((await readState(ids)).children,[[],[]])
+ await trigger(pill);await rowAction(btn(list,'Save '+a.label));await btn(a.win,'Edit note').waitFor();await list.waitFor();await btn(list,'Save '+a.label).waitFor({state:'detached'});assert.equal(await rows().count(),1);assert.equal(await btn(list,'Open '+b.label).count(),1)
+ const middle=await until(async()=>{const data=await readState(ids);return data.children[0].length===1&&data.drafts[0].length===0&&data},'first commit and recovery cleanup')
+ assert.match(middle.children[0][0].html,/First draft தமிழ்/);assert.deepEqual(middle.children[1],[]);assert.deepEqual(middle.drafts[1],before.drafts[1])
+ await rowAction(btn(list,'Open '+b.label));await b.win.waitFor({state:'visible'});assert.match(await b.win.locator('.editor.tiptap').innerText(),/Second draft தமிழ்/)
+ await trigger(pill);await rowAction(btn(list,'Save '+b.label));await btn(b.win,'Edit note').waitFor();await page.waitForFunction(()=>document.querySelector('.island-unsaved')?.textContent.includes('No unsaved files.'))
+ const after=await until(async()=>{const data=await readState(ids);return data.children.every(x=>x.length===1)&&data.drafts.every(x=>x.length===0)&&data},'both explicit saves')
+ assert.match(after.children[0][0].html,/First draft தமிழ்/);assert.match(after.children[1][0].html,/Second draft தமிழ்/)
+ console.log('DIRECT_UNSAVED_LIST_NATIVE '+JSON.stringify({touch,viewports,exactOpen:true,exactSave:true,recoveryRetained:true,firstOnly:true,keyboard:!touch,committed:[1,1]}))
+ // Leave no dirty editor or expanded overlay for the existing backup gate.
+ if(await panel.isVisible())await trigger(pill)
+ for(const win of [b.win,a.win]){if(!await win.isVisible()){const dock=page.locator('#dock');if(!await dock.isVisible())await trigger(btn(page,'Show open windows'));const target=await win.getAttribute('data-win');const item=dock.locator('[data-dock-key='+JSON.stringify(target)+']');if(await item.count())await trigger(item);else{const matches=dock.getByRole('button',{name:'Show Shared.notes',exact:true});await trigger(matches.first())}}await win.waitFor({state:'visible'});await trigger(win.locator('header button[aria-label="Close window"]:visible'))}
+ // Remaining folder windows are clean, so minimize them all before desktop context use.
+ const home=btn(page.locator('#dock-shell'),'Show desktop');if(await home.isVisible())await trigger(home);else if(await active().count())await trigger(active().locator('header button[aria-label="Minimize window"]:visible'))
+}
+
 try{
  browser=await chromium.launch({headless:true})
  context=await browser.newContext({viewport:{width:320,height:780},isMobile:true,hasTouch:true,deviceScaleFactor:1,reducedMotion:'reduce',acceptDownloads:true})
@@ -157,7 +221,7 @@ try{
  await page.setViewportSize({width:320,height:780});await page.evaluate(()=>{for(const side of ['left','right','top','bottom'])document.documentElement.style.setProperty('--safe-'+side,'0px')})
  await page.waitForFunction(()=>innerWidth===320);await assertReachable(btn(win,'Save note'),'Notes Save after rotation')
  await pill.click();const panel=page.getByRole('region',{name:'Activity and focus timer'});const panelRect=await bounds(panel);assert.ok(panelRect.x>=0&&panelRect.x+panelRect.width<=320+1);assert.deepEqual(await bounds(win),windowBefore);await assertIntegratedIsland(page,'mobile active window');await islandScreenshot(page,'320-expanded-unsaved')
- assert.equal(await panel.getByRole('combobox',{name:'Choose file (unsaved)',exact:true}).count(),1);await btn(panel,'Save selected file').click();await win.getByRole('button',{name:'Edit note',exact:true}).waitFor();assert.match(await win.locator('.notes-reading').innerText(),/தமிழ் local draft/)
+ assert.equal(await panel.getByRole('combobox',{name:'Choose file (unsaved)',exact:true}).count(),0);const onlyDraft=panel.getByRole('list',{name:'Unsaved draft list'}).getByRole('listitem');assert.equal(await onlyDraft.count(),1);assert.match(await onlyDraft.innerText(),/தமிழ் draft/);await onlyDraft.getByRole('button',{name:/^Save /}).click();await win.getByRole('button',{name:'Edit note',exact:true}).waitFor();assert.match(await win.locator('.notes-reading').innerText(),/தமிழ் local draft/)
  await page.waitForFunction(()=>document.querySelector('.island-unsaved')?.textContent.includes('No unsaved files'))
  await btn(panel,'Start timer').click();await btn(panel,'Pause timer').waitFor();assert.equal(await pill.locator('.island-task-count').count(),0);await islandScreenshot(page,'320-expanded-timer');await btn(panel,'Pause timer').click();const resume=btn(panel,'Resume timer');await resume.waitFor();assert.equal((await resume.innerText()).trim(),'Resume');await resume.click();await btn(panel,'Pause timer').waitFor()
  await btn(panel,'Reset timer').click();assert.equal(await panel.locator('.island-time').innerText(),'25:00')
@@ -199,6 +263,7 @@ try{
  page.once('dialog',d=>d.accept());await btn(win,'Cancel sticky').click();await btn(win,'Add sticky').waitFor()
  await win.locator('header button[aria-label="Close window"]:visible').click();await win.waitFor({state:'hidden'})
  await page.setViewportSize({width:390,height:844})
+ await verifyDirectUnsavedList(page,true,[{width:320,height:780},{width:390,height:844}])
  await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
  const backup=page.locator('dialog[open]');await btn(backup,'Export Study Desktop backup').waitFor()
  await page.evaluate(()=>{window.__islandStates=[];const root=document.querySelector('dialog[open][data-operation-dialog]');const record=()=>{const badge=root.querySelector('.dialog-operation-island');if(!badge)return;const r=badge.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);window.__islandStates.push({text:badge.textContent,visible:r.width>0&&r.height>0&&r.y>=0&&r.y+r.height<=innerHeight+1&&!!hit&&badge.contains(hit),rootHidden:getComputedStyle(document.querySelector('.dynamic-island')).visibility==='hidden'})};new MutationObserver(record).observe(root,{childList:true,subtree:true,characterData:true});record()})
@@ -206,4 +271,5 @@ try{
  await page.waitForFunction(()=>window.__islandStates.some(s=>s.visible&&s.rootHidden&&/Export/.test(s.text)))
  const states=await page.evaluate(()=>window.__islandStates);assert.ok(states.some(s=>s.visible&&s.rootHidden&&/Export/.test(s.text)),JSON.stringify(states))
  console.log('DYNAMIC_ISLAND_VERIFIED '+JSON.stringify({manualSave:true,timer:true,windowGeometryUnchanged:true,viewport:[320,390,568,1280],asymmetricSafeArea:true,actualPortableExport:true,states}))
+ await context.close();context=await browser.newContext({viewport:{width:1280,height:800},reducedMotion:'reduce'});const desktop=await context.newPage();desktop.setDefaultTimeout(45000);await desktop.goto(url);await desktop.locator('.island-pill').waitFor();await verifyDirectUnsavedList(desktop,false,[{width:1280,height:800}])
 }finally{await context?.close();await browser?.close();server.closeAllConnections?.();await new Promise(ok=>server.close(ok))}

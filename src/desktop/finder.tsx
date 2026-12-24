@@ -1,9 +1,10 @@
+import CollectionSearch from '../shared/collection-search'
 import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
 import SystemAppIcon from './system-app-icon'
 import {scanFinderChunk} from './finder-scan'
 import {OfflineUpdateCue} from '../pwa/offline-status'
-import {initialOverlayStyle,placeFixedOverlay,overlayBounds} from './safe-area'
+import {initialOverlayStyle,placeFixedOverlay,overlayBounds,currentSafeInsets} from './safe-area'
 import {desktopSlotPlan,movedDesktopSlots,desktopGridShape,desktopSlotAt,createTrailingClickGate,sparseDesktopTarget} from './desktop-grid'
 import {Image as ImageIcon,ArrowLeft,ArrowRight,ChevronRight,Grid2X2,List,Search,Plus,MoreHorizontal,FolderPlus,FileText,Layers3,Check,Star,Trash2,Palette,Download,Copy,Clipboard,Scissors,Info,Folder,Edit3,Move,Settings,ArrowUpDown,X,StickyNote,Lightbulb,GitBranch,Keyboard} from 'lucide-react'
 import {Icon,B,modal,field} from '../shared/common'
@@ -116,10 +117,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
  const [selection,setSelection]=useState<Set<string>>(new Set()),anchor=useRef('')
  const [focusedId,setFocusedId]=useState('')
  const [q,setQ]=useState(''),[page,setPage]=useState(0),[selecting,setSelecting]=useState(false),[favorites,setFavorites]=useState(false)
- const [searchOpen,setSearchOpen]=useState(false),searchInput=useRef<HTMLInputElement>(null),searchTrigger=useRef<HTMLButtonElement>(null),searchFocus=useRef<'input'|'trigger'|null>(null)
- const openSearch=()=>{searchFocus.current='input';setSearchOpen(true)}
- const closeSearch=()=>{searchFocus.current='trigger';setQ('');setSearchOpen(false)}
- useLayoutEffect(()=>{if(searchFocus.current==='input'&&searchOpen){searchInput.current?.focus({preventScroll:true});searchFocus.current=null}else if(searchFocus.current==='trigger'&&!searchOpen){searchTrigger.current?.focus({preventScroll:true});searchFocus.current=null}},[searchOpen])
+ const [searchOpen,setSearchOpen]=useState(false)
 
  const folder=get(id)
  const rawSort=(desktop?prefs.sort:folder?.sort??prefs.sort) as Sort|undefined
@@ -182,10 +180,46 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
   window.addEventListener('resize',measure);return()=>window.removeEventListener('resize',measure)
  },[slotMode,rev,view])
 
+ // Use the same compact Home inset as the system shortcuts on wide pointer
+ // desktops, reserving the former top strip only if a real tile would meet
+ // the collapsed Island or update control. This is presentation only: saved
+ // grid slot identities, ordering, drag targets and mobile spacing stay intact.
+ useLayoutEffect(()=>{
+  const workspace=container.current?.closest<HTMLElement>('#desktop'),grid=scrollRef.current
+  if(!desktop||!workspace||!grid)return
+  const media=window.matchMedia('(min-width:651px) and (pointer:fine)')
+  let frame=0,disposed=false
+  const measure=()=>{
+   if(disposed)return
+   if(!media.matches||view!=='grid'||workspace.inert||container.current?.classList.contains('has-stickies')||selecting||visibleSelection.size>1){delete workspace.dataset.compactHomeTop;return}
+   const island=document.querySelector<HTMLElement>('.dynamic-island')
+   if(island?.classList.contains('expanded'))return
+   const top=currentSafeInsets().top+10,delta=parseFloat(getComputedStyle(workspace).paddingTop)-top
+   const controls=[workspace.querySelector<HTMLElement>('.desktop-actions'),island?.querySelector<HTMLElement>('.island-pill')].filter((e):e is HTMLElement=>!!e&&e.getClientRects().length>0&&e.getBoundingClientRect().width>0).map(e=>e.getBoundingClientRect())
+   const overlaps=Array.from(grid.querySelectorAll<HTMLElement>(':scope > .finder-item > .file-tile')).some(tile=>{
+    const r=tile.getBoundingClientRect(),y=r.top-delta,bottom=r.bottom-delta
+    return controls.some(c=>r.left<c.right+4&&r.right>c.left-4&&y<c.bottom+4&&bottom>c.top-4)
+   })
+   const value=overlaps?'reserved':'compact'
+   if(workspace.dataset.compactHomeTop!==value)workspace.dataset.compactHomeTop=value
+  }
+  const schedule=()=>{if(!frame)frame=requestAnimationFrame(()=>{frame=0;measure()})}
+  const resize=typeof ResizeObserver!=='undefined'?new ResizeObserver(schedule):undefined
+  const controls=()=>[workspace,grid,workspace.querySelector('.desktop-actions'),document.querySelector('.dynamic-island .island-pill')].filter((e):e is Element=>!!e)
+  const observe=()=>{resize?.disconnect();controls().forEach(e=>resize?.observe(e));schedule()}
+  const changes=typeof MutationObserver!=='undefined'?new MutationObserver(observe):undefined
+  const actions=workspace.querySelector('.desktop-actions'),island=document.querySelector('.dynamic-island')
+  if(actions)changes?.observe(actions,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','class']})
+  if(island)changes?.observe(island,{attributes:true,attributeFilter:['class']})
+  changes?.observe(workspace,{attributes:true,attributeFilter:['inert']})
+  observe();measure();window.addEventListener('resize',schedule);media.addEventListener?.('change',schedule)
+  return()=>{disposed=true;if(frame)cancelAnimationFrame(frame);resize?.disconnect();changes?.disconnect();window.removeEventListener('resize',schedule);media.removeEventListener?.('change',schedule);delete workspace.dataset.compactHomeTop}
+ },[desktop,view,columns,visible,stickies.length,selecting,visibleSelection.size])
+
  // Clear immediately after changing filters, so clearing the search cannot revive stale selections.
  useLayoutEffect(()=>{setSelection(new Set());anchor.current='';setFocusedId('');setMenu(null)},[query,favorites])
  useEffect(()=>{if(scrollRef.current)scrollRef.current.scrollTop=0},[id,pageIndex,view,query,favorites,sort])
- useLayoutEffect(()=>{setSelection(new Set());anchor.current='';setQ('');searchFocus.current=null;setSearchOpen(false);setPage(0);setFavorites(false);setSelecting(false);setMenu(null)},[id])
+ useLayoutEffect(()=>{setSelection(new Set());anchor.current='';setQ('');setSearchOpen(false);setPage(0);setFavorites(false);setSelecting(false);setMenu(null)},[id])
  useLayoutEffect(()=>{setPage(0)},[q,favorites,sort])
  useEffect(()=>{
   const clearVisual=()=>{setDropTarget(null)}
@@ -599,7 +633,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
     <B label={view==='grid'?'Switch to list view':'Switch to grid view'} on={()=>asyncAction(()=>changeSetting('view',view==='grid'?'list':'grid'))}>{view==='grid'?<List/>:<Grid2X2/>}</B>
     <B label="Folder actions" on={e=>viaButton(e,backgroundActions())}><MoreHorizontal/></B>
    </div>
-   <div className={'finder-search row'+(searchOpen?'':' finder-search-collapsed')}>{searchOpen?<><Search aria-hidden="true"/><input ref={searchInput} aria-label="Search this folder" value={q} onChange={e=>setQ(e.target.value)} placeholder="Search" onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();if(!q)closeSearch()}}}/><B label={q?'Clear search':'Close search'} on={closeSearch}><X aria-hidden="true"/></B></>:<button ref={searchTrigger} type="button" title="Search folder" aria-label="Search folder" aria-expanded="false" onClick={openSearch}><Search aria-hidden="true"/></button>}</div>
+   <CollectionSearch key={id} className="finder-search row" size="medium" label="Search this folder" placeholder="Search" openLabel="Search folder" clearLabel="Clear search" closeLabel="Close search" clearAndClose textInput value={q} onChange={setQ} onExpandedChange={setSearchOpen}/>
   </>}
   {desktop&&selectionUI}
   {favorites&&<div className="finder-selection finder-favourites row"><span>Favourites</span><B label="Show all items" on={()=>setFavorites(false)}><X/></B></div>}

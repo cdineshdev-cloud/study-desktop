@@ -1,8 +1,9 @@
+import CollectionSearch from '../shared/collection-search'
 import {beginOperationProgress} from '../shared/operation-progress'
 import React,{useEffect,useLayoutEffect,useState,useRef,useMemo,useCallback,lazy,Suspense} from 'react'
 import {createRoot} from 'react-dom/client'
-import {ArrowLeft,ChevronLeft,ChevronRight,Search,Settings,Trash2,FileText,Layers3,Folder,Plus,X,Maximize2,Minus,Copy,Upload,Monitor,Keyboard,GitBranch} from 'lucide-react'
-import {type Entry,type Position,type StudyChange,isCollection,items,groups,positions,prefs,db,init,get,kids,title,path,chain,searchTitlePreview,searchSelectiveCommittedPage,norm,type SearchCursor,put,fresh,pos,unsaved,toast,warning,changed,trashed,readBackup,patch,setPrefs,beginAttachmentIngestion,purge,topIds,tree,link,restoreLocation,restoreNameTaken,restoreTrash,restoreSuggestedName} from '../storage/store'
+import {ArrowLeft,ChevronLeft,ChevronRight,Settings,Trash2,FileText,Layers3,Folder,Plus,X,Maximize2,Minus,Copy,Upload,Monitor,Keyboard,GitBranch} from 'lucide-react'
+import {type Entry,type Position,type StudyChange,isCollection,items,groups,positions,prefs,db,init,get,kids,title,path,chain,searchTitlePreview,searchSelectiveCommittedPage,norm,type SearchCursor,put,fresh,pos,unsaved,toast,warning,changed,trashed,readBackup,patch,setPrefs,beginAttachmentIngestion,purge,purgeTrash,topIds,tree,link,restoreLocation,restoreNameTaken,restoreTrash,restoreSuggestedName} from '../storage/store'
 import {B,Icon,modal,field,pick,storeFile,wallpaper} from '../shared/common'
 import Finder,{ShortcutsContent} from '../desktop/finder'
 import SystemSettings from '../desktop/system-settings'
@@ -14,6 +15,8 @@ import {COLLECTION_NEW_ITEM,displayFileName,displayPath,resolveWindowTarget,avai
 import Deck from '../features/terms/deck'
 import ClipboardTray from '../desktop/clipboard-tray'
 import DynamicIsland from '../desktop/dynamic-island'
+import AppContextFallback from '../desktop/app-context-fallback'
+import '../desktop/native-clipboard-capture'
 import SelectionTerms from '../desktop/selection-terms'
 import TermPreview from '../desktop/term-preview'
 import {ConceptDocument,FlowchartDocument} from '../features/legacy/study-files'
@@ -22,9 +25,11 @@ import {LegacyDocument} from '../features/legacy/manual-document'
 import LazyOutletBoundary from '../shared/lazy-outlet-boundary'
 import {prepareOffline} from '../pwa/pwa'
 import OfflinePreparationStatus,{OfflineUpdateAnnouncement} from '../pwa/offline-status'
+import {openRestartPrompt} from '../pwa/restart-review'
 import {fitPosition,transformPosition,displayPosition,fitSplitBoundary,splitBoundaryBounds,snapTarget,snappedPosition,floatingPosition,resizeEdges,type ResizeEdge,type SnapTarget} from '../desktop/window-geometry'
 import {DockWindowButton,DockDesktopButton,DockContextMenu,type DockMenuRequest,type DockAction} from '../desktop/dock-menu'
 const NotesCollection=lazy(()=>import('../features/notes/notes-collection'))
+const StandaloneNoteWindow=lazy(()=>import('../features/notes/notes-collection').then(m=>({default:m.StandaloneNoteWindow})))
 const ConceptsCollection=lazy(()=>import('../features/concepts/concepts-collection'))
 const FlowchartDocumentation=lazy(()=>import('../features/flowcharts/flowchart-documentation'))
 const FlowchartsCollection=lazy(()=>import('../features/flowcharts/flowcharts-collection'))
@@ -37,7 +42,7 @@ const systemSlug=(system:SystemWindow)=>system.toLowerCase().replaceAll(' ','-')
 type FlowDocumentationOrigin={ownerId:string,childId?:string,mode:'collection'|'editor',token:string}
 type FlowDocumentationRoute={detail:FlowDocumentationOrigin,windowKey:string}
 type FolderTab={key:string,id:string,back:string[],forward:string[]}
-type Win={key:string,id:string,system?:SystemWindow,childId?:string,termPrefill?:string,back:string[],forward:string[],min:boolean,p:Position,z:number,tabs?:FolderTab[],activeTab?:string}
+type Win={key:string,id:string,system?:SystemWindow,standaloneNote?:boolean,noteEditRequest?:string,childId?:string,termPrefill?:string,back:string[],forward:string[],min:boolean,p:Position,z:number,tabs?:FolderTab[],activeTab?:string}
 type SplitPair={left:string,right:string}
 type SplitLayout=SplitPair&{fraction:number}
 const sameSplit=(a:SplitPair|undefined,b:SplitPair|undefined)=>!!a&&!!b&&a.left===b.left&&a.right===b.right
@@ -215,7 +220,7 @@ function wallpapers(){
  if(!settingsAvailable())return
  modal('Wallpapers',close=><><WallpaperGallery/><div className="appearance-wallpaper-buttons"><WallpaperUploadButton close={close}/><SvgWallpaperButton close={close}/></div></>,'Apply',f=>applySettings({wall:field(f,'wall')}),false,'wallpaper-dialog')
 }
-function softwareUpdate(){modal('Software Update',<OfflinePreparationStatus softwareUpdate/>,undefined,undefined,false,'software-update-dialog')}
+function softwareUpdate(){modal('Software Update',close=><OfflinePreparationStatus softwareUpdate onRestart={()=>{close();setTimeout(openRestartPrompt,0)}}/>,undefined,undefined,false,'software-update-dialog')}
 function preferences(){
  if(!settingsAvailable())return
  modal('Display & Offline',<><AppearanceSliders/>
@@ -283,7 +288,13 @@ function TrashWindow(){
   const focusAfterDelete=opener.closest('.window')?.querySelector<HTMLButtonElement>(mobile()?'header .phone[aria-label="Close window"]':'header .lights [aria-label="Close window"]')??undefined
   modal('Permanently delete?',<p>{title(x)} and {tree([x.id]).length-1} nested items will be removed permanently.</p>,'Delete permanently',async()=>{await flushAll();await purge(x.id)},true,'',undefined,focusAfterDelete)
  }
- return <div className="system-trash"><div className="system-trash-description"><span>Deleted files and folders</span><span>{rows.length} {rows.length===1?'item':'items'}</span></div><p className="muted">Trash stays here until you permanently delete it. Restoring a folder restores its contents, except items separately placed in Trash.</p>{!rows.length?<div className="system-trash-empty"><Trash2 aria-hidden="true"/><p>No items in Trash.</p></div>:rows.map(x=><div className="trash-row row" key={x.id}><Icon x={x}/><div className="grow"><strong>{displayFileName(x)}</strong><small>{restoreLocation(x)==='missing'?'Original location unavailable':displayPath(x.parentId)}</small></div><B label={'Restore '+title(x)} on={()=>void restore(x.id).catch(e=>toast(e.message))}>Restore</B><B label={'Permanently delete '+title(x)} on={e=>confirmDelete(x,e.currentTarget)}>Delete</B></div>)}</div>
+ function confirmEmpty(opener:HTMLButtonElement){
+  const ids=rows.map(x=>x.id),total=tree(ids).length
+  if(!ids.length)return
+  const focusAfterDelete=opener.closest('.window')?.querySelector<HTMLButtonElement>(mobile()?'header .phone[aria-label="Close window"]':'header .lights [aria-label="Close window"]')??undefined
+  modal('Empty Trash?',<p>Permanently delete {ids.length} {ids.length===1?'item':'items'}{total>ids.length?' and '+(total-ids.length)+' nested '+(total-ids.length===1?'item':'items'):''}? This cannot be undone.</p>,'Empty Trash',async()=>{await flushAll();await purgeTrash(ids);toast('Confirmed Trash items permanently deleted.')},true,'',undefined,focusAfterDelete)
+ }
+ return <div className="system-trash"><div className="system-trash-description"><span>Deleted files and folders</span><div className="trash-summary-actions"><span>{rows.length} {rows.length===1?'item':'items'}</span><B label="Empty Trash" disabled={!rows.length} on={e=>confirmEmpty(e.currentTarget)}>Empty Trash</B></div></div><p className="muted">Trash stays here until you permanently delete it. Restoring a folder restores its contents, except items separately placed in Trash.</p>{!rows.length?<div className="system-trash-empty"><Trash2 aria-hidden="true"/><p>No items in Trash.</p></div>:rows.map(x=><div className="trash-row row" key={x.id}><Icon x={x}/><div className="grow"><strong>{displayFileName(x)}</strong><small>{restoreLocation(x)==='missing'?'Original location unavailable':displayPath(x.parentId)}</small></div><B label={'Restore '+title(x)} on={()=>void restore(x.id).catch(e=>toast(e.message))}>Restore</B><B label={'Permanently delete '+title(x)} on={e=>confirmDelete(x,e.currentTarget)}>Delete</B></div>)}</div>
 }
 /** Real system-wide favourites view. Entries and paths are always live
  * references to saved files, never copies or fabricated DB records. */
@@ -294,9 +305,14 @@ function FavouritesWindow({onOpen}:{onOpen:(id:string)=>void}){
  const needle=norm(query),filtered=useMemo(()=>needle?rows.filter(x=>norm(displayFileName(x)+' '+displayPath(x.parentId)).includes(needle)):rows,[rows,needle])
  const pageSize=80,last=Math.max(0,Math.ceil(filtered.length/pageSize)-1),current=Math.min(page,last)
  function open(id:string,location=false){const entry=get(id);if(!entry?.star||trashed(id)){toast('This favourite is no longer available.');return}onOpen(location?entry.parentId:entry.id)}
+ async function remove(id:string,opener:HTMLButtonElement){
+  const search=opener.closest('.system-favourites')?.querySelector<HTMLElement>('input[type="search"],[aria-label="Open search favourites"]')
+  try{await flushAll();const entry=get(id);if(!entry?.star||trashed(id))throw Error('This favourite is no longer available.');await patch(id,{star:false});if(!opener.isConnected&&document.activeElement===document.body)search?.focus();else if(document.activeElement===opener)search?.focus()}catch(e){toast((e as Error).message)}
+ }
+
  return <div className="system-favourites"><div className="system-trash-description"><span>Starred files and folders</span><span>{rows.length} {rows.length===1?'item':'items'}</span></div>
- <label className="collection-search"><Search/><input type="search" aria-label="Search favourites" placeholder="Search favourites" value={query} onChange={e=>{setQuery(e.target.value);setPage(0)}}/></label>
- {!filtered.length?<p className="system-trash-empty">{rows.length?'No matching favourites.':'No favourites yet. Add a file or folder to favourites to see it here.'}</p>:filtered.slice(current*pageSize,(current+1)*pageSize).map(x=><div className="trash-row row favourite-row" key={x.id}><Icon x={x}/><div className="grow"><strong>{displayFileName(x)}</strong><small>{displayPath(x.parentId)}</small></div><B label={'Open '+displayFileName(x)} on={()=>open(x.id)}>Open</B><B label={'Open File Location: '+displayFileName(x)} on={()=>open(x.id,true)}>Open File Location</B></div>)}
+ <CollectionSearch label="Search favourites" value={query} onChange={value=>{setQuery(value);setPage(0)}}/>
+ {!filtered.length?<p className="system-trash-empty">{rows.length?'No matching favourites.':'No favourites yet. Add a file or folder to favourites to see it here.'}</p>:filtered.slice(current*pageSize,(current+1)*pageSize).map(x=><div className="trash-row row favourite-row" key={x.id}><Icon x={x}/><div className="grow"><strong>{displayFileName(x)}</strong><small>{displayPath(x.parentId)}</small></div><B label={'Open '+displayFileName(x)} on={()=>open(x.id)}>Open</B><B label={'Open File Location: '+displayFileName(x)} on={()=>open(x.id,true)}>Open File Location</B><B label={'Remove from Favourites: '+displayFileName(x)} on={e=>void remove(x.id,e.currentTarget)}>Remove from Favourites</B></div>)}
  {last>0&&<div className="finder-pagination row"><B label="Previous favourites page" disabled={!current} on={()=>setPage(current-1)}>Previous</B><span role="status">Page {current+1} of {last+1}</span><B label="Next favourites page" disabled={current===last} on={()=>setPage(current+1)}>Next</B></div>}
  </div>
 }
@@ -331,7 +347,7 @@ function spotlight(open:(id:string)=>void){
   },[query,revision,cursor])
   const shown=result?.query===query&&result.revision===revision&&result.cursor===cursor?result:null
   const render=(x:Entry)=><B key={x.id} cls="match" label={'Open '+displayFileName(x)} on={()=>{if(!get(x.id)||trashed(x.id)){toast('This item is no longer available.');return}close();open(x.id)}}><Icon x={x}/><span><strong>{displayFileName(x)}</strong><small>{displayPath(x.parentId)}</small></span></B>
-  return <><input type="search" autoFocus value={q} placeholder="Search folders and study files" aria-label="Search Study Desktop" onChange={e=>{setQ(e.target.value);setCursor(null)}}/><div id="results" data-search-complete={shown?.done?"true":"false"} data-search-query={shown?.query}>{shown?.pinned.map(render)}{shown?.rows.map(render)}
+  return <><CollectionSearch initiallyExpanded size="large" label="Search Study Desktop" placeholder="Search folders and study files" value={q} onChange={value=>{setQ(value);setCursor(null)}}/><div id="results" data-search-complete={shown?.done?"true":"false"} data-search-query={shown?.query}>{shown?.pinned.map(render)}{shown?.rows.map(render)}
    {query&&(!shown||!shown.done)&&<p className="muted" role="status">{shown?.pinned.length||shown?.rows.length?'Searching other records…':'Searching…'}</p>}{shown?.error&&<p role="alert">{shown.error} <button type="button" onClick={()=>setRevision(n=>n+1)}>Retry</button></p>}
    {shown?.done&&!shown.error&&!shown.rows.length&&!shown.pinned.length&&<p className="muted">{cursor?'No further matching items.':'No matching items.'}</p>}
    {shown?.done&&shown.next&&<B label="More search results" on={()=>setCursor(shown.next)}>More results</B>}{cursor&&shown?.done&&<B label="First search results" on={()=>setCursor(null)}>First results</B>}
@@ -341,8 +357,8 @@ function spotlight(open:(id:string)=>void){
  modal('Spotlight',close=><Results close={close}/>,undefined,undefined,false,'spotlight')
 }
 type NavKind='direct'|'back'|'forward'
-type WindowContentProps={id:string,childId?:string,termPrefill?:string,windowKey:string,flowActive:boolean,collectionActive:boolean,back:string|undefined,forward:string|undefined,onOpen:(id:string)=>void,onOpenFolderTab:(id:string,key?:string)=>void,folderTabPanel?:string,onNav:(key:string,to:string,kind?:NavKind)=>void,onChild:(key:string,childId?:string)=>void,onMinimize:(key:string)=>void,onTrash:()=>void,onFavourites:()=>void,onSettings:()=>void,onAppearance:()=>void,onThemes:()=>void,onWallpapers:()=>void,onBackup:()=>void,onSpotlight:()=>void}
-const WindowContent=React.memo(function WindowContent({id,childId,termPrefill,windowKey,flowActive,collectionActive,back,forward,onOpen,onOpenFolderTab,folderTabPanel,onNav,onChild,onMinimize,onTrash,onFavourites,onSettings,onAppearance,onThemes,onWallpapers,onBackup,onSpotlight}:WindowContentProps){
+type WindowContentProps={id:string,standaloneNote?:boolean,noteEditRequest?:string,onOpenNoteWindow:(id:string)=>void,onEditNote:(id:string)=>void,childId?:string,termPrefill?:string,windowKey:string,flowActive:boolean,collectionActive:boolean,back:string|undefined,forward:string|undefined,onOpen:(id:string)=>void,onOpenFolderTab:(id:string,key?:string)=>void,folderTabPanel?:string,onNav:(key:string,to:string,kind?:NavKind)=>void,onChild:(key:string,childId?:string)=>void,onMinimize:(key:string)=>void,onTrash:()=>void,onFavourites:()=>void,onSettings:()=>void,onAppearance:()=>void,onThemes:()=>void,onWallpapers:()=>void,onBackup:()=>void,onSpotlight:()=>void}
+const WindowContent=React.memo(function WindowContent({id,standaloneNote,noteEditRequest,onOpenNoteWindow,onEditNote,childId,termPrefill,windowKey,flowActive,collectionActive,back,forward,onOpen,onOpenFolderTab,folderTabPanel,onNav,onChild,onMinimize,onTrash,onFavourites,onSettings,onAppearance,onThemes,onWallpapers,onBackup,onSpotlight}:WindowContentProps){
  const x=useEntrySnapshot(id)
  const openTab=useCallback((to:string)=>onOpenFolderTab(to,windowKey),[windowKey,onOpenFolderTab])
  const navigate=useCallback((to:string)=>onNav(windowKey,to),[windowKey,onNav])
@@ -352,10 +368,12 @@ const WindowContent=React.memo(function WindowContent({id,childId,termPrefill,wi
  const minimizeOwner=useCallback(()=>onMinimize(windowKey),[windowKey,onMinimize])
  if(id&&!x)return null
  if(!x||x.type==='folder')return <Finder key={id} id={id} onOpen={onOpen} onOpenTab={openTab} folderTabPanel={folderTabPanel} onNavigate={navigate} onBack={goBack} onForward={goForward} canBack={back!==undefined} canForward={forward!==undefined} onTrash={onTrash} onFavourites={onFavourites} onSettings={onSettings} onAppearance={onAppearance} onThemes={onThemes} onWallpapers={onWallpapers} onBackup={onBackup} onSpotlight={onSpotlight}/>
+ if(standaloneNote&&x.type==='note')return <LazyOutletBoundary label={title(x)}><Suspense fallback={<p role="status">Opening note…</p>}><StandaloneNoteWindow id={id} onOpenFile={onOpen} onOpenCollection={()=>onOpen(id)} onEdit={()=>onEditNote(id)}/></Suspense></LazyOutletBoundary>
  if(isCollection(x.type)){
   const props:CollectionViewProps={id,childId,onOpenChild,active:collectionActive,onMinimize:minimizeOwner,onOpenFile:onOpen}
   if(x.type==='deck')return <Deck key={id} {...props} termPrefill={termPrefill}/>
-  const Collection=x.type==='notes'?NotesCollection:x.type==='concepts'?ConceptsCollection:x.type==='flowcharts'?FlowchartsCollection:StickyCollection
+  if(x.type==='notes')return <LazyOutletBoundary label={displayFileName(x)}><Suspense fallback={<p role="status">Opening file…</p>}><NotesCollection key={id} {...props} onOpenNoteWindow={onOpenNoteWindow} noteEditRequest={noteEditRequest}/></Suspense></LazyOutletBoundary>
+  const Collection=x.type==='concepts'?ConceptsCollection:x.type==='flowcharts'?FlowchartsCollection:StickyCollection
   return <LazyOutletBoundary label={displayFileName(x)}><Suspense fallback={<p className="muted" role="status">Opening file…</p>}><Collection key={id} {...props}/></Suspense></LazyOutletBoundary>
  }
  if(x.type==='concept')return <ConceptDocument key={id} id={id}/>
@@ -397,6 +415,7 @@ function App(){
  const systemPositions=useRef(new Map<SystemWindow,Position>())
  const systemOpeners=useRef(new Map<SystemWindow,HTMLElement>())
  const openingSystemFocus=useRef<{system:SystemWindow,previous:Element|null}|null>(null)
+ const openingNoteFocus=useRef<{id:string,previous:Element|null}|null>(null)
  const closingSystemFocus=useRef<{key:string,system:SystemWindow,previous:Element|null}|null>(null)
  const latest=useRef(wins);latest.current=wins
  // Restore focus in the React commit that removes the window. A native
@@ -431,6 +450,17 @@ function App(){
   if(current&&current!==document.body&&current!==opening.previous&&current.isConnected)return
   active.querySelector<HTMLElement>(':scope > header')?.focus({preventScroll:true})
  },[wins])
+ // A standalone reader is a real window. Commit initial focus without a
+ // deferred frame that could steal it from a newer keyboard/pointer target.
+ useLayoutEffect(()=>{
+  const opening=openingNoteFocus.current;if(!opening)return
+  openingNoteFocus.current=null
+  const active=document.querySelector<HTMLElement>('.window.active:not([hidden])')
+  if(active?.dataset.entryId!==opening.id||active.dataset.standaloneNote!=='true')return
+  const current=document.activeElement
+  if(current&&current!==document.body&&current!==opening.previous&&current.isConnected)return
+  active.querySelector<HTMLElement>(':scope > header')?.focus({preventScroll:true})
+ },[wins])
  const shellRef=useRef(''),menuOpenRef=useRef(false);menuOpenRef.current=!!dockMenu;shellRef.current=shellSignature(wins,menuOpenRef.current)
  useEffect(()=>{const cleanupOffline=prepareOffline(),refresh=(event:Event)=>{const detail=(event as CustomEvent<StudyChange>).detail;if(detail?.kind==='progress')return;const signature=shellSignature(latest.current,menuOpenRef.current);if(!detail||signature!==shellRef.current){shellRef.current=signature;setTick(n=>n+1)}},resize=()=>{setPhone(mobile());setViewport(v=>v.width===innerWidth&&v.height===innerHeight?v:{width:innerWidth,height:innerHeight})};window.addEventListener('study-change',refresh);window.addEventListener('resize',resize);const dark=matchMedia('(prefers-color-scheme:dark)');dark.addEventListener('change',appearance)
   init().then(()=>{appearance();setReady(true)}).catch(e=>setError(e.message||'Unable to open local workspace'))
@@ -461,16 +491,17 @@ function App(){
   }
   return true
  }
- const onChild=useCallback((key:string,childId?:string)=>{
+ const onChild=useCallback((key:string,childId?:string,editNote=false)=>{
   const w=latest.current.find(x=>x.key===key)
-  if(!w||w.childId===childId||routeLocks.current.has(key))return
+  if(!w||routeLocks.current.has(key))return
+  if(w.childId===childId){if(editNote&&childId&&availableCollectionRoute(w.id,childId))setWins(a=>a.map(x=>x.key===key?{...x,noteEditRequest:crypto.randomUUID()}:x));return}
   if(!availableCollectionRoute(w.id,childId)){toast('This item is no longer available.');return}
   routeLocks.current.add(key)
   void (async()=>{
    try{
     if(!await flushWindow(w)||!sameWindow(w))return
     if(!availableCollectionRoute(w.id,childId)){toast('This item is no longer available.');return}
-    setWins(a=>a.map(x=>x.key===key&&x.id===w.id&&x.childId===w.childId?{...x,childId,termPrefill:undefined}:x))
+    setWins(a=>a.map(x=>x.key===key&&x.id===w.id&&x.childId===w.childId?{...x,childId,termPrefill:undefined,noteEditRequest:editNote?crypto.randomUUID():undefined}:x))
    }catch(e){toast(e instanceof Error?e.message:'Keep the draft open and retry.')}
    finally{routeLocks.current.delete(key)}
   })()
@@ -518,6 +549,23 @@ function App(){
   }).catch(e=>toast(e instanceof Error?e.message:'Save or cancel the open sticky draft.'));return}
   openFresh()
  },[raise,onChild,revealInlineSticky,switchFolderTab])
+ // Standalone saved-note readers use the actual child ID, never a duplicate
+ // owning collection or a second editable recovery journal.
+ const openNoteWindow=useCallback((id:string)=>{
+  const entry=get(id),parent=entry&&get(entry.parentId)
+  if(!entry||entry.type!=='note'||parent?.type!=='notes'||!availableCollectionRoute(parent.id,id)){toast('This note is no longer available.');return}
+  openingNoteFocus.current={id,previous:document.activeElement}
+  const existing=latest.current.find(w=>w.id===id&&w.standaloneNote)
+  if(existing){raise(existing.key);return}
+  setDockOpen(false);setWins(a=>{const found=a.find(w=>w.id===id&&w.standaloneNote);return found?a.map(w=>w.key===found.key?{...w,min:false,z:++serial}:w):[...a,{key:crypto.randomUUID(),id,standaloneNote:true,back:[],forward:[],min:false,z:++serial,p:initialPos(id,a.length)}]})
+ },[raise])
+ const editNoteInCollection=useCallback((id:string)=>{
+  const entry=get(id),parent=entry&&get(entry.parentId)
+  if(!entry||entry.type!=='note'||parent?.type!=='notes'||!availableCollectionRoute(parent.id,id)){toast('This note is no longer available.');return}
+  const existing=latest.current.find(w=>!w.system&&w.id===parent.id)
+  if(existing){raise(existing.key);onChild(existing.key,id,true);return}
+  setDockOpen(false);setWins(a=>{const found=a.find(w=>!w.system&&w.id===parent.id);if(found)return a.map(w=>w.key===found.key?{...w,min:false,z:++serial}:w);return [...a,{key:crypto.randomUUID(),id:parent.id,childId:id,noteEditRequest:crypto.randomUUID(),back:[],forward:[],min:false,z:++serial,p:initialPos(parent.id,a.length)}]})
+ },[raise,onChild])
  const openSelectedTerm=useCallback((id:string,text:string)=>{
   const target=get(id);if(!target||target.type!=='deck'||trashed(id))throw Error('Choose an available Terms file.')
   const existing=latest.current.find(w=>w.id===id)
@@ -764,18 +812,18 @@ function App(){
  useEffect(()=>{if(!dockOpen)return;const pointer=(e:PointerEvent)=>{if(!(e.target instanceof Element)||!e.target.closest('#dock-shell,.dock-context-menu'))setDockOpen(false)};const escape=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!dockMenu&&!document.querySelector('dialog[open]')){setDockOpen(false);requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock-trigger')?.focus({preventScroll:true}));e.preventDefault()}};window.addEventListener('pointerdown',pointer);window.addEventListener('keydown',escape);return()=>{window.removeEventListener('pointerdown',pointer);window.removeEventListener('keydown',escape)}},[dockOpen,phone,dockMenu])
  if(error)return <div className="startup"><h1>Study Desktop</h1><p>{error}</p><B label="Retry" cls="primary" on={()=>location.reload()}>Retry</B><p>No local database was cleared during this startup failure.</p><LazyOutletBoundary label="Retained library recovery"><Suspense fallback={<p role="status">Opening recovery options…</p>}><StartupLibraryRecovery startup/></Suspense></LazyOutletBoundary></div>
  if(!ready)return <><h1 className="sr-only">Study Desktop</h1><div className="startup" role="status">Opening Study Desktop…</div></>
- const callbacks={onTrash:trash,onFavourites:favourites,onSettings:settings,onShortcuts:shortcuts,onFlowDocumentation:flowDocumentation,onAppearance:preferences,onSoftwareUpdate:softwareUpdate,onThemes:themes,onWallpapers:wallpapers,onBackup:backups,onSpotlight:search}
+ const callbacks={onTrash:trash,onFavourites:favourites,onSettings:settings,onShortcuts:shortcuts,onFlowDocumentation:flowDocumentation,onAppearance:preferences,onSoftwareUpdate:openRestartPrompt,onThemes:themes,onWallpapers:wallpapers,onBackup:backups,onSpotlight:search}
  return <>
  <h1 className="sr-only">Study Desktop</h1>
  <div id="desktop" inert={!!top&&(phone||top.p.max)}><Finder id="" desktop onOpen={open} onOpenTab={openFolderTab} onNavigate={open} {...callbacks}/></div>
  <div id="windows">{wins.map(w=>{const x=get(w.id),active=top?.key===w.key,fitted=displayPosition(w.p,viewport.width,viewport.height,splitBoundary),back=historyTarget(w.back),forward=historyTarget(w.forward),tabs=folderTabs(w),tabKey=w.activeTab??tabs[0]?.key
-  return <section key={w.key} id={'window-'+w.key} data-win={w.key} data-entry-id={w.system?undefined:w.id} data-system-window={w.system} data-child-id={w.childId} className={'window '+(active?'active':'')+(w.p.max?' maximized':'')+(w.p.snap?' snapped snapped-'+w.p.snap:'')} aria-label={w.system??(x?displayFileName(x):'Desktop folder')} hidden={w.min||(phone&&!active)} style={{zIndex:w.z,left:w.p.max?0:fitted.x,top:w.p.max?0:fitted.y,width:w.p.max?'100%':fitted.w,height:w.p.max?'100%':fitted.h}} onPointerDown={()=>{if(!active)raise(w.key)}} onFocusCapture={()=>{if(!active&&!phone&&!w.min)raise(w.key)}}>
+  return <section key={w.key} id={'window-'+w.key} data-win={w.key} data-entry-id={w.system?undefined:w.id} data-system-window={w.system} data-child-id={w.childId} data-standalone-note={w.standaloneNote?'true':undefined} className={'window '+(active?'active':'')+(w.p.max?' maximized':'')+(w.p.snap?' snapped snapped-'+w.p.snap:'')} aria-label={w.system??(x?displayFileName(x):'Desktop folder')} hidden={w.min||(phone&&!active)} style={{zIndex:w.z,left:w.p.max?0:fitted.x,top:w.p.max?0:fitted.y,width:w.p.max?'100%':fitted.w,height:w.p.max?'100%':fitted.h}} onPointerDown={()=>{if(!active)raise(w.key)}} onFocusCapture={()=>{if(!active&&!phone&&!w.min)raise(w.key)}}>
  <header tabIndex={-1} onPointerDown={e=>drag(e,w)} onDoubleClick={e=>titlebarDoubleClick(e,w)}><div className="lights"><B label="Close window" on={()=>close(w.key)}><b>×</b></B><B label="Minimize window" on={()=>minimize(w.key)}><b>−</b></B><B label="Maximize / restore window" on={()=>toggleMax(w.key)}><b>+</b></B></div>
  <B cls="phone" label="Back" on={()=>backFromWindow(w,back)}><ChevronLeft/></B>
  <strong className="truncate">{w.system??(x?displayFileName(x):'Desktop')}</strong><B cls="phone phone-minimize" label="Minimize window" on={showDesktop}><Minus/></B><B cls="phone" label="Close window" on={()=>close(w.key)}><X/></B></header>
  <div className="panel">
  {tabs.length>1&&tabKey&&<FinderTabs tabs={tabs} active={tabKey} onSwitch={key=>switchFolderTab(w.key,key)} onClose={key=>closeFolderTab(w.key,key)}/>}
- {w.system==='Settings'?<SystemSettings onThemes={themes} onWallpapers={wallpapers} onBackup={backups} onDisplay={preferences} onInfo={()=>modal('Info',<SystemInfo/>)} onShortcuts={shortcuts} onSoftwareUpdate={softwareUpdate}/>:w.system==='Trash'?<TrashWindow/>:w.system==='Favourites'?<FavouritesWindow onOpen={open}/>:w.system==='Shortcuts'?<div className="system-shortcuts-window"><ShortcutsContent/></div>:w.system==='Flowchart Documentation'?<LazyOutletBoundary label="Flowchart Documentation"><Suspense fallback={<p role="status">Opening documentation…</p>}><FlowchartDocumentation active={active} onUseExample={flowSource?useFlowExample:undefined}/></Suspense></LazyOutletBoundary>:<WindowContent key={w.id} id={w.id} childId={w.childId} termPrefill={w.termPrefill} windowKey={w.key} flowActive={x?.type==='flowchart'&&active} collectionActive={isCollection(x?.type)&&active} back={back} forward={forward} onOpen={open} onOpenFolderTab={openFolderTab} folderTabPanel={tabs.length>1?tabKey:undefined} onNav={nav} onChild={onChild} onMinimize={minimize} {...callbacks}/>}</div>
+ {w.system==='Settings'?<SystemSettings onThemes={themes} onWallpapers={wallpapers} onBackup={backups} onDisplay={preferences} onInfo={()=>modal('Info',<SystemInfo/>)} onShortcuts={shortcuts} onSoftwareUpdate={softwareUpdate}/>:w.system==='Trash'?<TrashWindow/>:w.system==='Favourites'?<FavouritesWindow onOpen={open}/>:w.system==='Shortcuts'?<div className="system-shortcuts-window"><ShortcutsContent/></div>:w.system==='Flowchart Documentation'?<LazyOutletBoundary label="Flowchart Documentation"><Suspense fallback={<p role="status">Opening documentation…</p>}><FlowchartDocumentation active={active} onUseExample={flowSource?useFlowExample:undefined}/></Suspense></LazyOutletBoundary>:<WindowContent key={w.id} id={w.id} standaloneNote={w.standaloneNote} noteEditRequest={w.noteEditRequest} onOpenNoteWindow={openNoteWindow} onEditNote={editNoteInCollection} childId={w.childId} termPrefill={w.termPrefill} windowKey={w.key} flowActive={x?.type==='flowchart'&&active} collectionActive={isCollection(x?.type)&&active} back={back} forward={forward} onOpen={open} onOpenFolderTab={openFolderTab} folderTabPanel={tabs.length>1?tabKey:undefined} onNav={nav} onChild={onChild} onMinimize={minimize} {...callbacks}/>}</div>
  {!phone&&!w.p.max&&!w.p.snap&&resizeEdges.map(edge=>edge==='se'?<button key={edge} type="button" className="resize-handle resize-se" data-resize-edge={edge} aria-label="Resize window with arrow keys" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown" title="Resize window; arrow keys, Shift for fine adjustment" onPointerDown={e=>drag(e,w,edge)} onKeyDown={e=>resizeWithKeyboard(e,w)}/>:<div key={edge} className={'resize-handle resize-'+edge} data-resize-edge={edge} aria-hidden="true" onPointerDown={e=>drag(e,w,edge)}/>)}</section>
  })}{dividerPair&&<div className="split-window-divider" role="separator" tabIndex={0} aria-label="Resize split panes" aria-orientation="vertical" aria-controls={'window-'+dividerPair.left+' window-'+dividerPair.right} aria-valuemin={splitBoundaryBounds(viewport.width).min} aria-valuemax={splitBoundaryBounds(viewport.width).max} aria-valuenow={dividerX} aria-valuetext={dividerX+' pixels left, '+(viewport.width-dividerX)+' pixels right'} aria-keyshortcuts="ArrowLeft ArrowRight Home End" title="Drag to resize both panes; arrow keys adjust" style={{left:dividerX,zIndex:Math.max(...orderedVisible.slice(0,2).map(w=>w.z))+1}} onPointerDown={resizeSplit} onKeyDown={dividerKeyboard}/>}</div>
 
@@ -794,6 +842,7 @@ function App(){
  <DynamicIsland dockVisible={dockShown&&wins.length>0}/>
  <ClipboardTray activeKey={top?top.key+'|'+top.id+'|'+(top.childId??''):''}/>
  <SelectionTerms onOpen={openSelectedTerm}/>
+ <AppContextFallback/>
  <TermPreview onOpen={open}/>
  <RecoveryStartup onOpen={open}/>
  <OfflineUpdateAnnouncement/>

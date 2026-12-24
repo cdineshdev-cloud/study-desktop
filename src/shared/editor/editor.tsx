@@ -10,7 +10,7 @@ import {TableKit} from '@tiptap/extension-table'
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
 import {lowlight} from './syntax'
 import {mountMedia,attrs,modal,pick,storeFile,rasterMime,field,B,videoId,type MediaAttrs} from '../common'
-import {copyText,registerManualPasteTarget,notifyClipboardTarget} from '../../desktop/clipboard'
+import {recordNativeClipboardText,registerManualPasteTarget,notifyClipboardTarget} from '../../desktop/clipboard'
 import {link,clean,toast,db,type Asset} from '../../storage/store'
 import {LINKED_FLOWCHART_SELECTOR,mountLinkedFlowchart,savedFlowchart} from '../../features/flowcharts/linked-flowchart'
 import type {ImageQuality} from '../../features/media/image-choice'
@@ -94,7 +94,7 @@ export default function RichEditor({initial,accessibleLabel,surfaceClassName,ima
    if(!event.isTrusted||!(event.target instanceof Element)||event.target.closest('input,textarea,select,[contenteditable=false]'))return false
    const selection=view.state.selection,node=(selection as import('@tiptap/pm/state').NodeSelection).node
    // Saved image refs use the explicit copy action; do not intercept OS copy.
-   if(!selection.empty&&node?.type.name!=='media'){const text=view.state.doc.textBetween(selection.from,selection.to,'\n');if(text&&!copyText(text))toast('Text is too large for the temporary Study Clipboard.')}
+   if(!selection.empty&&node?.type.name!=='media'){const text=view.state.doc.textBetween(selection.from,selection.to,'\n');recordNativeClipboardText(event,text)}
    return false
   }},handlePaste(_v,e){const files=Array.from(e.clipboardData?.files??[]);if(!files.length){const text=e.clipboardData?.getData('text/plain');if(text)plainPaste.current?.(text);return false}enqueueFiles(files,ed);return true},handleDrop(_v,e){const files=Array.from(e.dataTransfer?.files??[]);if(!files.length)return false;enqueueFiles(files,ed);return true},transformPastedHTML:sanitizePaste},onUpdate:({editor})=>{change.current(editor.getHTML());syncActive(editor)},onSelectionUpdate:({editor})=>syncActive(editor)})
   editor.current=ed

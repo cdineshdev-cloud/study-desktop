@@ -10,8 +10,7 @@ import {B} from '../../shared/common'
  * both V2 backups. No new schema, record type, or attachment representation. */
 export const STICKY_LABEL='Study Desktop Sticky Note v1'
 export const isSticky=(x:Entry)=>x.type==='note'&&x.label===STICKY_LABEL
-const colours=['yellow','pink','mint','blue','lavender'] as const
-const colour=(value?:string)=>colours.find(x=>x===value)||'yellow'
+import {stickyColours as colours,stickyColour as colour} from './sticky-palette'
 const WIDTH=208,HEIGHT=168,STEP=184
 type Point={x:number,y:number}
 const clamp=(x:number,min:number,max:number)=>Math.min(max,Math.max(min,x))
@@ -89,12 +88,13 @@ function StickyCard({entry,at,space,onPoint,onOpen,autofocus,fullOpen}:{entry:En
   if(!editRef.current&&next.name===base.name&&next.text===plainText(base.html??'').text)return
   editRef.current=next;inlineDraftOwners.add(entry.id);markManualDraftPending(entry.id);setEditing(next);beginJournal(base);journal.current?.schedule();notifyCollectionDraftActions(entry.id)
  }
- async function cancel(){
-  if(running.current||fullRef.current||!editRef.current||!window.confirm('Discard unsaved sticky edits?'))return
+ async function discardInline(confirmDiscard=true):Promise<boolean>{
+  if(running.current||fullRef.current||!editRef.current||confirmDiscard&&!window.confirm('Discard unsaved sticky edits?'))return false
   running.current=true;setBusy(true)
-  try{await finishJournal();clearEdit()}catch(e){setRecoveryStatus('Recovery could not be discarded. Keep the draft open and retry or Save.')}
+  try{await finishJournal();clearEdit();return true}catch(e){setRecoveryStatus('Recovery could not be discarded. Keep the draft open and retry or Save.');return false}
   finally{running.current=false;setBusy(false)}
  }
+ function cancel(){void discardInline()}
  function applyLayout(fields:Pick<Partial<Entry>,'color'|'symbol'>){
   if(running.current||fullRef.current)return
   const pending=layoutTail.current.catch(()=>{}).then(()=>patch(entry.id,{...fields,updated:Date.now()}))
@@ -121,7 +121,7 @@ function StickyCard({entry,at,space,onPoint,onOpen,autofocus,fullOpen}:{entry:En
  useEffect(()=>{
   if(fullOpen)return
   const unregisterGuard=registerCollectionGuard(entry.id,{canLeave:()=>editRef.current||running.current?blocked():true,handleBack:()=>false})
-  const unregisterActions=registerCollectionDraftActions(entry.id,{getDraft:()=>{const d=editRef.current;if(!d)return undefined;return {name:d.name.trim()||'Sticky note'}},save:()=>saveRef.current()})
+  const unregisterActions=registerCollectionDraftActions(entry.id,{getDraft:()=>{const d=editRef.current;if(!d)return undefined;return {name:d.name.trim()||'Sticky note'}},save:()=>saveRef.current(),discard:()=>discardInline(false)})
   return()=>{unregisterGuard();unregisterActions()}
  },[entry.id,fullOpen])
  useEffect(()=>{if(autofocus&&!fullOpen){(body.current||nameInput.current)?.focus()}},[autofocus,fullOpen])

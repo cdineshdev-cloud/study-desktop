@@ -86,7 +86,11 @@ try{
  const storedCount=await m.db.entries.count();click(shortcut('Favourites'));const fav=await until(()=>active('Favourites')&&system('Favourites'),'favourites opened')
  assert.equal(fav.querySelectorAll('.favourite-row').length,2);assert.match(fav.textContent,/Desktop \/ Favourite fixture \/ Nested folder/);assert.ok(!fav.textContent.includes('Hidden favourite')&&!fav.textContent.includes('Unstarred file'))
  const location=()=>fav.querySelector('[aria-label="Open File Location: Nested favourite.notes"]')
- await m.patch(item.id,{star:false});await until(()=>!location(),'unstar updates list')
+ const exactBefore=await m.db.entries.get(item.id)
+ const remove=fav.querySelector('[aria-label="Remove from Favourites: Nested favourite.notes"]')
+ remove.focus();click(remove);await until(()=>!location(),'unstar updates list');assert.deepEqual(await m.db.entries.get(item.id),{...exactBefore,star:false});assert.equal(await m.db.entries.count(),storedCount)
+ assert.equal(document.activeElement,fav.querySelector('input[type="search"],[aria-label="Open search favourites"]'),'removed row returns focus to search')
+
  await m.patch(item.id,{star:true});await until(location,'re-star updates list')
  click(location())
  const containing=await until(()=>document.querySelector('.window.active[data-entry-id="'+nested.id+'"]'),'exact containing folder opened')
@@ -112,5 +116,26 @@ try{
  assert.ok(editor.value.startsWith('flowchart LR'));assert.ok(sourceWin.classList.contains('active'));assert.equal(await m.db.entries.count(),storedCount+1,'Using documentation creates only an unsaved draft')
  assert.equal(docs.querySelectorAll('[aria-label^="Use example:"]').length,0,'Changed source route removes stale Use action')
  console.log('PASS 30 local examples, desktop copy-only, actual file launch and explicit Use creates unsaved draft, stale action removed')
+ // Actual Trash confirmation, Cancel, atomic rollback and exact data isolation.
+ const extra={...m.fresh('notes',base.id,'Second deleted entry'),trash:Date.now()}
+ await m.put(extra)
+ click(shortcut('Trash'));const trashWin=await until(()=>active('Trash')&&system('Trash'),'Trash open')
+ const empty=trashWin.querySelector('[aria-label="Empty Trash"]')
+ const confirm=()=>document.querySelector('dialog[open]')
+ click(empty);await until(confirm,'empty confirmation')
+ click(confirm().querySelector('[aria-label="Cancel"]'));await until(()=>!confirm(),'Cancel closes only dialog')
+ assert.ok(await m.db.entries.get(trashedParent.id));assert.ok(await m.db.entries.get(hidden.id));assert.ok(await m.db.entries.get(extra.id))
+ await assert.rejects(m.purgeTrash([extra.id,item.id]),/Trash changed/)
+ assert.ok(await m.db.entries.get(extra.id),'restored/live target prevents whole batch')
+ const original=m.db.assets.bulkDelete;m.db.assets.bulkDelete=async()=>{throw Error('QA atomic batch failure')}
+ try{await assert.rejects(m.purgeTrash([extra.id,trashedParent.id]),/QA atomic batch failure/)}finally{m.db.assets.bulkDelete=original}
+ assert.ok(await m.db.entries.get(extra.id));assert.ok(await m.db.entries.get(trashedParent.id));assert.ok(await m.db.entries.get(hidden.id))
+ click(empty);const warning=await until(confirm,'confirm empty');assert.match(warning.textContent,/Permanently delete 2 items and 1 nested item/)
+ warning.querySelector('button.danger').click();await until(()=>!confirm(),'confirmed empty finished')
+ assert.equal(await m.db.entries.get(extra.id),undefined);assert.equal(await m.db.entries.get(trashedParent.id),undefined);assert.equal(await m.db.entries.get(hidden.id),undefined)
+ assert.deepEqual(await m.db.entries.get(item.id),{...exactBefore,star:true});assert.ok(await m.db.entries.get(base.id));assert.ok(await m.db.entries.get(unstarred.id))
+ await until(()=>trashWin.textContent.includes('No items in Trash.'),'empty state');assert.equal(empty.disabled,true)
+ console.log('PASS Empty Trash confirmation, cancel, stale/live rejection, transaction rollback, nested purge, live files unchanged')
+
  console.log('PASS five distinct real system windows, no duplicates, Dock, minimize, close, no persistent synthetic entries/positions at '+width+'px')
 }finally{m?.db.close();dom.window.close();await rm(dir,{recursive:true,force:true})}

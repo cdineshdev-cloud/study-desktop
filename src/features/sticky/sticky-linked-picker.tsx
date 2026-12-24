@@ -1,3 +1,5 @@
+import CollectionSearch from '../../shared/collection-search'
+import SavedNoteTree from './saved-note-tree'
 import React,{useEffect,useState} from 'react'
 import {type Entry,items,get,trashed,isLinkableNote,stickyLinkedNoteId,linkedNote,stickyNoteMarker,norm,title,groups} from '../../storage/store'
 import {displayPath,displayFileName,collectionInputName} from '../../desktop/collection-routing'
@@ -50,7 +52,7 @@ export function StickyLinkPicker({kind,value,onChange,disabled,name,required,cur
  const shown=result?.query===q&&result.revision===revision?result:null,current=value?get(value):undefined
  const label=kind==='note'?'Linked note':'Sticky file'
  return <div className="sticky-link-picker">
-  <label>Find {kind==='note'?'saved notes':'sticky files'}<input aria-label={kind==='note'?'Find saved notes':'Find sticky files'} type="search" value={query} disabled={disabled} onChange={e=>setQuery(e.target.value)}/></label>
+  <CollectionSearch size="small" label={kind==='note'?'Find saved notes':'Find sticky files'} value={query} disabled={disabled} onChange={setQuery}/>
   {proposed&&<div className="sticky-destination-suggestion">{match?<><small>Suggested: {displayPath(match.id)}</small><button type="button" aria-label="Use this file (suggested sticky file)" disabled={disabled} onClick={()=>onChange(match.id)}>Use this file</button></>:proposed.ids.length>1?<small>Multiple same-name files here. Choose the exact destination below.</small>:<small>Suggested file name: {proposed.name} · {displayPath(proposed.folder)}. Create it in Finder or choose an existing file.</small>}</div>}
   <label>{label}<select name={name} aria-label={label} value={value} disabled={disabled} required={required} onChange={e=>onChange(e.target.value)}>
    <option value="">{kind==='note'?'No linked note':'Choose a sticky file'}</option>
@@ -64,5 +66,5 @@ export function OptionalStickyNoteLink({entry,onChange,disabled}:{entry:Entry;on
  const [expanded,setExpanded]=useState(false),id=stickyLinkedNoteId(entry),note=linkedNote(entry)
  if(entry.trick&&!id)return <p className="muted">Existing legacy metadata is preserved. This sticky cannot be relinked here.</p>
  return <div className="sticky-link-field"><button type="button" aria-label="Choose linked note" aria-expanded={expanded} disabled={disabled} onClick={()=>setExpanded(x=>!x)}>{id?'Linked: '+(note?title(note):'Note unavailable'):'Linked note (optional)'} {expanded?'▾':'▸'}</button>
- {expanded&&<StickyLinkPicker kind="note" currentFolder={get(entry.parentId)?.parentId} value={id||''} disabled={disabled} onChange={next=>onChange(next?stickyNoteMarker(next):undefined)}/>}</div>
+ {expanded&&<SavedNoteTree currentFolder={get(entry.parentId)?.parentId} value={id||''} disabled={disabled} onChange={next=>onChange(next?stickyNoteMarker(next):undefined)}/>}</div>
 }

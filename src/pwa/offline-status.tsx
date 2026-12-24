@@ -1,16 +1,12 @@
 import React,{useEffect,useState,useRef} from 'react'
-import {unsaved} from '../storage/store'
-import {getCollectionDraftActionsSnapshot} from '../desktop/collection-routing'
-import {draft} from '../shared/editor/drafts'
-import {hasActiveOperations} from '../shared/operation-progress'
-import {offlinePreparation,offlinePreparationLabel,activeOfflineRevision,checkOfflineUpdate,verifiedWaitingRevision,requestSafeOfflineReload} from './pwa'
+import {offlinePreparation,offlinePreparationLabel,activeOfflineRevision,checkOfflineUpdate,verifiedWaitingRevision} from './pwa'
 function useOfflinePreparation(){
  const [state,setState]=useState(offlinePreparation)
  useEffect(()=>{const update=()=>setState(offlinePreparation());window.addEventListener('study-offline-status',update);update();return()=>window.removeEventListener('study-offline-status',update)},[])
  return state
 }
-export default function OfflinePreparationStatus({softwareUpdate=false}:{softwareUpdate?:boolean}){
- const state=useOfflinePreparation(),[revision,setRevision]=useState(activeOfflineRevision),[checking,setChecking]=useState(false),[message,setMessage]=useState(''),[waitingRevision,setWaitingRevision]=useState<string|undefined>(),[reloading,setReloading]=useState(false),live=useRef(true),running=useRef(false),panelRef=useRef<HTMLDivElement>(null)
+export default function OfflinePreparationStatus({softwareUpdate=false,onRestart}:{softwareUpdate?:boolean,onRestart?:()=>void}){
+ const state=useOfflinePreparation(),[revision,setRevision]=useState(activeOfflineRevision),[checking,setChecking]=useState(false),[message,setMessage]=useState(''),[waitingRevision,setWaitingRevision]=useState<string|undefined>(),live=useRef(true),running=useRef(false)
  useEffect(()=>{live.current=true;const update=()=>setRevision(activeOfflineRevision());window.addEventListener('study-offline-status',update);update();return()=>{live.current=false;window.removeEventListener('study-offline-status',update)}},[])
  const waiting=state==='update-waiting'
  useEffect(()=>{
@@ -25,30 +21,13 @@ export default function OfflinePreparationStatus({softwareUpdate=false}:{softwar
   try{const result=await checkOfflineUpdate();if(live.current)setMessage(result)}
   finally{running.current=false;if(live.current)setChecking(false)}
  }
- const localBlocker=()=>{
-  if(unsaved()||draft.size||getCollectionDraftActionsSnapshot().length)return 'Unsaved changes exist. Save or Cancel your work explicitly before reloading.'
-  if(document.querySelector('[data-attachment-busy]')||hasActiveOperations())return 'An attachment, backup, save or preparation is still running. Wait for it to finish.'
-  if(document.querySelectorAll('dialog[open]').length!==1)return 'Close other dialogs and complete pending work first.'
- }
- const recovery=async()=>{
-  try{const {currentRecoverySummaries}=await import('../recovery/notes-recovery')
-   if((await currentRecoverySummaries()).length)return 'A recovery draft needs review. Restore or discard it explicitly before reloading.'
-  }catch{return 'Recovery and workspace safety could not be verified. Keep your work open and check again.'}
- }
- const reload=async()=>{
-  if(running.current)return
-  running.current=true;setReloading(true);setMessage('Checking safe reload conditions…')
-  try{const result=await requestSafeOfflineReload({blocked:localBlocker,recovery,isCurrent:()=>live.current&&!!panelRef.current?.closest('dialog[open][aria-label="Software Update"]')});if(live.current)setMessage(result)}
-  catch{if(live.current)setMessage('A safe reload could not be verified. Your saved data has not been changed.')}
-  finally{running.current=false;if(live.current)setReloading(false)}
- }
- return <div ref={panelRef} className={softwareUpdate?'software-update-panel':undefined}>
+ return <div className={softwareUpdate?'software-update-panel':undefined}>
   <p className="muted" role="status">{offlinePreparationLabel(state)}</p>
   <p className="muted">Active app version: {revision??'Not verified'}</p>
   {softwareUpdate&&waiting&&<p className="muted">Waiting app version: {waitingRevision??'Not verified yet'}</p>}
   {softwareUpdate&&<>
-   <p>{waiting?'A new version is waiting. Reloading this tab cannot guarantee safe activation. Save and close all Study Desktop tabs and app windows, then reopen online.':'Check for a new version, or reload the verified active version only after your work is saved.'}</p>
-   <div className="row software-update-actions"><button type="button" disabled={checking||reloading||state==='unsupported'} onClick={()=>void check()}>Check for updates</button><button type="button" className="primary" disabled={checking||reloading||!waiting&&state!=='ready'} onClick={()=>void reload()}>{reloading?'Checking…':waiting?'Review safe reload':'Reload safely'}</button></div>
+   <p>{waiting?'A new version is ready.':'Check for a new version or restart the app.'}</p>
+   <div className="row software-update-actions"><button type="button" disabled={checking||state==='unsupported'} onClick={()=>void check()}>Check for updates</button><button type="button" className="primary" disabled={checking||!waiting&&state!=='ready'} onClick={onRestart}>Restart</button></div>
    {message&&<p className="muted" role="status">{message}</p>}
   </>}
  </div>
@@ -61,7 +40,7 @@ export function OfflineUpdateAnnouncement(){
  const state=useOfflinePreparation(),[message,setMessage]=useState('')
  useEffect(()=>{
   if(state!=='update-waiting'){setMessage('');return}
-  setMessage('Update ready. Save your work, then close all Study Desktop tabs and installed app windows, then reopen online.')
+  setMessage('Update ready.')
   const timeout=window.setTimeout(()=>setMessage(''),7000)
   return()=>window.clearTimeout(timeout)
  },[state])

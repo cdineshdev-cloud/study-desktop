@@ -1,4 +1,4 @@
-import {db,get,trashed,transfer,flushWrites,topIds,validParent,assertWrite} from '../storage/store'
+import {db,get,trashed,transfer,flushWrites,topIds,validParent,assertWrite,toast} from '../storage/store'
 import {selectionRaw,SELECTION_KEY} from '../storage/library-pointer'
 import {createClipboardSession,type Clip} from './clipboard-session'
 
@@ -12,6 +12,16 @@ window.addEventListener('study-library-replaced',clearClipboard)
 window.addEventListener('storage',event=>{if(event.key===SELECTION_KEY||event.key===null)clipboard.resetIfLibraryChanged()})
 export function copyFiles(ids:string[],cut=false){copyAttempt++;clipboard.resetIfLibraryChanged();if(ids.length>128)return false;const roots=topIds(ids);if(!roots.length||roots.some(id=>!get(id)||trashed(id)))return false;return clipboard.copyFiles(roots,cut)}
 export function copyText(text:string){copyAttempt++;return clipboard.copyText(text)}
+// A trusted native copy/cut bubbles through both the document and a rich
+// editor's own handler. Record the physical clipboard event only once;
+// separate explicit Copy gestures (even same text) are separate history rows.
+const recordedNativeText=new WeakSet<Event>()
+export function recordNativeClipboardText(event:Event,text:string){
+ if(!event.isTrusted||!text||recordedNativeText.has(event)||event.target instanceof Element&&event.target.closest('[data-private],[data-sensitive],[data-clipboard-private],[hidden],[inert],[aria-hidden=true],input[type=password],input[type=file],input[type=hidden]'))return
+ recordedNativeText.add(event)
+ if(!copyText(text))toast('Text is too large for the temporary Study Clipboard.')
+}
+
 export async function copyImageRef(id:string,mime:(blob:Blob)=>Promise<string>){
  const request=++copyAttempt,identity=key();const a=await db.assets.get(id)
  if(!a||!/^image\/(png|jpeg|webp|gif|avif|bmp)$/.test(a.blob.type)||await mime(a.blob)!==a.blob.type)throw Error('Only an existing saved image can be copied. Save this draft first.')

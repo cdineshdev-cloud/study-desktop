@@ -185,7 +185,16 @@ try{
   const region=dialog().querySelector('[aria-label="Extra details"]');assert.match(region.textContent,/தமிழ் Extra/);assert.ok(region.querySelector('strong'));assert.ok(region.querySelector('[data-asset]'));assert.doesNotMatch(region.textContent,/Memory phrase/)
   assert.equal(draftRow(c.id),undefined);assert.equal(module.get(concept.id).html,html);assert.equal(await module.db.assets.count(),1)
   await click('Close dialog',dialog());await until(()=>!dialog(),'details closed');assert.equal(document.activeElement,info);assert.ok(active().textContent.includes('Memory phrase'))
-  await click('Flashcard',active());await click('Open concept: தமிழ் concept',active());await field('Concept topic','')
+  await click('Flashcard',active())
+  const original=module.get(concept.id),node=id=>active().querySelector('[data-card-id="'+id+'"]')
+  const openMenu=async(row,keyboard=false)=>{const target=node(row.id);assert.ok(target);const e=keyboard?new KeyboardEvent('keydown',{key:'ContextMenu',bubbles:true,cancelable:true}):new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:40,clientY:40});target.dispatchEvent(e);assert.equal(e.defaultPrevented,true);return until(()=>document.querySelector('[role=menu][aria-label="Actions for '+row.name+'"]'),'exact concept menu')}
+  const choose=async(menu,label)=>{[...menu.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label).click();await sleep(45)}
+  let cardMenu=await openMenu(original,true);assert.ok([...cardMenu.querySelectorAll('[role=menuitem]')].some(el=>el.textContent==='Save as PNG'));await choose(cardMenu,'Duplicate concept')
+  await until(()=>module.kids(c.id).length===2,'duplicated concept');const copy=module.kids(c.id).find(x=>x.id!==concept.id);await until(()=>node(copy.id),'duplicate card rendered');assert.equal(copy.html,html);assert.equal(await module.db.assets.count(),1)
+  cardMenu=await openMenu(copy);await choose(cardMenu,'Open details');const full=await until(()=>document.querySelector('dialog[aria-label="Concept details"][open]'),'saved full details');assert.match(full.textContent,/Memory phrase/);assert.match(full.textContent,/தமிழ் Extra/);await click('Close dialog',full)
+  cardMenu=await openMenu(copy);await choose(cardMenu,'Move concept to Trash');const confirm=await until(()=>document.querySelector('dialog[aria-label="Move concept to Trash?"][open]'),'confirmation');await click('Cancel',confirm);assert.equal(module.get(copy.id).trash,undefined)
+  cardMenu=await openMenu(copy);await choose(cardMenu,'Move concept to Trash');await submit('Move to Trash');await until(()=>!!module.get(copy.id).trash,'exact duplicate trashed');assert.deepEqual(module.get(concept.id),original);assert.equal(await module.db.assets.count(),1)
+  await click('Open concept: தமிழ் concept',active());await field('Concept topic','')
   await until(editor,'existing rich extra');await save();await until(()=>module.get(concept.id).label==='','optional topic saved')
   assert.equal(module.get(concept.id).html,html);assert.equal(await module.db.assets.count(),1);await until(()=>active().textContent.includes('No topic'),'ungrouped concept')
  })
@@ -207,7 +216,7 @@ try{
   await click('Open flowcharts');await until(()=>button('Create flowchart',active()),'flowchart list')
  })
  await test('Flowchart valid local Mermaid preview required, manual Save creates only one diagram and Copy source works',async()=>{
-  const openDocs=async()=>{const origin=active();assert.equal(origin.querySelector('.collection-flow-docs'),null,'documentation must not expand inside a learning window');await click('Flowchart Documentation',origin);await until(()=>active()?.dataset.systemWindow==='Flowchart Documentation'&&control('Search flowchart documentation'),'separate offline docs window');assert.equal(document.querySelectorAll('[data-system-window="Flowchart Documentation"]').length,1,'docs window must be unique')}
+  const openDocs=async()=>{const origin=active();assert.equal(origin.querySelector('.collection-flow-docs'),null,'documentation must not expand inside a learning window');await click('Flowchart Documentation',origin);await until(()=>active()?.dataset.systemWindow==='Flowchart Documentation'&&(control('Search flowchart documentation')||button('Open search flowchart documentation',active())),'separate offline docs window');if(!control('Search flowchart documentation'))await click('Open search flowchart documentation',active());await until(()=>control('Search flowchart documentation'),'expanded documentation search');assert.equal(document.querySelectorAll('[data-system-window="Flowchart Documentation"]').length,1,'docs window must be unique')}
   const closeDocs=async()=>{const win=document.querySelector('[data-system-window="Flowchart Documentation"]');if(win){await click('Close window',win);await until(()=>!win.isConnected,'separate docs closed')}}
   await openDocs();assert.ok(active().textContent.includes('30 diagram types'))
   await field('Search flowchart documentation','sequence diagram');await until(()=>button('Copy example: Sequence diagram',active()),'searched example');assert.equal(button('Copy example: Gantt chart',active()),null)

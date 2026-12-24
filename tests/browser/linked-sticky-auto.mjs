@@ -45,4 +45,34 @@ try{
  const again=await read();assert.equal(again.length,5);assert.equal(again.filter(x=>x.type==='stickies').length,1);assert.equal(again.filter(x=>x.parentId===companion.id).length,2)
  assert.equal(await win.locator('.notes-linked-paper').count(),2);assert.deepEqual(errors,[])
  console.log(JSON.stringify({nativeChromium:true,viewport:'390x844 touch emulation',close,companion:companion.name,childCount:2,passed:true}))
+ // Standalone Add/Edit uses real saved-note folder tree, not a slash-path select.
+ await context.close()
+ for(const phone of [false,true]){
+  context=await browser.newContext({viewport:phone?{width:390,height:844}:{width:1280,height:800},isMobile:phone,hasTouch:phone,deviceScaleFactor:1,reducedMotion:'reduce',serviceWorkers:'allow'})
+  page=await context.newPage();page.setDefaultTimeout(30000);page.on('pageerror',e=>errors.push(e.message))
+  await page.goto(url);await page.locator('#files').waitFor()
+  const seed={...fixture,entries:[row('sticky-root','','stickies','Quick'),row('subject','','folder','Subject'),row('nested','subject','folder','தமிழ்'),row('nested-notes','nested','notes','Lesson'),row('target-note','nested-notes','note','Memory',{html:'<p>தமிழ் saved note</p>'}),row('other-notes','','notes','Other'),row('other-note','other-notes','note','Memory'),row('trashed-folder','','folder','Trash branch',{trash:ts}),row('hidden-notes','trashed-folder','notes','Hidden'),row('hidden-note','hidden-notes','note','Memory')]}
+  await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore');const backupTree=page.getByRole('dialog',{name:'Backups & storage'}),pickerFile=page.waitForEvent('filechooser');await backupTree.locator('summary').filter({hasText:'Import older backup'}).click();await btn(backupTree,'Import older backup').click();await (await pickerFile).setFiles({name:'tree-fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(seed))});await btn(page.getByRole('dialog',{name:'Replace this desktop?'}),'Replace').click()
+  const stickyTile=btn(page,'Quick.sticky — Sticky File');await stickyTile.waitFor();if(phone)await stickyTile.tap();else await stickyTile.dblclick()
+  const sticky=page.locator('.window.active:not([hidden])[data-entry-id="sticky-root"]');await btn(sticky,'Add sticky').click();await sticky.getByRole('textbox',{name:'Sticky title'}).fill('Tree linked sticky')
+  const rich=sticky.locator('.sticky-collection-editor[contenteditable=true],.sticky-collection-editor .tiptap[contenteditable=true]').first();await rich.fill('தமிழ் standalone rich text')
+  await btn(sticky,'Choose linked note').click()
+  const picker=sticky.getByRole('region',{name:'Linked note picker'}),tree=picker.getByRole('tree',{name:'Saved note tree'})
+  await tree.waitFor();assert.equal(await picker.locator('select').count(),0)
+  const item=name=>tree.getByRole('treeitem',{name,exact:true}),visRow=name=>item(name).locator(':scope > .saved-note-tree-row')
+  for(const name of ['Subject','தமிழ்','Lesson.notes']){if(phone)await visRow(name).tap();else{await item(name).focus();await item(name).press('ArrowRight')}assert.equal(await item(name).getAttribute('aria-expanded'),'true')}
+  const target=tree.locator('[data-note-id="target-note"]');await target.waitFor();assert.equal(await target.getAttribute('aria-selected'),'false')
+  const hit=await target.locator(':scope > .saved-note-tree-row').boundingBox();assert.ok(hit&&hit.height>=(phone?44:32),JSON.stringify(hit));assert.equal(await picker.getByRole('button',{name:'No linked note'}).getAttribute('aria-pressed'),'true')
+  await picker.getByRole('button',{name:'Open find saved notes',exact:true}).click();const input=picker.getByRole('searchbox',{name:'Find saved notes'});await input.fill('Desktop / Subject › தமிழ் / Lesson.notes / Memory');await target.waitFor();assert.equal(await tree.locator('[data-note-id]').count(),1);assert.equal(await tree.locator('[data-note-id="hidden-note"]').count(),0);assert.equal(await target.getAttribute('aria-selected'),'false')
+  const names=await target.evaluate(el=>{const result=[];while(el){result.unshift(el.getAttribute('aria-label'));el=el.parentElement?.closest('[role=treeitem]')}return result});assert.deepEqual(names,['Desktop','Subject','தமிழ்','Lesson.notes','Memory'])
+  assert.equal((await read()).filter(x=>x.parentId==='sticky-root').length,0,'search does not persist draft')
+  if(phone)await target.locator(':scope > .saved-note-tree-row').tap();else{await target.focus();await target.press('Enter')}
+  assert.equal(await target.getAttribute('aria-selected'),'true');await btn(sticky,'Save sticky').click();await btn(sticky,'Edit sticky: Tree linked sticky').waitFor()
+  const record=(await read()).find(x=>x.parentId==='sticky-root');assert.equal(record.trick,'study-note-link:v1:target-note');assert.match(record.html,/தமிழ் standalone rich text/)
+  await btn(sticky,'Edit sticky: Tree linked sticky').click();await btn(sticky,'Choose linked note').click();await target.waitFor();assert.equal(await target.getAttribute('aria-selected'),'true');await btn(sticky,'No linked note').click();await btn(sticky,'Save sticky').click();await btn(sticky,'Edit sticky: Tree linked sticky').waitFor()
+  const detached=(await read()).find(x=>x.id===record.id);assert.equal(detached.trick,undefined);assert.equal(detached.html,record.html);assert.deepEqual(errors,[])
+  console.log('SAVED_NOTE_TREE_NATIVE '+JSON.stringify({phone,viewport:page.viewportSize(),rowHeight:hit.height,exactNoteId:'target-note',searchTamil:true,detached:true}))
+  await context.close();context=undefined
+ }
+
 }finally{await context?.close();await browser?.close();server.close()}

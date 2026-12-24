@@ -86,5 +86,23 @@ try{
  assert.equal(term.html,expected,'Manual Save must persist current rich editor HTML even on same event-loop tick')
  assert.equal((await module.db.entries.get(term.id)).html,expected)
  assert.equal(module.kids(a.id).length,1)
+ // Exact per-row discard is the editor's real recovery-cleanup/close
+ // action. Replacing a registration, even with identical displayed labels,
+ // must invalidate yesterday's review row and cannot discard the new draft.
+ let calls=0
+ const data={name:'Same label',childId:'same-child',childName:'Same child'}
+ const oldAction=module.registerCollectionDraftActions('qa-stale',{getDraft:()=>data,save:async()=>false,discard:async()=>{calls++;return true}})
+ const stale=module.getCollectionDraftActionsSnapshot().find(r=>r.ownerId==='qa-stale')
+ const newAction=module.registerCollectionDraftActions('qa-stale',{getDraft:()=>data,save:async()=>false,discard:async()=>{calls++;return true}})
+ assert.equal(module.canDiscardCollectionDraft(stale),false);assert.equal(await module.discardCollectionDraft(stale),false);assert.equal(calls,0);oldAction();newAction()
+ document.querySelector('#restore').click();await sleep(40)
+ ;(await until(()=>document.querySelector('button[aria-label="Add term"]:enabled'),'Add second term')).click()
+ await until(()=>dialog()?.querySelector('.editor.tiptap')?.editor,'second editor')
+ setValue(dialog().querySelector('[aria-label="Text"]'),'Discard exact term')
+ await sleep(40)
+ const discardRow=module.getCollectionDraftActionsSnapshot().find(r=>r.ownerId===a.id);assert.ok(discardRow&&module.canDiscardCollectionDraft(discardRow))
+ assert.equal(await module.discardCollectionDraft(discardRow),true);await until(()=>!dialog(),'discarded editor closed')
+ assert.equal(module.getCollectionDraftActionsSnapshot().length,0);assert.equal(module.kids(a.id).length,1);assert.equal((await module.db.entries.get(term.id)).html,expected)
+ console.log('PASS exact stale registry row cannot discard replacement; actual Terms discard closes owning editor without creating or changing saved rows')
  console.log('PASS stable dirty registry, validation retention, minimization, explicit coalesced Save, exact rich Extra and no pre-Save durable record')
 }finally{module?.db.close();dom.window.close();await rm(bundleDir,{recursive:true,force:true})}
