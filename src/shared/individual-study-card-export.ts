@@ -1,6 +1,7 @@
 import {get,trashed,unsaved,clean,isCollection,collectionItemKind,STICKY_LABEL,linkedNote,stickyLinkedNoteId,type Entry} from '../storage/store'
 import {beginOperationProgress} from './operation-progress'
 import {displayPath,getCollectionDraftActionsSnapshot} from '../desktop/collection-routing'
+import {stickyExportArticle,stickyExportCard} from './sticky-visual-export'
 import type {CollectionExportBuilder} from './collection-export'
 import {linkedFlowchartIds,savedFlowchart} from '../features/flowcharts/linked-flowchart'
 
@@ -27,6 +28,14 @@ export async function prepareSavedStudyCard(ownerId:string,row:Entry,buildRow:Co
  const check=()=>{signal.throwIfAborted();if(!stillCurrent())throw Error('The saved item or its links changed during export. Nothing was exported.')}
  check();const data=await buildRow({...row},{signal});check()
  if(data.id!==row.id)throw Error('Export row identity does not match the saved item.')
+ if(get(ownerId)?.type==='stickies'){
+  const {prepareNoteExport}=await import('../features/notes/note-export');check()
+  const prepared=await prepareNoteExport({...row,html:data.richHtml??row.html??''},[],signal);check()
+  if(prepared.nonVisual)throw Error('Export stopped: an attachment is unavailable. Restore the content first.')
+  const body=prepared.article.querySelector<HTMLElement>(':scope>section');if(!body)throw Error('Sticky export body is unavailable.')
+  const article=stickyExportArticle();article.append(stickyExportCard(body))
+  return {article,title:data.title,stillCurrent,check,sticky:true}
+ }
  const content=element('div')
  for(const field of data.fields??[]){
   const p=element('p');p.append(element('strong',field.label+': '),document.createTextNode(field.value));content.append(p)
@@ -46,13 +55,14 @@ export async function prepareSavedStudyCard(ownerId:string,row:Entry,buildRow:Co
    img.alt=data.title+' diagram';img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(diagram.svg);img.style.width='100%';img.style.height='auto';body.append(img)
   }else body.append(element('p',data.diagram.warning||'Diagram unavailable; original source preserved.'))
  }
- return {article:prepared.article,title:data.title,stillCurrent,check}
+ return {article:prepared.article,title:data.title,stillCurrent,check,sticky:false}
 }
 export async function exportSavedStudyCard(ownerId:string,row:Entry,format:'pdf'|'png',buildRow:CollectionExportBuilder,signal=new AbortController().signal):Promise<void>{
  const progress=beginOperationProgress('export','Preparing saved item',row.name)
  try{
   const prepared=await prepareSavedStudyCard(ownerId,row,buildRow,signal)
   const {printPreparedArticle,encodePreparedPng,downloadVisualBlob}=await import('../features/notes/note-export');prepared.check()
+  if(prepared.sticky){const {exportStickyArticleVisual}=await import('./collection-export');prepared.check();await exportStickyArticleVisual(prepared.article,prepared.title,format,signal,prepared.stillCurrent);return}
   if(format==='pdf'){if(!await printPreparedArticle(prepared.article,prepared.stillCurrent))throw Error('Export cancelled or changed.');return}
   const blob=await encodePreparedPng(prepared.article,prepared.stillCurrent)
   if(!blob)throw Error('Export cancelled or changed.')

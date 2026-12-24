@@ -1,3 +1,4 @@
+import {assertCompactToolbar} from './compact-toolbar-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
@@ -190,7 +191,7 @@ try{
  let saved,second
  await test('Explicit save stages exact attachment atomically, failed save retains dirty form, retry succeeds',async()=>{
   await showAdd();fill('Text','Network தமிழ்');fill('Meaning','பிணையம்');fill('Memory Trick','Hook only தமிழ்')
-  const ed=dialog().querySelector('.editor.tiptap').editor;ed.commands.setContent('<p><strong>Extra example தமிழ்</strong></p>',{emitUpdate:true})
+  const ed=dialog().querySelector('.editor.tiptap').editor;assertCompactToolbar(dialog());ed.commands.setContent('<p><strong>Extra example தமிழ்</strong></p>',{emitUpdate:true})
   await attach()
   assert.equal(await module.db.entries.count(),4);assert.equal(await module.db.assets.count(),0)
   const orig=module.db.entries.add;let fail=true;module.db.entries.add=function(...args){if(fail){fail=false;return Promise.reject(new Error('QA disk full'))}return orig.apply(this,args)}

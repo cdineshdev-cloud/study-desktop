@@ -1231,6 +1231,9 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .sticky-collection-colours button:focus-visible{outline:2px solid var(--ink);outline-offset:3px;box-shadow:0 0 0 2px var(--base)}
 .sticky-collection-label{font-size:.875rem;font-weight:600}
 .sticky-collection-format{border:1px solid var(--line);border-radius:10px;background:var(--base);padding:8px 10px}
+.editor-tools.basic-editor-tools{gap:4px;justify-content:flex-start;flex-wrap:wrap}
+.editor-tools.basic-editor-tools select,.sticky-collection-toolbar select{max-width:112px;min-width:82px;flex:0 1 auto}
+.sticky-collection-toolbar{flex-wrap:wrap}
 .sticky-collection-toolbar{display:flex;gap:3px;border-bottom:1px solid var(--line);padding:3px 0}
 .sticky-collection-toolbar button{min-width:36px;min-height:35px;padding:5px}
 .sticky-collection-editor{outline:0;min-height:115px;padding:8px 2px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;user-select:text}
@@ -1508,7 +1511,7 @@ dialog[data-operation-dialog] .operation-dialog-header:has(.dialog-operation-isl
  .term-editor-actions button,.document .document-title{min-height:44px}
  .notes-editor-header>input,.notes-topic-field input,.notes-search input,
  .collection-search input,.collection-form input:not([type=checkbox]):not([type=radio]),
- .sticky-collection-form input,.sticky-collection-form select,.sticky-collection-search input,
+ .sticky-collection-form input,.sticky-collection-form select,.sticky-collection-toolbar select,.sticky-collection-search input,
  .term-editor-dialog input:not([type=checkbox]):not([type=radio]),.term-editor-dialog select,
  .study-file-fields input,.rich-editor .editor-tools select{
   font-size:1rem;min-height:44px
@@ -1750,8 +1753,8 @@ body:has(#toast:not([hidden])) #root:has(.window.active:not([hidden])) .dynamic-
 .finder-window>.finder-selection>button[aria-label="Selected item actions"]{color:var(--blue);background:var(--soft)}
 .finder-window>footer{background:var(--finder-chrome)}
 /* A Desktop Finder status count belongs at the leading edge. Its centered
-   floating Dock remains unchanged and never covers this text. The mobile
-   Finder still centers the count above its gesture dash. */
+   floating Dock remains unchanged and never covers this text. Mobile
+   status uses the same leading alignment, with its own compact clearance. */
 @media(min-width:651px) and (min-height:481px),(min-width:651px) and (pointer:fine){
  .finder-window>footer{justify-content:flex-start;text-align:start;padding-inline:12px}
 }
@@ -1818,7 +1821,7 @@ body:has(#toast:not([hidden])) #root:has(.window.active:not([hidden])) .dynamic-
  .finder-window>.scroll{grid-column:1/-1;grid-row:5;min-height:0;min-width:0;padding:8px;background:var(--sheet);border-top:1px solid var(--ui-divider)}
  .finder-window>.finder-pagination{grid-column:1/-1;grid-row:6;padding:3px 8px}
  .finder-window>.finder-path-bar{grid-column:1/-1;grid-row:7;min-height:44px;padding:0 6px;margin-right:0}
- .finder-window>footer{grid-column:1/-1;grid-row:8;min-height:26px;padding:3px 8px;font-size:.75rem}
+ .finder-window>footer{grid-column:1/-1;grid-row:8;min-height:20px;padding:1px 12px;justify-content:flex-start;text-align:start;font-size:.75rem;line-height:1.25}
  /* The device Home keeps squircle app icons. Inside a Finder folder,
     the same original file artwork looks like actual documents instead. */
  .finder-window>.finder-grid .fileicon[data-icon-kind]{background:none;box-shadow:none;padding:1px;filter:drop-shadow(0 1px 2px #0003)}
@@ -2762,15 +2765,16 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
    mobile Dock states. Remove only decorative vertical Dock padding while
    Finder is active: the controls retain their full 44px targets, and the
    48px-or-smaller expanded shell anchored 6px from the safe bottom fits
-   the 56px reserve. Center the 40x4 gesture dash in its unchanged target.
+   the 56px reserve. Put the 40x4 gesture dash at the leading edge of its
+   unchanged touch target, eliminating the visual space above the dash.
    The window itself already owns the physical bottom safe-area inset.
    Desktop Dock and all other editors are untouched. */
 @media (max-width:650px),(max-height:480px) and (pointer:coarse){
  .window .finder-window.panel{padding-bottom:56px}
  #root:has(.window.active:not([hidden]) .finder-window.panel) #dock-shell.mobile-dock:has(>#dock:not([hidden])){padding-block:1px}
  #root:has(.window.active:not([hidden]) .finder-window.panel) #dock-shell.mobile-dock #dock .dock-items{padding-block:0}
- #root:has(.window.active:not([hidden]) .finder-window.panel) #dock-shell.mobile-dock #dock-trigger{place-items:center}
- #root:has(.window.active:not([hidden]) .finder-window.panel) #dock-shell.mobile-dock #dock-trigger .dock-handle-dash{margin-bottom:0}
+ #root:has(.window.active:not([hidden]) .finder-window.panel) #dock-shell.mobile-dock #dock-trigger{place-items:start center}
+ #root:has(.window.active:not([hidden]) .finder-window.panel) #dock-shell.mobile-dock #dock-trigger .dock-handle-dash{margin-top:6px;margin-bottom:0}
 }
 @media (max-width:650px) and (min-height:331px),(min-height:331px) and (max-height:480px) and (pointer:coarse){
  #root:has(.window.active:not([hidden]) .finder-window) .dynamic-island{
@@ -3110,3 +3114,108 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
  .study-collection-search.expanded>input:is([type=search],[type=text]){min-height:44px;font-size:16px}
 }
 @media(forced-colors:active){.study-collection-search.expanded:has(input:focus){outline-color:Highlight}}
+
+/* Phone Island: the black idle silhouette is only 30px tall, while its
+   transparent button continues to own the full 44px touch target. The
+   meaningful active summaries and expanded themed surface stay intact.
+   Inline editors retain their existing independent 44px corner target. */
+@media(max-width:650px),(max-height:480px) and (pointer:coarse){
+ .dynamic-island:not(.expanded) .island-pill{
+  isolation:isolate;background:transparent;border-color:transparent;box-shadow:none;
+ }
+ .dynamic-island:not(.expanded) .island-pill::before{
+  content:"";position:absolute;inset:7px 0;z-index:-1;pointer-events:none;
+  background:var(--island-surface);border:1px solid var(--island-edge);
+  border-radius:999px;box-shadow:0 2px 5px #0003;
+ }
+ .dynamic-island:not(.expanded) .island-pill:not(:disabled):hover{background:transparent}
+ .dynamic-island:not(.expanded) .island-pill:not(:disabled):hover::before{background:var(--island-hover)}
+ .dynamic-island.idle:not(.expanded) .island-pill{
+  min-width:108px;width:108px;max-width:108px;color:#f5f5f7;
+  font-size:.7rem;gap:5px;padding-inline:8px;
+ }
+ .dynamic-island.idle:not(.expanded) .island-pill>svg{width:13px;height:13px;color:#d7d7dc}
+ .dynamic-island.idle:not(.expanded) .island-pill::before{
+  background:#111113;border-color:#343438;box-shadow:0 2px 4px #0004;
+ }
+ .dynamic-island.idle:not(.expanded) .island-pill:not(:disabled):hover{color:#fff}
+ .dynamic-island.idle:not(.expanded) .island-pill:not(:disabled):hover::before{background:#252527}
+ .dynamic-island.idle:not(.expanded) .island-pill:focus-visible{outline-color:#91c6ff}
+ /* A real pending update owns the upper right corner. Shift only when its
+    footprint would intersect the collapsed Island, retaining safe insets. */
+ #root:not(:has(.window.active:not([hidden]))):has(.offline-update-cue) .dynamic-island:not(.expanded){
+  --island-top-cap:max(44px,min(176px,calc(100vw - var(--safe-left) - var(--safe-right) - 122px)));
+  left:min(calc(50% + (var(--safe-left) - var(--safe-right)) / 2),calc(100vw - var(--safe-right) - 112px - var(--island-top-cap) / 2));
+ }
+ #root:not(:has(.window.active:not([hidden]))):has(.offline-update-cue) .dynamic-island.idle:not(.expanded){
+  --island-top-cap:108px
+ }
+ #root:not(:has(.window.active:not([hidden]))):has(.offline-update-cue) .dynamic-island:not(.expanded) .island-pill{
+  max-width:var(--island-top-cap)
+ }
+ /* The visible cue already says Update ready; keep the separate live
+    announcement for assistive technology without covering the pill. */
+ #root:not(:has(.window.active:not([hidden]))):has(.offline-update-cue) .offline-update-announcement{
+  width:1px;height:1px;overflow:hidden;clip-path:inset(50%)
+ }
+ @media(forced-colors:active){
+  .dynamic-island.idle:not(.expanded) .island-pill,
+  .dynamic-island.idle:not(.expanded) .island-pill:not(:disabled):hover,
+  .dynamic-island.idle:not(.expanded) .island-pill>svg{color:CanvasText}
+  .dynamic-island.idle:not(.expanded) .island-pill::before,
+  .dynamic-island.idle:not(.expanded) .island-pill:not(:disabled):hover::before{background:Canvas;border-color:CanvasText;box-shadow:none}
+  .dynamic-island.idle:not(.expanded) .island-pill:focus-visible{outline-color:Highlight}
+ }
+}
+
+
+/* Install lives on touch Home only, away from the update cue. The expanded
+   island owns the upper space, but the Home context menu retains Install. */
+#desktop .desktop-install-app{position:fixed;z-index:4;left:calc(8px + var(--safe-left));top:calc(4px + var(--safe-top));width:44px;height:44px;min-width:44px;min-height:44px;display:grid;place-items:center;border:1px solid #ffffff55;border-radius:14px;background:#1c3247c7;color:white;box-shadow:0 2px 8px #0003;touch-action:manipulation}
+#desktop .desktop-install-app svg{width:22px;height:22px}
+#root:has(.dynamic-island.expanded) #desktop .desktop-install-app{visibility:hidden}
+@media(pointer:fine){#desktop .desktop-install-app{display:none}}
+.install-app-guide ol{list-style:decimal;padding-inline-start:1.45em;margin-block:12px}
+.install-app-guide li{margin-block:8px}
+.install-app-guide li svg{display:inline;vertical-align:middle}
+
+
+/* The same opaque color supplied to browser/installed chrome also paints the
+   physical top inset when the OS draws status icons over the web viewport.
+   No extra bar or reserved space: existing safe-area layout is unchanged. */
+@media(max-width:650px),(max-height:480px) and (pointer:coarse),(display-mode:standalone),(display-mode:fullscreen){
+ body::before{
+  content:"";position:fixed;z-index:24000;top:0;left:0;right:0;
+  height:var(--safe-top);background:var(--study-system-bar,#f4f7fc);
+  pointer-events:none
+ }
+}
+@media(forced-colors:active){body::before{background:Canvas}}
+
+
+/* The same dedicated flip action has a compact touch caption so two cards
+   can remain side-by-side without wrapping the label into a tall footer. */
+.flip-label-short{display:none}
+@media(pointer:coarse),(max-width:650px){
+ :is(.term-flip-button,.collection-flip) .flip-label-wide{display:none}
+ :is(.term-flip-button,.collection-flip) .flip-label-short{display:inline;white-space:nowrap}
+ .terms-view .term-flash-footer .term-flip-button,.collection-flash .collection-flip{
+  min-height:44px;min-width:44px;font-size:.8rem;line-height:1.15;
+  white-space:nowrap;overflow-wrap:normal;gap:3px;padding:3px;flex-wrap:nowrap
+ }
+ .terms-view .term-flash-footer>button:not(.term-flip-button),.terms-view .term-info{min-width:44px;min-height:44px}
+ :is(.term-flip-button,.collection-flip)>svg{width:15px;height:15px;flex:none}
+ @container terms-grid (max-width:180px){.terms-view .term-flash-footer .term-flip-button>svg{display:none}}
+}
+
+/* The same compact learning toolbar across Terms, Concepts and Sticky. */
+.editor-tools.basic-editor-tools,.sticky-collection-toolbar.basic-editor-tools{display:flex;align-items:center;justify-content:flex-start;gap:3px;flex-wrap:wrap;overflow:visible}
+.basic-editor-tools .compact-color{position:relative;display:inline-grid;place-items:center;flex:none;width:34px;height:34px;min-width:34px;min-height:34px;margin:0;border:0;box-shadow:inset 0 0 0 1px var(--line);border-radius:7px;color:var(--ink);font-size:13px;font-weight:700;overflow:hidden;cursor:pointer}
+.basic-editor-tools .compact-color input{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:19px 5px 2px;border:0;border-radius:0;opacity:1;background:transparent;cursor:pointer}
+.basic-editor-tools .compact-color span{position:absolute;top:1px;pointer-events:none}
+.basic-editor-tools .compact-color:focus-within{outline:2px solid var(--blue);outline-offset:-2px}
+@media (max-width:650px),(pointer:coarse){.basic-editor-tools .compact-color{width:44px;height:44px;min-width:44px;min-height:44px}.basic-editor-tools .compact-color input{width:44px;height:44px;min-width:44px;min-height:44px;max-width:none;padding:23px 6px 3px}.basic-editor-tools select{min-height:44px;font-size:1rem}}
+
+.compact-editor-attachment{display:flex;justify-content:flex-end;padding:2px 6px;border-bottom:1px solid var(--line)}
+.compact-editor-attachment button{display:inline-flex;gap:5px;align-items:center;min-height:32px;padding:4px 8px;font-size:.78rem}
+@media(max-width:650px),(pointer:coarse){.compact-editor-attachment button{min-height:44px;min-width:44px}}

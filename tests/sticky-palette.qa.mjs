@@ -70,8 +70,8 @@ try{
   const swatches=[...root.querySelectorAll('.sticky-collection-colours button')]
   assert.deepEqual(swatches.map(b=>b.dataset.colour),expected);assert.equal(swatches.filter(b=>b.getAttribute('aria-pressed')==='true').length,1)
   assert.ok(swatches.every(b=>b.title&&b.getAttribute('aria-label')))
-  await setInput(root.querySelector('[aria-label="Sticky title"]'),'Colour '+colour)
-  e.commands.setContent('<p>தமிழ் <strong>'+colour+'</strong></p>')
+  assert.equal(root.querySelector('[aria-label="Sticky title"]'),null)
+  e.commands.setContent('<h2>Colour '+colour+'</h2><p>தமிழ் <strong>'+colour+'</strong></p>')
   await click(root,colour+' sticky colour')
   assert.equal(root.querySelector('[data-colour='+colour+']').getAttribute('aria-pressed'),'true')
   assert.equal(root.querySelector('[data-colour='+colour+']').textContent,'✓')

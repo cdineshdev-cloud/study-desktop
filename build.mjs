@@ -35,6 +35,8 @@ console.log('Compiling styles...');
 execFileSync('node_modules/.bin/tailwindcss',['-i','src/styles/style.css','-o','dist/style.css','--content','./public/index.html,./src/**/*.{ts,tsx}','--minify'],{stdio:'inherit'})
 for(const name of fs.readdirSync('dist'))if(/^part-.*\.js$/.test(name))fs.unlinkSync('dist/'+name)
 console.log('Bundling application...');
+// Parser-blocking, self-hosted paint hint must load before styles and app JS.
+await build({entryPoints:['src/pwa/theme-bootstrap.ts'],outfile:'dist/theme-bootstrap.js',bundle:true,format:'iife',minify:true,target:'es2022',legalComments:'none'})
 const bundled=await build({metafile:true,entryPoints:{app:'src/app/main.tsx','flow-worker':'src/workers/flow-worker.ts','backup-worker':'src/workers/backup-worker.ts','opfs-writer-worker':'src/workers/opfs-writer-worker.ts','image-optimizer-worker':'src/workers/image-optimizer-worker.ts','body-index-worker':'src/storage/body-index.worker.mjs','pdf-note-worker':'src/workers/pdf-note-worker.ts'},outdir:'dist',minify:true,jsx:'automatic',bundle:true,format:'esm',splitting:true,chunkNames:'part-[hash]',target:'es2022',legalComments:'none'})
 // Measure app's eager JS graph separately from lazy editor, Mermaid and backup assets.
 const eager=new Set()

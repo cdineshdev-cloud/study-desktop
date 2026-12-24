@@ -11,7 +11,7 @@ export function ConceptDocument({id}:{id:string}){
  return <article className="scroll document study-file concept-document" key={id}>
   <div className="study-file-fields"><label>Concept title<input aria-label="Concept title" value={value.name} placeholder="Concept name" disabled={edit.saving||edit.blocked} onChange={e=>update({name:e.target.value})}/></label><label>Topic<input aria-label="Concept topic" value={value.label??''} placeholder="e.g. Networking" disabled={edit.saving||edit.blocked} onChange={e=>update({label:e.target.value})}/></label></div>
   <p className="study-file-caption">Explanation, examples & extra details</p>
-  <LegacyRichEditor edit={edit} label="Concept editor"/>
+  <LegacyRichEditor toolbarMode="basic" edit={edit} label="Concept editor"/>
   <LegacyManualActions edit={edit}/>
  </article>
 }

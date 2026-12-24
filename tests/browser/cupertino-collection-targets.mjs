@@ -205,7 +205,7 @@ async function checks(label,controls,{win,flow=false,modal=false,sticky=false}={
    const geometry=await form.evaluate(el=>{
     const fields=el.querySelector('.sticky-collection-fields.scroll'),footer=el.querySelector('.sticky-collection-actions')
     const rect=node=>{const r=node.getBoundingClientRect();return {top:r.top,bottom:r.bottom,height:r.height}}
-    return {fields:rect(fields),footer:rect(footer),scrollable:getComputedStyle(fields).overflowY,contentHeight:fields.scrollHeight,clientHeight:fields.clientHeight,footerOutside:footer.parentElement===el&&!fields.contains(footer),extraInside:fields.contains(el.querySelector('.editor-tools.extra-tools'))}
+    return {fields:rect(fields),footer:rect(footer),scrollable:getComputedStyle(fields).overflowY,contentHeight:fields.scrollHeight,clientHeight:fields.clientHeight,footerOutside:footer.parentElement===el&&!fields.contains(footer),extraInside:fields.contains(el.querySelector('.editor-tools.basic-editor-tools'))}
    })
    assert.ok(geometry.footerOutside&&geometry.extraInside&&geometry.fields.bottom<=geometry.footer.top+1&&geometry.fields.height>44&&geometry.scrollable==='auto',label+' overlapping or clipped form regions '+JSON.stringify({viewport:v,geometry}))
    // Also recheck post-toolbar scroll. The footer cannot depend on which
@@ -233,9 +233,11 @@ async function assertCompactCollectionSearch(win,label){
 }
 async function open(id,filename,kind){await viewport(viewports[1]);const tile=btn(page,filename+' — '+kind);await tile.waitFor();await tile.tap();const win=active(page,id);await win.waitFor();return win}
 async function close(win){const key=await win.getAttribute('data-win');await win.locator('button[aria-label="Close window"]:visible').click();await page.locator('[data-win='+JSON.stringify(key)+']').waitFor({state:'detached'})}
-async function richControls(scope){
+async function richControls(scope,basic=false){
  await scope.locator('.editor.tiptap[contenteditable=true]').waitFor()
- const toolbar=scope.getByRole('toolbar',{name:'Formatting'}),more=btn(toolbar,'More formatting')
+ const toolbar=scope.getByRole('toolbar',{name:'Formatting'})
+ if(basic){const labels=['Bold','Italic','Underline','Strikethrough','Quote','Checklist','Bullets','Numbered list'];assert.deepEqual(await toolbar.getByRole('button').evaluateAll(buttons=>buttons.map(b=>b.getAttribute('aria-label'))),labels,'Compact toolbar must expose only requested marks');assert.equal(await toolbar.locator('select,input').count(),3);assert.equal(await scope.locator('.extra-tools').count(),0);return [...labels.map(label=>['Sticky '+label,btn(toolbar,label)]),['Heading',toolbar.getByRole('combobox',{name:'Heading'}),{font:true}],['Text color',toolbar.locator('input[aria-label="Text color"]')],['Highlight color',toolbar.locator('input[aria-label="Highlight color"]')],['Add image outside toolbar',btn(scope,'Insert image')]]}
+ const more=btn(toolbar,'More formatting')
  if(await more.getAttribute('aria-expanded')==='false')await more.click()
  return [['Bold',btn(toolbar,'Bold')],['Text style',toolbar.getByRole('combobox',{name:'Text style'}),{font:true}],['Insert image',btn(toolbar,'Insert image')],['More formatting',more],['Find and replace',btn(scope,'Find and replace')],['Font size',scope.getByRole('combobox',{name:'Font size'}),{font:true}],['Text color',scope.locator('input[aria-label="Text color"]')]]
 }
@@ -319,7 +321,7 @@ try{
  const term=page.getByRole('dialog',{name:'Add term'});await term.waitFor()
  await term.getByRole('textbox',{name:'Text',exact:true}).fill('தமிழ் term');await term.getByRole('textbox',{name:'Memory Trick',exact:true}).fill('தமிழ் memory')
  for(const name of ['Look up (online)','AI Prompt','Meaning','Examples','Synonyms','Antonyms'])assert.equal(await btn(term,name).count(),1,'Terms retains '+name)
- await checks('Terms editor',[['Close term editor',btn(term,'Close term editor')],['Minimize Terms window',btn(term,'Minimize Terms window')],['Term Text',term.getByRole('textbox',{name:'Text',exact:true}),{font:true}],['Term Meaning',term.getByRole('textbox',{name:'Meaning',exact:true}),{font:true}],['Term Memory Trick',term.getByRole('textbox',{name:'Memory Trick',exact:true}),{font:true}],['Meaning chip',btn(term,'Meaning')],['Save term',btn(term,'Save')],['Cancel term',btn(term,'Cancel')],...await richControls(term)],{win,modal:true})
+ await checks('Terms editor',[['Close term editor',btn(term,'Close term editor')],['Minimize Terms window',btn(term,'Minimize Terms window')],['Term Text',term.getByRole('textbox',{name:'Text',exact:true}),{font:true}],['Term Meaning',term.getByRole('textbox',{name:'Meaning',exact:true}),{font:true}],['Term Memory Trick',term.getByRole('textbox',{name:'Memory Trick',exact:true}),{font:true}],['Meaning chip',btn(term,'Meaning')],['Save term',btn(term,'Save')],['Cancel term',btn(term,'Cancel')],...await richControls(term,true)],{win,modal:true})
  await btn(term,'Cancel').click();await btn(term,'Discard').click();await term.waitFor({state:'hidden'})
  phase='Terms long-text tablet motion, details raster and native keyboard'
  await viewport(viewports[3]);await settleWindow(win,viewports[3]);await (await collectionSearch(win,'Search terms')).fill(longQuestion)
@@ -331,7 +333,7 @@ try{
  win=await open('concepts','QA Concepts.concept','Concept File');await assertCompactCollectionSearch(win,'Search concepts');await btn(win,'Edit QA concept').click()
  await win.locator('.concept-entry-fields').waitFor();assert.equal(await win.locator('.term-lookup,.term-lookup-result,.term-extra-chips').count(),0,'Concepts is manual-only');for(const name of ['Look up (online)','AI Prompt','Insert Definition in Extra','Insert Examples in Extra','Insert Synonyms in Extra','Insert Antonyms in Extra'])assert.equal(await btn(win,name).count(),0,'Concepts must not show '+name)
  console.log('CONCEPT_MANUAL_ONLY_TERMS_RETAINS_LOOKUP_PROMPT_CHIPS')
- await checks('Concept editor',[['Concept title',win.getByRole('textbox',{name:'Concept text'}),{font:true}],['Concept topic',win.getByRole('combobox',{name:'Concept topic',exact:true}),{font:true}],['Back to concepts',btn(win,'Back to concepts')],['Delete concept',btn(win,'Delete concept')],['Save concept',btn(win,'Save')],['Cancel concept edit',btn(win,'Cancel concept edit')],...await richControls(win)],{win})
+ await checks('Concept editor',[['Concept title',win.getByRole('textbox',{name:'Concept text'}),{font:true}],['Concept topic',win.getByRole('combobox',{name:'Concept topic',exact:true}),{font:true}],['Back to concepts',btn(win,'Back to concepts')],['Delete concept',btn(win,'Delete concept')],['Save concept',btn(win,'Save')],['Cancel concept edit',btn(win,'Cancel concept edit')],...await richControls(win,true)],{win})
  await measure(btn(win,'Cancel concept edit'),'Concept Cancel before pointer interaction');await btn(win,'Cancel concept edit').click();await btn(win,'Edit QA concept').waitFor()
  phase='Concept long-text tablet motion, details raster and native keyboard'
  await viewport(viewports[3]);await settleWindow(win,viewports[3]);await (await collectionSearch(win,'Search concepts')).fill(longQuestion)
@@ -350,8 +352,8 @@ try{
  await checks('Flowchart editor',[['Flowchart title',win.getByRole('textbox',{name:'Flowchart title'}),{font:true}],['Flowchart code',win.getByRole('textbox',{name:'Flowchart code'}),{font:true}],['Zoom out',btn(win,'Zoom out diagram')],['Zoom in',btn(win,'Zoom in diagram')],['Fit diagram',btn(win,'Fit diagram to width')],['SVG',btn(win,'Export diagram SVG')],['PNG',btn(win,'Export diagram PNG')],['Save flowchart',btn(win,'Save')],['Cancel flowchart',btn(win,'Cancel flowchart edit')]],{win,flow:true})
  await measure(btn(win,'Cancel flowchart edit'),'Flowchart Cancel before pointer interaction');await btn(win,'Cancel flowchart edit').click();await btn(win,'Edit flowchart').waitFor();await close(win)
 
- win=await open('stickies','QA Stickies.sticky','Sticky File');await assertCompactCollectionSearch(win,'Search sticky notes');await btn(win,'Edit sticky: QA sticky').click()
- await checks('Sticky editor',[['Sticky title',win.getByRole('textbox',{name:'Sticky title'}),{font:true}],['Sticky Bold',btn(win,'Bold')],['Sticky Underline',btn(win,'Underline')],['Sticky yellow',btn(win,'yellow sticky colour')],['Save sticky',btn(win,'Save sticky')],['Cancel sticky',btn(win,'Cancel sticky')],...await richControls(win)],{win,sticky:true})
+ win=await open('stickies','QA Stickies.sticky','Sticky File');await assertCompactCollectionSearch(win,'Search sticky notes');await btn(win,'Edit sticky: QA sticky').click();assert.equal(await win.getByRole('textbox',{name:'Sticky title'}).count(),0)
+ await checks('Sticky editor',[['Sticky yellow',btn(win,'yellow sticky colour')],['Save sticky',btn(win,'Save sticky')],['Cancel sticky',btn(win,'Cancel sticky')],...await richControls(win,true)],{win,sticky:true})
  await btn(win,'Cancel sticky').click();await close(win)
 
  assert.deepEqual(errors,[]);assert.deepEqual(offsite,[]);assert.equal(results.length,20)

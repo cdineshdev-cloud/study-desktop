@@ -1,3 +1,4 @@
+import {derivedTitle} from '../features/sticky/sticky-text'
 import {isStickyColour} from '../features/sticky/sticky-palette'
 import {rasterIdentity,exactStoredRaster} from '../storage/asset-dedup'
 /** A bounded recovery journal, NOT committed library data and never exported.
@@ -181,7 +182,7 @@ export function createNotesRecoveryJournal(ownerId:string,owner:Entry,read:()=>R
     if(previous?.revision!==savedRevision)throw Error('A different recovery draft already exists. Restore or discard it first.')
     if(rows.filter(r=>r.key!==key).length>=MAX_COUNT||rows.filter(r=>r.key!==key).reduce((n,r)=>n+r.bytes,0)+data.bytes>MAX_TOTAL)throw Error('Recovery space is full. Save your file or explicitly discard older recovery drafts.')
     if(!current())return
-    const summary:RecoverySummary={key,scope:s.scope,ownerId,childId:data.row.id,title:data.row.name.slice(0,180),bytes:data.bytes,revision:(previous?.revision??0)+1,updated:Date.now()}
+    const summary:RecoverySummary={key,scope:s.scope,ownerId,childId:data.row.id,title:(data.row.name|| (data.row.label===STICKY_LABEL?derivedTitle(data.html):'')).slice(0,180),bytes:data.bytes,revision:(previous?.revision??0)+1,updated:Date.now()}
     await database.drafts.put({...summary,...data,version:1});await database.summaries.put(summary);committedRevision=summary.revision
    })
    if(committedRevision!==undefined)savedRevision=committedRevision

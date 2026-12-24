@@ -179,17 +179,15 @@ try{
   assert.equal(s.kids(col.id)[0].name,'Keyboard Flow')
  })
 
- await test('Sticky: Add sticky auto-focuses title and Ctrl+S saves explicitly',async()=>{
+ await test('Sticky: Add sticky auto-focuses body and Ctrl+S saves explicitly',async()=>{
   const col=s.fresh('stickies','','Polish Stickies')
   await s.put(col)
   mod.mountComponent('stickies',col.id)
   const addBtn=await until(()=>document.querySelector('button[aria-label="Add sticky"]:enabled'),'Add sticky')
   addBtn.click()
-  const titleInput=await until(()=>document.querySelector('input[aria-label="Sticky title"]'),'sticky title input')
-  assert.equal(document.activeElement,titleInput,'Title input receives focus when opening sticky editor')
-  setValue(titleInput,'Quick reminder')
-  const ed=await until(()=>document.querySelector('.sticky-collection-editor')?.editor,'sticky editor')
-  ed.commands.setContent('<p>Saved with Ctrl+S</p>',{emitUpdate:true})
+  const ed=await until(()=>document.querySelector('.sticky-collection-editor')?.editor,'sticky editor');assert.equal(document.querySelector('[aria-label="Sticky title"]'),null)
+  await until(()=>document.activeElement===ed.view.dom,'Sticky editor body receives focus')
+  ed.commands.setContent('<h2>Quick reminder</h2><p>Saved with Ctrl+S</p>',{emitUpdate:true})
   document.querySelector('form.sticky-collection-form').dispatchEvent(new KeyboardEvent('keydown',{key:'s',ctrlKey:true,bubbles:true,cancelable:true}))
   await until(()=>s.kids(col.id).length===1,'sticky saved via Ctrl+S')
   assert.equal(s.kids(col.id)[0].name,'Quick reminder')

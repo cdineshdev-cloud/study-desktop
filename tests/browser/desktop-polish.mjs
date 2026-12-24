@@ -84,11 +84,11 @@ async function verifyMobileShortcutDock(page){
 async function verifyMobileFinderFooter(page){
  const workspace=page.locator('#desktop .finder-desktop[role="region"]')
  await create(page,page,'Folder','Finder footer QA')
- await btn(workspace,'Finder footer QA — Folder').tap();const win=await activeNamed(page,'Finder footer QA')
+ await btn(workspace,'Finder footer QA — Folder').tap();const win=await activeNamed(page,'Finder footer QA');await win.locator('.finder-window>footer').getByText('0 items',{exact:true}).waitFor()
  await create(page,win,'Folder','One');await create(page,win,'Folder','Two')
  if(await btn(win,'Clear selection').isVisible())await btn(win,'Clear selection').tap()
  const finder=win.locator('.finder-window'),footer=finder.locator(':scope > footer'),path=finder.locator('.finder-path-bar'),shell=page.locator('#dock-shell.mobile-dock'),dock=shell.locator('#dock'),handle=btn(shell,'Show open windows')
- const snapshot=()=>win.evaluate(el=>{const b=n=>{if(!n)return null;const r=n.getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height,bottom:r.bottom,right:r.right}};const f=el.querySelector('.finder-window'),footer=f.querySelector(':scope>footer'),range=document.createRange();range.selectNodeContents(footer);const text=range.getBoundingClientRect(),shell=document.querySelector('#dock-shell');return{win:b(el),header:b(el.querySelector('header')),grid:b(f.querySelector('.scroll')),first:b(f.querySelector('.file-tile')),path:b(f.querySelector('.finder-path-bar')),footer:b(footer),text:{y:text.y,bottom:text.bottom},shell:b(shell),handle:b(shell.querySelector('#dock-trigger')),dash:b(shell.querySelector('.dock-handle-dash')),padding:parseFloat(getComputedStyle(f).paddingBottom)}})
+ const snapshot=()=>win.evaluate(el=>{const b=n=>{if(!n)return null;const r=n.getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height,bottom:r.bottom,right:r.right}};const f=el.querySelector('.finder-window'),footer=f.querySelector(':scope>footer'),range=document.createRange();range.selectNodeContents(footer);const text=range.getBoundingClientRect(),shell=document.querySelector('#dock-shell');return{win:b(el),header:b(el.querySelector('header')),grid:b(f.querySelector('.scroll')),first:b(f.querySelector('.file-tile')),path:b(f.querySelector('.finder-path-bar')),footer:b(footer),text:{x:text.x,y:text.y,bottom:text.bottom,right:text.right},leftInset:text.x-footer.getBoundingClientRect().x,align:getComputedStyle(footer).justifyContent,pill:b(document.querySelector('.island-pill')),shell:b(shell),handle:b(shell.querySelector('#dock-trigger')),dash:b(shell.querySelector('.dock-handle-dash')),padding:parseFloat(getComputedStyle(f).paddingBottom)}})
  const safe=(r,v,label)=>assert.ok(r.x>=v.left-1&&r.y>=v.top-1&&r.right<=v.w-v.right+1&&r.bottom<=v.h-v.bottom+1,label+' clips safe viewport '+JSON.stringify({r,v}))
  const origin=r=>[r.x,r.y,r.w]
  for(const v of [{w:390,h:844,left:0,right:0,top:0,bottom:0},{w:320,h:640,left:0,right:0,top:0,bottom:0},{w:568,h:320,left:110,right:8,top:12,bottom:22},{w:844,h:390,left:56,right:8,top:8,bottom:15}]){
@@ -102,15 +102,15 @@ async function verifyMobileFinderFooter(page){
   await reachable(search);await search.tap();await textInput.waitFor();assert.ok(await textInput.evaluate(el=>document.activeElement===el),'search expansion lost focus');await reachable(textInput)
   await btn(finder,'Close search').tap();await textInput.waitFor({state:'detached'});assert.ok(await search.evaluate(el=>document.activeElement===el),'search collapse lost focus')
   await footer.scrollIntoViewIfNeeded();if(v.h<=330)await finder.evaluate(el=>el.scrollTop=el.scrollHeight)
-  const collapsed=await snapshot();assert.match(await footer.innerText(),/^2 items/);assert.equal(collapsed.padding,56)
+  const collapsed=await snapshot();assert.match(await footer.innerText(),/^2 items/);assert.equal(collapsed.padding,56);assert.ok(collapsed.footer.h<=22,'Compact status row '+JSON.stringify(collapsed));assert.ok(collapsed.leftInset>=11&&collapsed.leftInset<=13&&['flex-start','flow-start','start'].includes(collapsed.align),'Mobile count must be left-aligned '+JSON.stringify(collapsed));if(v.h>=331)assert.ok(collapsed.pill.bottom<=collapsed.path.y-1,'Island covers path')
   safe(collapsed.footer,v,'Finder count');safe(collapsed.path,v,'Finder path');safe(collapsed.handle,v,'collapsed gesture area');assert.ok(collapsed.handle.w>=44&&collapsed.handle.h>=44,'44px gesture area lost')
   assert.equal(collapsed.dash.w,40);assert.equal(collapsed.dash.h,4)
   assert.ok(collapsed.footer.bottom<=collapsed.handle.y+1&&collapsed.path.bottom<=collapsed.footer.y+1,'path/footer overlaps gesture target '+JSON.stringify(collapsed))
   const gap=collapsed.dash.y-collapsed.footer.bottom,textGap=collapsed.dash.y-collapsed.text.bottom
-  assert.ok(gap>=0&&gap<=28&&textGap>=0&&textGap<=42,'wasted gap above dash '+JSON.stringify({v,gap,textGap,collapsed}))
+  assert.ok(gap>=0&&gap<=14&&textGap>=0&&textGap<=22,'wasted gap above dash '+JSON.stringify({v,gap,textGap,collapsed}))
   await reachable(handle);await handle.tap();await dock.waitFor({state:'visible'});await footer.scrollIntoViewIfNeeded();if(v.h<=330)await finder.evaluate(el=>el.scrollTop=el.scrollHeight)
   const expanded=await snapshot();assert.equal(expanded.padding,56);assert.ok(expanded.footer.bottom<=expanded.shell.y-2&&expanded.path.bottom<=expanded.footer.y+1,'Finder footer/path covered by expanded Dock '+JSON.stringify(expanded))
-  safe(expanded.footer,v,'expanded Finder count');safe(expanded.path,v,'expanded Finder path');safe(expanded.shell,v,'expanded Dock')
+  if(v.h>=331)assert.ok(expanded.pill.bottom<=expanded.path.y-1,'Island covers path when Dock open');safe(expanded.footer,v,'expanded Finder count');safe(expanded.path,v,'expanded Finder path');safe(expanded.shell,v,'expanded Dock')
   assert.deepEqual(expanded.win,collapsed.win,'Dock reveal resized Finder window');assert.deepEqual(expanded.header,collapsed.header,'Dock reveal shifted titlebar');assert.deepEqual(expanded.path,collapsed.path,'Dock reveal shifted path');assert.deepEqual(expanded.footer,collapsed.footer,'Dock reveal shifted footer');assert.deepEqual(expanded.grid,collapsed.grid,'Dock reveal shifted/resized Finder grid')
   if(v.h>480){assert.deepEqual(origin(expanded.grid),origin(collapsed.grid),'Dock reveal shifted file grid origin');assert.deepEqual(expanded.first,collapsed.first,'Dock reveal shifted first file')}
   await btn(shell,'Hide open windows').tap();await handle.waitFor({state:'visible'});await footer.scrollIntoViewIfNeeded();if(v.h<=330)await finder.evaluate(el=>el.scrollTop=el.scrollHeight)
@@ -219,6 +219,12 @@ try{
  await context.close();context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,reducedMotion:'reduce'})
  const phone=await context.newPage();phone.on('pageerror',e=>errors.push(e.message));await phone.goto(url)
  await phone.locator('#desktop .finder-desktop[role="region"]').waitFor();await systemShortcuts(phone,true);await verifyMobileShortcutDock(phone);await verifyMobileFinderFooter(phone)
+ // Installed-app emulation: same browser engine and CSS safe-area geometry,
+ // not a claim of physical Android or iOS installation.
+ await context.close();context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,reducedMotion:'reduce'})
+ await context.addInitScript(()=>Object.defineProperty(navigator,'standalone',{value:true}))
+ const installed=await context.newPage();installed.on('pageerror',e=>errors.push(e.message));await installed.goto(url)
+ await installed.locator('#desktop .finder-desktop[role="region"]').waitFor();assert.equal(await installed.evaluate(()=>navigator.standalone),true);await verifyMobileFinderFooter(installed)
  assert.equal(errors.length,0,JSON.stringify(errors))
  
 }finally{await context?.close();await browser?.close();await new Promise(ok=>server.close(ok))}

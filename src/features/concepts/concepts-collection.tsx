@@ -31,7 +31,7 @@ function ConceptCard({entry,flash,onEdit,cardMenu,editDisabled=false}:{entry:Ent
   </div></div>
   {!flash?<h3><B label={'Open concept: '+title(entry)} cls="concept-title-edit" disabled={editDisabled} on={onEdit}>{title(entry)}</B></h3>:<div ref={turn.face} className="flashcard-motion-face collection-turn-face" data-side={turned?'answer':'question'}>{!turned?<h3>{title(entry)}</h3>:<div className="collection-answer">{memory}</div>}</div>}
   {!flash&&details}
-  {flash&&<button type="button" className="collection-flip" aria-pressed={turned} aria-label={'Tap here to flip — '+(turned?'to concept: ':'to details: ')+title(entry)} onClick={()=>setTurned(v=>!v)}><RotateCw size={16}/> Tap here to flip</button>}
+  {flash&&<button type="button" className="collection-flip" aria-pressed={turned} aria-label={'Tap here to flip — '+(turned?'to concept: ':'to details: ')+title(entry)} onClick={()=>setTurned(v=>!v)}><RotateCw size={16} aria-hidden="true"/><span className="flip-label-wide">Tap here to flip</span><span className="flip-label-short">Flip</span></button>}
  </article>
 }
 function ConceptEditor({owner,child,initialTopic,back,saved,recovered,onEditorOpened,onEditorClosed}:{owner:string;child:Entry|undefined;initialTopic:string;back:()=>void;saved:(entry:Entry)=>void;recovered?:RestoredCollectionDraft;onEditorOpened?:()=>void;onEditorClosed?:()=>void}){
@@ -68,7 +68,7 @@ function ConceptEditor({owner,child,initialTopic,back,saved,recovered,onEditorOp
    <div className="term-required"><label>Memory Trick <span aria-hidden="true">*</span><textarea ref={memoryInput} aria-label="Concept memory trick" required rows={3} value={d.value.trick||''} placeholder="A short memory hook" onChange={e=>d.change({trick:e.target.value})}/></label><small>This is the only answer on the flashcard.</small></div></fieldset>
    <p className="collection-extra-title">Extra details (rich text, links, images and attachments)</p>
    <div className={'collection-rich-editor'+(blocked?' collection-edit-busy':'')} inert={d.busy}>
-    <LazyOutletBoundary label="Concept Extra editor"><Suspense fallback={<p role="status">Opening editor…</p>}><Editor initial={initial.html||''} onChange={html=>{htmlEdited.current=true;d.change({html})}} onReadHtml={bindEditorSnapshot} storeAttachment={storeAttachment} resolveAttachment={resolveAttachment} onAttachmentBusy={d.setAttBusy} onReady={setEditorReady}/></Suspense></LazyOutletBoundary>
+    <LazyOutletBoundary label="Concept Extra editor"><Suspense fallback={<p role="status">Opening editor…</p>}><Editor toolbarMode="basic" initial={initial.html||''} onChange={html=>{htmlEdited.current=true;d.change({html})}} onReadHtml={bindEditorSnapshot} storeAttachment={storeAttachment} resolveAttachment={resolveAttachment} onAttachmentBusy={d.setAttBusy} onReady={setEditorReady}/></Suspense></LazyOutletBoundary>
    </div>
    {d.error&&<p className="delete" role="alert">{d.error}</p>}
    {d.recoveryStatus&&<small className="muted" role="status">{d.recoveryStatus}</small>}

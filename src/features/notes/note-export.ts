@@ -49,9 +49,20 @@ figcaption{font-size:9pt;color:#566375;line-height:1.4;margin:.45em 0 0;white-sp
 .collection-export-row>img{display:block;margin:.8em auto;break-inside:avoid}
 .collection-export-field{white-space:pre-wrap;margin:.35em 0;break-inside:avoid}
 .collection-export-row pre{break-inside:auto}
+/* Sticky-only visual export: just the authored body in compact paper boxes.
+   Ordinary Notes/other collection articles keep their existing styles. */
+article.sticky-export{padding:12px;background:#fff;color:#302e20}
+article.sticky-export>.sticky-export-card{display:flow-root;min-width:0;padding:14px 18px;margin:0 0 12px;border:1px solid #d6d9de;border-radius:8px;background:#fff;color:#20232a;overflow-wrap:anywhere}
+article.sticky-export>.sticky-export-card:last-child{margin-bottom:0;border:1px solid #d6d9de}
+.sticky-export-card>:first-child{margin-top:0}
+.sticky-export-card>:last-child{margin-bottom:0}
+.sticky-export-card figure{break-inside:avoid}
+
 @media print{
  @page{margin:15mm}
  article{padding:0;width:auto}
+ article.sticky-export{padding:0}
+ article.sticky-export>.sticky-export-card{break-inside:auto;box-decoration-break:clone}
  figure img,.collection-export-row>img{max-height:222mm;object-fit:contain}
  pre{break-inside:auto}
  tr{break-inside:avoid}

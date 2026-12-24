@@ -61,7 +61,7 @@ async function screenshot(page,name){const path=process.env.STUDY_MOBILE_ICON_SC
 try{
  browser=await chromium.launch({headless:true});context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1,reducedMotion:'reduce'});const page=await context.newPage();page.setDefaultTimeout(45000);await page.goto(url)
  const desktop=page.locator('#desktop .finder-desktop[role="region"]');await desktop.waitFor()
- assert.equal(await page.locator('.desktop-actions').isVisible(),false);assert.equal(await page.locator('.desktop-actions button').count(),0);assert.equal(await page.getByRole('button',{name:'Spotlight search',exact:true}).count(),0);await page.locator('.desktop-creation-hint').waitFor()
+ assert.equal(await page.locator('.desktop-actions').isVisible(),false);assert.equal(await page.locator('.desktop-actions button').count(),0);assert.equal(await page.getByRole('button',{name:'Spotlight search',exact:true}).count(),0);await page.locator('.desktop-creation-hint').waitFor();assert.match(await page.locator('.desktop-creation-hint').innerText(),/Touch and hold/);assert.doesNotMatch(await page.locator('.desktop-creation-hint').innerText(),/right-click|keyboard|Shift\+F10/i)
  assert.equal(await page.getByRole('main').count(),1);assert.equal(await page.getByRole('heading',{name:'Study Desktop',level:1,exact:true}).count(),1)
  // Existing long-press menu must still create from a visually empty Home.
  const grid=page.locator('#files');const point=await grid.evaluate(el=>{const r=el.getBoundingClientRect(),x=r.left+20,y=Math.min(r.bottom-20,r.top+120),hit=document.elementFromPoint(x,y);return{x,y,ok:!!hit&&el.contains(hit)&&!hit.closest('[data-file-id]')}});assert.ok(point.ok,JSON.stringify(point))

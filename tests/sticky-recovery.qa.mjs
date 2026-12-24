@@ -1,3 +1,4 @@
+import {assertCompactToolbar} from './compact-toolbar-helper.mjs'
 import {openNewFilesDOM,openDesktopActionsDOM,openSettingsTileDOM} from './desktop-actions-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
@@ -72,12 +73,12 @@ let unmount
 const ed=()=>document.querySelector('.sticky-collection-editor')?.editor
 async function mount(owner){unmount=module.mount(owner.id);await until(()=>button('Add sticky'),'sticky mounted')}
 async function lost(){unmount?.();unmount=undefined;await until(()=>!document.querySelector('.sticky-collection'),'sticky unmounted')}
-function title(value){setValue(document.querySelector('[aria-label="Sticky title"]'),value)}
+function noTitle(){assert.equal(document.querySelector('[aria-label="Sticky title"]'),null);assertCompactToolbar(document.querySelector('.sticky-collection[aria-label="Sticky editor"]'))}
 function beforeUnload(){const e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return e.defaultPrevented}
 async function save(){const b=await until(()=>{const x=document.querySelector('.sticky-collection-form button[type=submit]');return x&&!x.disabled&&x},'sticky Save');b.click()}
 async function chooseSavedNote(note){
  await click('Choose linked note')
- await click('Open find saved notes')
+ if(button('Open find saved notes'))await click('Open find saved notes')
  const input=await until(()=>document.querySelector('input[aria-label="Find saved notes"]'),'saved-note tree search')
  setValue(input,note.name)
  const leaf=await until(()=>document.querySelector('[role=tree][aria-label="Saved note tree"] [data-note-id='+JSON.stringify(note.id)+']'),'exact saved-note tree leaf')
@@ -94,12 +95,12 @@ try{
  let savedId
  await test('Sticky new title, rich text, colour and exact linked note recover; beforeunload dirty warns/clean does not; no committed or archive data',async()=>{
   await mount(owner);assert.equal(beforeUnload(),false);await click('Add sticky');await until(ed,'sticky editor')
-  title('தமிழ் sticky recovery');ed().commands.setContent('<p>தமிழ் <strong>bold</strong> <em>italic</em></p>',{emitUpdate:true});await click('pink sticky colour');await chooseSavedNote(note)
+  noTitle();ed().commands.setContent('<h2>தமிழ் sticky recovery</h2><p>தமிழ் <strong>bold</strong> <em>italic</em></p>',{emitUpdate:true});await click('pink sticky colour');await chooseSavedNote(note)
   assert.equal(beforeUnload(),true);const item=await checkpoint(owner,'தமிழ் sticky recovery');savedId=item.summary.childId;assert.equal(await module.db.entries.count(),3);assert.equal(module.get(savedId),undefined)
   await lost();await until(()=>!module.unsaved(),'no active draft after simulated close');assert.equal(beforeUnload(),false)
   const backup=await module.makeBackup();assert.doesNotMatch(JSON.stringify(backup),/sticky recovery/);assert.equal(await module.db.assets.count(),0)
   await mount(owner);await click('Restore recovery draft');await until(ed,'restored sticky editor')
-  assert.equal(document.querySelector('[aria-label="Sticky title"]').value,'தமிழ் sticky recovery');assert.match(ed().getHTML(),/<strong>bold<\/strong>/);assert.match(ed().getHTML(),/<em>italic<\/em>/);assert.equal(button('pink sticky colour').getAttribute('aria-pressed'),'true');assert.match(button('Choose linked note').textContent,/Saved linked note/);assert.equal(module.get(savedId),undefined);assert.equal(beforeUnload(),true)
+  noTitle();assert.match(ed().getHTML(),/<h2>தமிழ் sticky recovery<\/h2>/);assert.match(ed().getHTML(),/<strong>bold<\/strong>/);assert.match(ed().getHTML(),/<em>italic<\/em>/);assert.equal(button('pink sticky colour').getAttribute('aria-pressed'),'true');assert.match(button('Choose linked note').textContent,/Saved linked note/);assert.equal(module.get(savedId),undefined);assert.equal(beforeUnload(),true)
   await save();await until(()=>module.get(savedId)&&button('Add sticky'),'explicit sticky Save');await until(()=>!module.unsaved(),'settled manual Save')
   const saved=module.get(savedId);assert.equal(saved.name,'தமிழ் sticky recovery');assert.equal(saved.color,'pink');assert.equal(module.stickyLinkedNoteId(saved),note.id);assert.match(saved.html,/<strong>bold<\/strong>/);assert.equal(await module.studyRecoveryOffer(owner.id),undefined);assert.equal(beforeUnload(),false);await lost()
  })
@@ -109,7 +110,7 @@ try{
   assert.equal(module.canonicalRecoveryEntry(module.get(savedId)),snapshot);assert.equal(await module.studyRecoveryOffer(owner.id),undefined);assert.equal(beforeUnload(),false);await lost()
  })
  await test('A newer editor change racing explicit Save remains unsaved and gets new exact-base checkpoint',async()=>{
-  await mount(owner);await click('Add sticky');await until(ed,'new sticky editor');title('Race sticky');ed().commands.setContent('<p>First committed body</p>');await checkpoint(owner,'Race sticky')
+  await mount(owner);await click('Add sticky');await until(ed,'new sticky editor');noTitle();ed().commands.setContent('<h2>Race sticky</h2><p>First committed body</p>');await checkpoint(owner,'Race sticky')
   const add=module.db.entries.add.bind(module.db.entries);let release,held=false
   module.db.entries.add=async row=>{if(!held&&row.name==='Race sticky'){held=true;await module.Dexie.waitFor(new Promise(r=>release=r))}return add(row)}
   try{await save();await until(()=>release,'actual durable save transaction held');ed().commands.setContent('<p>Newer unsaved body</p>');release();await until(()=>document.body.textContent.includes('Newer changes are still unsaved'),'newer draft preserved')}
@@ -126,10 +127,10 @@ try{
    const t=document.createElement('template');t.innerHTML=ed().getHTML();return t.content.querySelector('figure[data-asset]').dataset.asset
   }
   await mount(owner);await click('Add sticky');await until(ed,'new rich sticky')
-  title('Cancelled image sticky');ed().commands.setContent('<h2>தமிழ் <strong>example</strong></h2><ul><li><p>bullet</p></li></ul>')
+  noTitle();ed().commands.setContent('<h2>Cancelled image sticky</h2><h2>தமிழ் <strong>example</strong></h2><ul><li><p>bullet</p></li></ul>')
   const cancelled=await insert();assert.equal(await module.db.assets.count(),before);assert.equal(await module.db.assets.get(cancelled),undefined)
   await click('Cancel sticky');await until(()=>button('Add sticky'),'cancelled list');assert.equal(module.kids(owner.id).some(x=>x.name==='Cancelled image sticky'),false);assert.equal(await module.db.assets.count(),before)
-  await click('Add sticky');await until(ed,'another rich sticky');title('Recovered image sticky');ed().commands.setContent('<h2>தமிழ் <strong>example</strong></h2><ul><li><p>bullet</p></li></ul><ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p>checked task</p></li></ul>')
+  await click('Add sticky');await until(ed,'another rich sticky');noTitle();ed().commands.setContent('<h2>Recovered image sticky</h2><h2>தமிழ் <strong>example</strong></h2><ul><li><p>bullet</p></li></ul><ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p>checked task</p></li></ul>')
   const id=await insert(),expected=ed().getHTML();assert.equal(await module.db.assets.count(),before)
   await chooseSavedNote(note)
   const recovery=await checkpoint(owner,'Recovered image sticky');assert.equal(await module.db.assets.get(id),undefined)

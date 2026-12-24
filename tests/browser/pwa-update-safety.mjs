@@ -346,6 +346,18 @@ try{
  await page.waitForFunction(()=>!document.querySelector('.window.active:not([hidden])'))
  const updateCue=await wait(btn(page,'Update ready'));assert.match(await updateCue.getAttribute('title'),/Save changes first/)
  assert.ok(await updateCue.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return r.width>0&&r.height>0&&!!hit&&el.contains(hit)}),'Waiting update Home cue is not reachable')
+ // The actual waiting-worker cue and compact phone Island must both be
+ // hittable on narrow Home, including asymmetric safe areas and landscape.
+ for(const [width,height,L,R,T,B] of [[320,780,0,0,0,0],[390,844,0,0,0,0],[568,320,110,8,12,22]]){
+  await page.setViewportSize({width,height});await page.evaluate(({L,R,T,B})=>{for(const [k,v] of Object.entries({left:L,right:R,top:T,bottom:B}))document.documentElement.style.setProperty('--safe-'+k,v+'px')},{L,R,T,B})
+  const layout=await page.evaluate(()=>{
+   const read=el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,hit:el.contains(hit)}}
+   return {pill:read(document.querySelector('.island-pill')),cue:read(document.querySelector('.offline-update-cue')),announcement:getComputedStyle(document.querySelector('.offline-update-announcement')).clipPath}
+  })
+  assert.ok(layout.pill.hit&&layout.cue.hit&&(layout.pill.right<=layout.cue.left||layout.pill.left>=layout.cue.right),JSON.stringify({width,height,layout}))
+  console.log('WAITING_UPDATE_PHONE_NOTCH_CLEAR '+JSON.stringify({width,height,L,R,T,B,layout}))
+ }
+ await page.setViewportSize({width:1280,height:800});await page.evaluate(()=>{for(const k of ['left','right','top','bottom'])document.documentElement.style.setProperty('--safe-'+k,'0px')})
  await updateCue.click()
  const noPrompt=page.getByRole('dialog',{name:'Restart Study Desktop',exact:true});await noPrompt.waitFor();await click(noPrompt,'No');await noPrompt.waitFor({state:'hidden'})
  await openDesktopActions(page);await openSettingsTile(page,'Software Update')

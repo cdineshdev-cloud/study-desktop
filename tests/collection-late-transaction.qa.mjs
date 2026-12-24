@@ -197,7 +197,7 @@ try{
  })
  await click('Open stickies');await until(()=>button('Add sticky',active()),'sticky list')
  await test('Sticky actual newer transaction while DB held stays unsaved and retry saves exact',async()=>{
-  await click('Add sticky',active());await field('Sticky title','Sticky late')
+  await click('Add sticky',active());assert.equal(active().querySelector('[aria-label="Sticky title"]'),null)
   const ed=await until(()=>active().querySelector('.sticky-collection-editor')?.editor,'Sticky rich');ed.commands.setContent(firstHtml,{emitUpdate:true})
   const held=await holdSave(s.id);let result
   try{await until(()=>!ed.isEditable,'Sticky disabled during Save');assert.equal(module.kids(s.id).length,0)
@@ -206,8 +206,8 @@ try{
   await until(()=>module.kids(s.id).length===1,'Sticky earlier durable')
   const row=module.kids(s.id)[0],draft=module.getCollectionDraftActionsSnapshot().find(r=>r.ownerId===s.id)
   console.log('STICKY_LATE_RESULT',JSON.stringify({result,html:row.html,draftStillOpen:!!draft,editor:ed.getHTML()}))
-  assert.equal(row.html,firstHtml);assert.equal(result,false);assert.ok(draft);assert.equal(ed.getHTML(),lateHtml)
-  await until(()=>!saveButton()?.disabled,'Sticky retry ready');assert.equal(await saveFromIsland(s.id),true);assert.equal(module.kids(s.id)[0].html,lateHtml);assert.equal(module.kids(s.id).length,1)
+  assert.equal(row.html,firstHtml);assert.equal(row.name,'Earlier தமிழ் snapshot');assert.equal(result,false);assert.ok(draft);assert.equal(ed.getHTML(),lateHtml)
+  await until(()=>!saveButton()?.disabled,'Sticky retry ready');assert.equal(await saveFromIsland(s.id),true);assert.equal(module.kids(s.id)[0].html,lateHtml);assert.equal(module.kids(s.id)[0].name,'Earlier தமிழ் snapshot');assert.equal(module.kids(s.id).length,1)
  })
  unmount()
 }finally{

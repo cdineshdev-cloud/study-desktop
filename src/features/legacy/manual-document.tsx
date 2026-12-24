@@ -1,7 +1,7 @@
 import {createStudyRecoveryJournal,studyRecoveryOffer,restoreStudyRecovery,discardStudyRecovery,releaseRecoveryReservation,type RecoveryEdit,type RecoveryOffer} from '../../recovery/notes-recovery'
 import React,{lazy,Suspense,useEffect,useRef,useState} from 'react'
 import {prepareLegacyStagedAttachment} from '../../shared/common'
-import {get,markManualDraftPending,markDraftSaved,saveLegacyItemManual,toast,type Entry,type Asset} from '../../storage/store'
+import {get,STICKY_LABEL,markManualDraftPending,markDraftSaved,saveLegacyItemManual,toast,type Entry,type Asset} from '../../storage/store'
 import {useEntrySnapshot} from '../../storage/entry-subscription'
 import {displayFileName,registerCollectionGuard,registerCollectionDraftActions,notifyCollectionDraftActions} from '../../desktop/collection-routing'
 import LazyOutletBoundary from '../../shared/lazy-outlet-boundary'
@@ -78,14 +78,14 @@ export function useLegacyManual(id:string,rich:boolean){
 export function LegacyManualActions({edit}:{edit:ReturnType<typeof useLegacyManual>}){
  return <>{(edit.offer||!edit.recoveryReady||edit.recoveryStatus)&&<div className="notes-recovery" aria-label="Recovery draft">{edit.offer?<><strong>Local recovery · {edit.offer.summary.title}</strong><p>{edit.offer.restorable?'Restore opens an unsaved draft; Save is required.':edit.offer.reason}</p>{edit.offer.restorable&&<button type="button" disabled={edit.recoveryBusy} onClick={()=>void edit.restoreRecovery()}>Restore recovery draft</button>}<button type="button" disabled={edit.recoveryBusy} onClick={()=>void edit.discardRecovery()}>Discard recovery draft</button></>:!edit.recoveryReady?<button type="button" onClick={edit.refreshRecovery}>Retry recovery inspection</button>:null}{edit.recoveryStatus&&<p role="status">{edit.recoveryStatus}</p>}</div>}<div className="row legacy-manual-actions" aria-label="Manual file editing"><span role="status">{edit.saving?'Saving…':edit.attachmentBusy?'Preparing attachment…':edit.dirty?'Unsaved changes':'Saved · This browser only'}</span>{edit.error&&<p role="alert" className="delete">{edit.error}</p>}<button type="button" disabled={!edit.dirty||edit.saving||edit.attachmentBusy} onClick={edit.cancel}>Cancel</button><button type="button" className="primary" disabled={!edit.dirty||!edit.ready||edit.saving||edit.attachmentBusy} onClick={()=>void edit.save()}>Save</button></div></>
 }
-export function LegacyRichEditor({edit,label='Editor'}:{edit:ReturnType<typeof useLegacyManual>,label?:string}){
- return <div inert={edit.saving||edit.blocked}><LazyOutletBoundary key={edit.generation} label={label}><Suspense fallback={<p className="muted">Opening editor…</p>}><Editor {...edit.editorProps}/></Suspense></LazyOutletBoundary></div>
+export function LegacyRichEditor({edit,label='Editor',toolbarMode='full'}:{edit:ReturnType<typeof useLegacyManual>,label?:string,toolbarMode?:'full'|'basic'}){
+ return <div inert={edit.saving||edit.blocked}><LazyOutletBoundary key={edit.generation} label={label}><Suspense fallback={<p className="muted">Opening editor…</p>}><Editor {...edit.editorProps} toolbarMode={toolbarMode}/></Suspense></LazyOutletBoundary></div>
 }
 export function LegacyDocument({id}:{id:string}){
  const x=get(id)!,isCard=x.type==='card',edit=useLegacyManual(id,true),{value,update}=edit
  return <article className="scroll document" key={id}>
- <label className="doc-title-label">{isCard?'Title (required for study)':'Note title'}<input className="document-title" aria-label={isCard?'Card title':'Note title'} placeholder={isCard?'Enter question or term':'Untitled note'} value={value.name} disabled={edit.saving||edit.blocked} onChange={e=>update({name:e.target.value})}/></label>
+ {x.label!==STICKY_LABEL&&<label className="doc-title-label">{isCard?'Title (required for study)':'Note title'}<input className="document-title" aria-label={isCard?'Card title':'Note title'} placeholder={isCard?'Enter question or term':'Untitled note'} value={value.name} disabled={edit.saving||edit.blocked} onChange={e=>update({name:e.target.value})}/></label>}
  {isCard&&<div className="doc-fields"><label>Meaning / Answer<textarea rows={3} value={value.answer??''} disabled={edit.saving||edit.blocked} onChange={e=>update({answer:e.target.value})}/></label><label>Memory Trick<textarea rows={2} value={value.trick??''} disabled={edit.saving||edit.blocked} onChange={e=>update({trick:e.target.value})}/></label><h3>Extra</h3></div>}
- <LegacyRichEditor edit={edit}/><LegacyManualActions edit={edit}/></article>
+ <LegacyRichEditor edit={edit} toolbarMode={x.label===STICKY_LABEL||isCard?'basic':'full'}/><LegacyManualActions edit={edit}/></article>
 }
 

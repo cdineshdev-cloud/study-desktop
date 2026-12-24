@@ -126,7 +126,7 @@ try{
  })
  await click('Open stickies');await until(()=>button('Add sticky',active()),'sticky list')
  await test('Sticky explicit Save flushes final rich transaction, exact formatting and identity',async()=>{
-  await click('Add sticky',active());await field('Sticky title','Sticky final')
+  await click('Add sticky',active());assert.equal(active().querySelector('[aria-label="Sticky title"]'),null)
   const ed=await until(()=>active().querySelector('.sticky-collection-editor')?.editor,'sticky rich editor');ed.commands.setContent('<p>Before blur தமிழ்</p>',{emitUpdate:true})
   const delivered=focusFinal(active().querySelector('.sticky-collection-editor'),()=>{ed.commands.setContent(finalHtml,{emitUpdate:true});assert.equal(ed.getHTML(),finalHtml)})
   assert.equal(module.kids(s.id).length,0);const ok=await saveFromIsland(s.id);await until(()=>module.kids(s.id).length===1,'sticky saved')
@@ -134,8 +134,8 @@ try{
   assert.equal(ok,true);assert.equal(delivered(),true);assert.equal(row.html,finalHtml);assert.equal((await module.db.entries.get(row.id)).html,finalHtml)
  })
  await test('Sticky empty final rich transaction refuses Save; Cancel keeps prior exact formatted row',async()=>{
-  const row=module.kids(s.id)[0];await until(()=>button('Add sticky',active()),'sticky list');await click('Edit sticky: '+row.name,active());await field('Sticky title','Unsaved sticky')
-  const ed=await until(()=>active().querySelector('.sticky-collection-editor')?.editor,'sticky edit');const delivered=focusFinal(active().querySelector('.sticky-collection-editor'),()=>ed.commands.setContent('<p></p>',{emitUpdate:true}))
+  const row=module.kids(s.id)[0];await until(()=>button('Add sticky',active()),'sticky list');await click('Edit sticky: '+row.name,active());assert.equal(active().querySelector('[aria-label="Sticky title"]'),null)
+  const ed=await until(()=>active().querySelector('.sticky-collection-editor')?.editor,'sticky edit');ed.commands.setContent('<p>Unsaved sticky</p>',{emitUpdate:true});await until(()=>module.unsaved(),'body-only draft marked pending');const delivered=focusFinal(active().querySelector('.sticky-collection-editor'),()=>ed.commands.setContent('<p></p>',{emitUpdate:true}))
   assert.equal(await saveFromIsland(s.id),false);assert.equal(delivered(),true);assert.equal(ed.getHTML(),'<p></p>');assert.ok(module.unsaved());assert.deepEqual(await module.db.entries.get(row.id),row)
   await click('Cancel sticky',active());await until(()=>button('Add sticky',active()),'sticky cancel');assert.deepEqual(await module.db.entries.get(row.id),row);assert.equal(module.unsaved(),false)
  })

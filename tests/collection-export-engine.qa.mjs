@@ -67,7 +67,7 @@ async function selectFile(file){
 async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
 async function backupPanel(){await click('Desktop actions');await openSettingsTileDOM('Backup & Restore',until);await until(dialog,'backup panel')}
 try{
- await build({stdin:{contents:"export * from './src/shared/collection-export';export * from './src/storage/store';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-collection-export.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
+ await build({stdin:{contents:"export * from './src/shared/collection-export';export * from './src/shared/individual-study-card-export';export * from './src/storage/store';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-collection-export.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href);await module.init()
  await test('Full saved collection snapshot includes all rows, every field, rich content and excludes Trash/foreign',async()=>{
   const dir=module.fresh('folder','','Folder');await module.put(dir)
@@ -100,6 +100,29 @@ try{
   assert.equal(notesOut.rows,1);assert.match(notesOut.article.textContent,/தமிழ் note full detail/);assert.match(notesOut.article.textContent,/Linked sticky exact content/)
   const ss=module.snapshotCollectionExportRows(sticks.id);assert.equal(ss.rows.length,1);await module.put({...module.get(note.id),name:'Renamed',updated:Date.now()});assert.equal(ss.stillCurrent(),false)
   const dirty=module.markDraftPending(notes.id);await assert.rejects(module.prepareCollectionExport(notes.id,{buildRow:async r=>({id:r.id,title:r.name,richHtml:r.html})}),/pending changes|Save or cancel/);module.markDraftSaved(notes.id)
+ })
+ await test('Sticky full and individual exports are neutral authored-body cards only, exact image and stored metadata preserved',async()=>{
+  const owner=module.fresh('stickies','','DO NOT PRINT FILE TITLE');await module.put(owner)
+  const noteOwner=module.fresh('notes','','Linked note file'),note=module.fresh('note',noteOwner.id,'DO NOT PRINT LINK TARGET');await module.put(noteOwner,note)
+  const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHmQAAAAASUVORK5CYII=','base64')
+  await module.saveAsset({id:'sticky-visual-png',name:'original.png',blob:new Blob([bytes],{type:'image/png'})})
+  const a={...module.fresh('note',owner.id,'DO NOT PRINT TITLE A'),label:module.STICKY_LABEL,trick:module.stickyNoteMarker(note.id),color:'aqua',html:'<h2>Authored heading தமிழ்</h2><p><strong>bold text</strong> <em>italic</em></p><figure data-asset="sticky-visual-png" data-media="image"></figure>',updated:2}
+  const b={...module.fresh('note',owner.id,'DO NOT PRINT TITLE B'),label:module.STICKY_LABEL,color:'rose',html:'<p>Second card body</p>',updated:1};await module.put(a,b)
+  const before=await module.db.entries.toArray(),builder=async row=>({id:row.id,title:row.name,group:'Standalone DO NOT PRINT',fields:[{label:'Linked note',value:note.name},{label:'Colour',value:row.color},{label:'Updated',value:'Visible? no'}],richHtml:row.html})
+  const full=await module.prepareCollectionExport(owner.id,{buildRow:builder})
+  assert.equal(full.article.className,'sticky-export');assert.equal(full.rows,2);assert.equal(full.article.children.length,2)
+  const cards=[...full.article.children];assert.ok(cards.every(c=>c.classList.contains('sticky-export-card')))
+  assert.equal(cards[0].style.backgroundColor,'');assert.equal(cards[1].style.backgroundColor,'');assert.ok(cards.every(c=>!c.hasAttribute('data-colour')))
+  assert.equal(cards[0].querySelector('h2').textContent,'Authored heading தமிழ்');assert.equal(cards[0].querySelector('strong').textContent,'bold text');assert.equal(cards[0].querySelector('em').textContent,'italic')
+  assert.equal(cards[0].querySelector('img').src,'data:image/png;base64,'+bytes.toString('base64'))
+  assert.doesNotMatch(full.article.textContent,/DO NOT PRINT|saved entries|Full file|Linked note:|Colour:|Updated:/)
+  const single=await module.prepareSavedStudyCard(owner.id,module.get(a.id),builder)
+  assert.equal(single.article.className,'sticky-export');assert.equal(single.article.children.length,1);assert.equal(single.article.firstElementChild.outerHTML,cards[0].outerHTML)
+  assert.doesNotMatch(single.article.textContent,/Second card body|DO NOT PRINT|Linked note:|Colour:|Updated:/)
+  assert.deepEqual(await module.db.entries.toArray(),before)
+  await module.patch(b.id,{html:'<p>Still present</p><figure data-asset="sticky-visual-png" data-media="file"></figure>'})
+  await assert.rejects(module.prepareCollectionExport(owner.id,{buildRow:builder}),/attachment is unavailable/)
+  assert.equal((await module.db.entries.get(a.id)).name,a.name)
  })
  await test('PNG ZIP includes every sheet with valid offsets and CRC and rejects non-PNG',async()=>{
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aW3sAAAAASUVORK5CYII=','base64')

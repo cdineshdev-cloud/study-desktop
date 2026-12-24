@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {Image as ImageIcon,GitBranch} from 'lucide-react'
+import {CompactToolbar} from './compact-toolbar'
 import {Editor,Node,mergeAttributes,Extension} from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import {TextStyleKit} from '@tiptap/extension-text-style'
@@ -41,8 +42,8 @@ const LinkedFlowchartNode=Node.create({
  }}
 })
 const Indent=Extension.create({name:'indent',addGlobalAttributes(){return [{types:['paragraph','heading'],attributes:{indent:{default:0,parseHTML:el=>Math.max(0,Math.min(8,parseInt(el.style.marginLeft)||0)/24),renderHTML:a=>a.indent?{style:'margin-left:'+a.indent*24+'px'}:{}}}}]}})
-export type RichEditorProps={initial:string,accessibleLabel?:string,surfaceClassName?:string,imagesOnly?:boolean,disabled?:boolean,flowchartLinkOwner?:string,allowHd?:boolean,onChange:(html:string)=>void,storeAttachment?:(file:File,image:boolean,quality?:ImageQuality)=>Promise<string>,resolveAttachment?:(id:string)=>Promise<Asset|undefined>,onAttachmentBusy?:(busy:boolean)=>void,onReady?:(ready:boolean)=>void,onReadHtml?:(read:(()=>string)|undefined)=>void,onPlainTextPaste?:(text:string)=>void}
-export default function RichEditor({initial,accessibleLabel,surfaceClassName,imagesOnly,disabled,flowchartLinkOwner,allowHd,onChange,storeAttachment,resolveAttachment,onAttachmentBusy,onReady,onReadHtml,onPlainTextPaste}:RichEditorProps){
+export type RichEditorProps={initial:string,toolbarMode?:'full'|'basic',accessibleLabel?:string,surfaceClassName?:string,imagesOnly?:boolean,disabled?:boolean,flowchartLinkOwner?:string,allowHd?:boolean,onChange:(html:string)=>void,storeAttachment?:(file:File,image:boolean,quality?:ImageQuality)=>Promise<string>,resolveAttachment?:(id:string)=>Promise<Asset|undefined>,onAttachmentBusy?:(busy:boolean)=>void,onReady?:(ready:boolean)=>void,onReadHtml?:(read:(()=>string)|undefined)=>void,onPlainTextPaste?:(text:string)=>void}
+export default function RichEditor({initial,toolbarMode='full',accessibleLabel,surfaceClassName,imagesOnly,disabled,flowchartLinkOwner,allowHd,onChange,storeAttachment,resolveAttachment,onAttachmentBusy,onReady,onReadHtml,onPlainTextPaste}:RichEditorProps){
  const ref=useRef<HTMLDivElement>(null), editor=useRef<Editor|null>(null),change=useRef(onChange);change.current=onChange
  const plainPaste=useRef(onPlainTextPaste);plainPaste.current=onPlainTextPaste
  const [ready,setReady]=useState(false),[more,setMore]=useState(false),[active,setActive]=useState(''),[textStyle,setTextStyle]=useState('p')
@@ -90,7 +91,7 @@ export default function RichEditor({initial,accessibleLabel,surfaceClassName,ima
    }catch(e){toast((e as Error).message)}
   };
   const enqueueFiles=(files:File[],ed:Editor,choose=false)=>{queued+=files.length;updatePending();for(const f of files){queue=queue.then(()=>insertFile(f,ed,choose)).finally(()=>{queued--;updatePending()})}}
-  const ed=new Editor({element:ref.current!,extensions:[StarterKit.configure({codeBlock:false,link:{openOnClick:false}}),TextStyleKit,Highlight.configure({multicolor:true}),TextAlign.configure({types:['heading','paragraph']}),TaskList,TaskItem.configure({nested:true}),TableKit.configure({table:{resizable:false}}),CodeBlockLowlight.configure({lowlight}),createMedia(resolveAttachment),LinkedFlowchartNode,Indent],content:clean(initial||''),parseOptions:{preserveWhitespace:'full'},editorProps:{attributes:{class:'editor tiptap'+(surfaceClassName?' '+surfaceClassName:''),role:'textbox','aria-label':accessibleLabel||'Rich text content','aria-multiline':'true'},handleDOMEvents:{copy(view,event){
+  const ed=new Editor({element:ref.current!,extensions:[StarterKit.configure({codeBlock:false,...(toolbarMode==='basic'?{trailingNode:false as const}:{}),link:{openOnClick:false}}),TextStyleKit,Highlight.configure({multicolor:true}),TextAlign.configure({types:['heading','paragraph']}),TaskList,TaskItem.configure({nested:true}),TableKit.configure({table:{resizable:false}}),CodeBlockLowlight.configure({lowlight}),createMedia(resolveAttachment),LinkedFlowchartNode,Indent],content:clean(initial||''),parseOptions:{preserveWhitespace:'full'},editorProps:{attributes:{class:'editor tiptap'+(surfaceClassName?' '+surfaceClassName:''),role:'textbox','aria-label':accessibleLabel||'Rich text content','aria-multiline':'true'},handleDOMEvents:{copy(view,event){
    if(!event.isTrusted||!(event.target instanceof Element)||event.target.closest('input,textarea,select,[contenteditable=false]'))return false
    const selection=view.state.selection,node=(selection as import('@tiptap/pm/state').NodeSelection).node
    // Saved image refs use the explicit copy action; do not intercept OS copy.
@@ -216,12 +217,13 @@ export default function RichEditor({initial,accessibleLabel,surfaceClassName,ima
   let tr=e.state.tr;for(const m of matches.reverse())tr=tr.insertText(replacement,m.from,m.to);e.view.dispatch(tr);toast(matches.length+' replacements')
  })
  })
- return <div className="rich-editor" data-attachment-busy={pending>0?'':undefined}><div className="tools editor-tools" role="toolbar" aria-label="Formatting">
+ return <div className="rich-editor" data-attachment-busy={pending>0?'':undefined}><div className={'tools editor-tools'+(toolbarMode==='basic'?' basic-editor-tools':'')} role="toolbar" aria-label="Formatting">
+ {toolbarMode==='basic'?<CompactToolbar active={active.split(' ')} heading={textStyle} disabled={!ready||!!disabled} run={run}/>:<>
  {button('Bold',e=>e.chain().focus().toggleBold().run(),'B')}{button('Italic',e=>e.chain().focus().toggleItalic().run(),'I')}{button('Underline',e=>e.chain().focus().toggleUnderline().run(),'U')}{button('Strikethrough',e=>e.chain().focus().toggleStrike().run(),'S')}
  <select aria-label="Text style" value={textStyle} onChange={ev=>run(e=>ev.target.value==='p'?e.chain().focus().setParagraph().run():e.chain().focus().setHeading({level:Number(ev.target.value) as 1|2|3|4|5|6}).run())}><option value="p">Text</option><option value="1">Heading 1</option><option value="2">Heading 2</option><option value="3">Heading 3</option><option value="4">Heading 4</option><option value="5">Heading 5</option><option value="6">Heading 6</option></select>
  {button('Bullets',e=>e.chain().focus().toggleBulletList().run(),'• List')}{button('Numbered list',e=>e.chain().focus().toggleOrderedList().run(),'1. List')}{button('Checklist',e=>e.chain().focus().toggleTaskList().run(),'☑')}
  <button type="button" className="editor-image-choice" aria-label="Insert image" title="Insert image" disabled={!ready||pending>0} onClick={addImage}><ImageIcon aria-hidden="true"/></button>{flowchartLinkOwner&&<B label="Link diagram (flowchart)" disabled={!ready} on={addFlowchart}><GitBranch/> Link diagram</B>}<button type="button" aria-label="More formatting" title="More formatting" aria-expanded={more} onClick={()=>setMore(x=>!x)}>···</button>
- </div>{more&&<div className="tools editor-tools extra-tools">
+ </>}</div>{toolbarMode==='full'&&more&&<div className="tools editor-tools extra-tools">
  <label>Size <select aria-label="Font size" defaultValue="16px" onChange={v=>run(e=>e.chain().focus().setFontSize(v.target.value).run())}>{[12,14,16,18,20,24,28,32].map(n=><option key={n}>{n}px</option>)}</select></label>
  <label>Text <input type="color" aria-label="Text color" onChange={v=>run(e=>e.chain().focus().setColor(v.target.value).run())}/></label>
  <label>Highlight <input type="color" aria-label="Highlight color" defaultValue="#fff090" onChange={v=>run(e=>e.chain().focus().setHighlight({color:v.target.value}).run())}/></label>
@@ -233,5 +235,5 @@ export default function RichEditor({initial,accessibleLabel,surfaceClassName,ima
  {(imagesOnly?['link']:['link','audio','video','youtube']).map(k=><B key={k} label={'Insert '+k+(k==='link'?'':' URL')} on={()=>addLink(k)}>{k}</B>)}
  <B label="Find and replace" on={replace}>Find / replace</B>
  {button('Undo',e=>e.chain().focus().undo().run(),'↶')}{button('Redo',e=>e.chain().focus().redo().run(),'↷')}
- </div>}{pending>0&&<p role="status" className="muted attachment-status">Preparing / optimizing {pending} attachment{pending===1?'':'s'}…</p>}<div ref={ref} className="editor-surface" aria-busy={!ready}/></div>
+ </div>}{toolbarMode==='basic'&&<div className="compact-editor-attachment"><button type="button" aria-label="Insert image" title="Insert image" disabled={!ready||!!disabled||pending>0} onClick={addImage}><ImageIcon aria-hidden="true" size={17}/> Add image</button></div>}{pending>0&&<p role="status" className="muted attachment-status">Preparing / optimizing {pending} attachment{pending===1?'':'s'}…</p>}<div ref={ref} className="editor-surface" aria-busy={!ready}/></div>
 }
