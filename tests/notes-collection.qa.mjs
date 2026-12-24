@@ -1,3 +1,4 @@
+import {collectionSearchDOM} from './collection-search-helper.mjs'
 import {openNewFilesDOM,openDesktopActionsDOM,openSettingsTileDOM} from './desktop-actions-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
@@ -102,7 +103,7 @@ try{
   await until(()=>button('Edit note'),'detail')
   note=module.kids(module.owner.id)[0];assert.equal(note.name,'Tamil article');assert.match(note.html,/தமிழ் content/);assert.ok(note.html.includes('<strong>TCP</strong>'))
   const saved=await module.db.assets.toArray();assert.equal(saved.length,1);await exact(png,saved[0].blob)
-  await click('All notes');setValue(document.querySelector('[aria-label="Search notes"]'),'தமிழ்')
+  await click('All notes');setValue(await collectionSearchDOM(document,'Search notes',until),'தமிழ்')
   await click('Open note Tamil article');await click('Edit note');await until(ed,'editor reopened')
   ed().commands.setContent('<p>unsaved change</p>',{emitUpdate:true})
   assert.match((await module.db.entries.get(note.id)).html,/தமிழ் content/)

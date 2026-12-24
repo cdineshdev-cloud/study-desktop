@@ -1,5 +1,5 @@
 import type {ComponentType,SVGProps} from 'react'
-import {Clock3,Info,Keyboard,Monitor,Palette,Image as ImageIcon,RotateCcw,Wifi} from 'lucide-react'
+import {Clock3,Info,Keyboard,Monitor,Palette,Image as ImageIcon,RotateCcw,Wifi,RefreshCw,ChevronRight} from 'lucide-react'
 
 export interface SystemSettingsProps {
   onThemes:()=>void
@@ -8,6 +8,7 @@ export interface SystemSettingsProps {
   onDisplay:()=>void
   onInfo:()=>void
   onShortcuts:()=>void
+  onSoftwareUpdate:()=>void
 }
 type SettingKey='themes'|'wallpapers'|'backup'|'info'|'shortcuts'|'display'
 type SettingDefinition={key:SettingKey;label:string;action:keyof SystemSettingsProps;Icon:ComponentType<SVGProps<SVGSVGElement>>}
@@ -33,6 +34,7 @@ export function SystemSettings(props:SystemSettingsProps){
         <span className="system-settings-label">{label}</span>
       </button>)}
     </div>
+    <button type="button" className="system-settings-update" onClick={props.onSoftwareUpdate}><span className="system-settings-art setting-art-update" aria-hidden="true"><RefreshCw focusable="false" strokeWidth={1.9}/></span><span>Software Update</span><ChevronRight aria-hidden="true"/></button>
   </section>
 }
 export default SystemSettings

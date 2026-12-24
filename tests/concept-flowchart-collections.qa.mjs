@@ -144,19 +144,20 @@ try{
   assert.equal(draftRow(c.id),undefined);await field('Concept text','Temporary name');await until(()=>draftRow(c.id)?.childName==='Temporary name','island draft name');await field('Concept text','தமிழ் concept');assert.equal(draftRow(c.id)?.name,'QA Concepts.concept');assert.equal(draftRow(c.id)?.childName,'தமிழ் concept');await field('Concept topic','இணையம்');await field('Concept memory trick','Memory phrase')
   const ed=await until(editor,'rich concept extra');ed.commands.setContent('<p><strong>தமிழ்</strong> Extra</p>',{emitUpdate:true})
   assert.equal(control('Meaning'),null);assert.equal(control('Tamil Meaning'),null)
-  const fetchBefore=globalThis.fetch,calls=[]
-  globalThis.fetch=async(url,opts)=>{calls.push({url:String(url),opts});return Response.json([{meanings:[{definitions:[{definition:'Synthetic concept definition',example:'Example concept',synonyms:['idea'],antonyms:['nonexample']}]}]}])}
+  // DC's latest requirement: Concepts is a manual writing tool; dictionary,
+  // prompt and template shortcuts are exclusive to Terms. Typing must remain
+  // local, with no request, clipboard mutation or implicit Extra generation.
+  const fetchBefore=globalThis.fetch,calls=[],clipboardBefore=clipboard
+  globalThis.fetch=async(...args)=>{calls.push(args);throw Error('Concept typing must not contact a dictionary')}
   try{
-   assert.equal(calls.length,0);await click('AI Prompt',active());assert.match(clipboard,/Concept: தமிழ் concept/);assert.match(clipboard,/Memory Trick:/);assert.match(clipboard,/Extra:/);assert.equal(calls.length,0)
-   await click('Look up (online)',active());await until(()=>active().textContent.includes('Synthetic concept definition'),'explicit lookup suggestion')
-   assert.equal(calls.length,1);assert.equal(calls[0].url,'https://api.dictionaryapi.dev/api/v2/entries/en/'+encodeURIComponent('தமிழ் concept'));assert.equal(calls[0].opts.credentials,'omit');assert.equal(calls[0].opts.redirect,'error');assert.equal(calls[0].opts.referrerPolicy,'no-referrer');assert.doesNotMatch(ed.getHTML(),/Synthetic concept definition/)
-   await click('Add dictionary details to Extra',active());await until(()=>ed.getHTML().includes('Synthetic concept definition'),'explicit insertion');
+   const assertManual=()=>{
+    for(const name of ['AI Prompt','Look up (online)','Cancel dictionary lookup','Add dictionary details to Extra','Insert Definition in Extra','Insert Examples in Extra','Insert Synonyms in Extra','Insert Antonyms in Extra'])assert.equal(button(name,active()),null,name+' must be Terms-only')
+    assert.equal(active().querySelector('.term-lookup,.term-lookup-result,.term-extra-chips'),null)
+    assert.doesNotMatch(active().textContent,/Look up sends only the Text|No dictionary result/)
+   }
+   assertManual();await field('Concept text','Different');await field('Concept text','கல்வி');await field('Concept text','தமிழ் concept');assertManual()
+   assert.equal(calls.length,0);assert.equal(clipboard,clipboardBefore)
    assert.match(ed.getHTML(),/<strong>தமிழ்<\/strong>/);assert.equal(control('Concept memory trick').value,'Memory phrase');assert.equal(await module.db.assets.count(),0);assert.equal(module.kids(c.id).length,0)
-   assert.equal(button('Add dictionary details to Extra',active()).disabled,true)
-   await field('Concept text','Different');assert.equal(button('Add dictionary details to Extra',active()),null)
-   globalThis.fetch=async(url,opts)=>{calls.push({url:String(url),opts});return Response.json({ta:[{language:'Tamil',definitions:[{definition:'<em>study</em> &amp; education'}]}]})}
-   await field('Concept text','கல்வி');await click('Look up (online)',active());await until(()=>active().textContent.includes('study & education'),'Tamil concept lookup');assert.equal(calls.length,2);assert.equal(calls[1].url,'https://en.wiktionary.org/api/rest_v1/page/definition/'+encodeURIComponent('கல்வி'));assert.equal(calls[1].opts.credentials,'omit');assert.equal(calls[1].opts.method,'GET');assert.equal(calls[1].opts.mode,'cors');assert.deepEqual([...new Headers(calls[1].opts.headers)],[],'Tamil Concept lookup must use anonymous simple CORS GET');assert.doesNotMatch(ed.getHTML(),/study &amp; education/)
-   await click('Add dictionary details to Extra',active());await until(()=>ed.getHTML().includes('study &amp; education'),'Tamil concept insertion');assert.match(ed.getHTML(),/Wiktionary contributors/);assert.match(ed.getHTML(),/CC BY-SA 4\.0/);assert.equal(control('Concept memory trick').value,'Memory phrase');assert.equal(module.kids(c.id).length,0);await field('Concept text','தமிழ் concept')
   }finally{globalThis.fetch=fetchBefore}
 
   const before=editor().getHTML();await click('Insert image',active());await selectFile(new File(['not raster'],'example.png',{type:'image/png'}));assert.equal(document.querySelector('dialog[aria-label="Insert image"][open]'),null);await until(()=>document.querySelector('#toast')?.textContent.includes('Choose a supported raster image'),'nonraster rejection');assert.equal(editor().getHTML(),before);assert.equal(await module.db.assets.count(),0)
@@ -169,7 +170,7 @@ try{
  })
  await test('Flashcard front hides answer, back shows Memory Trick only; Info shows Extra; edit retains exact rich HTML',async()=>{
   const spoken=[],localVoice={localService:true,lang:'ta-IN'},cloudVoice={localService:false,lang:'ta-IN'}
-  const speech={getVoices:()=>[cloudVoice,localVoice],cancel(){},speak:u=>spoken.push(u)}
+  const speech={getVoices:()=>[cloudVoice,localVoice],cancel(){},speak:u=>{spoken.push(u);u.onstart?.({})}}
   set('speechSynthesis',speech);Object.defineProperty(dom.window,'speechSynthesis',{value:speech,configurable:true});set('SpeechSynthesisUtterance',class{constructor(text){this.text=text}})
   await click('Pronounce தமிழ் concept',active());assert.equal(spoken.length,1);assert.equal(spoken[0].voice,localVoice);assert.equal(spoken[0].text,'தமிழ் concept')
   speech.getVoices=()=>[cloudVoice];await click('Pronounce தமிழ் concept',active());assert.equal(spoken.length,1)

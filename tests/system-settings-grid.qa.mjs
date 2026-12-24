@@ -23,15 +23,15 @@ try{
  const module=await import(pathToFileURL(bundle).href)
  act=module.act
  const calls=[]
- const actions=['onThemes','onWallpapers','onBackup','onInfo','onShortcuts','onDisplay']
- const labels=['Themes','Wallpapers','Backup & Restore','Info','Shortcuts','Display & Offline']
+ const actions=['onThemes','onWallpapers','onBackup','onInfo','onShortcuts','onDisplay','onSoftwareUpdate']
+ const labels=['Themes','Wallpapers','Backup & Restore','Info','Shortcuts','Display & Offline','Software Update']
  const props=Object.fromEntries(actions.map(key=>[key,()=>calls.push(key)]))
  root=module.createRoot(document.getElementById('root'))
  await act(async()=>root.render(module.createElement(module.SystemSettings,props)))
  const region=document.querySelector('section[aria-label="Settings controls"]')
  assert.ok(region)
  const tiles=[...region.querySelectorAll('button')]
- assert.equal(tiles.length,6)
+ assert.equal(tiles.length,7)
  assert.deepEqual(tiles.map(t=>t.textContent),labels)
  assert.equal(region.querySelectorAll('[role="menu"],dialog,[data-file-id],a,input').length,0)
  for(const [index,tile] of tiles.entries()){
@@ -39,7 +39,7 @@ try{
    assert.equal(tile.tabIndex,0,'native keyboard-focusable control')
    assert.equal(tile.disabled,false)
    assert.ok(tile.querySelector('.system-settings-art[aria-hidden=true] svg[focusable=false]'))
-   assert.ok(tile.querySelector('.system-settings-label'))
+   assert.ok(tile.querySelector(index<6?'.system-settings-label':'.system-settings-update>span:nth-child(2)')||index===6&&tile.querySelector('span:nth-child(2)'))
    tile.focus()
    assert.equal(document.activeElement,tile)
    assert.equal(calls.length,index,'focus must not trigger a settings action')
@@ -50,7 +50,7 @@ try{
  await act(async()=>root.render(module.createElement(module.SystemSettings,{...props,onInfo:()=>calls.push('new-info')})))
  await act(async()=>tiles[3].click())
  assert.deepEqual(calls,[...actions,'new-info'])
- console.log('PASS mounted Settings icon grid: 6 distinct labeled native buttons, one action per click, no fake file/menu/modal/store, refreshed callbacks')
+ console.log('PASS mounted Settings icon grid: 7 distinct labeled native buttons, one action per click, no fake file/menu/modal/store, refreshed callbacks')
 }finally{
  if(root)await act(async()=>root.unmount())
  dom.window.close()

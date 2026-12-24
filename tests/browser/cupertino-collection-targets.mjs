@@ -1,3 +1,4 @@
+import {collectionSearch} from '../collection-search-helper.mjs'
 import {verifyFlashcardMotion} from './flashcard-motion.mjs'
 import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 /** Focused actual Chromium collection touch layout; synthetic local-only fixture.
@@ -218,6 +219,18 @@ async function checks(label,controls,{win,flow=false,modal=false,sticky=false}={
   console.log('CUPERTINO_COLLECTION_TARGETS '+JSON.stringify(results.at(-1)))
  }
 }
+async function assertCompactCollectionSearch(win,label){
+ const open=btn(win,'Open '+label.toLowerCase()),input=win.getByRole('searchbox',{name:label,exact:true})
+ await open.waitFor();assert.equal(await input.count(),0,label+' must start icon-only')
+ await measure(open,label+' collapsed')
+ const collapsed=await open.boundingBox();assert.ok(collapsed.width<=44.5,label+' collapsed width')
+ await open.tap();await input.waitFor();assert.ok(await input.evaluate(el=>document.activeElement===el),label+' focused on expansion')
+ const field=win.locator('.study-collection-search.expanded'),box=await field.boundingBox(),windowBox=await win.boundingBox()
+ assert.ok(box.width<=280.5&&box.x>=windowBox.x-1&&box.x+box.width<=windowBox.x+windowBox.width+1,label+' bounded width '+JSON.stringify({box,windowBox}))
+ await input.fill('தமிழ்');await input.press('Escape');await open.waitFor();assert.equal(await input.count(),0);assert.equal(await open.getAttribute('aria-description'),'Current filter: தமிழ்');assert.ok(await open.evaluate(el=>document.activeElement===el),label+' focus restored')
+ await open.tap();await input.waitFor();assert.equal(await input.inputValue(),'தமிழ்');const clear=btn(win,'Clear '+label.toLowerCase());await measure(clear,label+' clear');await clear.tap();assert.equal(await input.inputValue(),'');await btn(win,'Close '+label.toLowerCase()).tap();await open.waitFor();assert.equal(await input.count(),0)
+ console.log('COMPACT_COLLECTION_SEARCH '+JSON.stringify({label,viewport:page.viewportSize(),collapsed:collapsed.width,expanded:box.width}))
+}
 async function open(id,filename,kind){await viewport(viewports[1]);const tile=btn(page,filename+' — '+kind);await tile.waitFor();await tile.tap();const win=active(page,id);await win.waitFor();return win}
 async function close(win){const key=await win.getAttribute('data-win');await win.locator('button[aria-label="Close window"]:visible').click();await page.locator('[data-win='+JSON.stringify(key)+']').waitFor({state:'detached'})}
 async function richControls(scope){
@@ -233,11 +246,11 @@ try{
  const red=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=32;c.height=32;const g=c.getContext('2d');g.fillStyle='#f02040';g.fillRect(0,0,32,32);return c.toDataURL('image/png').split(',')[1]})
  fixture.assets.push({id:'flash-raster',name:'qa-flash-raster.png',mime:'image/png',data:red})
  await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
- const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await btn(backup,'Import JSON backup').click();await (await chooser).setFiles({name:'touch-fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))})
+ const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await backup.locator('summary').filter({hasText:'Import older backup'}).click();await btn(backup,'Import older backup').click();await (await chooser).setFiles({name:'touch-fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))})
  const replace=page.getByRole('dialog',{name:'Replace this desktop?'});await replace.waitFor();await btn(replace,'Replace').click()
  await btn(page,'QA Notes.notes — Notes File').waitFor()
 
- let win=await open('notes','QA Notes.notes','Notes File');await btn(win,'Open note QA note').click();await btn(win,'Edit note').click()
+ let win=await open('notes','QA Notes.notes','Notes File');await assertCompactCollectionSearch(win,'Search notes');await btn(win,'Open note QA note').click();await btn(win,'Edit note').click()
  // Actual Chromium resize emulates the visual space lost to a soft keyboard;
  // it does not claim to exercise a native Android/iOS keyboard.
  phase='Note keyboard resize, focus and explicit Save/Cancel'
@@ -275,16 +288,23 @@ try{
  await checks('Note editor', [['Note title',win.getByRole('textbox',{name:'Note title'}),{font:true}],['Save note',btn(win,'Save note')],['Cancel note editing',btn(win,'Cancel note editing')],...await richControls(win)],{win})
  await btn(win,'Cancel note editing').click();await close(win)
 
- win=await open('terms','QA Terms.terms','Terms File');for(const v of viewports){await viewport(v);await shellGeometry(win,'Terms window '+v.width,v)
+ win=await open('terms','QA Terms.terms','Terms File');for(const v of viewports){await viewport(v);await shellGeometry(win,'Terms window '+v.width,v);await assertCompactCollectionSearch(win,'Search terms')
   await win.locator('.term-card').nth(1).waitFor();await assertCompactTerms(win,false)
   await win.getByRole('switch',{name:'Flashcard mode'}).check();await win.locator('.term-list-flash').waitFor();await assertCompactTerms(win,true)
   await win.getByRole('switch',{name:'Flashcard mode'}).uncheck();await win.locator('.term-list:not(.term-list-flash)').waitFor()
  }
+ for(const width of [680,1280]){await viewport({width,height:800,top:0,right:0,bottom:0,left:0});await assertCompactCollectionSearch(win,'Search terms')}
+ // Real 680px split window at 1360px desktop viewport (not merely viewport emulation).
+ await viewport({width:1360,height:800,top:0,right:0,bottom:0,left:0})
+ const h=await win.locator(':scope > header').boundingBox();assert.ok(h);await page.mouse.move(h.x+h.width/2,h.y+h.height/2);await page.mouse.down();await page.mouse.move(2,300,{steps:12});await page.mouse.up()
+ await page.waitForFunction(()=>document.querySelector('.window.active[data-entry-id="terms"]')?.classList.contains('snapped-left'))
+ const split=await win.boundingBox();assert.ok(Math.abs(split.width-680)<=1,JSON.stringify(split));await assertCompactCollectionSearch(win,'Search terms')
+ await win.locator('.lights button[aria-label="Maximize / restore window"]').click();await page.waitForFunction(()=>!document.querySelector('.window.active[data-entry-id="terms"]')?.classList.contains('snapped'))
  // Exact wide-window repro: one result must remain a compact left-aligned card.
  await viewport({width:1365,height:768,top:0,right:0,bottom:0,left:0})
  await win.locator('.lights button[aria-label="Maximize / restore window"]').click()
  await page.locator('.window.maximized[data-entry-id="terms"]').waitFor()
- await win.getByRole('searchbox',{name:'Search terms'}).fill(longQuestion)
+ await (await collectionSearch(win,'Search terms')).fill(longQuestion)
  await win.locator('.term-card[data-card-id="long-term"]').waitFor()
  await win.locator('.term-card').nth(1).waitFor({state:'detached'})
  await assertCompactTerms(win,false,1)
@@ -292,26 +312,29 @@ try{
  await win.locator('.term-list-flash').waitFor()
  await assertCompactTerms(win,true,1)
  await win.getByRole('switch',{name:'Flashcard mode'}).uncheck()
- await win.getByRole('searchbox',{name:'Search terms'}).fill('')
+ await (await collectionSearch(win,'Search terms')).fill('')
  await win.locator('.term-card').nth(1).waitFor()
  await win.locator('.lights button[aria-label="Maximize / restore window"]').click()
  await viewport(viewports[1]);await btn(win,'Add term').click()
  const term=page.getByRole('dialog',{name:'Add term'});await term.waitFor()
  await term.getByRole('textbox',{name:'Text',exact:true}).fill('தமிழ் term');await term.getByRole('textbox',{name:'Memory Trick',exact:true}).fill('தமிழ் memory')
+ for(const name of ['Look up (online)','AI Prompt','Meaning','Examples','Synonyms','Antonyms'])assert.equal(await btn(term,name).count(),1,'Terms retains '+name)
  await checks('Terms editor',[['Close term editor',btn(term,'Close term editor')],['Minimize Terms window',btn(term,'Minimize Terms window')],['Term Text',term.getByRole('textbox',{name:'Text',exact:true}),{font:true}],['Term Meaning',term.getByRole('textbox',{name:'Meaning',exact:true}),{font:true}],['Term Memory Trick',term.getByRole('textbox',{name:'Memory Trick',exact:true}),{font:true}],['Meaning chip',btn(term,'Meaning')],['Save term',btn(term,'Save')],['Cancel term',btn(term,'Cancel')],...await richControls(term)],{win,modal:true})
  await btn(term,'Cancel').click();await btn(term,'Discard').click();await term.waitFor({state:'hidden'})
  phase='Terms long-text tablet motion, details raster and native keyboard'
- await viewport(viewports[3]);await settleWindow(win,viewports[3]);await win.getByRole('searchbox',{name:'Search terms'}).fill(longQuestion)
+ await viewport(viewports[3]);await settleWindow(win,viewports[3]);await (await collectionSearch(win,'Search terms')).fill(longQuestion)
  await win.getByRole('switch',{name:'Flashcard mode'}).check()
  await win.locator('[data-card-id="long-term"] .term-paper[data-side=question]').waitFor()
  await verifyFlashcardMotion(page,win,longQuestion,fullAnswer,false,{card:win.locator('[data-card-id="long-term"]'),memory:longMemory,detailsLabel:'Show all details for '+longQuestion})
  await close(win)
 
- win=await open('concepts','QA Concepts.concept','Concept File');await btn(win,'Edit QA concept').click()
+ win=await open('concepts','QA Concepts.concept','Concept File');await assertCompactCollectionSearch(win,'Search concepts');await btn(win,'Edit QA concept').click()
+ await win.locator('.concept-entry-fields').waitFor();assert.equal(await win.locator('.term-lookup,.term-lookup-result,.term-extra-chips').count(),0,'Concepts is manual-only');for(const name of ['Look up (online)','AI Prompt','Insert Definition in Extra','Insert Examples in Extra','Insert Synonyms in Extra','Insert Antonyms in Extra'])assert.equal(await btn(win,name).count(),0,'Concepts must not show '+name)
+ console.log('CONCEPT_MANUAL_ONLY_TERMS_RETAINS_LOOKUP_PROMPT_CHIPS')
  await checks('Concept editor',[['Concept title',win.getByRole('textbox',{name:'Concept text'}),{font:true}],['Concept topic',win.getByRole('combobox',{name:'Concept topic',exact:true}),{font:true}],['Back to concepts',btn(win,'Back to concepts')],['Delete concept',btn(win,'Delete concept')],['Save concept',btn(win,'Save')],['Cancel concept edit',btn(win,'Cancel concept edit')],...await richControls(win)],{win})
  await measure(btn(win,'Cancel concept edit'),'Concept Cancel before pointer interaction');await btn(win,'Cancel concept edit').click();await btn(win,'Edit QA concept').waitFor()
  phase='Concept long-text tablet motion, details raster and native keyboard'
- await viewport(viewports[3]);await settleWindow(win,viewports[3]);await win.getByRole('searchbox',{name:'Search concepts'}).fill(longQuestion)
+ await viewport(viewports[3]);await settleWindow(win,viewports[3]);await (await collectionSearch(win,'Search concepts')).fill(longQuestion)
  await btn(win,'Flashcard').click()
  // Playwright's has locator starts at each candidate card, not the document.
  // The active-window ancestor is already scoped by win and must not be in has.
@@ -322,12 +345,12 @@ try{
  await verifyFlashcardMotion(page,win,longQuestion,fullAnswer,false,{card:longConcept,faceSelector:'.collection-turn-face',flipSelector:'.collection-flip',memory:longMemory,detailsLabel:'Concept details: '+longQuestion,concept:true})
  await close(win)
 
- win=await open('flows','QA Flows.flowchart','Flowchart File');await btn(win,'Open QA diagram').click();await btn(win,'Edit flowchart').click()
+ win=await open('flows','QA Flows.flowchart','Flowchart File');await assertCompactCollectionSearch(win,'Search flowcharts');await btn(win,'Open QA diagram').click();await btn(win,'Edit flowchart').click()
  await win.locator('.flowchart-diagram').waitFor()
  await checks('Flowchart editor',[['Flowchart title',win.getByRole('textbox',{name:'Flowchart title'}),{font:true}],['Flowchart code',win.getByRole('textbox',{name:'Flowchart code'}),{font:true}],['Zoom out',btn(win,'Zoom out diagram')],['Zoom in',btn(win,'Zoom in diagram')],['Fit diagram',btn(win,'Fit diagram to width')],['SVG',btn(win,'Export diagram SVG')],['PNG',btn(win,'Export diagram PNG')],['Save flowchart',btn(win,'Save')],['Cancel flowchart',btn(win,'Cancel flowchart edit')]],{win,flow:true})
  await measure(btn(win,'Cancel flowchart edit'),'Flowchart Cancel before pointer interaction');await btn(win,'Cancel flowchart edit').click();await btn(win,'Edit flowchart').waitFor();await close(win)
 
- win=await open('stickies','QA Stickies.sticky','Sticky File');await btn(win,'Edit sticky: QA sticky').click()
+ win=await open('stickies','QA Stickies.sticky','Sticky File');await assertCompactCollectionSearch(win,'Search sticky notes');await btn(win,'Edit sticky: QA sticky').click()
  await checks('Sticky editor',[['Sticky title',win.getByRole('textbox',{name:'Sticky title'}),{font:true}],['Sticky Bold',btn(win,'Bold')],['Sticky Underline',btn(win,'Underline')],['Sticky yellow',btn(win,'yellow sticky colour')],['Save sticky',btn(win,'Save sticky')],['Cancel sticky',btn(win,'Cancel sticky')],...await richControls(win)],{win,sticky:true})
  await btn(win,'Cancel sticky').click();await close(win)
 

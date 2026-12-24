@@ -92,7 +92,7 @@ function activeBase(r:Pick<Record,'ownerId'|'childId'|'ownerBase'|'childBase'|'r
  if(r.nestedSticky){const n=r.nestedSticky,dest=get(n.destination);if(owner.type!=='notes'||n.destination&&(!dest||dest.type!=='stickies'||trashed(dest.id)||!equal(dest,n.destinationBase)))throw Error('The open sticky destination changed or is unavailable.') }
  if(r.queued.length&&owner.type!=='notes')throw Error('Queued sticky drafts require the original Notes file.')
  const used=new Set([r.childId])
- for(const row of r.queued){const dest=get(row.parentId);if(!validId(row.id)||used.has(row.id)||row.type!=='note'||row.label!==STICKY_LABEL||row.trash||stickyLinkedNoteId(row)!==r.childId||get(row.id)||dest?.type!=='stickies'||trashed(dest.id))throw Error('A queued sticky destination changed or its ID is already used.');used.add(row.id)}
+ for(const row of r.queued){const dest=get(row.parentId);if(!validId(row.id)||used.has(row.id)||row.type!=='note'||row.label!==STICKY_LABEL||row.trash||stickyLinkedNoteId(row)!==r.childId||get(row.id)||row.parentId&&(dest?.type!=='stickies'||trashed(dest.id)))throw Error('A queued sticky destination changed or its ID is already used.');used.add(row.id)}
  return child
 }
 async function validateSavedAttachmentRefs(html:string,assets:readonly Asset[]){

@@ -97,17 +97,17 @@ try{
   const title=cwin.querySelector('input[aria-label="Concept title"]');assert.ok(title);await legacyReady(cwin);setValue(title,'Concept still recoverable');assert.equal((await module.db.entries.get(concept.id)).name,concept.name);assert.equal(manualControl('Save',cwin).disabled,true);const confirm=window.confirm;window.confirm=()=>true;try{await manualClick('Cancel',cwin);await until(()=>title.value===concept.name,'Cancel title')}finally{window.confirm=confirm}
   await click('Close window',cwin);await until(()=>!cwin.isConnected,'failed concept closed');assert.ok(nwin.isConnected);assert.equal(nwin.querySelector('.editor.tiptap')?.editor,ed)
  })
- await test('Rejected portable backup lazy module keeps modal legacy export and existing dirty note available',async()=>{
+ await test('Rejected portable backup lazy module keeps collapsed older import and existing dirty note available',async()=>{
   const nwin=await until(active,'healthy window'),noteId=nwin.dataset.entryId,ed=await until(()=>nwin.querySelector('.editor.tiptap')?.editor,'note editor');assert.ok(ed)
   const before=await module.db.entries.get(noteId);downloaded=undefined
   ed.commands.setContent('<p>தமிழ் latest note during unavailable backup</p>',{emitUpdate:true});await until(()=>manualStatus(nwin).includes('Unsaved'),'manual draft')
   await backupPanel();const modal=dialog();await until(()=>typeof globalThis.__rejectPortableBackup==='function','deferred backup module')
   globalThis.__rejectPortableBackup(new TypeError('Simulated missing offline backup chunk'))
-  await until(()=>modal.querySelector('[role=alert][aria-label="Portable backup tools unavailable"]'),'isolated backup fallback');assert.ok(modal.isConnected&&nwin.isConnected);assert.equal(nwin.querySelector('.editor.tiptap')?.editor,ed);assert.match(ed.getHTML(),/latest note/);assert.deepEqual(await module.db.entries.get(noteId),before);assert.ok(button('Export JSON backup',modal));assert.equal(button('Export JSON backup',modal).disabled,false)
-  await click('Export JSON backup',modal);await until(()=>document.getElementById('toast').textContent.includes('Save or cancel the open standalone item'),'dirty manual backup refused');assert.equal(downloaded,undefined);assert.deepEqual(await module.db.entries.get(noteId),before)
+  await until(()=>modal.querySelector('[role=alert][aria-label="Portable backup tools unavailable"]'),'isolated backup fallback');assert.ok(modal.isConnected&&nwin.isConnected);assert.equal(nwin.querySelector('.editor.tiptap')?.editor,ed);assert.match(ed.getHTML(),/latest note/);assert.deepEqual(await module.db.entries.get(noteId),before);assert.equal(button('Export JSON backup',modal),null);assert.ok(button('Import older backup',modal));assert.equal(button('Import older backup',modal).disabled,false)
+  await assert.rejects(module.exportBackupReceipt('json'),/Save or cancel the open standalone item/);assert.equal(downloaded,undefined);assert.deepEqual(await module.db.entries.get(noteId),before)
   await click('Close dialog',modal);await until(()=>!modal.isConnected,'backup closed');await closeSettingsWindowDOM(until);await saveLegacy(nwin);assert.match((await module.db.entries.get(noteId)).html,/latest note/);assert.equal(await module.db.entries.count(),2)
   await backupPanel();const again=dialog();await until(()=>again.querySelector('[role=alert][aria-label="Portable backup tools unavailable"]'),'isolated fallback on reopen')
-  await click('Export JSON backup',again);await until(()=>downloaded?.blob&&downloaded.filename.endsWith('.json'),'legacy backup remains usable after Save');const data=JSON.parse(await downloaded.blob.text());assert.equal(data.entries.length,2);assert.match(data.entries.find(x=>x.id===noteId).html,/latest note/)
+  assert.equal(button('Export JSON backup',again),null);await module.exportBackupReceipt('json');await until(()=>downloaded?.blob&&downloaded.filename.endsWith('.json'),'legacy codec remains usable after Save');const data=JSON.parse(await downloaded.blob.text());assert.equal(data.entries.length,2);assert.match(data.entries.find(x=>x.id===noteId).html,/latest note/)
  })
 }finally{
  module?.db.close();dom.window.close();await rm(bundleDir,{recursive:true,force:true})

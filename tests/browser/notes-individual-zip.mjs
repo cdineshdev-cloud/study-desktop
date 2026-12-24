@@ -1,3 +1,4 @@
+import {collectionSearch} from '../collection-search-helper.mjs'
 import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 /** Synthetic actual Chromium full collection visual export gate. No user data. */
 import assert from 'node:assert/strict'
@@ -17,7 +18,7 @@ let browser,context
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 try{
  browser=await chromium.launch({headless:true});context=await browser.newContext({viewport:{width:1280,height:800},acceptDownloads:true});const page=await context.newPage();page.setDefaultTimeout(45000)
- const offOrigin=[],errors=[];page.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith(url))offOrigin.push(r.url())});page.on('pageerror',e=>errors.push(e.message))
+ const offOrigin=[],errors=[],pdfWorkers=[];page.on('worker',worker=>{if(worker.url().endsWith('/pdf-note-worker.js')){const record={worker,closed:false};pdfWorkers.push(record);worker.on('close',()=>record.closed=true)}});page.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith(url))offOrigin.push(r.url())});page.on('pageerror',e=>errors.push(e.message))
  const response=await page.goto(url);assert.ok(response?.ok());assertVercelFrameHeaders(response.headers());await page.locator('#desktop .finder-desktop[role="region"]').waitFor()
  await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000})
  await context.setOffline(true)
@@ -36,11 +37,11 @@ try{
  row('flows','','flowcharts','Linked Flows'),row('flow-a','flows','flowchart','Flow Alpha',{answer:'flowchart LR\n A[தமிழ்] --> B[Completion]'})],
  prefs:{id:'prefs',theme:'Light',wall:'Lake',custom:'',size:74,gap:12,opacity:94,reduce:true,view:'grid',sort:'Manual',migrated:true},progress:[],positions:[],history:[],assets:[{id:'red',name:'legacy-red.png',mime:'image/png',data:red}]}
  await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
- const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await btn(backup,'Import JSON backup').click();await (await chooser).setFiles({name:'notes-export.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))})
+ const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await backup.locator('summary').filter({hasText:'Import older backup'}).click();await btn(backup,'Import older backup').click();await (await chooser).setFiles({name:'notes-export.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))})
  const replace=page.getByRole('dialog',{name:'Replace this desktop?'});await replace.waitFor();await btn(replace,'Replace').click()
  const tile=btn(page,'Export Notes.notes — Notes File');await tile.waitFor();await tile.dblclick()
  const win=page.locator('.window.active:not([hidden])[data-entry-id="notes"]');await win.waitFor()
- await win.getByRole('searchbox',{name:'Search notes'}).fill('Unique Alpha');await page.waitForFunction(()=>document.querySelectorAll('.window.active .notes-card').length===1)
+ await (await collectionSearch(win,'Search notes')).fill('Unique Alpha');await page.waitForFunction(()=>document.querySelectorAll('.window.active .notes-card').length===1)
  await page.evaluate(()=>{window.__notesExportCaptures=[];new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export')node.addEventListener('load',()=>{const article=node.contentDocument?.querySelector('article');if(!article)return;window.__notesExportCaptures.push({title:article.querySelector(':scope>h1')?.textContent,meta:article.querySelector(':scope>.meta')?.textContent,text:article.textContent,paragraphs:[...article.querySelectorAll(':scope>section>p')].map(p=>p.textContent),images:[...article.querySelectorAll('img')].map(i=>({alt:i.alt,src:i.getAttribute('src')}))})})}).observe(document.body,{childList:true})})
  async function downloadZip(scope,action='Export PNG'){
   const event=page.waitForEvent('download',{timeout:120000})
@@ -74,6 +75,10 @@ try{
  // PDF per note. Native print remains a separate selectable-text route.
  await page.evaluate(()=>window.__notesExportCaptures=[])
  const pdfZip=await downloadZip(win,'Export individual PDF ZIP')
+ for(let i=0;i<100&&pdfWorkers.some(w=>!w.closed);i++)await new Promise(ok=>setTimeout(ok,20))
+ assert.equal(pdfWorkers.length,1,'PDF assembly must use one actual same-origin worker per export')
+ assert.ok(pdfWorkers[0].closed,'Finished export must terminate PDF worker')
+
  const endPdf=pdfZip.length-22;assert.equal(pdfZip.readUInt32LE(endPdf),0x06054b50);assert.equal(pdfZip.readUInt16LE(endPdf+10),3)
  const {PDFDocument}=require('pdf-lib');let central=pdfZip.readUInt32LE(endPdf+16)
  const pdfMembers=[],temp=await mkdtemp(join(tmpdir(),'study-individual-pdf-')),poppler=spawnSync('pdftoppm',['-v']).status===0
@@ -105,8 +110,20 @@ try{
  const pdfCaptures=await page.evaluate(()=>window.__notesExportCaptures),pdfSheets=pdfCaptures.filter(c=>c.title==='Long study'&&/Sheet \d+ of \d+/.test(c.meta??''))
  assert.deepEqual(pdfSheets.flatMap(c=>c.paragraphs),Array.from({length:parts},(_,i)=>'தமிழ் Study long segment '+i))
  console.log('INDIVIDUAL_NOTES_PDF_ZIP_VERIFIED '+JSON.stringify({members:pdfMembers,zipBytes:pdfZip.length,popplerRendering:poppler,sourceParagraphs:parts,offline:true,imageBased:true}))
- assert.equal(await win.getByRole('searchbox',{name:'Search notes'}).inputValue(),'Unique Alpha')
- await win.getByRole('searchbox',{name:'Search notes'}).fill('');await page.waitForFunction(()=>document.querySelectorAll('.window.active .notes-card').length===3)
+ // Abort after the worker has already completed two notes; the pending
+ // third note must not produce a partial archive and the worker must close.
+ const extraDownloads=[];const recordDownload=d=>extraDownloads.push(d.suggestedFilename());page.on('download',recordDownload)
+ await btn(win,'Export collection').click();await btn(page.getByRole('dialog',{name:'Export collection'}),'Export individual PDF ZIP').click()
+ await page.waitForFunction(()=>[...document.querySelectorAll('.window.active [role=status]')].some(e=>e.textContent==='Preparing note 3 of 3…'))
+ assert.equal(pdfWorkers.length,2)
+ await btn(win,'Cancel export').click();await page.waitForFunction(()=>[...document.querySelectorAll('.window.active [role=status]')].some(e=>e.textContent==='Export cancelled.'))
+ for(let i=0;i<100&&!pdfWorkers[1].closed;i++)await new Promise(ok=>setTimeout(ok,20))
+ assert.ok(pdfWorkers[1].closed,'Cancelled PDF export must terminate worker')
+ await page.waitForTimeout(500);assert.deepEqual(extraDownloads,[],'Cancelled work must never download a partial archive');page.off('download',recordDownload)
+ assert.ok(await btn(win,'Export collection').isEnabled())
+ console.log('PDF_WORKER_LIFECYCLE_VERIFIED two starts, two closes, cancellation no partial ZIP')
+ assert.equal(await (await collectionSearch(win,'Search notes')).inputValue(),'Unique Alpha')
+ await (await collectionSearch(win,'Search notes')).fill('');await page.waitForFunction(()=>document.querySelectorAll('.window.active .notes-card').length===3)
  await win.locator('header button[aria-label="Close window"]:visible').click();await win.waitFor({state:'hidden'})
  await btn(page,'Single Notes.notes — Notes File').dblclick();const single=page.locator('.window.active:not([hidden])[data-entry-id="single"]');await single.waitFor()
  const lone=await members(await downloadZip(single));assert.deepEqual(lone.map(x=>x.name),['Only note.png'])

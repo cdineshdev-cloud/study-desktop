@@ -147,26 +147,24 @@ try{
  })
 
  await test('Open nested sticky survives component loss and reopens unsaved; exact parent Save queues atomically',async()=>{
-  const dest=module.fresh('stickies','','Open nested destination');await module.put(dest)
+  const dest=module.fresh('stickies','','Recovery Notes');await module.put(dest)
   const existing=module.kids(owner.id).length
   await mount(owner);await click('New note');await until(ed,'note editor');setValue(document.querySelector('[aria-label="Note title"]'),'Nested parent தமிழ்');ed().commands.setContent('<p>Parent draft</p>')
   await click('Add sticky (queued linked draft)')
-  const select=await until(()=>{const s=document.querySelector('select[aria-label="Sticky file"]');return s&&[...s.options].some(o=>o.value===dest.id)&&s},'destination options')
-  select.value=dest.id;select.dispatchEvent(new Event('change',{bubbles:true}));await sleep(50)
+  await until(()=>document.querySelector('[aria-label="Queued sticky title"]'),'simple sticky form');assert.equal(document.querySelector('.sticky-linked-dialog-fields select'),null)
   setValue(document.querySelector('[aria-label="Queued sticky title"]'),'Nested title தமிழ்')
   const nestedEd=()=>document.querySelector('.sticky-collection-editor')?.editor
   await until(nestedEd,'sticky body')
-  const colour=document.querySelector('.sticky-linked-dialog-fields select:not([aria-label])');colour.value='mint';colour.dispatchEvent(new Event('change',{bubbles:true}));await sleep(50)
   nestedEd().commands.setContent('<p>தமிழ் nested <strong>sticky body</strong></p>',{emitUpdate:true})
   await checkpoint();const record=await waitOffer(owner);assert.equal(record.restorable,true)
-  await simulateClose();const draft=await inspectRecovery(record);assert.equal(draft.queueOpen,true);assert.equal(draft.nestedSticky.destination,dest.id);assert.equal(draft.nestedSticky.name,'Nested title தமிழ்');assert.equal(draft.nestedSticky.colour,'mint');assert.match(draft.nestedSticky.html,/sticky body/)
+  await simulateClose();const draft=await inspectRecovery(record);assert.equal(draft.queueOpen,true);assert.equal(draft.nestedSticky.destination,'');assert.equal(draft.nestedSticky.name,'Nested title தமிழ்');assert.ok(['yellow','pink','mint','blue','lavender'].includes(draft.nestedSticky.colour));const draftColour=draft.nestedSticky.colour;assert.match(draft.nestedSticky.html,/sticky body/)
   assert.equal(module.kids(owner.id).length,existing);assert.equal(module.kids(dest.id).length,0);assert.equal(module.get(record.summary.childId),undefined)
   const backup=await module.makeBackup();assert.doesNotMatch(JSON.stringify(backup),/Nested title|sticky body|Nested parent/)
   await mount(owner);await click('Restore recovery draft');await until(nestedEd,'open nested editor restored')
-  assert.equal(document.querySelector('[aria-label="Note title"]').value,'Nested parent தமிழ்');assert.equal(document.querySelector('[aria-label="Queued sticky title"]').value,'Nested title தமிழ்');assert.equal(document.querySelector('select[aria-label="Sticky file"]').value,dest.id);assert.equal(document.querySelector('.sticky-linked-dialog-fields select:not([aria-label])').value,'mint');assert.match(nestedEd().getHTML(),/<strong>sticky body<\/strong>/)
+  assert.equal(document.querySelector('[aria-label="Note title"]').value,'Nested parent தமிழ்');assert.equal(document.querySelector('[aria-label="Queued sticky title"]').value,'Nested title தமிழ்');assert.equal(document.querySelector('.sticky-linked-dialog-fields select'),null);assert.match(nestedEd().getHTML(),/<strong>sticky body<\/strong>/)
   assert.equal(button('Save note').disabled,true);await click('Queue sticky');await until(()=>button('Save note')&&!button('Save note').disabled,'parent save available')
   assert.equal(module.kids(dest.id).length,0);assert.equal(module.get(record.summary.childId),undefined)
-  await click('Save note');await until(()=>button('Edit note'),'parent saved');assert.equal(module.get(record.summary.childId).name,'Nested parent தமிழ்');const sticky=module.kids(dest.id)[0];assert.equal(sticky.name,'Nested title தமிழ்');assert.equal(sticky.color,'mint');assert.equal(module.stickyLinkedNoteId(sticky),record.summary.childId);assert.match(sticky.html,/sticky body/);assert.equal(await offer(owner),undefined);await simulateClose()
+  await click('Save note');await until(()=>button('Edit note'),'parent saved');assert.equal(module.get(record.summary.childId).name,'Nested parent தமிழ்');const sticky=module.kids(dest.id)[0];assert.equal(sticky.name,'Nested title தமிழ்');assert.equal(sticky.color,draftColour);assert.equal(module.stickyLinkedNoteId(sticky),record.summary.childId);assert.match(sticky.html,/sticky body/);assert.equal(await offer(owner),undefined);await simulateClose()
  })
  await test('Cancel nested edit or discard entire recovery never creates child; stale open destination refused',async()=>{
   const dest=module.fresh('stickies','','Nested discard destination');await module.put(dest)
@@ -180,15 +178,14 @@ try{
  })
 
  await test('Saved-note linked sticky modal recovery uses one owner journal and only commits the sticky',async()=>{
-  const source={...module.fresh('note',owner.id,'Direct linked saved note'),html:'<p>Committed parent stays exact தமிழ்</p>'},dest=module.fresh('stickies','','Direct linked destination');await module.put(source,dest)
+  const source={...module.fresh('note',owner.id,'Direct linked saved note'),html:'<p>Committed parent stays exact தமிழ்</p>'},dest=module.kids('').find(x=>x.type==='stickies'&&x.name==='Recovery Notes');await module.put(source);const destCount=module.kids(dest.id).length
   const original=await module.db.entries.get(source.id)
   const modal=()=>document.querySelector('dialog[open][aria-label="Add linked sticky"]')
   const body=()=>modal()?.querySelector('.sticky-collection-editor')?.editor
-  async function open(){await mount(owner);await click('Open note Direct linked saved note');await click('Add sticky (linked to this note)');await until(modal,'linked modal');const choice=await until(()=>{const s=modal()?.querySelector('select[aria-label="Sticky file"]');return s&&[...s.options].some(o=>o.value===dest.id)&&s},'linked destination')
-   choice.value=dest.id;choice.dispatchEvent(new Event('change',{bubbles:true}));await sleep(50);setValue(modal().querySelector('[aria-label="Linked sticky title"]'),'Direct linked தமிழ்');await until(body,'linked body');body().commands.setContent('<p><strong>Direct recovered தமிழ்</strong></p>');await checkpoint()}
+  async function open(){await mount(owner);await click('Open note Direct linked saved note');await click('Add sticky (linked to this note)');await until(modal,'linked modal');assert.equal(modal().querySelector('select'),null);setValue(modal().querySelector('[aria-label="Linked sticky title"]'),'Direct linked தமிழ்');await until(body,'linked body');body().commands.setContent('<p><strong>Direct recovered தமிழ்</strong></p>');await until(()=>modal()?.textContent.includes('Draft protected · Unsaved'),'linked sticky recovery checkpoint')}
   await open();const item=await waitOffer(owner);assert.equal(item.restorable,true);await assert.rejects(()=>module.discardNotesRecovery(item.summary),/open in an editor/)
-  assert.equal(module.kids(dest.id).length,0);assert.deepEqual(await module.db.entries.get(source.id),original);await simulateClose()
-  const captured=await inspectRecovery(item);assert.equal(captured.linkedOnly,true);assert.equal(captured.row.id,source.id);assert.equal(captured.nestedSticky.destination,dest.id);assert.equal(captured.nestedSticky.name,'Direct linked தமிழ்');assert.ok(captured.stickyId)
+  assert.equal(module.kids(dest.id).length,destCount);assert.deepEqual(await module.db.entries.get(source.id),original);await simulateClose()
+  const captured=await inspectRecovery(item);assert.equal(captured.linkedOnly,true);assert.equal(captured.row.id,source.id);assert.equal(captured.nestedSticky.destination,'');assert.equal(captured.nestedSticky.name,'Direct linked தமிழ்');assert.ok(captured.stickyId)
   const backup=await module.makeBackup();assert.doesNotMatch(JSON.stringify(backup),/Direct recovered/);assert.ok(!backup.entries.some(e=>e.id===captured.stickyId))
   await mount(owner);await click('Restore recovery draft');await until(body,'restored linked modal');assert.equal(modal().querySelector('[aria-label="Linked sticky title"]').value,'Direct linked தமிழ்');assert.match(body().getHTML(),/<strong>Direct recovered தமிழ்<\/strong>/);assert.equal(module.get(captured.stickyId),undefined);assert.equal(button('Save note'),null)
   // A real cleanup failure after sticky commit must not permit duplicate Save
@@ -196,17 +193,17 @@ try{
   const originalDelete=fake.IDBObjectStore.prototype.delete;let injected=false
   fake.IDBObjectStore.prototype.delete=function(key){if(!injected&&this.transaction.db.name===module.RECOVERY_DB&&this.name==='drafts'){injected=true;throw Error('Injected direct linked recovery cleanup failure')}return originalDelete.call(this,key)}
   try{await click('Save sticky',modal());await until(()=>!modal(),'sticky saved dialog closed');await until(()=>module.get(captured.stickyId),'sticky committed')}finally{fake.IDBObjectStore.prototype.delete=originalDelete}
-  assert.equal(injected,true);assert.equal(module.kids(dest.id).length,1);assert.equal(module.stickyLinkedNoteId(module.get(captured.stickyId)),source.id);assert.match(module.get(captured.stickyId).html,/Direct recovered தமிழ்/);assert.deepEqual(await module.db.entries.get(source.id),original)
+  assert.equal(injected,true);assert.equal(module.kids(dest.id).length,destCount+1);assert.equal(module.stickyLinkedNoteId(module.get(captured.stickyId)),source.id);assert.match(module.get(captured.stickyId).html,/Direct recovered தமிழ்/);assert.deepEqual(await module.db.entries.get(source.id),original)
   const stale=await offer(owner);assert.equal(stale.restorable,false);await assert.rejects(()=>module.restoreNotesRecovery(stale),/already committed/);await simulateClose()
-  await mount(owner);await click('Discard recovery draft');await until(()=>!button('Discard recovery draft'),'old checkpoint discarded');assert.equal(module.kids(dest.id).length,1);assert.deepEqual(await module.db.entries.get(source.id),original);await simulateClose()
+  await mount(owner);await click('Discard recovery draft');await until(()=>!button('Discard recovery draft'),'old checkpoint discarded');assert.equal(module.kids(dest.id).length,destCount+1);assert.deepEqual(await module.db.entries.get(source.id),original);await simulateClose()
   // Explicit Cancel after a new recovered modal discards the entire draft.
-  await open();const cancelItem=await waitOffer(owner);await simulateClose();await mount(owner);await click('Restore recovery draft');await until(body,'cancel recovered modal');await click('Cancel',modal());await until(()=>!modal(),'cancel linked modal');assert.equal(await offer(owner),undefined);assert.equal(module.kids(dest.id).length,1);await simulateClose()
+  await open();const cancelItem=await waitOffer(owner);await simulateClose();await mount(owner);await click('Restore recovery draft');await until(body,'cancel recovered modal');await click('Cancel',modal());await until(()=>!modal(),'cancel linked modal');assert.equal(await offer(owner),undefined);assert.equal(module.kids(dest.id).length,destCount+1);await simulateClose()
   // A stale durable destination with unchanged in-memory map also fails the
   // final transaction precondition and retains all content/no child commit.
   await open();const latest=module.get(dest.id),base=module.get(source.id),newId=module.fresh('note',dest.id,'Guarded direct').id
   const guarded={...module.fresh('note',dest.id,'Guarded direct'),id:newId,label:module.STICKY_LABEL,trick:module.stickyNoteMarker(source.id),html:'<p>Guard</p>'}
   await module.db.entries.put({...latest,name:'Externally changed destination'})
-  try{await assert.rejects(()=>module.saveCollectionItemManual(guarded,[],undefined,[],{note:base,destination:latest}),/destination changed/);assert.equal(await module.db.entries.get(newId),undefined);assert.equal(module.kids(dest.id).length,1)}finally{await module.db.entries.put(latest)}
+  try{await assert.rejects(()=>module.saveCollectionItemManual(guarded,[],undefined,[],{note:base,destination:latest}),/destination changed/);assert.equal(await module.db.entries.get(newId),undefined);assert.equal(module.kids(dest.id).length,destCount+1)}finally{await module.db.entries.put(latest)}
   await click('Cancel',modal());await until(()=>!modal(),'stale guard modal canceled');assert.equal(await offer(owner),undefined);assert.deepEqual(await module.db.entries.get(source.id),original);await simulateClose()
  })
 

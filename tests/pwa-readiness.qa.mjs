@@ -12,9 +12,9 @@ try {
  const output=join(temp,'pwa.mjs')
  await build({entryPoints:['src/pwa/pwa.ts'],outfile:output,platform:'node',format:'esm',bundle:true,logLevel:'error'})
  const doc=new EventTarget();doc.documentElement={dataset:{}};doc.baseURI='https://study.example.invalid/study/index.html';doc.visibilityState='visible'
- const win=new EventTarget();win.setTimeout=setTimeout;win.clearTimeout=clearTimeout
+ const win=new EventTarget();win.setTimeout=setTimeout;win.clearTimeout=clearTimeout;let reloads=0;win.location={reload:()=>reloads++}
  let clock=0,finishCheck,readyResolve,reply={type:'study-shell-status',version:'study-desktop-shell-'+'a'.repeat(24),ready:true,expected:12,cached:12},registerArgs,updates=0
- const worker=new EventTarget();worker.postMessage=(_data,ports)=>{ports[0].postMessage(reply);ports[0].close()}
+ let auditReply;const worker=new EventTarget();worker.postMessage=(data,ports)=>{ports[0].postMessage(data.type==='study-update-safety'?(auditReply??reply):reply);ports[0].close()}
  const registration=new EventTarget();Object.assign(registration,{installing:worker,waiting:null,active:null,update:()=>{updates++;return new Promise(r=>finishCheck=r)}})
  const serviceWorker=new EventTarget();Object.assign(serviceWorker,{controller:null,register:async(...args)=>{registerArgs=args;return registration},ready:new Promise(r=>readyResolve=r)})
  Object.defineProperties(globalThis,{window:{value:win,configurable:true},document:{value:doc,configurable:true},navigator:{value:{serviceWorker,onLine:true},configurable:true},performance:{value:{now:()=>clock},configurable:true},MessageChannel:{value:MessageChannel,configurable:true}})
@@ -45,9 +45,26 @@ try {
  await until(()=>pwa.offlinePreparation()==='update-waiting');assert.equal(pwa.activeOfflineRevision(),'a'.repeat(24))
  const result=await pwa.checkOfflineUpdate();assert.match(result,/Update ready/);assert.equal(updates,2);assert.equal(pwa.activeOfflineRevision(),'a'.repeat(24))
  win.dispatchEvent(new Event('focus'));win.dispatchEvent(new Event('online'));await wait(20);assert.equal(updates,2,'do not touch waiting worker');assert.equal(serviceWorker.controller,worker)
+ const guard={blocked:()=>undefined,recovery:async()=>undefined,isCurrent:()=>true}
+ assert.match(await pwa.requestSafeOfflineReload({...guard,blocked:()=> 'Unsaved fixture'}),/Unsaved fixture/)
+ auditReply={type:'study-update-safety',version:reply.version,ready:true,sourcePresent:true,clients:2}
+ assert.match(await pwa.requestSafeOfflineReload(guard),/Another Study Desktop tab/)
+ auditReply={...auditReply,clients:1}
+ assert.match(await pwa.requestSafeOfflineReload(guard),/This window is safe to close/)
+ auditReply={...auditReply,version:'study-desktop-shell-'+'b'.repeat(24)}
+ assert.match(await pwa.requestSafeOfflineReload(guard),/cannot verify which Study Desktop windows/)
+ auditReply=undefined
+ assert.match(await pwa.requestSafeOfflineReload(guard),/cannot verify which Study Desktop windows/,'Legacy worker lacks audit protocol; fail closed')
+ assert.equal(reloads,0)
  registration.waiting=null;reply={...reply,version:'study-desktop-shell-'+'b'.repeat(24),cached:12};serviceWorker.dispatchEvent(new Event('controllerchange'));await until(()=>pwa.activeOfflineRevision()==='b'.repeat(24));assert.equal(pwa.offlinePreparation(),'ready')
+ auditReply={type:'study-update-safety',version:reply.version,ready:true,sourcePresent:true,clients:1}
+ let guardCalls=0
+ assert.match(await pwa.requestSafeOfflineReload({...guard,blocked:()=>++guardCalls===3?'New operation started':undefined}),/New operation started/)
+ assert.equal(reloads,0,'Late local blocker must prevent reload')
+ assert.match(await pwa.requestSafeOfflineReload(guard),/Reloading the verified active release/)
+ assert.equal(reloads,1)
  navigator.onLine=false;assert.match(await pwa.checkOfflineUpdate(),/Connect to the internet/);assert.equal(updates,2);navigator.onLine=true
  const manual=pwa.checkOfflineUpdate();await until(()=>updates===3);assert.match(await pwa.checkOfflineUpdate(),/already in progress/);finishCheck();assert.match(await manual,/Update check complete/)
  cleanup();registration.waiting=null;clock=200000;win.dispatchEvent(new Event('focus'));win.dispatchEvent(new Event('online'));doc.dispatchEvent(new Event('visibilitychange'));await wait(20);assert.equal(updates,3,'cleanup removes listeners')
- console.log('PASS scoped registration starts independently, verified readiness only with complete worker response, incomplete and waiting statuses surfaced, foreground and online throttling/cleanup verified, no forced activation.')
+ console.log('PASS scoped registration starts independently, verified readiness only with complete worker response, incomplete and waiting statuses surfaced, foreground and online throttling/cleanup verified, no forced activation; guarded active reload, stale worker and late blockers fail closed.')
 }finally{await rm(temp,{recursive:true,force:true})}

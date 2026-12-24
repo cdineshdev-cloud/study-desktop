@@ -180,6 +180,14 @@ footer{padding:6px 12px;justify-content:center;border-top:1px solid var(--line);
 .window>.resize-sw{bottom:0;left:0;cursor:nesw-resize}.window>.resize-se{bottom:0;right:0;cursor:nwse-resize}
 .window>.resize-se::after{content:'';position:absolute;right:3px;bottom:3px;width:6px;height:6px;border-right:1px solid var(--sub);border-bottom:1px solid var(--sub);border-bottom-right-radius:1px;opacity:.55}
 .window>.resize-se:focus-visible{outline:2px solid var(--blue);outline-offset:-3px;border-radius:4px;background:var(--sheet)}
+/* Joint, keyboard-accessible separator for two snapped desktop/tablet panes. */
+.split-window-divider{position:fixed;top:0;bottom:0;width:12px;transform:translateX(-50%);cursor:col-resize;touch-action:none;user-select:none;-webkit-user-select:none;background:transparent;outline:none}
+.split-window-divider::after{content:'';position:absolute;left:50%;top:0;bottom:0;width:2px;transform:translateX(-50%);background:var(--line);opacity:.8;pointer-events:none}
+.split-window-divider:is(:hover,:focus-visible,[data-resizing])::after{width:4px;background:var(--blue);opacity:1}
+.split-window-divider:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+#windows:has(.window:not([hidden]) .deck-full)>.split-window-divider{display:none}
+@media(pointer:coarse){.split-window-divider{width:24px}}
+@media(max-width:650px),(max-height:480px) and (pointer:coarse){.split-window-divider{display:none}}
 .window[data-window-gesture]{user-select:none;-webkit-user-select:none}
 .window:has(.deck-full)>.resize-handle,.window.maximized>.resize-handle{display:none}
 #dock{
@@ -2047,7 +2055,8 @@ body:has(#toast:not([hidden])) #root:has(.window.active:not([hidden])) .dynamic-
 /* The five system applications share one safe-area-aware desktop row.
    Grid files retain their existing saved slots and scroll clearance. */
 .desktop-system-shortcuts{position:fixed;z-index:3;left:calc(10px + var(--safe-left));bottom:calc(10px + var(--safe-bottom));width:min(435px,calc(100vw - 20px - var(--safe-left) - var(--safe-right)));display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
-#desktop .desktop-system-shortcuts>button{min-width:44px;min-height:66px;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:3px;border:0;border-radius:9px;padding:4px;background:transparent;color:white;font-size:.75rem;font-weight:600;line-height:1.1;text-shadow:0 1px 4px #000,0 0 7px #00112b9a;touch-action:manipulation;text-align:center;overflow-wrap:anywhere}
+#desktop .desktop-system-shortcuts>button{min-width:44px;min-height:66px;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:3px;border:0;border-radius:9px;padding:4px;background:transparent;color:white;font-size:.75rem;font-weight:600;line-height:1.1;text-shadow:0 1px 4px #000,0 0 7px #00112b9a;touch-action:manipulation;text-align:center;overflow-wrap:normal}
+#desktop .desktop-system-shortcuts .desktop-flowchart-shortcut-label{white-space:nowrap}
 #desktop .desktop-system-shortcuts>button:hover,#desktop .desktop-system-shortcuts>button:focus-visible{background:#1c324780}
 .desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art{width:44px;height:44px;border-radius:10px;display:grid;place-items:center;background:linear-gradient(155deg,#f8f9fb,#adb5bd);box-shadow:0 2px 5px #0005;color:#39404a;text-shadow:none;flex:none}
 .desktop-shortcuts-art{background:linear-gradient(145deg,#eff5fc,#c6d9ee);color:#354c77}
@@ -2785,11 +2794,11 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
 /* System Settings: original, compact application icons in a normal window. */
 .system-settings{
  flex:1 1 auto;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;
- padding:clamp(18px,4vw,32px);color:var(--ink);background:var(--sheet);
+ padding:24px clamp(16px,3vw,24px);color:var(--ink);background:var(--sheet);
 }
 .system-settings-grid{
- display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,100px),1fr));
- max-width:696px;margin-inline:auto;gap:10px 12px;align-items:start;
+ display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
+ max-width:384px;margin-inline:auto;gap:10px 12px;align-items:start;
 }
 .system-settings .system-settings-tile{
  display:flex;flex-direction:column;justify-content:flex-start;align-items:center;gap:9px;
@@ -2957,3 +2966,38 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
  font-size:.76rem;line-height:1.35;color:var(--sub);opacity:1
 }
 .notes-collection .notes-reading>.notes-reader-body>.rich{padding-block-start:4px}
+
+
+
+/* A distinct compact Settings update row, separate from the appearance tiles. */
+.system-settings .system-settings-update{display:flex;width:min(100%,384px);margin:12px auto 0;min-height:48px;justify-content:flex-start;padding:5px 9px;gap:10px;border:1px solid var(--line);border-radius:11px;background:var(--base);color:var(--ink)}
+.system-settings .system-settings-update:hover{background:var(--soft)}
+.system-settings .setting-art-update{width:32px;height:32px;border-radius:8px;background:linear-gradient(155deg,#91b8de,#5276a3);color:white}
+.system-settings .setting-art-update svg{width:21px;height:21px}
+.system-settings-update>span:nth-child(2){flex:1;text-align:start}
+.software-update-panel{display:grid;gap:12px;line-height:1.5}
+.software-update-panel .software-update-actions{flex-wrap:wrap}
+.software-update-actions button{min-height:44px}
+
+
+/* A bounded search command across the five study collections. It consumes only
+   one icon at rest; text and clear/close control appear on deliberate expansion.
+   Flex wrapping works against the actual floating/split window width. */
+.study-collection-search{display:flex;align-items:center;position:relative;flex:0 0 auto;min-width:0;max-width:100%;gap:4px}
+.study-collection-search.expanded{flex:1 1 160px;min-width:min(140px,100%);max-width:min(280px,100%);border:1px solid var(--line);border-radius:9px;background:var(--base);padding-left:7px}
+.study-collection-search>svg{width:16px;height:16px;flex:none;color:var(--sub)}
+.study-collection-search>button{display:grid!important;place-items:center;position:relative;flex:none;width:36px;height:36px;min-width:36px;min-height:36px;padding:0;border-radius:8px}
+.study-collection-search>button>svg{width:18px;height:18px}
+.study-collection-search.expanded>button{border:0;background:transparent;box-shadow:none}
+.study-collection-search>input[type=search]{flex:1 1 0;min-width:0;width:0;max-width:none;background:transparent;border:0;box-shadow:none;padding:6px 0;font:inherit;min-height:36px}
+.study-collection-search>input::-webkit-search-cancel-button{display:none}
+.study-collection-search.expanded:focus-within{border-color:var(--blue);box-shadow:0 0 0 2px color-mix(in srgb,var(--blue) 22%,transparent)}
+.collection-search-active-dot{position:absolute;width:7px;height:7px;right:5px;top:5px;border-radius:50%;background:var(--blue);border:1px solid var(--sheet)}
+.terms-view .term-toolbar,.sticky-collection-head{flex-wrap:wrap}
+.collection-list-controls:has(>.study-collection-search){justify-content:flex-start;gap:6px;margin-block:4px}
+@media(pointer:coarse),(max-width:650px){
+ .study-collection-search>button{width:44px;height:44px;min-width:44px;min-height:44px}
+ .study-collection-search>input[type=search]{font-size:16px;min-height:44px}
+}
+
+.linked-sticky-dialog .linked-sticky-close{min-width:44px;min-height:44px;padding:10px;display:grid;place-items:center;flex-shrink:0}

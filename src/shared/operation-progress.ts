@@ -6,6 +6,8 @@ export type OperationProgress=Readonly<{
 }>
 type Listener=()=>void
 const listeners=new Set<Listener>(),active=new Map<number,OperationProgress>()
+let delayedOperations=0
+export const hasActiveOperations=()=>active.size>0||delayedOperations>0
 export type OperationTask=Readonly<OperationProgress & {id:number}>
 const EMPTY_TASKS:readonly OperationTask[]=Object.freeze([])
 let tasks:readonly OperationTask[]=EMPTY_TASKS
@@ -63,8 +65,9 @@ export function beginOperationProgress(kind:OperationKind,phase:string,fileName?
  * still awaiting a Save or committed reader preparation after the delay. */
 export function beginDelayedOperationProgress(kind:'save'|'prepare',phase:string,fileName:string,delayMs=250){
  let running=true,handle:ReturnType<typeof beginOperationProgress>|undefined
+ delayedOperations++
  const timer=setTimeout(()=>{if(running)handle=beginOperationProgress(kind,phase,fileName)},delayMs)
- return {end(){if(!running)return;running=false;clearTimeout(timer);handle?.end()}}
+ return {end(){if(!running)return;running=false;delayedOperations--;clearTimeout(timer);handle?.end()}}
 }
 type Handle=ReturnType<typeof beginOperationProgress>
 type PortableProgress={phase:string;stats?:{archiveBytes:number;mediaBytes:number;counts:Record<string,number>};totalBytes?:number;totalMediaBytes?:number;totalRecords?:number}

@@ -1,3 +1,4 @@
+import {collectionSearchDOM} from './collection-search-helper.mjs'
 import {openNewFilesDOM,openDesktopActionsDOM,openSettingsTileDOM} from './desktop-actions-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
@@ -97,7 +98,7 @@ try{
   assert.ok(go.getAttribute('aria-label').startsWith(go.textContent.trim()),'Voice access must match Terms Go caption')
   setValue(input,'209');await sleep(100);await click('Go to page',dw);await until(()=>cardNodes()[0]?.dataset.cardId===makeId(8),'last page')
   assert.equal(cardNodes().length,8);assert.equal(cardNodes().at(-1).dataset.cardId,makeId(1))
-  const search=dw.querySelector('input[aria-label="Search terms"]')
+  const search=await collectionSearchDOM(dw,'Search terms',until)
   setValue(search,'Card 0');setValue(search,'Unique far');setValue(search,'Unique far Tamil')
   await until(()=>listReady()&&cardNodes().length===1&&cardNodes()[0].dataset.cardId===makeId(5000),'latest search result')
   await until(()=>cardNode(5000).querySelector('.term-details strong')?.textContent.includes('தமிழ்'),'formatted extra')
@@ -115,7 +116,7 @@ try{
   const f=await module.freezePortableSnapshot();f.release()
  })
  await test('Per-term independent flip, no body/touch accidental flips, unrelated update and edit retain active back',async()=>{
-  const search=dw.querySelector('[aria-label="Search terms"]');setValue(search,'');await until(()=>listReady()&&cardNodes().length===24,'all result page')
+  const search=await collectionSearchDOM(dw,'Search terms',until);setValue(search,'');await until(()=>listReady()&&cardNodes().length===24,'all result page')
   mode().click()
   const paper=id=>cardNode(id)?.querySelector('.term-paper')
   await until(()=>paper(5000)?.dataset.side==='question'&&paper(4999)?.dataset.side==='question','fronts')

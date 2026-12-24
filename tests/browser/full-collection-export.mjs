@@ -1,3 +1,4 @@
+import {collectionSearch} from '../collection-search-helper.mjs'
 import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 /** Synthetic actual Chromium full collection visual export gate. No user data. */
 import assert from 'node:assert/strict'
@@ -38,7 +39,7 @@ try{
  // Current legacy JSON format uses the exact existing exported asset shape.
  // Seed on a fresh disposable origin through the actual restore UI.
  await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
- const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await btn(backup,'Import JSON backup').click();await (await chooser).setFiles({name:'full-export.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))})
+ const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await backup.locator('summary').filter({hasText:'Import older backup'}).click();await btn(backup,'Import older backup').click();await (await chooser).setFiles({name:'full-export.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))})
  const replace=page.getByRole('dialog',{name:'Replace this desktop?'});await replace.waitFor();await btn(replace,'Replace').click();await btn(page,'Full Terms.terms — Terms File').waitFor()
  await page.evaluate(()=>{window.__printCapture=null;new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export'){node.addEventListener('load',()=>{node.contentWindow.print=()=>{const doc=node.contentDocument;window.__printCapture={text:doc.body.textContent,rows:doc.querySelectorAll('.collection-export-row').length,images:[...doc.images].map(i=>({src:i.src,naturalWidth:i.naturalWidth})),articleHeight:doc.querySelector('article')?.getBoundingClientRect().height,csp:doc.querySelector('meta[http-equiv="Content-Security-Policy"]').content};node.contentWindow.dispatchEvent(new Event('afterprint'))}},true)}}).observe(document.body,{childList:true})})
  // The fallback must handle complete saved collections, including
@@ -55,7 +56,7 @@ try{
  const cases=[['terms','Full Terms.terms — Terms File',35,['Word 0','Word 34','Meaning 0','Memory 34','Extra 0']],['notes','Full Notes.notes — Notes File',2,['Note Alpha','Note Beta','Linked sticky Tamil reminder','Linked flowchart: Flow Alpha']],['stickies','Full Stickies.sticky — Sticky File',2,['Linked Sticky','Standalone Sticky','Note Beta']],['concepts','Full Concepts.concept — Concept File',1,['Concept Alpha','Concept Hook','Concept Extra']],['flows','Full Flows.flowchart — Flowchart File',1,['Flow Alpha','Completion']]]
  for(const [id,label,count,texts] of cases){
   const tile=btn(page,label);await tile.dblclick();const win=page.locator('.window.active:not([hidden])[data-entry-id='+JSON.stringify(id)+']');await win.waitFor()
-  if(id==='terms'){await win.getByRole('searchbox',{name:'Search terms'}).fill('Word 34');await win.getByRole('switch',{name:'Flashcard mode'}).check();await btn(win,'Tap here to flip Word 34').click()}
+  if(id==='terms'){await (await collectionSearch(win,'Search terms')).fill('Word 34');await win.getByRole('switch',{name:'Flashcard mode'}).check();await btn(win,'Tap here to flip Word 34').click()}
   await page.evaluate(()=>window.__printCapture=null)
   await btn(win,'Export collection').click();await btn(page.getByRole('dialog',{name:'Export collection'}),'Export PDF').click()
   await page.waitForFunction(()=>!!window.__printCapture);const printed=await page.evaluate(()=>window.__printCapture)

@@ -1,3 +1,4 @@
+import {collectionSearchDOM} from './collection-search-helper.mjs'
 import {openNewFilesDOM,openDesktopActionsDOM,openSettingsTileDOM} from './desktop-actions-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
@@ -78,7 +79,7 @@ try{
   module.mount(owner.id);const cards=()=>[...document.querySelectorAll('article[data-card-id]')]
   await until(()=>cards().length===24,'first page 24 items')
   await click('Next results page');await until(()=>cards().length===11,'second page 11 items')
-  const search=document.querySelector('[aria-label="Search terms"]');setValue(search,'Only needle');await until(()=>cards().length===1&&cards()[0].textContent.includes('Only needle'),'active filter one result')
+  const search=await collectionSearchDOM(document,'Search terms',until);setValue(search,'Only needle');await until(()=>cards().length===1&&cards()[0].textContent.includes('Only needle'),'active filter one result')
   const mode=document.querySelector('[role=switch][aria-label="Flashcard mode"]');mode.click();await until(()=>cards()[0]?.classList.contains('term-flash'),'flash mode')
   await click('Tap here to flip Only needle தமிழ்');await until(()=>cards()[0]?.classList.contains('term-flipped'),'answer displayed')
   await click('Export collection');await until(()=>document.querySelector('dialog[open]')?.textContent.includes('every saved item'),'full file export action')

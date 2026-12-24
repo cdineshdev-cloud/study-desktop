@@ -41,6 +41,7 @@ const target=join(bundleDir,'app.mjs')
 const sleep=ms=>new Promise(r=>setTimeout(r,ms))
 const until=async(fn,label='',ms=60000)=>{const start=Date.now();while(Date.now()-start<ms){const result=fn();if(result)return result;await sleep(25)}throw Error('Timed out waiting for '+label+'; visible: '+document.body.textContent.slice(-650))}
 let module
+let legacyReceipt
 const results=[]
 async function test(name,fn){console.log('RUN',name);try{await fn();results.push({name,status:'PASS'});console.log('PASS',name)}catch(e){results.push({name,status:'FAIL',error:e.stack||String(e)});console.log('FAIL',name,e.message)}}
 const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+label+'"]')
@@ -178,27 +179,23 @@ try{
   await module.setPrefs();await module.flushWrites()
   await backupPanel()
   assert.equal(button('Verify backup and clear local data',dialog()),null)
-  await click('Export JSON backup',dialog())
-  await until(()=>button('Verify backup and clear local data',dialog()),'backup receipt')
+  assert.equal(button('Export JSON backup',dialog()),null)
+  legacyReceipt=await module.exportBackupReceipt('json')
+  await until(()=>downloaded?.blob,'legacy compatibility export receipt')
   const payload=JSON.parse(await downloaded.blob.text())
   assert.equal(payload.prefs.custom,'qa-wallpaper');assert.equal(payload.prefs.theme,'Retro');assert.equal(payload.prefs.size,88)
   assert.equal(payload.assets.find(x=>x.id==='qa-wallpaper').data,'AQIDBA==')
   assert.ok(payload.entries.some(x=>x.id===card.id))
  })
- await test('Backup verification blocks wrong file and wrong typed confirmation; approved clear is local only',async()=>{
+ await test('Legacy verification rejects wrong file; only verified proof may clear active library',async()=>{
   const file=new File([downloaded.blob],downloaded.filename,{type:downloaded.blob.type})
   const oldCount=await module.db.entries.count()
-  await click('Verify backup and clear local data',dialog())
-  await selectFile(new File(['not a matching backup'],'other.json'))
-  await until(()=>document.getElementById('toast').textContent.includes('not the exact backup'),'mismatched file toast')
+  await assert.rejects(module.verifyBackupReceipt(new File(['not a matching backup'],'other.json'),legacyReceipt),/not the exact backup/)
   assert.equal(await module.db.entries.count(),oldCount)
-  await click('Verify backup and clear local data',dialog());await selectFile(file)
-  await until(()=>dialog()?.getAttribute('aria-label')==='Clear local Study Desktop data?','clear confirm')
-  const input=dialog().querySelector('input[name=confirmation]')
-  setValue(input,'clear');await submit('Clear local data')
-  await until(()=>dialog()?.textContent.includes('Type CLEAR exactly'),'wrong confirmation error')
+  await assert.rejects(module.clearWorkspace({count:oldCount,revision:legacyReceipt.revision}),/Reselect and verify/)
   assert.equal(await module.db.entries.count(),oldCount)
-  setValue(input,'CLEAR');await submit('Clear local data')
+  const verified=await module.verifyBackupReceipt(file,legacyReceipt)
+  await module.clearWorkspace(verified)
   await until(()=>module.items.size===0,'cleared workspace')
   assert.equal(await module.db.entries.count(),0);assert.equal(await module.db.assets.count(),0);assert.equal(await module.db.progress.count(),0);assert.equal(await module.db.history.count(),0);assert.equal(await module.db.positions.count(),0)
   assert.equal((await module.db.preferences.get('prefs')).migrated,true)
