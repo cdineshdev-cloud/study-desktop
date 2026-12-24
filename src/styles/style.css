@@ -3876,16 +3876,25 @@ dialog.app-group-popover{width:min(430px,calc(100vw - 24px - var(--safe-left) - 
 
 /* Idle Island face: original inline vector; existing pill dimensions, hit
    target and active/expanded status rendering are unchanged. */
+.dynamic-island.idle:not(.expanded) .island-pill:has(>.island-idle-cat){padding-block:2px}
 .dynamic-island.idle:not(.expanded) .island-pill>.island-idle-cat{
- width:64px;height:20px;max-width:100%;max-height:20px;min-width:0;flex:0 1 64px;
- color:var(--island-ink);color:color-mix(in srgb,var(--island-focus) 65%,var(--island-ink));
- --island-cat-pupil:var(--island-surface);pointer-events:none;
+ width:40px;height:28px;max-width:100%;max-height:28px;min-width:0;flex:0 1 40px;
+ color:#fff4e5;color:color-mix(in srgb,#fff4e5 92%,var(--island-focus));
+ --island-cat-pupil:#252932;pointer-events:none;
 }
 .island-idle-cat[data-motion=running] .island-cat-pupil{transition:transform .17s ease-out}
+/* The first small glance is visible immediately; soft paired blinks do
+   not wait for the entire 30-reaction sequence. Only local transforms,
+   no layout properties or JavaScript frame loop. */
+.island-idle-cat[data-motion=running] .island-cat-pupil-motion{animation:island-cat-glance 2.4s ease-in-out infinite}
+.island-idle-cat[data-motion=running] .island-cat-blink-eye{transform-box:fill-box;transform-origin:center;animation:island-cat-blink 3.8s ease-in-out infinite}
+@keyframes island-cat-glance{0%,100%{transform:translate(0,0)}20%{transform:translate(.9px,-.35px)}55%{transform:translate(-.9px,.25px)}80%{transform:translate(.45px,0)}}
+@keyframes island-cat-blink{0%,15%,22%,100%{transform:scaleY(1)}18%,19%{transform:scaleY(.13)}}
 .island-idle-cat[data-motion=paused] .island-cat-pupil,.reduce-motion .island-idle-cat .island-cat-pupil{transition:none}
-@media(prefers-reduced-motion:reduce){.island-idle-cat .island-cat-pupil{transition:none!important}}
+.reduce-motion .island-idle-cat :is(.island-cat-pupil-motion,.island-cat-blink-eye){animation:none!important}
+@media(prefers-reduced-motion:reduce){.island-idle-cat .island-cat-pupil{transition:none!important}.island-idle-cat :is(.island-cat-pupil-motion,.island-cat-blink-eye){animation:none!important}}
 @media(max-width:650px),(max-height:480px) and (pointer:coarse){
- .dynamic-island.idle:not(.expanded) .island-pill>.island-idle-cat{height:22px;max-height:22px;color:#d8f1ff;--island-cat-pupil:#111113}
+ .dynamic-island.idle:not(.expanded) .island-pill>.island-idle-cat{height:28px;max-height:28px}
 }
 .dynamic-island .island-panel .island-idle-toggle{
  display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;min-height:44px;
@@ -3897,7 +3906,7 @@ dialog.app-group-popover{width:min(430px,calc(100vw - 24px - var(--safe-left) - 
 .island-idle-toggle[aria-checked=true] .island-idle-switch{background:var(--island-accent)}
 .island-idle-toggle[aria-checked=true] .island-idle-switch::before{left:16px;background:var(--island-on-accent)}
 @media(forced-colors:active){
- .dynamic-island.idle:not(.expanded) .island-pill>.island-idle-cat{color:CanvasText;--island-cat-pupil:Canvas}
+ .dynamic-island.idle:not(.expanded) .island-pill>.island-idle-cat{color:Canvas;--island-cat-pupil:CanvasText}
  .island-idle-toggle-state{color:ButtonText}.island-idle-switch{border-color:ButtonText;background:ButtonFace}
  .island-idle-switch::before{background:ButtonText}.island-idle-toggle[aria-checked=true] .island-idle-switch{background:Highlight}.island-idle-toggle[aria-checked=true] .island-idle-switch::before{background:HighlightText}
 }

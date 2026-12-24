@@ -2,8 +2,9 @@
  * Real timer/dirty/export integration also runs in dynamic-island.mjs. */
 import {openDesktopActions,openSettingsTile,closeSettingsWindow} from '../desktop-actions-helper.mjs'
 import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
 import {createServer} from 'node:http'
-import {readFile,stat,mkdir} from 'node:fs/promises'
+import {readFile,stat,mkdir,writeFile} from 'node:fs/promises'
 import {resolve,join,extname} from 'node:path'
 import {createRequire} from 'node:module'
 const require=createRequire(import.meta.url),{chromium}=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
@@ -16,6 +17,33 @@ const url='http://127.0.0.1:'+server.address().port+'/'
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const snap=async(page,name)=>{if(screens){await mkdir(screens,{recursive:true});await page.screenshot({path:join(screens,name+'.png')})}}
 const box=async l=>{const r=await l.boundingBox();assert.ok(r);return r}
+// Actual rendered-pixel motion (not mere expression names). Reopening the
+// pill remounts a fresh face; motion inside its first calm frame must begin
+// before 1 second, independently of the 30 semantic expression timer.
+async function assertLively(page,pill,face,activation,tag){
+ await activation();await page.getByRole('region',{name:'Activity and focus timer'}).waitFor();await activation();await face.waitFor()
+ await page.waitForFunction(()=>document.querySelector('.island-idle-cat')?.dataset.motion==='running')
+ const initial=await box(pill),start=await face.evaluate(()=>performance.now()),samples=[]
+ while(true){
+  const elapsed=await face.evaluate(()=>performance.now()-0)-start;if(elapsed>=940)break
+  const state=await face.evaluate(el=>{const eye=el.querySelector('.island-cat-blink-eye'),move=el.querySelector('.island-cat-pupil-motion');return{expression:el.dataset.expression,shape:eye?getComputedStyle(eye).transform:'none',glance:move?getComputedStyle(move).transform:'none',animations:el.getAnimations({subtree:true}).filter(a=>a.playState==='running').length}})
+  const png=await face.screenshot({animations:'allow'});samples.push({elapsed, ...state,png,hash:createHash('sha256').update(png).digest('hex')})
+  await page.waitForTimeout(25)
+ }
+ const stable=samples.filter(s=>s.expression==='calm'),changed=stable.find(s=>s.hash!==stable[0]?.hash)
+ assert.ok(stable.length>=2&&changed&&changed.elapsed<1000,JSON.stringify(stable.map(({png,...r})=>r)))
+ const delta=await page.evaluate(async images=>{
+  async function pixels(base64){const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0)),im=await createImageBitmap(new Blob([bytes],{type:'image/png'})),c=new OffscreenCanvas(im.width,im.height),g=c.getContext('2d');g.drawImage(im,0,0);const a=g.getImageData(0,0,c.width,c.height).data;im.close();return a}
+  const baseline=await pixels(images[0]);let max=0
+  for(const image of images.slice(1)){const a=await pixels(image);let count=0;for(let i=0;i<a.length;i+=4)if(Math.max(Math.abs(a[i]-baseline[i]),Math.abs(a[i+1]-baseline[i+1]),Math.abs(a[i+2]-baseline[i+2]))>=22)count++;max=Math.max(max,count)}return max
+ },stable.map(s=>s.png.toString('base64')))
+ assert.ok(delta>=4,'First calm frame must have visually measurable motion pixels: '+delta)
+ if(screens){await mkdir(screens,{recursive:true});for(const [i,s] of stable.entries())await writeFile(join(screens,'idle-frame-'+tag+'-'+String(i).padStart(2,'0')+'-'+Math.round(s.elapsed)+'ms.png'),s.png)}
+ const blink=await page.waitForFunction(()=>{const e=document.querySelector('.island-cat-blink-eye');return !!e&&new DOMMatrixReadOnly(getComputedStyle(e).transform).d<.4},undefined,{timeout:7000})
+ assert.ok(blink);assert.deepEqual(await box(pill),initial)
+ await snap(page,'idle-lively-'+tag)
+ console.log('IDLE_LIVELY_NATIVE '+JSON.stringify({tag,firstChangedMs:Math.round(changed.elapsed),maxChangedPixels:delta,distinctCalmRasters:new Set(stable.map(s=>s.hash)).size,stablePill:initial,regularBlink:true,firstExpression:'calm'}))
+}
 let browser
 try{
  browser=await chromium.launch({headless:true})
@@ -26,7 +54,7 @@ try{
  await face.waitFor();await page.waitForFunction(()=>document.querySelector('.island-idle-cat')?.dataset.motion==='running')
  assert.equal(await pill.getAttribute('aria-label'),'Dynamic Island: Focus');assert.equal(await face.getAttribute('aria-hidden'),'true')
  const initial=await box(pill),faceBounds=await box(face)
- assert.ok(initial.width/initial.height>=1.6&&faceBounds.width<initial.width&&faceBounds.height<initial.height)
+ assert.equal(initial.width,100);assert.equal(initial.height,34);assert.ok(faceBounds.width<initial.width&&faceBounds.height<initial.height)
  await face.evaluate(el=>{window.__idleCycle=[el.dataset.expression];window.__idleCycleObserver=new MutationObserver(()=>{const mood=el.dataset.expression;if(mood!==window.__idleCycle.at(-1))window.__idleCycle.push(mood)});window.__idleCycleObserver.observe(el,{attributes:true,attributeFilter:['data-expression']})})
  const seen=[],signatures=new Set()
  const expected=['calm','look-left','look-right','look-up','look-down','curious','surprised','sleepy','wink-left','wink-right','side-eye-left','side-eye-right','glare','thoughtful','shy','sad','smile','content','excited','confused','unimpressed','skeptical','worried','playful','determined','dreamy','laugh','embarrassed','serene','blink']
@@ -44,15 +72,16 @@ try{
  assert.equal(signatures.size,30);assert.deepEqual(seen,expected)
  await page.waitForFunction(()=>document.querySelector('.island-idle-cat')?.dataset.expression==='calm')
  const actualCycle=await page.evaluate(()=>{window.__idleCycleObserver.disconnect();return window.__idleCycle});assert.deepEqual(actualCycle,[...expected,'calm'],'No duplicate or intervening reaction before complete cycle')
+ await assertLively(page,pill,face,()=>pill.click(),'1280')
  await page.emulateMedia({reducedMotion:'reduce'})
  await page.waitForFunction(()=>document.querySelector('.island-idle-cat')?.dataset.motion==='paused')
- await page.waitForTimeout(4500);assert.equal(await face.getAttribute('data-expression'),'calm')
+ await page.waitForTimeout(4500);assert.equal(await face.getAttribute('data-expression'),'calm');assert.equal(await face.evaluate(e=>e.getAnimations({subtree:true}).length),0)
  await page.emulateMedia({reducedMotion:'no-preference'})
  // Headless pages may never actually background; explicitly simulate only
  // the browser visibility signal, not application mood/timer state.
  await page.evaluate(()=>{window.__idleHidden=true;Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>window.__idleHidden?'hidden':'visible'});document.dispatchEvent(new Event('visibilitychange'))})
  await page.waitForFunction(()=>document.querySelector('.island-idle-cat')?.dataset.motion==='paused')
- await page.waitForTimeout(4500);assert.equal(await face.getAttribute('data-expression'),'calm')
+ await page.waitForTimeout(4500);assert.equal(await face.getAttribute('data-expression'),'calm');assert.equal(await face.evaluate(e=>e.getAnimations({subtree:true}).length),0)
  await page.evaluate(()=>{delete document.visibilityState;delete window.__idleHidden;document.dispatchEvent(new Event('visibilitychange'))})
  await page.waitForFunction(()=>document.querySelector('.island-idle-cat')?.dataset.motion==='running')
  await pill.click();await panel.waitFor();assert.equal(await face.count(),0)
@@ -72,16 +101,17 @@ try{
  const display=page.getByRole('dialog',{name:'Display & Offline'});await display.waitFor();const reduce=display.getByRole('checkbox',{name:'Reduce motion'});await reduce.check()
  await btn(display,'Apply').click();await display.waitFor({state:'hidden'});await closeSettingsWindow(page)
  await page.waitForFunction(()=>document.querySelector('.island-idle-cat')?.dataset.motion==='paused')
- await page.waitForTimeout(4500);assert.equal(await face.getAttribute('data-expression'),'calm')
+ await page.waitForTimeout(4500);assert.equal(await face.getAttribute('data-expression'),'calm');assert.equal(await face.evaluate(e=>e.getAnimations({subtree:true}).length),0)
  console.log('IDLE_DESKTOP '+JSON.stringify({seen,distinctGeometry:signatures.size,cycleReturnsToCalm:true,initial,faceBounds,persisted:true,osReduce:true,appReduce:true,simulatedHiddenVisibility:true,actualTimerWithAnimationOff:true}))
  await context.close()
  for(const width of [320,390]){
-  const mobile=await browser.newContext({viewport:{width,height:844},hasTouch:true,isMobile:true,reducedMotion:'reduce'})
+  const mobile=await browser.newContext({viewport:{width,height:844},hasTouch:true,isMobile:true,reducedMotion:'no-preference'})
   const p=await mobile.newPage();await p.goto(url)
   const button=p.locator('.island-pill'),cat=button.locator('.island-idle-cat'),pop=p.getByRole('region',{name:'Activity and focus timer'})
   await cat.waitFor();const geometry=await button.evaluate(el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el,'::before'),f=el.querySelector('svg').getBoundingClientRect();return{width:r.width,height:r.height,painted:r.height-parseFloat(s.top)-parseFloat(s.bottom),hit:el.contains(document.elementFromPoint(r.x+r.width/2,r.y+2)),faceInside:f.left>=r.left&&f.right<=r.right&&f.top>=r.top&&f.bottom<=r.bottom}})
-  assert.equal(geometry.width,108);assert.ok(geometry.height>=44&&geometry.painted>=27&&geometry.painted<=32&&geometry.hit&&geometry.faceInside,JSON.stringify(geometry))
-  assert.equal(await cat.getAttribute('data-motion'),'paused');await snap(p,'idle-mobile-'+width)
+  assert.equal(geometry.width,108);assert.ok(geometry.height===44&&geometry.painted>=27&&geometry.painted<=32&&geometry.hit&&geometry.faceInside,JSON.stringify(geometry))
+  await assertLively(p,button,cat,()=>button.tap(),String(width))
+  await p.emulateMedia({reducedMotion:'reduce'});await p.waitForFunction(()=>document.querySelector('.island-idle-cat')?.dataset.motion==='paused');assert.equal(await cat.evaluate(e=>e.getAnimations({subtree:true}).length),0);await snap(p,'idle-mobile-'+width)
   const b=await box(button);await p.touchscreen.tap(b.x+b.width/2,b.y+2);await pop.waitFor()
   const sw=pop.getByRole('switch',{name:'Idle animation'});assert.ok((await box(sw)).height>=44);await sw.tap();assert.equal(await sw.getAttribute('aria-checked'),'false')
   await button.tap();await pop.waitFor({state:'hidden'});assert.equal(await cat.count(),0);assert.deepEqual(await box(button),b)
