@@ -1,3 +1,4 @@
+import {currentSafeInsets} from './safe-area'
 import React,{memo,useEffect,useLayoutEffect,useId,useRef,useState,useSyncExternalStore} from 'react'
 import {Clock,Pause,Play,RotateCcw,Save,Download,Upload,Image,ChevronRight} from 'lucide-react'
 import {subscribeOperationProgress,getOperationProgress,getServerOperationProgress,getOperationTasks,getServerOperationTasks} from '../shared/operation-progress'
@@ -40,7 +41,7 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
    if(height<=0)return
    island.style.setProperty('--island-dock-height',height+'px')
    toastMeasureRef.current(dockRect)
-   const css=getComputedStyle(document.documentElement),safeTop=parseFloat(css.getPropertyValue('--safe-top'))||0,safeBottom=parseFloat(css.getPropertyValue('--safe-bottom'))||0
+   const insets=currentSafeInsets(),safeTop=insets.top,safeBottom=insets.bottom
    const visibleHeight=Math.min(innerHeight,window.visualViewport?.height??innerHeight)
    if(expanded&&visibleHeight-safeTop-safeBottom-height-16-52<76){
     if(island.contains(document.activeElement))trigger.current?.focus({preventScroll:true})
@@ -49,8 +50,8 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
   }
   measure()
   const observer=typeof ResizeObserver==='function'?new ResizeObserver(measure):null;observer?.observe(shell)
-  window.addEventListener('resize',measure);window.visualViewport?.addEventListener('resize',measure)
-  return()=>{observer?.disconnect();window.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('resize',measure);island.style.removeProperty('--island-dock-height')}
+  window.addEventListener('resize',measure);window.visualViewport?.addEventListener('resize',measure);window.visualViewport?.addEventListener('scroll',measure)
+  return()=>{observer?.disconnect();window.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('scroll',measure);island.style.removeProperty('--island-dock-height')}
  },[dockVisible,expanded])
  
  // The shared toast remains a fixed aria-live status. Observe its real

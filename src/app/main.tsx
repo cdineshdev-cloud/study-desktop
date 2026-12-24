@@ -175,8 +175,8 @@ function backups(){
  modal('Backups & storage',close=><BackupPanel close={close}/>)
 }
 function TrashDialog(){
- const [v,setV]=useState(0);useEffect(()=>{const f=()=>setV(n=>n+1);window.addEventListener('study-change',f);return()=>window.removeEventListener('study-change',f)},[])
- const rows=[...items.values()].filter(x=>x.trash&&!chain(x.parentId).some(p=>p.trash)).sort((a,b)=>(b.trash??0)-(a.trash??0))
+ const [v,setV]=useState(0);useEffect(()=>{const f=(event:Event)=>{const detail=(event as CustomEvent<StudyChange>).detail;if(!detail||(detail.kind==='entries'&&detail.structure))setV(n=>n+1)};window.addEventListener('study-change',f);return()=>window.removeEventListener('study-change',f)},[])
+ const rows=useMemo(()=>[...items.values()].filter(x=>x.trash&&!chain(x.parentId).some(p=>p.trash)).sort((a,b)=>(b.trash??0)-(a.trash??0)),[v])
  async function restore(id:string){
   await flushAll();const x=get(id);if(!x?.trash)throw Error('This item is no longer in Trash.')
   const status=restoreLocation(x)
@@ -295,7 +295,7 @@ function App(){
   init().then(()=>{appearance();setReady(true)}).catch(e=>setError(e.message||'Unable to open local workspace'))
   return()=>{cleanupOffline();window.removeEventListener('study-change',refresh);window.removeEventListener('resize',resize);dark.removeEventListener('change',appearance)}
  },[])
- const raise=useCallback((key:string)=>{setDockOpen(false);setWins(a=>a.map(w=>w.key===key?{...w,min:false,z:++serial}:w))},[])
+ const raise=useCallback((key:string)=>{setDockOpen(false);setWins(a=>{const ordered=[...a].sort((x,y)=>x.z-y.z).filter(w=>w.key!==key);const zByKey=new Map<string,number>();ordered.forEach((w,idx)=>zByKey.set(w.key,10+idx));zByKey.set(key,10+ordered.length);serial=10+ordered.length;return a.map(w=>w.key===key?{...w,min:false,z:zByKey.get(w.key)!}:{...w,z:zByKey.get(w.key)??w.z})})},[])
  const showDesktop=useCallback(()=>{void flushAll().catch(()=>{});setDockOpen(phone);setWins(a=>a.map(w=>w.min?w:{...w,min:true}))},[phone])
  const showDesktopFromDock=useCallback((keyboard:boolean)=>{showDesktop();if(keyboard)requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock .dock-window')?.focus({preventScroll:true}))},[showDesktop])
  const focusActiveWindow=useCallback(()=>requestAnimationFrame(()=>document.querySelector<HTMLElement>('.window.active:not([hidden])>header')?.focus({preventScroll:true})),[])

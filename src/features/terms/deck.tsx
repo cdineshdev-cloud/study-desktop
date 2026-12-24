@@ -33,11 +33,11 @@ function Details({x}:{x:Entry}){
  </div>
 }
 const TermCard=React.memo(function TermCard({x,flash,flipped,onFlip,onEdit,onMore,editDisabled=false}:{x:Entry,flash:boolean,flipped:boolean,editDisabled?:boolean,onFlip:(id:string)=>void,onEdit:(id:string)=>void,onMore:(x:Entry)=>void}){
- const name=title(x),complete=visibleText(x.name)&&visibleText(x.trick)
+ const name=title(x),complete=visibleText(x.name)&&visibleText(x.trick),prevFlip=useRef(flipped),didFlip=prevFlip.current!==flipped;prevFlip.current=flipped
  const info=()=>modal(name,<Details x={x}/>,undefined,undefined,false,'term-info-dialog')
  return <article data-card-id={x.id} className={'term-card'+(flash?' term-flash':'')+(flipped&&flash?' term-flipped':'')} tabIndex={-1}>
   {!flash?<><div className="term-card-head"><h3>{name}</h3><div className="term-card-actions"><B label={'Pronounce '+name} disabled={!visibleText(x.name)} on={()=>say(x.name)}><Volume2/></B><B label={'Edit '+name} disabled={editDisabled} on={()=>onEdit(x.id)}><Edit3/></B><B label={'More actions for '+name} on={()=>onMore(x)}><MoreHorizontal/></B></div></div><Details x={x}/></>:
-    <><div className={'term-paper'+(flipped?' term-paper-back':'')} data-side={flipped?'answer':'question'} id={'term-face-'+x.id}>
+    <><div key={flipped?'answer':'question'} className={'term-paper'+(flipped?' term-paper-back':'')+(didFlip?' term-paper-flip':'')} data-side={flipped?'answer':'question'} id={'term-face-'+x.id}>
        {flipped?<><small className="term-side-label">Memory Trick</small><p className="term-trick-only">{x.trick?.trim()?x.trick:'Memory Trick not added.'}</p><B label={'Show all details for '+name} cls="term-info" on={info}><Eye/></B></>:
         <><small className="term-side-label">Text</small><h3>{name}</h3>{!complete&&<small className="muted">Draft</small>}</>}
       </div>
