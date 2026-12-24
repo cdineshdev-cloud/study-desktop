@@ -1198,6 +1198,8 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .sticky-collection-editor p{margin:0 0 5px}
 .sticky-collection-actions{justify-content:flex-end;flex:none}
 .sticky-collection-preview{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}
+.sticky-rich-fieldset{border:0;min-width:0;margin:0;padding:0}.sticky-rich-fieldset .editor{min-height:115px}
+.sticky-paper-preview figure{margin:4px 0;max-width:100%}.sticky-paper-preview img{display:block;max-width:100%;max-height:130px;object-fit:contain}
 .sticky-collection-pages{justify-content:center;flex:none;padding:3px 6px;border-top:1px solid var(--line)}
 @media(max-width:650px),(pointer:coarse){.sticky-collection button{min-height:44px}.sticky-collection-colours button{min-width:44px;height:44px}.sticky-collection-card-actions button{min-width:44px}.sticky-collection-search input{font-size:16px;min-height:44px}.sticky-collection-form input{font-size:16px}}
 
@@ -2667,4 +2669,22 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
  #root:has(.window.active:not([hidden]) .finder-window):has(#dock:not([hidden])) .dynamic-island{
   --island-bottom:calc(max(152px,var(--island-dock-height,58px) + 16px) + var(--safe-bottom))
  }
+}
+
+/* Independent audit polish: live settings readouts, image metadata, flowchart zoom reset */
+.appearance-range-head{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%}
+.appearance-range-head output{font-size:.82rem;color:var(--sub);font-variant-numeric:tabular-nums}
+.image-choice-meta{color:var(--sub);font-weight:400;font-size:.82rem}
+.flowchart-toolbar .flowchart-zoom-reset{min-width:44px;font-variant-numeric:tabular-nums}
+
+/* Terms state controls: the selected switch's white thumb used to disappear
+   against Dark/Focus accents. Keep the current palette and geometry, using a
+   contrasting theme surface for the thumb and a visible off-track boundary. */
+.term-switch input{border-color:var(--sub)}
+.term-switch input:checked{border-color:var(--blue)}
+.term-switch input:checked:before{background:var(--base)}
+.term-input-label>span{color:var(--red)}
+@media(forced-colors:active){
+ .term-switch input{appearance:auto}
+ .term-switch input:before{content:none}
 }

@@ -105,10 +105,10 @@ try{
  await test('Explicit dictionary lookup sends only entered text, no durable changes or automatic fill',async()=>{
   await showAdd();fill('Text','test term');fill('Meaning','Original meaning');fill('Memory Trick','Hook')
   const original=globalThis.fetch,calls=[]
-  globalThis.fetch=async(url,opts)=>{calls.push({url:String(url),opts});return {ok:true,json:async()=>[{meanings:[{definitions:[{definition:'Synthetic dictionary definition',example:'A test example',synonyms:['sample'],antonyms:['real']}]}]}]}}
+  globalThis.fetch=async(url,opts)=>{calls.push({url:String(url),opts});return Response.json([{meanings:[{definitions:[{definition:'Synthetic dictionary definition',example:'A test example',synonyms:['sample'],antonyms:['real']}]}]}])}
   try{
    assert.equal(calls.length,0);await formAction('Look up (online)');await until(()=>dialog()?.textContent.includes('Synthetic dictionary definition'),'lookup suggestion')
-   assert.equal(calls.length,1);assert.equal(calls[0].url,'https://api.dictionaryapi.dev/api/v2/entries/en/test%20term');assert.equal(calls[0].opts.credentials,'omit')
+   assert.equal(calls.length,1);assert.equal(calls[0].url,'https://api.dictionaryapi.dev/api/v2/entries/en/test%20term');assert.equal(calls[0].opts.credentials,'omit');assert.equal(calls[0].opts.redirect,'error')
    assert.equal(dialog().querySelector('[aria-label=Meaning]').value,'Original meaning');await formAction('Use definition in Meaning');assert.equal(dialog().querySelector('[aria-label=Meaning]').value,'Synthetic dictionary definition')
    assert.equal(await module.db.entries.count(),4);assert.equal(await module.db.assets.count(),0)
    const ed=dialog().querySelector('.editor.tiptap').editor;ed.commands.setContent('<p>Keep my Tamil தமிழ் content</p>',{emitUpdate:true})
@@ -121,7 +121,7 @@ try{
    await formAction('AI Prompt');assert.equal(calls.length,1);assert.match(prompt,/Word: test term/);assert.match(prompt,/Automatically correct spelling mistakes/);assert.match(prompt,/One simple English sentence with its Tamil translation/);assert.match(prompt,/Synonyms: 3–4 words/);assert.match(prompt,/Antonyms: 2–3 words/)
    assert.equal(await module.db.entries.count(),4,'Explicit extra insertion is still only a draft')
    let release;const stale=[]
-   globalThis.fetch=(url,opts)=>{stale.push(opts.signal);return new Promise(r=>{release=()=>r({ok:true,json:async()=>[{meanings:[{definitions:[{definition:'Do not show stale meaning'}]}]}]})})}
+   globalThis.fetch=(url,opts)=>{stale.push(opts.signal);return new Promise(r=>{release=()=>r(Response.json([{meanings:[{definitions:[{definition:'Do not show stale meaning'}]}]}]))})}
    fill('Text','old term');await formAction('Look up (online)');await until(()=>release,'lookup request')
    fill('Text','new term');await sleep(50);assert.equal(stale[0].aborted,true);release();await sleep(70)
    assert.ok(!dialog().querySelector('.term-lookup-result'),'Delayed response for old term cannot attach to new term')
@@ -131,6 +131,60 @@ try{
    fill('Memory Trick','');await sleep(40);paste();await until(()=>dialog().querySelector('[aria-label="Memory Trick"]').value==='Paste hook தமிழ்','Paste extracts only explicit Memory Trick')
    assert.equal(await module.db.entries.count(),4)
    await formAction('Cancel');await formAction('Discard');await until(()=>!dialog(),'discarded')
+  }finally{globalThis.fetch=original}
+ })
+ await test('English dictionary caps declared and streamed body, rejects redirects, and cancels stalled streams',async()=>{
+  const original=globalThis.fetch,calls=[];await showAdd();fill('Text','English test');fill('Meaning','Preserve my draft');fill('Memory Trick','Hook')
+  let declaredCancelled=false,streamedCancelled=false,streamedChunks=0,stalledCancelled=false
+  const fixtures=[
+   ()=>new Response(new ReadableStream({cancel(){declaredCancelled=true}}),{headers:{'Content-Length':String(256*1024+1)}}),
+   ()=>new Response(new ReadableStream({pull(controller){streamedChunks++;controller.enqueue(new Uint8Array(128*1024))},cancel(){streamedCancelled=true}})),
+   ()=>Response.redirect('https://unexpected.invalid/dictionary',307),
+   ()=>new Response('invalid JSON'),
+   ()=>new Response(new ReadableStream({start(controller){controller.enqueue(new TextEncoder().encode('[{"meanings":'))},cancel(){stalledCancelled=true}})),
+  ]
+  globalThis.fetch=async(url,opts)=>{calls.push({url:String(url),opts});return fixtures.shift()()}
+  try{
+   await formAction('Look up (online)');await until(()=>dialog()?.textContent.includes('result is too large'),'declared oversized result');assert.ok(declaredCancelled)
+   fill('Text','English streamed');await formAction('Look up (online)');await until(()=>dialog()?.textContent.includes('result is too large'),'streamed oversized result');assert.ok(streamedCancelled);assert.ok(streamedChunks<=4)
+   fill('Text','Redirect test');await formAction('Look up (online)');await until(()=>dialog()?.textContent.includes('Dictionary unavailable.'),'redirect response rejected')
+   fill('Text','Invalid JSON');await formAction('Look up (online)');await until(()=>dialog()?.textContent.includes('unavailable offline'),'malformed JSON rejected')
+   fill('Text','Stall test');await formAction('Look up (online)');const cancel=await until(()=>dialog()?.querySelector('[aria-label="Cancel dictionary lookup"]'),'cancel stalled body');cancel.click();await until(()=>dialog()?.textContent.includes('cancelled or timed out'),'cancel pending read');assert.ok(stalledCancelled);assert.ok(calls.at(-1).opts.signal.aborted)
+   assert.equal(calls.length,5);for(const call of calls){assert.ok(call.url.startsWith('https://api.dictionaryapi.dev/api/v2/entries/en/'));assert.equal(call.opts.redirect,'error');assert.equal(call.opts.credentials,'omit');assert.equal(call.opts.referrerPolicy,'no-referrer');assert.equal(call.opts.cache,'no-store')}
+   assert.equal(dialog().querySelector('.term-lookup-result'),null);assert.equal(dialog().querySelector('[aria-label=Meaning]').value,'Preserve my draft');assert.equal(await module.db.entries.count(),4);assert.equal(await module.db.assets.count(),0)
+   await formAction('Cancel');await formAction('Discard');await until(()=>!dialog(),'discarded')
+  }finally{globalThis.fetch=original}
+ })
+ await test('Tamil-only lookup with source attribution, safe text, missing result, offline and cooldown',async()=>{
+  const original=globalThis.fetch,calls=[];await showAdd();fill('Text','வணக்கம்');fill('Meaning','Keep my own meaning');fill('Memory Trick','Hook')
+  const fixtures=[
+   ()=>Response.json({en:[{definitions:[{definition:'Incorrect language result'}]}],ta:[{language:'Tamil',definitions:[{definition:'<a href="/wiki/hello">hello</a> &amp; welcome<script>badScript()</script><img src="https://bad.invalid/x" onerror="badScript()"><span hidden>hidden text</span>',examples:['<b>Example தமிழ்</b>']}]}]}),
+   ()=>Response.json({en:[{definitions:[{definition:'Do not guess other language'}]}]}),
+   ()=>new Response('{}',{status:404}),
+   ()=>new Response('x'.repeat(256*1024+1)),
+   ()=>new Response('invalid JSON'),
+   ()=>{throw TypeError('Offline')},
+   ()=>new Response('{}',{status:429,headers:{'Retry-After':'120'}}),
+  ]
+  globalThis.fetch=async(url,opts)=>{calls.push({url:String(url),opts});return fixtures.shift()()}
+  try{
+   assert.equal(calls.length,0);await formAction('Look up (online)');await until(()=>dialog()?.textContent.includes('hello & welcome'),'Tamil suggestion')
+   assert.equal(calls.length,1);assert.equal(calls[0].url,'https://en.wiktionary.org/api/rest_v1/page/definition/'+encodeURIComponent('வணக்கம்'));assert.equal(calls[0].opts.credentials,'omit');assert.equal(calls[0].opts.redirect,'error');assert.equal(calls[0].opts.referrerPolicy,'no-referrer');assert.equal(calls[0].opts.redirect,'error')
+   assert.equal(dialog().querySelector('[aria-label=Meaning]').value,'Keep my own meaning');assert.match(dialog().querySelector('.term-lookup-result a').href,/en\.wiktionary\.org\/wiki\//);assert.doesNotMatch(dialog().querySelector('.term-lookup-result').textContent,/Incorrect language|hidden text|badScript/)
+   const result=dialog().querySelector('.term-lookup-result');assert.equal(result.querySelector('img,script'),null)
+   await formAction('Use definition in Meaning');assert.match(dialog().querySelector('[aria-label=Meaning]').value,/hello & welcome\nSource: Wiktionary contributors/);assert.match(dialog().querySelector('[aria-label=Meaning]').value,/CC BY-SA 4\.0/)
+   const ed=dialog().querySelector('.editor.tiptap').editor;await formAction('Add dictionary details to Extra');assert.match(ed.getHTML(),/Wiktionary contributors/);assert.match(ed.getHTML(),/Example தமிழ்/);assert.doesNotMatch(ed.getHTML(),/badScript|<script|<img/)
+   fill('Text','கல்வி');await formAction('Look up (online)');await until(()=>dialog()?.textContent.includes('No Tamil dictionary result'),'reject other languages');assert.equal(dialog().querySelector('.term-lookup-result'),null)
+   fill('Text','அன்பு');await formAction('Look up (online)');await until(()=>dialog()?.textContent.includes('No Tamil dictionary result'),'missing result')
+   fill('Text','நூல்');await formAction('Look up (online)');await until(()=>dialog()?.textContent.includes('result is too large'),'oversized response rejected')
+   fill('Text','பாடம்');await formAction('Look up (online)');await until(()=>dialog()?.textContent.includes('unavailable offline'),'invalid JSON rejected')
+   fill('Text','பள்ளி');await formAction('Look up (online)');await until(()=>dialog()?.textContent.includes('unavailable offline'),'offline fallback')
+   fill('Text','புத்தகம்');await formAction('Look up (online)');await until(()=>dialog()?.textContent.includes('rate limit reached'),'rate limit');assert.equal(calls.length,7)
+   fill('Text','கதை');await formAction('Look up (online)');await until(()=>dialog()?.textContent.includes('rate limit reached'),'manual retry cooldown');assert.equal(calls.length,7)
+   let release,signal;globalThis.fetch=(url,opts)=>{signal=opts.signal;return new Promise(r=>{release=()=>r(Response.json([{meanings:[{definitions:[{definition:'stale English response'}]}]}]))})}
+   fill('Text','English draft');await formAction('Look up (online)');await until(()=>release,'pending English response');fill('Text','தமிழ்');await sleep(50);assert.equal(signal.aborted,true);release();await sleep(70);assert.equal(dialog().querySelector('.term-lookup-result'),null)
+   assert.equal(await module.db.entries.count(),4);assert.equal(await module.db.assets.count(),0)
+   await formAction('Cancel');await formAction('Discard');await until(()=>!dialog(),'discarded Tamil suggestions')
   }finally{globalThis.fetch=original}
  })
  let saved,second

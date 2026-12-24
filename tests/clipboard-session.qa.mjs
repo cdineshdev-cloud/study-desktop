@@ -152,22 +152,32 @@ try{
    assert.equal(await module.db.entries.count(),before);assert.equal(module.get(notes.id).parentId,'');assert.equal(module.kids(dest.id).filter(x=>x.name==='Clipboard notes').length,0)
   }finally{release();module.db.assets.bulkGet=bulk}
  })
- await test('Sticky and Flowchart accept plain text only; Sticky explicit Save and Flowchart Cancel preserve committed data',async()=>{
+ await test('Sticky accepts text and a committed image reference; Flowchart remains text-only and Cancel preserves committed data',async()=>{
   module.clearClipboard()
   const sticky=module.fresh('stickies','','Clipboard sticky'),flow=module.fresh('flowcharts','','Clipboard flow')
   const original={...module.fresh('flowchart',flow.id,'Existing diagram'),answer:'flowchart TD\n A-->B'}
   await module.put(sticky,flow,original)
   module.copyText('தமிழ் sticky');await openEntry(sticky);await click('Add sticky',active())
   const editor=await until(()=>active()?.querySelector('.sticky-collection-editor')?.editor,'sticky manual editor')
-  const target=await until(()=>module.currentPasteTarget(),'sticky target');assert.deepEqual(target.accepts,['text'])
+  const target=await until(()=>module.currentPasteTarget(),'sticky target');assert.equal(target.accepts,undefined)
   await openTray();await pasteButton('Clipboard sticky.sticky');await until(()=>editor.getText().includes('தமிழ் sticky'),'sticky text inserted');assert.equal(module.kids(sticky.id).length,0)
-  module.clipboard.copyImage('absent','Not appropriate');await until(()=>[...panel().querySelectorAll('.clipboard-paste')].some(b=>b.disabled&&b.textContent==='This editor accepts text only'),'image disabled in sticky')
-  const save=[...active().querySelectorAll('button')].find(b=>b.textContent.trim()==='Save sticky'&&!b.disabled);assert.ok(save);save.click();await until(()=>module.kids(sticky.id).length===1,'sticky explicit save');assert.match(module.kids(sticky.id)[0].html,/தமிழ் sticky/);await until(()=>button('Add sticky',active())&&!module.unsaved(),'sticky Save and recovery cleanup completed');await closeActive()
+  const image={id:module.uid(),name:'clipboard-sticky-pixel.png',blob:new Blob([pngFixture()],{type:'image/png'})};await module.saveAsset(image);const assetsBefore=await module.db.assets.count();module.clipboard.copyImage(image.id,image.name);await openTray();await pasteButton('Clipboard sticky.sticky');await until(()=>editor.getHTML().includes(image.id),'committed image reference inserted');assert.equal(await module.db.assets.count(),assetsBefore);assert.equal(module.kids(sticky.id).length,0)
+  const save=[...active().querySelectorAll('button')].find(b=>b.textContent.trim()==='Save sticky'&&!b.disabled);assert.ok(save);save.click();await until(()=>module.kids(sticky.id).length===1,'sticky explicit save');assert.match(module.kids(sticky.id)[0].html,/தமிழ் sticky/);assert.ok(module.kids(sticky.id)[0].html.includes(image.id));assert.equal(await module.db.assets.count(),assetsBefore);await until(()=>button('Add sticky',active())&&!module.unsaved(),'sticky Save and recovery cleanup completed');await closeActive()
   module.clearClipboard();module.copyText('\n %% clipboard code note');await openEntry(flow);await click('Open Existing diagram',active());await click('Edit flowchart',active())
   const input=await until(()=>active()?.querySelector('.flowchart-source'),'flowchart source');input.setSelectionRange(input.value.length,input.value.length)
   const flowTarget=await until(()=>module.currentPasteTarget(),'flowchart target');assert.deepEqual(flowTarget.accepts,['text'])
   await openTray();await pasteButton('Clipboard flow.flowchart');await until(()=>input.value.includes('%% clipboard code note'),'flowchart source inserted')
   assert.equal(module.get(original.id).answer,original.answer);assert.equal(module.kids(flow.id).length,1)
+  // Native Paste semantics in the actual Flowchart textarea: replace the
+  // selected range, retain untouched source, never commit until Save.
+  const replacement='flowchart LR\n A[தமிழ்] --> B[Review]'
+  module.clearClipboard();module.copyText(replacement);input.setSelectionRange(0,input.value.length)
+  await openTray();await pasteButton('Clipboard flow.flowchart');await until(()=>input.value===replacement,'selected Mermaid source replaced',2500);assert.equal(input.selectionStart,replacement.length);assert.equal(input.selectionEnd,replacement.length)
+  assert.equal(module.get(original.id).answer,original.answer)
+  const start=input.value.indexOf('Review');input.setSelectionRange(start,start+'Review'.length)
+  module.clearClipboard();module.copyText('Recall')
+  await openTray();await pasteButton('Clipboard flow.flowchart');await until(()=>input.value===replacement.replace('Review','Recall'),'partial selected Mermaid source replaced',2500);assert.equal(input.selectionStart,start+'Recall'.length);assert.equal(input.selectionEnd,start+'Recall'.length)
+  assert.equal(module.get(original.id).answer,original.answer)
   await click('Cancel flowchart edit',active());await until(()=>button('Edit flowchart',active()),'flowchart canceled');assert.equal(module.get(original.id).answer,original.answer);await closeActive()
  })
 }finally{console.log(JSON.stringify({results,passed:results.filter(x=>x.status==='PASS').length,failed:results.filter(x=>x.status==='FAIL').length},null,2));dom.window.close();await rm(bundleDir,{recursive:true,force:true});process.exit(results.some(r=>r.status==='FAIL')?1:0)}

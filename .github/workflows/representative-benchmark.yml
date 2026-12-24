@@ -1,9 +1,9 @@
-name: Manual representative smart-WebP browser benchmark
+name: Manual representative HD/lossless WebP browser benchmark
 on:
   workflow_dispatch:
     inputs:
       fixture:
-        description: "12-image smoke or 1,000 realistic synthetic images (original files up to ~1MiB, not forced 1GB)"
+        description: "Explicit HD/lossless mode: 12-image smoke or 1,000 synthetic images (up to ~1MiB original; no compressed-mode claims)"
         required: true
         default: representative-smoke
         type: choice
@@ -36,16 +36,17 @@ jobs:
         run: |
           npm ci --prefix qa/browser
           qa/browser/node_modules/.bin/playwright install --with-deps chromium
-      - name: Isolated representative smart-ingestion benchmark
+      - name: Isolated representative HD/lossless benchmark
         timeout-minutes: 35
         env:
+          STUDY_BENCH_QUALITY: hd
           STUDY_PLAYWRIGHT_MODULE: ${{ github.workspace }}/qa/browser/node_modules/playwright
           STUDY_BENCH_IMAGES: ${{ inputs.fixture == 'representative-1000' && '1000' || '12' }}
           STUDY_BENCH_ALLOW_LARGE: ${{ inputs.fixture == 'representative-1000' && 'YES' || 'NO' }}
-          STUDY_BENCH_REPORT: ${{ runner.temp }}/representative-webp-report.json
+          STUDY_BENCH_REPORT: ${{ runner.temp }}/representative-hd-webp-report.json
           STUDY_BENCH_RESTART_AFTER_INGEST: ${{ inputs.session_mode == 'restart-after-ingest' && 'YES' || 'NO' }}
         run: node tests/benchmark/representative-browser.mjs dist
       - name: Show synthetic report only
         if: always()
         run: |
-          test ! -f "$RUNNER_TEMP/representative-webp-report.json" || cat "$RUNNER_TEMP/representative-webp-report.json"
+          test ! -f "$RUNNER_TEMP/representative-hd-webp-report.json" || cat "$RUNNER_TEMP/representative-hd-webp-report.json"

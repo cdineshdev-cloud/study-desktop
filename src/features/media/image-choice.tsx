@@ -33,11 +33,13 @@ export async function cropImageFile(file:File,image:CanvasImageSource,rect:CropR
  }finally{clearTimeout(timeout);canvas.width=canvas.height=0}
 }
 type Source=Awaited<ReturnType<typeof readCropSource>>
-function ImageChoice({file,allowHd,finish}:{file:File;allowHd:boolean;finish:(value?:ChosenImage)=>void}){
+function formatBytes(bytes:number){return bytes<1024?bytes+' B':bytes<1048576?(bytes/1024).toFixed(1)+' KB':(bytes/1048576).toFixed(2)+' MB'}
+function ImageChoice({file,allowHd,finish,onCancelRef}:{file:File;allowHd:boolean;finish:(value?:ChosenImage)=>void;onCancelRef:{current:()=>boolean}}){
  const [quality,setQuality]=useState<ImageQuality>('compressed')
  const [source,setSource]=useState<Source>(),[open,setOpen]=useState(false),[ready,setReady]=useState(false),[working,setWorking]=useState(false),[error,setError]=useState('')
  const [previewChecked,setPreviewChecked]=useState(false)
  const [rect,setRect]=useState<CropRect>(),[confirmed,setConfirmed]=useState<CropRect>()
+ onCancelRef.current=()=>{if(!open)return false;drag.current=null;setOpen(false);setError('');return true}
  const image=useRef<HTMLImageElement>(null),drag=useRef<{x:number;y:number;id:number}|null>(null),alive=useRef(true),sourceRef=useRef<Source|undefined>(undefined)
  // Keep the original pixels until the user explicitly commits a crop.
  useEffect(()=>{alive.current=true;let disposed=false
@@ -72,7 +74,7 @@ function ImageChoice({file,allowHd,finish}:{file:File;allowHd:boolean;finish:(va
   catch(e){if(alive.current)setError((e as Error).message)}finally{if(alive.current)setWorking(false)}
  }
  return <div className="image-choice-body">
-  <h2 id="image-choice-title">Insert image</h2><p className="image-choice-filename">{file.name}</p>
+  <h2 id="image-choice-title">Insert image</h2><p className="image-choice-filename">{file.name}<span className="image-choice-meta"> · {formatBytes(file.size)}{source?' · '+source.width+' × '+source.height:''}</span></p>
   {!open&&<div className="row flex-wrap"><button type="button" onClick={start} disabled={working||!previewChecked}>{confirmed?'Edit crop':'Crop image'}</button>{confirmed?<><span>Crop confirmed: {confirmed.width} × {confirmed.height}</span><button type="button" onClick={()=>{setConfirmed(undefined);setError('')}}>Use original image</button></>:<span className="muted">Whole image · no crop</span>}</div>}
   {source&&<section className="image-crop-tool" aria-label={open?'Crop tool':'Image preview'}>
    {open&&<p>Drag a selection or enter pixel coordinates. Confirm crop to apply it.</p>}
@@ -101,9 +103,10 @@ export function chooseImageFile(file:File,signal:AbortSignal,allowHd:boolean):Pr
   const previous=document.activeElement instanceof HTMLElement?document.activeElement:null
   const root=createRoot(dialog);let settled=false
   const finish=(value?:ChosenImage)=>{if(settled)return;settled=true;activeClose=undefined;signal.removeEventListener('abort',cancel);dialog.removeEventListener('cancel',onCancel);dialog.removeEventListener('close',cancel);if(dialog.open)dialog.close();dialog.remove();queueMicrotask(()=>root.unmount());if(previous?.isConnected)previous.focus({preventScroll:true});resolve(value)}
-  const cancel=()=>finish(),onCancel=(e:Event)=>{e.preventDefault();finish()}
+  const onCancelRef={current:()=>false}
+  const cancel=()=>finish(),onCancel=(e:Event)=>{e.preventDefault();if(!onCancelRef.current())finish()}
   activeClose=cancel;signal.addEventListener('abort',cancel,{once:true});dialog.addEventListener('cancel',onCancel);dialog.addEventListener('close',cancel);document.body.append(dialog)
-  root.render(<ImageChoice file={file} allowHd={allowHd} finish={finish}/>)
+  root.render(<ImageChoice file={file} allowHd={allowHd} finish={finish} onCancelRef={onCancelRef}/>)
   try{dialog.showModal()}catch{finish()}
  })
 }

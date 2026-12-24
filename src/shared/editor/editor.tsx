@@ -41,8 +41,8 @@ const LinkedFlowchartNode=Node.create({
  }}
 })
 const Indent=Extension.create({name:'indent',addGlobalAttributes(){return [{types:['paragraph','heading'],attributes:{indent:{default:0,parseHTML:el=>Math.max(0,Math.min(8,parseInt(el.style.marginLeft)||0)/24),renderHTML:a=>a.indent?{style:'margin-left:'+a.indent*24+'px'}:{}}}}]}})
-export type RichEditorProps={initial:string,flowchartLinkOwner?:string,allowHd?:boolean,onChange:(html:string)=>void,storeAttachment?:(file:File,image:boolean,quality?:ImageQuality)=>Promise<string>,resolveAttachment?:(id:string)=>Promise<Asset|undefined>,onAttachmentBusy?:(busy:boolean)=>void,onReady?:(ready:boolean)=>void,onReadHtml?:(read:(()=>string)|undefined)=>void,onPlainTextPaste?:(text:string)=>void}
-export default function RichEditor({initial,flowchartLinkOwner,allowHd,onChange,storeAttachment,resolveAttachment,onAttachmentBusy,onReady,onReadHtml,onPlainTextPaste}:RichEditorProps){
+export type RichEditorProps={initial:string,accessibleLabel?:string,surfaceClassName?:string,imagesOnly?:boolean,disabled?:boolean,flowchartLinkOwner?:string,allowHd?:boolean,onChange:(html:string)=>void,storeAttachment?:(file:File,image:boolean,quality?:ImageQuality)=>Promise<string>,resolveAttachment?:(id:string)=>Promise<Asset|undefined>,onAttachmentBusy?:(busy:boolean)=>void,onReady?:(ready:boolean)=>void,onReadHtml?:(read:(()=>string)|undefined)=>void,onPlainTextPaste?:(text:string)=>void}
+export default function RichEditor({initial,accessibleLabel,surfaceClassName,imagesOnly,disabled,flowchartLinkOwner,allowHd,onChange,storeAttachment,resolveAttachment,onAttachmentBusy,onReady,onReadHtml,onPlainTextPaste}:RichEditorProps){
  const ref=useRef<HTMLDivElement>(null), editor=useRef<Editor|null>(null),change=useRef(onChange);change.current=onChange
  const plainPaste=useRef(onPlainTextPaste);plainPaste.current=onPlainTextPaste
  const [ready,setReady]=useState(false),[more,setMore]=useState(false),[active,setActive]=useState(''),[textStyle,setTextStyle]=useState('p')
@@ -90,7 +90,7 @@ export default function RichEditor({initial,flowchartLinkOwner,allowHd,onChange,
    }catch(e){toast((e as Error).message)}
   };
   const enqueueFiles=(files:File[],ed:Editor,choose=false)=>{queued+=files.length;updatePending();for(const f of files){queue=queue.then(()=>insertFile(f,ed,choose)).finally(()=>{queued--;updatePending()})}}
-  const ed=new Editor({element:ref.current!,extensions:[StarterKit.configure({codeBlock:false,link:{openOnClick:false}}),TextStyleKit,Highlight.configure({multicolor:true}),TextAlign.configure({types:['heading','paragraph']}),TaskList,TaskItem.configure({nested:true}),TableKit.configure({table:{resizable:false}}),CodeBlockLowlight.configure({lowlight}),createMedia(resolveAttachment),LinkedFlowchartNode,Indent],content:clean(initial||''),parseOptions:{preserveWhitespace:'full'},editorProps:{attributes:{class:'editor tiptap',role:'textbox','aria-label':'Rich text content','aria-multiline':'true'},handleDOMEvents:{copy(view,event){
+  const ed=new Editor({element:ref.current!,extensions:[StarterKit.configure({codeBlock:false,link:{openOnClick:false}}),TextStyleKit,Highlight.configure({multicolor:true}),TextAlign.configure({types:['heading','paragraph']}),TaskList,TaskItem.configure({nested:true}),TableKit.configure({table:{resizable:false}}),CodeBlockLowlight.configure({lowlight}),createMedia(resolveAttachment),LinkedFlowchartNode,Indent],content:clean(initial||''),parseOptions:{preserveWhitespace:'full'},editorProps:{attributes:{class:'editor tiptap'+(surfaceClassName?' '+surfaceClassName:''),role:'textbox','aria-label':accessibleLabel||'Rich text content','aria-multiline':'true'},handleDOMEvents:{copy(view,event){
    if(!event.isTrusted||!(event.target instanceof Element)||event.target.closest('input,textarea,select,[contenteditable=false]'))return false
    const selection=view.state.selection,node=(selection as import('@tiptap/pm/state').NodeSelection).node
    // Saved image refs use the explicit copy action; do not intercept OS copy.
@@ -154,7 +154,8 @@ export default function RichEditor({initial,flowchartLinkOwner,allowHd,onChange,
   surface.addEventListener('insert-study-file',evt);surface.addEventListener('choose-study-image',chooseEvt);surface.addEventListener('insert-study-snippet',snippet);surface.addEventListener('insert-study-dictionary',dictionary)
   return ()=>{alive=false;if(keepFrame)cancelAnimationFrame(keepFrame);window.removeEventListener('resize',scheduleKeepVisible);vv?.removeEventListener('resize',scheduleKeepVisible);lifetime.abort();unregisterPaste();onReadHtml?.(undefined);surface.removeEventListener('insert-study-file',evt);surface.removeEventListener('choose-study-image',chooseEvt);surface.removeEventListener('insert-study-snippet',snippet);surface.removeEventListener('insert-study-dictionary',dictionary);ed.destroy();editor.current=null}
  },[])
- const run=(f:(e:Editor)=>unknown)=>{if(editor.current)f(editor.current)}
+ useEffect(()=>{if(disabled!==undefined){editor.current?.setEditable(!disabled,false);notifyClipboardTarget()}},[disabled])
+ const run=(f:(e:Editor)=>unknown)=>{if(editor.current&&!disabled)f(editor.current)}
  const button=(label:string,f:(e:Editor)=>unknown,caption=label)=>{
   const mark=({'Bold':'bold','Italic':'italic','Underline':'underline','Strikethrough':'strike','Bullets':'bulletList','Numbered list':'orderedList','Checklist':'taskList','Inline code':'code','Code block':'codeBlock','Quote':'blockquote'} as Record<string,string>)[label]
   return <button type="button" key={label} title={label} aria-label={label} disabled={!ready} aria-pressed={mark?active.split(' ').includes(mark):undefined} className={mark&&active.split(' ').includes(mark)?'pressed':''} onMouseDown={e=>e.preventDefault()} onClick={()=>run(f)}>{caption}</button>
@@ -202,7 +203,7 @@ export default function RichEditor({initial,flowchartLinkOwner,allowHd,onChange,
  {button('Outdent',e=>{const t=e.state.selection.$from.parent.type.name==='heading'?'heading':'paragraph';e.chain().focus().updateAttributes(t,{indent:Math.max(0,(e.getAttributes(t).indent||0)-1)}).run()})}
  {button('Quote',e=>e.chain().focus().toggleBlockquote().run())}{button('Divider',e=>e.chain().focus().setHorizontalRule().run())}{button('Inline code',e=>e.chain().focus().toggleCode().run(),'< >')}{button('Code block',e=>e.chain().focus().toggleCodeBlock().run(),'Code block')}
  {button('Table',e=>e.chain().focus().insertTable({rows:3,cols:3,withHeaderRow:true}).run())}{button('Add table row',e=>e.chain().focus().addRowAfter().run(),'+ row')}{button('Delete table row',e=>e.chain().focus().deleteRow().run(),'− row')}{button('Add column',e=>e.chain().focus().addColumnAfter().run(),'+ col')}{button('Delete column',e=>e.chain().focus().deleteColumn().run(),'− col')}{button('Delete table',e=>e.chain().focus().deleteTable().run())}
- {['link','audio','video','youtube'].map(k=><B key={k} label={'Insert '+k+(k==='link'?'':' URL')} on={()=>addLink(k)}>{k}</B>)}
+ {(imagesOnly?['link']:['link','audio','video','youtube']).map(k=><B key={k} label={'Insert '+k+(k==='link'?'':' URL')} on={()=>addLink(k)}>{k}</B>)}
  <B label="Find and replace" on={replace}>Find / replace</B>
  {button('Undo',e=>e.chain().focus().undo().run(),'↶')}{button('Redo',e=>e.chain().focus().redo().run(),'↷')}
  </div>}{pending>0&&<p role="status" className="muted attachment-status">Preparing / optimizing {pending} attachment{pending===1?'':'s'}…</p>}<div ref={ref} className="editor-surface" aria-busy={!ready}/></div>

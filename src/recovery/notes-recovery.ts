@@ -76,7 +76,8 @@ function captured(ownerId:string,ownerBase:string,edit:RecoveryEdit){
  const legacy=legacyStandalone(get(ownerId),edit.row)
  const data={ownerBase,childBase:edit.base&&(legacy?legacyCanonical(edit.base):canonicalRecoveryEntry(edit.base)),row:{...edit.row},html:edit.html,assets:[...edit.assets.values()].map(a=>({...a})),queued:edit.queued.map(x=>({...x})),...(edit.nestedSticky?{nestedSticky:{...edit.nestedSticky}}:{}),...(edit.linkedOnly?{linkedOnly:true,stickyId:edit.stickyId}:{})}
  if(!validId(ownerId)||!validId(data.row.id)||(!legacy&&!compatible(get(ownerId),data.row))||(data.queued.length>0&&get(ownerId)?.type!=='notes')||legacy&&(!edit.base||data.childBase!==ownerBase||edit.queueOpen||edit.nestedSticky!==undefined||edit.linkedOnly!==undefined||edit.stickyId!==undefined))throw Error('Invalid study recovery identity.')
- if((get(ownerId)?.type==='stickies'||get(ownerId)?.type==='flowcharts'||legacy&&data.row.type==='flowchart')&&data.assets.length)throw Error('This editor does not support new attachments in recovery.')
+ if((get(ownerId)?.type==='flowcharts'||legacy&&data.row.type==='flowchart')&&data.assets.length)throw Error('This editor does not support new attachments in recovery.')
+ if(get(ownerId)?.type==='stickies'&&data.assets.some(a=>a.blob.type!=='image/webp'))throw Error('Unsupported staged recovery attachment for Sticky. Only verified WebP images are supported.')
  return {...data,bytes:snapshotBytes(data)}
 }
 function activeBase(r:Pick<Record,'ownerId'|'childId'|'ownerBase'|'childBase'|'row'|'queued'|'nestedSticky'|'linkedOnly'|'stickyId'>){
@@ -104,7 +105,7 @@ async function validateRecord(r:Record,s:RecoveryScope){
  if(!r||r.version!==1||r.scope!==s.scope||r.key!==keyFor(s.scope,r.ownerId)||!validId(r.ownerId)||!Number.isSafeInteger(r.revision)||r.revision<1||typeof r.ownerBase!=='string'||r.childBase!==undefined&&typeof r.childBase!=='string'||snapshotBytes(r)!==r.bytes)throw Error('Recovery record is invalid or outside this library.')
  activeBase(r)
  const legacy=r.ownerId===r.childId
- if((get(r.ownerId)?.type==='stickies'||get(r.ownerId)?.type==='flowcharts'||legacy&&r.row.type==='flowchart')&&r.assets.length)throw Error('Unsupported staged recovery attachment for this editor.')
+ if((get(r.ownerId)?.type==='flowcharts'||legacy&&r.row.type==='flowchart')&&r.assets.length)throw Error('Unsupported staged recovery attachment for this editor.')
  const [durableOwner,durableChild,...durableQueued]=await db.entries.bulkGet([r.ownerId,r.childId,...r.queued.map(x=>x.id)])
  if(r.linkedOnly&&(r.assets.length||r.html!==(get(r.childId)?.html??'')||await db.entries.get(r.stickyId!)))throw Error('The linked sticky recovery changed or is already committed.')
  if(r.nestedSticky?.destination&&!equal(await db.entries.get(r.nestedSticky.destination),r.nestedSticky.destinationBase))throw Error('The open sticky destination changed in saved storage.')
@@ -121,7 +122,7 @@ async function validateRecord(r:Record,s:RecoveryScope){
  // Enforce the same staging envelope during recovery, plus the existing
  // whole-record budget and raster integrity checks.
  if(legacy&&r.assets.some(a=>a.blob.size>300000)&&r.assets.reduce((n,a)=>n+a.blob.size,0)>12*1024*1024)throw Error('HD recovery attachments exceed the safe draft budget.')
- for(const asset of r.assets){if(legacy&&asset.blob.type!=='image/webp'||!inspectRaster(new Uint8Array(await asset.blob.arrayBuffer()),asset.blob.type,true).eligible)throw Error('A recovery attachment is damaged or unsupported. No partial restore was made.')}
+ for(const asset of r.assets){if((legacy||get(r.ownerId)?.type==='stickies')&&asset.blob.type!=='image/webp'||!inspectRaster(new Uint8Array(await asset.blob.arrayBuffer()),asset.blob.type,true).eligible)throw Error('A recovery attachment is damaged or unsupported. No partial restore was made.')}
  await validateSavedAttachmentRefs(r.html,r.assets)
  await assertScope(s);return activeBase(r)
 }

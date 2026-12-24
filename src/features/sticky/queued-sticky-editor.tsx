@@ -23,6 +23,7 @@ export default function QueuedStickyEditor({noteId,currentFolder,notesOwnerId,on
   <StickyLinkPicker kind="stickies" currentFolder={currentFolder} notesOwnerId={notesOwnerId} name="destination" value={destination} required disabled={disabled} onChange={destination=>{const dest=get(destination);update({destination,destinationBase:dest?canonicalRecoveryEntry(dest):undefined})}}/>
   <label>Title (optional)<input aria-label={linkedOnly?"Linked sticky title":"Queued sticky title"} disabled={disabled} value={name} maxLength={160} onChange={e=>update({name:e.target.value})}/></label>
   <label>Colour<select disabled={disabled} value={colour} onChange={e=>update({colour:e.target.value})}>{colours.map(c=><option key={c}>{c}</option>)}</select></label>
+  <small className="muted">For images and full rich formatting, open the saved sticky in its Sticky file.</small>
   <StickyFormat initial={html} disabled={disabled} onChange={value=>update({html:value})}/>
   <div className="row"><B label={linkedOnly?"Cancel":"Cancel queued sticky"} disabled={disabled} on={onCancel}>{linkedOnly?"Cancel":"Cancel sticky"}</B><B label={linkedOnly?"Save sticky":"Queue sticky"} disabled={disabled} cls="primary" on={queue}>{linkedOnly?"Save sticky":"Add to draft"}</B></div>
   {error&&<p role="alert">{error}</p>}

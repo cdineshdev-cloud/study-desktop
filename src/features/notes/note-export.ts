@@ -124,6 +124,8 @@ export async function encodePreparedPng(preparedArticle:HTMLElement,stillCurrent
   ctx.drawImage(image,0,0)
   const pixel=ctx.getImageData(0,0,1,1).data;if(pixel[0]!==17||pixel[1]!==137||pixel[2]!==211||pixel[3]!==255)throw Error('This browser cannot render a rich note as PNG. Use Print / Save as PDF instead.')
   const cropped=document.createElement('canvas');cropped.width=WIDTH;cropped.height=height;const target=cropped.getContext('2d');if(!target)throw Error('PNG export is unavailable in this browser.')
+  // Preserve the export's white paper background even in transparent edge rows.
+  target.fillStyle='#fff';target.fillRect(0,0,WIDTH,height)
   target.drawImage(canvas,0,2,WIDTH,height,0,0,WIDTH,height)
   canvas.width=canvas.height=0
   const blob=await bounded(new Promise<Blob>((resolve,reject)=>cropped.toBlob(value=>value?resolve(value):reject(Error('Unable to create PNG.')),'image/png')),'PNG encoding timed out.')
