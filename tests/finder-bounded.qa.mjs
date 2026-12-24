@@ -1,4 +1,4 @@
-import {openDesktopActionsDOM} from './desktop-actions-helper.mjs'
+import {openNewFilesDOM,openDesktopActionsDOM,openSettingsTileDOM} from './desktop-actions-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
@@ -47,7 +47,7 @@ const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+l
 const active=()=>document.querySelector('.window.active:not([hidden])')
 const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
 async function click(label,scope=document){if(label==='Desktop actions'){openDesktopActionsDOM();await new Promise(r=>setTimeout(r,50));return}const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
-async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
+async function menu(label){label=await openNewFilesDOM(label,until);const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
 const dialog=()=>document.querySelector('dialog[open]')
 function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:input.tagName==='SELECT'?dom.window.HTMLSelectElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))}
 async function submit(text){const d=await until(dialog,'dialog');const b=await until(()=>[...d.querySelectorAll('button')].find(x=>x.textContent===text&&!x.disabled),text);b.click();await sleep(60)}
@@ -65,7 +65,7 @@ async function selectFile(file){
  pick.dispatchEvent(new Event('change',{bubbles:true}));await sleep(60)
 }
 async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
-async function backupPanel(){await click('Desktop actions');await menu('Backup & Restore');await until(dialog,'backup panel')}
+async function backupPanel(){await click('Desktop actions');await openSettingsTileDOM('Backup & Restore',until);await until(dialog,'backup panel')}
 try{
  console.log('Bundling actual React application and store')
  await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
@@ -184,19 +184,18 @@ try{
   await click('Switch to grid view',scoped());await until(()=>scoped()?.querySelector('.finder-grid'),'grid view');assert.ok(count()<=144)
  })
  await test('Name sort and explicit page selection retain ordering; mobile Finder remains bounded',async()=>{
-  await returnToRoot();await click('Folder actions',scoped());await menu('Sort by…');const d=await until(dialog,'sort dialog');setValue(d.querySelector('select[name=sort]'),'Name')
+  await returnToRoot();await click('Folder actions',scoped());await menu('Sort by');await until(()=>document.querySelector('[role=menu][aria-label="Sort by"]'),'sort submenu')
   const transaction=module.db.transaction.bind(module.db);let release,entered=false
   const gate=new Promise(r=>{release=r})
   module.db.transaction=async(...args)=>{entered=true;await gate;return transaction(...args)}
   try{
-   const apply=[...d.querySelectorAll('button')].find(x=>x.textContent==='Apply')
+   const apply=[...document.querySelectorAll('[role=menu][aria-label="Sort by"] button')].find(x=>x.textContent==='Name')
    apply.click();await until(()=>entered,'sort write queued')
    await sleep(25)
-   assert.equal(dialog(),d,'sort dialog must stay open until persistence commits')
-   assert.equal([...d.querySelectorAll('button')].find(x=>x.textContent==='Working…')?.disabled,true,'submit must remain busy')
+   assert.equal(scoped()?.dataset.sort,'Manual','visible order must stay unchanged until persistence commits')
    assert.notEqual(module.get(root.id).sort,'Name','sort not yet persisted')
   }finally{module.db.transaction=transaction;release()}
-  await until(()=>module.get(root.id).sort==='Name'&&!dialog()&&scoped()?.dataset.sort==='Name','sort persisted and dialog closed')
+  await until(()=>module.get(root.id).sort==='Name'&&!dialog()&&scoped()?.dataset.sort==='Name','sort persisted and submenu closed')
   await until(()=>tile('folder-000'),'name sort first page')
   const before=[...scoped().querySelectorAll('[data-file-id]')].map(x=>x.dataset.fileId)
   assert.equal(before.length,144)

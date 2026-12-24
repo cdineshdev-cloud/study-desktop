@@ -1,4 +1,4 @@
-import {openDesktopActions} from '../desktop-actions-helper.mjs'
+import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 /** Opt-in synthetic practical backup benchmark; never run on a real profile. */
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
@@ -28,7 +28,7 @@ const button=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const click=async(scope,name)=>button(scope,name).click({timeout:30000})
 const active=p=>p.locator('.window.active:not([hidden])')
 async function snapshotStorage(){return page.evaluate(async()=>({estimate:await navigator.storage.estimate(),heap:performance.memory?{used:performance.memory.usedJSHeapSize,total:performance.memory.totalJSHeapSize,limit:performance.memory.jsHeapSizeLimit}:null}))}
-async function openBackup(){await openDesktopActions(page);await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click();const dlg=page.locator('dialog[open]').last();await dlg.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}).waitFor();return dlg}
+async function openBackup(){await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore');const dlg=page.locator('dialog[open]').last();await dlg.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}).waitFor();return dlg}
 async function usableNote(){
  await button(page,'QA Study Workspace — Folder').dblclick()
  await button(active(page),'QA Topic group 000 — Folder').dblclick()

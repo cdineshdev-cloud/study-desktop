@@ -1,5 +1,5 @@
 import {verifyFlashcardMotion} from './flashcard-motion.mjs'
-import {openDesktopActions} from '../desktop-actions-helper.mjs'
+import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 /** Focused actual Chromium collection touch layout; synthetic local-only fixture.
  * This does not repeat the full responsive matrix, persistence or backup suite.
  * Actual main 84b01c modern collection types only; no legacy behavior changes or future queue.
@@ -137,16 +137,46 @@ async function shellGeometry(win,label,v){
 async function assertTermGrid(v){
  const geometry=await page.locator('dialog[open].term-editor-dialog').evaluate(el=>{
   const rect=node=>{const r=node.getBoundingClientRect();return {left:r.left,right:r.right,width:r.width,client:node.clientWidth,scroll:node.scrollWidth,scrollLeft:node.scrollLeft,minWidth:getComputedStyle(node).minWidth,columns:getComputedStyle(node).gridTemplateColumns}}
-  const body=el.querySelector('.term-editor-scroll'),form=el.querySelector('.term-editor-form'),text=el.querySelector('input[name=termText]'),extra=el.querySelector('.term-extra'),toolbar=el.querySelector('.editor-tools:not(.extra-tools)')
-  return {dialog:rect(el),form:rect(form),body:rect(body),text:rect(text),extra:rect(extra),toolbar:rect(toolbar)}
+  const body=el.querySelector('.term-editor-scroll'),form=el.querySelector('.term-editor-form'),text=el.querySelector('input[name=termText]'),extra=el.querySelector('.term-extra'),toolbar=el.querySelector('.editor-tools:not(.extra-tools)'),editor=el.querySelector('.term-extra .editor.tiptap')
+  return {dialog:rect(el),form:rect(form),body:rect(body),text:rect(text),extra:rect(extra),toolbar:rect(toolbar),editor:rect(editor),editorPad:[parseFloat(getComputedStyle(editor).paddingLeft),parseFloat(getComputedStyle(editor).paddingRight)]}
  })
- const {dialog,form,body,text,extra,toolbar}=geometry
+ const {dialog,form,body,text,extra,toolbar,editor,editorPad}=geometry
  const message='Terms dialog/grid clipping '+JSON.stringify({viewport:v,geometry})
  assert.ok(dialog.left>=v.left-1&&dialog.right<=v.width-v.right+1,message)
- for(const item of [form,body,text,extra,toolbar])assert.ok(item.left>=dialog.left-1&&item.right<=dialog.right+1,message)
+ for(const item of [form,body,text,extra,toolbar,editor])assert.ok(item.left>=dialog.left-1&&item.right<=dialog.right+1,message)
  assert.ok(text.left>=body.left-1&&text.right<=body.right+1,message)
  // Only the rich toolbar may scroll horizontally, not the form's field grid.
  assert.ok(body.scroll<=body.client+1&&Math.abs(body.scrollLeft)<=1,message)
+ assert.ok(editorPad.every(n=>n<=10)&&editor.width>=extra.width-3,message+' Extra writing space')
+}
+async function assertCompactTerms(win,flash,expectedCount=2){
+ const geometry=await win.locator('.term-list').evaluate(el=>{
+  const rect=node=>{const r=node.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,scroll:node.scrollWidth,client:node.clientWidth}}
+  const parent=el.closest('.term-scroll'),css=getComputedStyle(parent),available=parent.clientWidth-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight)
+  return {available,list:rect(el),cards:[...el.querySelectorAll('.term-card')].map(rect),date:rect(el.querySelector('.term-date')),columns:getComputedStyle(el).gridTemplateColumns}
+ })
+ const {available,list,cards,date}=geometry,message='Compact Terms geometry '+JSON.stringify({flash,geometry})
+ assert.equal(cards.length,expectedCount,message)
+ assert.ok(Math.abs(list.width-available)<=2&&Math.abs(cards[0].left-list.left)<=1,message)
+ assert.ok(Math.abs(date.width-list.width)<=1,message)
+ if(available>=(flash?350:480)){
+  assert.ok(geometry.columns.split(' ').length>=2,message)
+  if(cards.length>1)assert.ok(Math.abs(cards[0].top-cards[1].top)<=1&&cards[0].right<=cards[1].left,message)
+ }else if(cards.length>1)assert.ok(cards[1].top>=cards[0].bottom-1,message)
+ for(const card of cards) assert.ok(card.scroll<=card.client+1&&card.width<=(flash?340:440)+1,message)
+}
+async function assertConceptFields(win){
+ const g=await win.locator('.concept-entry-fields').evaluate(el=>{
+  const box=n=>{const b=n.getBoundingClientRect();return {left:b.left,right:b.right,top:b.top,bottom:b.bottom,width:b.width}}
+  const [text,topic,required]=[...el.children],editor=el.closest('.concept-entry-editor'),style=getComputedStyle(editor),width=editor.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)
+  return {width,text:box(text),topic:box(topic),memory:box(required),fieldset:box(el),scroll:el.scrollWidth,client:el.clientWidth}
+ })
+ const {width,text,topic,memory,fieldset}=g,message='Concept field geometry '+JSON.stringify(g)
+ assert.ok(g.scroll<=g.client+1,message)
+ assert.ok(topic.top>=text.bottom-1&&Math.abs(text.left-topic.left)<=1,message)
+ if(width>=600){
+  assert.ok(Math.abs(memory.top-text.top)<=1&&Math.abs(memory.bottom-topic.bottom)<=1&&memory.left>=text.right-1,message)
+ }else assert.ok(memory.top>=topic.bottom-1&&Math.abs(memory.width-fieldset.width)<=2,message)
 }
 async function checks(label,controls,{win,flow=false,modal=false,sticky=false}={}){
  phase=label
@@ -156,6 +186,7 @@ async function checks(label,controls,{win,flow=false,modal=false,sticky=false}={
   else if(win)await settleWindow(win,v)
   phase=label+' '+v.width
   if(modal)await assertTermGrid(v)
+  if(label==='Concept editor')await assertConceptFields(win)
   if(flow){
    const back=btn(win,'Back to code')
    if(await back.isVisible()){await measure(back,'Back to code');await back.click()}
@@ -201,7 +232,7 @@ try{
  await page.goto(url);await page.locator('#files').waitFor();assert.equal(await page.locator('#files [data-file-id]').count(),0)
  const red=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=32;c.height=32;const g=c.getContext('2d');g.fillStyle='#f02040';g.fillRect(0,0,32,32);return c.toDataURL('image/png').split(',')[1]})
  fixture.assets.push({id:'flash-raster',name:'qa-flash-raster.png',mime:'image/png',data:red})
- await openDesktopActions(page);await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click()
+ await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
  const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await btn(backup,'Import JSON backup').click();await (await chooser).setFiles({name:'touch-fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))})
  const replace=page.getByRole('dialog',{name:'Replace this desktop?'});await replace.waitFor();await btn(replace,'Replace').click()
  await btn(page,'QA Notes.notes — Notes File').waitFor()
@@ -244,7 +275,27 @@ try{
  await checks('Note editor', [['Note title',win.getByRole('textbox',{name:'Note title'}),{font:true}],['Save note',btn(win,'Save note')],['Cancel note editing',btn(win,'Cancel note editing')],...await richControls(win)],{win})
  await btn(win,'Cancel note editing').click();await close(win)
 
- win=await open('terms','QA Terms.terms','Terms File');for(const v of viewports){await viewport(v);await shellGeometry(win,'Terms window '+v.width,v)}await viewport(viewports[1]);await btn(win,'Add term').click()
+ win=await open('terms','QA Terms.terms','Terms File');for(const v of viewports){await viewport(v);await shellGeometry(win,'Terms window '+v.width,v)
+  await win.locator('.term-card').nth(1).waitFor();await assertCompactTerms(win,false)
+  await win.getByRole('switch',{name:'Flashcard mode'}).check();await win.locator('.term-list-flash').waitFor();await assertCompactTerms(win,true)
+  await win.getByRole('switch',{name:'Flashcard mode'}).uncheck();await win.locator('.term-list:not(.term-list-flash)').waitFor()
+ }
+ // Exact wide-window repro: one result must remain a compact left-aligned card.
+ await viewport({width:1365,height:768,top:0,right:0,bottom:0,left:0})
+ await win.locator('.lights button[aria-label="Maximize / restore window"]').click()
+ await page.locator('.window.maximized[data-entry-id="terms"]').waitFor()
+ await win.getByRole('searchbox',{name:'Search terms'}).fill(longQuestion)
+ await win.locator('.term-card[data-card-id="long-term"]').waitFor()
+ await win.locator('.term-card').nth(1).waitFor({state:'detached'})
+ await assertCompactTerms(win,false,1)
+ await win.getByRole('switch',{name:'Flashcard mode'}).check()
+ await win.locator('.term-list-flash').waitFor()
+ await assertCompactTerms(win,true,1)
+ await win.getByRole('switch',{name:'Flashcard mode'}).uncheck()
+ await win.getByRole('searchbox',{name:'Search terms'}).fill('')
+ await win.locator('.term-card').nth(1).waitFor()
+ await win.locator('.lights button[aria-label="Maximize / restore window"]').click()
+ await viewport(viewports[1]);await btn(win,'Add term').click()
  const term=page.getByRole('dialog',{name:'Add term'});await term.waitFor()
  await term.getByRole('textbox',{name:'Text',exact:true}).fill('தமிழ் term');await term.getByRole('textbox',{name:'Memory Trick',exact:true}).fill('தமிழ் memory')
  await checks('Terms editor',[['Close term editor',btn(term,'Close term editor')],['Minimize Terms window',btn(term,'Minimize Terms window')],['Term Text',term.getByRole('textbox',{name:'Text',exact:true}),{font:true}],['Term Meaning',term.getByRole('textbox',{name:'Meaning',exact:true}),{font:true}],['Term Memory Trick',term.getByRole('textbox',{name:'Memory Trick',exact:true}),{font:true}],['Meaning chip',btn(term,'Meaning')],['Save term',btn(term,'Save')],['Cancel term',btn(term,'Cancel')],...await richControls(term)],{win,modal:true})

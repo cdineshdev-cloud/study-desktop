@@ -341,7 +341,7 @@ async function nativeTrashFocus(page,scope){
  await btn(move,'Move to Trash').press('Enter');await move.waitFor({state:'detached'});await tile.waitFor({state:'detached'})
  const desktop=page.locator('#desktop .finder-desktop[role="region"]'),trashButton=await wait(btn(desktop,'Trash'))
  await trashButton.focus();await page.keyboard.press('Enter')
- const trash=await wait(page.getByRole('dialog',{name:'Trash',exact:true})),opener=await wait(btn(trash,'Permanently delete Trash focus QA')),closeTrash=btn(trash,'Close dialog')
+ const trash=await wait(page.getByRole('region',{name:'Trash',exact:true})),opener=await wait(btn(trash,'Permanently delete Trash focus QA')),closeTrash=btn(trash,'Close window')
  const openConfirm=async()=>{
   await opener.focus();await page.keyboard.press('Enter')
   return wait(page.getByRole('dialog',{name:'Permanently delete?',exact:true}))

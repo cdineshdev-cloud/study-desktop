@@ -1,4 +1,4 @@
-import {openDesktopActions} from '../desktop-actions-helper.mjs'
+import {openNewFiles,openDesktopActions} from '../desktop-actions-helper.mjs'
 /** Synthetic actual Chromium Notes visual export gate. No user data. */
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
@@ -22,7 +22,7 @@ try{
  await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000})
  await context.setOffline(true)
  const offline=await page.reload();assert.ok(offline?.ok()&&offline.fromServiceWorker());assertVercelFrameHeaders(offline.headers());await page.locator('#desktop .finder-desktop[role="region"]').waitFor()
- await openDesktopActions(page);await page.getByRole('menuitem',{name:'New Notes File (.notes)',exact:true}).click()
+ await openDesktopActions(page);await page.getByRole('menuitem',{name:await openNewFiles(page,'New Notes File (.notes)'),exact:true}).click()
  const d=page.locator('dialog[open]');await d.locator('input[name=name]').fill('Export fixture');await d.getByRole('button',{name:'Create',exact:true}).click();await d.waitFor({state:'hidden'})
  await btn(page,'New note').click();await page.getByRole('textbox',{name:'Note title',exact:true}).fill('தமிழ் Study')
  const editor=page.locator('.editor.tiptap');await editor.waitFor();await editor.evaluate(el=>el.editor.commands.setContent('<h2>தமிழ் heading</h2><p>தமிழ்மொழி வாழ்க</p><p><strong>Bold</strong> <em>italic</em></p><table><tbody><tr><th><p>Term</p></th><td><p>தமிழ்</p></td></tr></tbody></table><p><a href="https://example.invalid/private">External reference</a></p>',{emitUpdate:true}))

@@ -1,7 +1,7 @@
 import {collectionFilename} from './entry-model';
 const B=16384,SHARD=1024,MAX_DOCS=100100,MAX_CHARS=4096,MAX_RAW=32768,MAX_GRAMS=512,MAX_BYTES=32*1024*1024,MAX_RECORDS=150000,MAX_UNCOVERED=1024,MAX_CANDIDATES=2048,MAX_DIRTY=256;
 const norm=s=>s.normalize().trim().toLowerCase();
-function projection(x){const html=x.html||'';if([x.name,x.label,x.answer,x.trick,html].some(v=>typeof v==='string'&&v.length>MAX_RAW))return null;const stripped=html.replace(/<[^>]*>/g,' ').replace(/[\r\n]+/g,' ');if(/[&<\0]/.test(stripped))return null;const text=norm([x.name,collectionFilename(x.name,x.type),x.label,x.answer,x.trick,stripped].join(' '));return text.length>MAX_CHARS?null:text}
+function projection(x){const html=x.html||'';if([x.name,x.type==='folder'?undefined:x.label,x.answer,x.trick,html].some(v=>typeof v==='string'&&v.length>MAX_RAW))return null;const stripped=html.replace(/<[^>]*>/g,' ').replace(/[\r\n]+/g,' ');if(/[&<\0]/.test(stripped))return null;const text=norm([x.name,collectionFilename(x.name,x.type),x.type==='folder'?undefined:x.label,x.answer,x.trick,stripped].join(' '));return text.length>MAX_CHARS?null:text}
 const hash=(a,b,c)=>(Math.imul(a,0x9e3779b1)^Math.imul(b,0x85ebca6b)^Math.imul(c,0xc2b2ae35))&(B-1);
 function grams(s,stamps,mark,max=Infinity){const out=[];let a=-1,b=-1;for(const char of s){const c=char.codePointAt(0);if(a>=0){const h=hash(a,b,c);if(stamps[h]!==mark){stamps[h]=mark;out.push(h);if(out.length>max)return null}}a=b;b=c}return out}
 function pack(list){const out=new Uint8Array(list.length*2);let at=0,prev=0;for(const n of list){let delta=n-prev;prev=n;while(delta>=128){out[at++]=(delta&127)|128;delta>>>=7}out[at++]=delta}return out.slice(0,at)}

@@ -1,4 +1,4 @@
-import {openDesktopActions} from '../desktop-actions-helper.mjs'
+import {closeSettingsWindow,openNewFiles,openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 import {legacyCommitted,saveLegacyDraft} from './manual-legacy-save.mjs'
 /** Actual Chromium A -> interrupted B -> valid B service-worker update safety.
  * Only localhost, synthetic learning content, disposable persistent profile.
@@ -104,7 +104,7 @@ async function ready(page,version,count){
 }
 async function named(page,name){await page.waitForFunction(n=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')===n,name);return active(page)}
 async function createRoot(page,kind,name,displayName=name){
- await openDesktopActions(page);await page.getByRole('menuitem',{name:'New '+kind,exact:true}).click()
+ await openDesktopActions(page);await page.getByRole('menuitem',{name:await openNewFiles(page,'New '+kind),exact:true}).click()
  const dlg=page.locator('dialog[open]');await dlg.locator('input[name=name]').fill(name);await click(dlg,'Create');await dlg.waitFor({state:'hidden'});return named(page,displayName)
 }
 async function openRoot(page,name,kind){await (await wait(btn(page,name+' — '+kind))).dblclick();return named(page,name)}
@@ -347,11 +347,11 @@ try{
  ;({context,page}=await launch());await navigate(page);const after=await ready(page,versionB,assetsB.length)
  assert.equal(await btn(page,'Update ready').count(),0,'Waiting cue persists after new B activation')
  await openDesktopActions(page)
- await page.getByRole('menuitem',{name:'Change Wallpaper / Appearance',exact:true}).click()
+ await openSettingsTile(page,'Display & Offline')
  const afterAppearance=page.locator('dialog[open]')
  await afterAppearance.getByText('Active app version: '+revB,{exact:true}).waitFor()
  assert.equal(await afterAppearance.getByText('Active app version: '+revA,{exact:true}).count(),0,'Obsolete A revision still shown after natural activation')
- await click(afterAppearance,'Close dialog');await afterAppearance.waitFor({state:'hidden'})
+ await click(afterAppearance,'Close dialog');await afterAppearance.waitFor({state:'hidden'});await closeSettingsWindow(page)
  await assertShell(page,versionB,assetsB.length)
  console.log('PWA_ACTIVE_B_VERSION_PASS '+revB)
  assert.ok(!after.caches.includes(versionA),'Obsolete A cache not cleaned after successful activation')

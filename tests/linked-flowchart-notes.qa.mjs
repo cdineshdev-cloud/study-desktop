@@ -109,12 +109,44 @@ try{
  const missing=await m.prepareNoteExport(m.get(saved.id));assert.equal(missing.article.querySelectorAll('img').length,0);assert.equal(missing.nonVisual,2);assert.match(missing.article.textContent,/Linked flowchart unavailable/)
  await m.patch(localFile.id,{trash:undefined});await until(()=>reader().querySelectorAll('.linked-flowchart img').length===2,'restored ancestor previews')
  assert.equal(m.get(saved.id).html,html);console.log('PASS actual Notes picker local-first/global search, two links, Cancel/Save, stable rename/move, committed-only update, Trash/restore, preview-only single/full export')
+ // Duplicating a complete folder should preserve its internal modern
+ // flowchart relationships, just as linked stickies follow copied notes.
+ const externalDiagram={...m.fresh('flowchart',remoteFile.id,'External diagram'),answer:'flowchart LR\n A[External source] --> B[Review]'}
+ const internalMarker='<figure data-flowchart="'+localDiagram.id+'"></figure>'
+ const crossHtml='<p>தமிழ் <strong>formatted</strong> text</p><pre><code>'+localDiagram.id+'</code></pre>'+internalMarker+'<figure data-flowchart="'+externalDiagram.id+'"></figure>'
+ const cross={...m.fresh('note',notes.id,'Mixed links'),html:crossHtml}
+ await m.put(externalDiagram,cross)
+ // Fail after the copied records were written into the transaction: the
+ // old records and all original references must still be exactly intact.
+ const beforeCopy=await m.db.entries.count(),beforeAssets=await m.db.assets.count()
+ const originalBulkPut=m.db.entries.bulkPut.bind(m.db.entries)
+ m.db.entries.bulkPut=async rows=>{await originalBulkPut(rows);throw Error('synthetic copy transaction failure')}
+ try{await assert.rejects(m.transfer([local.id],'',true),/synthetic copy transaction failure/)}finally{m.db.entries.bulkPut=originalBulkPut}
+ assert.equal(await m.db.entries.count(),beforeCopy);assert.equal(await m.db.assets.count(),beforeAssets);assert.equal(m.items.size,beforeCopy)
+ assert.equal((await m.db.entries.get(saved.id)).html,html);assert.equal((await m.db.entries.get(cross.id)).html,crossHtml)
+ const duplicated=await m.transfer([local.id],'',true),copiedRoot=duplicated.find(x=>!x.parentId&&x.type==='folder'),copiedNotes=duplicated.find(x=>x.parentId===copiedRoot.id&&x.type==='notes'),copiedFile=duplicated.find(x=>x.parentId===copiedRoot.id&&x.type==='flowcharts')
+ const copiedLocal=duplicated.find(x=>x.parentId===copiedFile.id&&x.name===localDiagram.name),copiedRemote=duplicated.find(x=>x.parentId===copiedFile.id&&x.name==='Renamed diagram')
+ const copiedNote=duplicated.find(x=>x.parentId===copiedNotes.id&&x.name===saved.name),copiedCross=duplicated.find(x=>x.parentId===copiedNotes.id&&x.name===cross.name)
+ assert.ok(copiedNote&&copiedCross&&copiedLocal&&copiedRemote)
+ const expectedCopy=html.replaceAll(localDiagram.id,copiedLocal.id).replaceAll(remoteDiagram.id,copiedRemote.id),expectedCross=crossHtml.replace(internalMarker,'<figure data-flowchart="'+copiedLocal.id+'"></figure>')
+ assert.equal((await m.db.entries.get(copiedNote.id)).html,expectedCopy,'internal diagrams must follow the copied folder')
+ assert.equal((await m.db.entries.get(copiedCross.id)).html,expectedCross,'only the copied target moves; original external ID and rich text are preserved')
+ assert.equal((await m.db.entries.get(saved.id)).html,html);assert.equal((await m.db.entries.get(cross.id)).html,crossHtml)
+ const only=await m.transfer([cross.id],notes.id,true);assert.equal((await m.db.entries.get(only[0].id)).html,crossHtml,'copying only the note retains its original external references')
+ await m.patch(localFile.id,{trash:Date.now()})
+ const copiedExport=await m.prepareNoteExport(m.get(copiedNote.id));assert.equal(copiedExport.article.querySelectorAll('img').length,2,'copied diagrams still render after original collection is trashed')
+ await m.patch(localFile.id,{trash:undefined})
+ // The same internal relationship also spans separately selected roots.
+ const multi=await m.transfer([notes.id,localFile.id],remote.id,true),multiNotes=multi.find(x=>x.type==='notes'),multiFile=multi.find(x=>x.type==='flowcharts')
+ const multiNote=multi.find(x=>x.parentId===multiNotes.id&&x.name===saved.name),multiLocal=multi.find(x=>x.parentId===multiFile.id&&x.name===localDiagram.name),multiRemote=multi.find(x=>x.parentId===multiFile.id&&x.name==='Renamed diagram')
+ assert.equal((await m.db.entries.get(multiNote.id)).html,html.replaceAll(localDiagram.id,multiLocal.id).replaceAll(remoteDiagram.id,multiRemote.id))
+ console.log('PASS duplicated folder remaps internal linked flowcharts, leaves external and source refs exact, and exports independently of original')
  unmount();unmount=undefined
- const archive=await m.makeBackup(),parquet=await m.decodeParquet(new Blob([m.encodeParquet(archive)]));assert.equal(parquet.entries.find(x=>x.id===saved.id).html,html)
+ const archive=await m.makeBackup(),parquet=await m.decodeParquet(new Blob([m.encodeParquet(archive)]));assert.equal(parquet.entries.find(x=>x.id===saved.id).html,html);assert.equal(parquet.entries.find(x=>x.id===copiedNote.id).html,expectedCopy)
  const frozen=await m.freezePortableSnapshot(),source=await m.sourceFromFrozenIdb(frozen.connection,frozen.check),writer={chunks:[],write(x){this.chunks.push(new Uint8Array(x))},close(){},abort(){this.chunks=[]}}
  try{await m.exportSdesk(source,writer)}finally{frozen.release()}
  const staging=new m.IdbSdeskStage({htmlRefs:m.portableHtmlRefs,enforceQuota:false})
- try{const report=await m.importSdesk(new Blob(writer.chunks),staging);assert.equal(report.verified,true);assert.equal((await staging.get('entries',saved.id)).html,html)}finally{await staging.dispose()}
- const json=await m.readBackup(new File([JSON.stringify(archive)],'linked.json',{type:'application/json'}));await json.restore();assert.equal((await m.db.entries.get(saved.id)).html,html)
+ try{const report=await m.importSdesk(new Blob(writer.chunks),staging);assert.equal(report.verified,true);assert.equal((await staging.get('entries',saved.id)).html,html);assert.equal((await staging.get('entries',copiedNote.id)).html,expectedCopy)}finally{await staging.dispose()}
+ const json=await m.readBackup(new File([JSON.stringify(archive)],'linked.json',{type:'application/json'}));await json.restore();assert.equal((await m.db.entries.get(saved.id)).html,html);assert.equal((await m.db.entries.get(copiedCross.id)).html,expectedCross)
  console.log('PASS exact JSON restore / Parquet / SDESK export+verified staged import retain both linked marker IDs; no fake asset data')
 }finally{unmount?.();for(const w of workers)w.terminate();m?.db.close();dom.window.close();globalThis.fetch=realFetch;await rm(bundleDir,{recursive:true,force:true});console.log({started,terminated})}

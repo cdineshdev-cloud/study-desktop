@@ -116,11 +116,12 @@ export function modal(name:string,body:Body,submit?:string,action?:(data:FormDat
   root.unmount();el.remove()
   // A successful nested action can remove its invoking control (including
   // immediately *after* the browser implicitly restores it). Callers may
-  // designate a stable control in the surviving topmost dialog. Never steal
+  // designate a stable control in the surviving topmost dialog or active window. Never steal
   // a newer user focus, and never use the success target on Cancel/Escape.
   if(submitted&&focusAfterSubmit?.isConnected&&!focusAfterSubmit.matches(':disabled')){
    const owner=focusAfterSubmit.closest('dialog[open]'),top=Array.from(document.querySelectorAll('dialog[open]')).at(-1)
-   if(owner&&top===owner&&(needsRestore||active===previous||active===owner)){focusAfterSubmit.focus({preventScroll:true});return}
+   const activeWindow=!top&&focusAfterSubmit.closest('.window.active:not([hidden])')
+   if(((owner&&top===owner)||activeWindow)&&(needsRestore||active===previous||active===owner||active===activeWindow)){focusAfterSubmit.focus({preventScroll:true});return}
   }
   if(needsRestore&&previous?.isConnected)previous.focus({preventScroll:true})
  };root.render(<Form/>);return close

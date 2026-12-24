@@ -1,4 +1,4 @@
-import {openDesktopActionsDOM} from './desktop-actions-helper.mjs'
+import {openDesktopActionsDOM,openSettingsTileDOM} from './desktop-actions-helper.mjs'
 /** Actual React Appearance UI and synthetic IndexedDB; no real data or backup operations. */
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
@@ -42,8 +42,8 @@ const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+l
 async function click(label,scope=document){if(label==='Desktop actions'){openDesktopActionsDOM();await new Promise(r=>setTimeout(r,50));return}(await until(()=>button(label,scope),label)).click();await wait(50)}
 const dialog=()=>document.querySelector('dialog[open]')
 async function appearance(){
- await click('Desktop actions');(await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent==='Change Wallpaper / Appearance'),'Appearance menu')).click()
- return until(()=>dialog()?.getAttribute('aria-label')==='Appearance'&&dialog(),'Appearance dialog')
+ await click('Desktop actions');await openSettingsTileDOM('Themes',until)
+ return until(()=>dialog()?.getAttribute('aria-label')==='Themes'&&dialog(),'Themes dialog')
 }
 const select=(form,value)=>form.querySelector('input[name=theme][value='+JSON.stringify(value)+']').click()
 async function apply(form){(await until(()=>[...form.querySelectorAll('button')].find(x=>x.textContent==='Apply'&&!x.disabled),'Apply')).click();await until(()=>!form.isConnected,'applied')}

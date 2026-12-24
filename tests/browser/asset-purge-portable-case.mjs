@@ -1,4 +1,4 @@
-import {openDesktopActions} from '../desktop-actions-helper.mjs'
+import {closeSettingsWindow,openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 /** Native Chromium exact portable legacy archive round trip, followed by actual Trash UI purge and restore. */
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
@@ -72,7 +72,7 @@ try{
  assert.deepEqual(before.entries,rows.slice().sort((a,b)=>a.id.localeCompare(b.id)))
  assert.equal(before.assets.length,3);for(const asset of before.assets)assert.equal(asset.base64,base64)
  const openBackup=async()=>{
-  await openDesktopActions(page);await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click()
+  await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
   const d=page.getByRole('dialog',{name:'Backups & storage',exact:true});await d.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}).waitFor();return d
  }
  // Use the existing supported OPFS/download fallback (browser save picker
@@ -85,7 +85,7 @@ try{
  const archive=await readFile(await file.path());assert.equal(archive.subarray(0,8).toString(),'SDESK01\n')
  await dlg.getByText(/Temporary backup prepared\. Download offered/).waitFor()
  assert.ok(workerUrls.some(u=>new URL(u).pathname.endsWith('/backup-worker.js')))
- await btn(dlg,'Close dialog').click();await dlg.waitFor({state:'hidden'})
+ await btn(dlg,'Close dialog').click();await dlg.waitFor({state:'hidden'});await closeSettingsWindow(page)
  dlg=await openBackup();const importStart=workerUrls.length
  const picker=page.waitForEvent('filechooser');await btn(dlg,'Import Study Desktop backup').click()
  await (await picker).setFiles({name:'legacy-attributes.dc',mimeType:'application/octet-stream',buffer:archive})
@@ -98,7 +98,7 @@ try{
  const restored=await snapshot(page);assert.notEqual(restored.dbName,before.dbName)
  assert.deepEqual(restored.entries,before.entries);assert.deepEqual(restored.assets,before.assets)
  await btn(desktop(page),'Trash').click()
- const trash=page.getByRole('dialog',{name:'Trash',exact:true});await trash.waitFor()
+ const trash=page.getByRole('region',{name:'Trash',exact:true});await trash.waitFor()
  async function purge(entry){
   const trigger=btn(trash,'Permanently delete '+entry.name);await trigger.click()
   const confirm=page.getByRole('dialog',{name:'Permanently delete?',exact:true});await confirm.waitFor()
@@ -116,7 +116,7 @@ try{
  const byId=id=>afterUnique.entries.find(x=>x.id===id)
  assert.deepEqual(byId(keepUpper.id),keepUpper)
  assert.equal(byId(keepMixed.id).html,keepMixed.html);assert.ok(!byId(keepMixed.id).trash)
- await btn(trash,'Close dialog').click();await trash.waitFor({state:'hidden'})
+ await btn(trash,'Close window').click();await trash.waitFor({state:'hidden'})
  // Native browser decodes both exact restored asset streams after purge.
  const decode=await page.evaluate(async(ids)=>{
   const pointer=JSON.parse(localStorage.getItem('study.desktop.active-library.v1'))

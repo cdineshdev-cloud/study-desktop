@@ -17,8 +17,8 @@ async function create(page,name){
  const d=page.locator('dialog[open]');await d.locator('input[name=name]').fill(name);await btn(d,'Create').click();await d.waitFor({state:'hidden'});await page.locator('#desktop .finder-desktop[role="region"]').focus()
 }
 async function sort(page,value){
- await openDesktopActions(page);await page.getByRole('menuitem',{name:'Sort by…',exact:true}).click()
- const d=page.locator('dialog[open]');await d.locator('select[name=sort]').selectOption(value);await btn(d,'Apply').click();await d.waitFor({state:'hidden'});await page.waitForFunction(value=>document.querySelector('.finder-desktop').dataset.sort===value,value);await page.locator('#desktop .finder-desktop[role="region"]').focus()
+ await openDesktopActions(page);await page.getByRole('menuitem',{name:'Sort by',exact:true}).click()
+ await page.getByRole('menu',{name:'Sort by',exact:true}).getByRole('menuitem',{name:value,exact:true}).click();await page.waitForFunction(value=>document.querySelector('.finder-desktop').dataset.sort===value,value);await page.locator('#desktop .finder-desktop[role="region"]').focus()
 }
 async function snapshot(page){
  return page.evaluate(async()=>{

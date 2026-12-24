@@ -1,4 +1,4 @@
-import {openDesktopActions} from '../desktop-actions-helper.mjs'
+import {openNewFiles,openDesktopActions} from '../desktop-actions-helper.mjs'
 /** Native offline modern-note Image choice and confirmed crop gate. */
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
@@ -25,7 +25,7 @@ try{
  await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000})
  // First offline boot readiness, then create only synthetic modern Notes.
  await context.setOffline(true)
- await openDesktopActions(page);await page.getByRole('menuitem',{name:'New Notes File (.notes)',exact:true}).click()
+ await openDesktopActions(page);await page.getByRole('menuitem',{name:await openNewFiles(page,'New Notes File (.notes)'),exact:true}).click()
  const name=page.locator('dialog[open]');await name.locator('input[name=name]').fill('QA image choice');await btn(name,'Create').click();await name.waitFor({state:'hidden'})
  const win=page.locator('.window.active:not([hidden])');await win.waitFor({state:'visible'})
  await btn(win,'New note').click();await win.getByRole('textbox',{name:'Note title',exact:true}).fill('Exact crop')

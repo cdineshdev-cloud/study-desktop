@@ -54,8 +54,8 @@ try{
  await m.put(rowA,rowB,survivor)
  const desktopTrash=btn(desktop,'Trash')
  focusClick(desktopTrash)
- const trash=await until(()=>document.querySelector('dialog[open][aria-label="Trash"]'),'Trash')
- const closeTrash=btn(trash,'Close dialog')
+ const trash=await until(()=>document.querySelector('.window[data-system-window="Trash"]'),'Trash')
+ const closeTrash=btn(trash,'Close window')
  assert.ok(closeTrash)
  async function confirm(name){
   const origin=btn(trash,'Permanently delete '+name)
@@ -90,14 +90,14 @@ try{
  deliver(dialog)
  console.log('TRASH_SUCCESS_FOCUS',document.activeElement?.getAttribute('aria-label'),document.activeElement?.tagName)
  assert.ok(document.activeElement===closeTrash,'successful deletion must focus surviving Trash close control')
- assert.ok(trash.open)
+ assert.ok(trash.isConnected&&!trash.hidden)
  // Do not steal focus from a newer deliberate surviving control acquired
  // after native close but before its delayed event.
  ;({dialog,origin}=await confirm(rowB.name));confirmAction(dialog)
  await until(()=>!dialog.open&&!origin.isConnected&&closeQueue.some(e=>e.dialog===dialog),'second delete / pending close')
  const surviving=btn(trash,'Restore '+survivor.name);surviving.focus();assert.equal(document.activeElement,surviving)
  deliver(dialog);assert.equal(document.activeElement,surviving)
- assert.ok(trash.open);assert.ok(await m.db.entries.get(survivor.id))
+ assert.ok(trash.isConnected&&!trash.hidden);assert.ok(await m.db.entries.get(survivor.id))
  console.log('PASS later surviving focus is never stolen by delayed confirmation close')
  // Native close may restore the soon-to-be-removed opener before React's
  // update. Use an actual nested common modal and remove only a synthetic
@@ -112,6 +112,6 @@ try{
  assert.equal(implicitConnected,true,'native implicit restoration had a connected origin at close')
  assert.ok(document.activeElement===closeTrash,'successful early close must focus surviving control')
  immediate=false
- focusClick(closeTrash);deliver(trash);assert.equal(document.activeElement,desktopTrash)
+ focusClick(closeTrash);await until(()=>!trash.isConnected,'Trash closed');await until(()=>document.activeElement===desktopTrash,'desktop Trash focus restored');assert.equal(document.activeElement,desktopTrash)
  console.log('PASS successful early implicit restoration redirects before opener disappears; parent close returns to desktop Trash')
 }finally{m?.db.close();dom.window.close();await rm(dir,{recursive:true,force:true})}

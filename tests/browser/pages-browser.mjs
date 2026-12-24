@@ -1,4 +1,4 @@
-import {openDesktopActions} from '../desktop-actions-helper.mjs'
+import {openNewFiles,openDesktopActions} from '../desktop-actions-helper.mjs'
 import {legacyCommitted,saveLegacyDraft} from './manual-legacy-save.mjs'
 import {seedLegacyNote} from './legacy-note-fixture.mjs'
 /** Chromium browser E2E against /study-desktop/ using disposable on-disk profiles. */
@@ -54,7 +54,7 @@ async function create(page,kind,name,root=false){
  }
  if(kind==='Flashcard File')kind='Terms File (.terms)'
  if(root)await openDesktopActions(page);else await click(active(page),'Create item')
- await page.getByRole('menuitem',{name:'New '+kind,exact:true}).click()
+ await page.getByRole('menuitem',{name:await openNewFiles(page,'New '+kind),exact:true}).click()
  const dlg=page.locator('dialog[open]')
  await dlg.locator('input[name=name]').fill(name)
  await click(dlg,'Create')

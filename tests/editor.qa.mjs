@@ -121,6 +121,79 @@ try{
    assert.match(ed.getHTML(),new RegExp('data-media="'+kind+'"'));assert.equal(surface().querySelector('audio[src],video[src],iframe'),null)
   }
  })
+ await test('Keyboard shrink in a long focused editor reveals obscured caret, not the oversized whole editor',async()=>{
+  // JSDOM supplies actual mounted RichEditor, focus, selection, resize event
+  // and scrollTop; only missing visual-viewport/geometry is synthetic.
+  const vv=new dom.window.EventTarget();vv.height=720;vv.offsetTop=0
+  const width=Object.getOwnPropertyDescriptor(window,'innerWidth'),visual=Object.getOwnPropertyDescriptor(window,'visualViewport')
+  Object.defineProperty(window,'innerWidth',{configurable:true,value:390})
+  Object.defineProperty(window,'visualViewport',{configurable:true,value:vv})
+  const html='<p>'+('தமிழ் line '.repeat(150))+'</p>'
+  try{
+   render('keyboard-caret',html)
+   await until(()=>surface()?.textContent.includes('தமிழ் line'))
+   const el=surface(),ed=el.editor,scroller=el.parentElement
+   assert.ok(scroller.classList.contains('editor-surface'))
+   // A tall ProseMirror box spans the scrollport. Native nearest alignment
+   // does not scroll it when both edges are outside the viewport.
+   Object.defineProperty(scroller,'offsetParent',{value:document.body})
+   Object.defineProperty(scroller,'clientHeight',{value:620})
+   Object.defineProperty(scroller,'scrollHeight',{value:1800})
+   scroller.style.overflowY='auto';scroller.scrollTop=100
+   scroller.getBoundingClientRect=()=>new DOMRect(0,80,390,620)
+   el.getBoundingClientRect=()=>new DOMRect(0,80-scroller.scrollTop,390,1800)
+   let caretBase=690,lookups=0,wholeEditorCalls=0
+   ed.view.coordsAtPos=(position)=>{lookups++;assert.equal(position,ed.state.selection.head);return {left:20,right:20,top:caretBase-scroller.scrollTop,bottom:caretBase-scroller.scrollTop+20}}
+   // Focus real TipTap without altering selection; then install no-op nearest
+   // model for a box already spanning its scrolling viewport.
+   el.focus();await sleep(40);assert.equal(document.activeElement,el)
+   const selection=ed.state.selection.toJSON(),original=ed.getHTML()
+   el.scrollIntoView=()=>{wholeEditorCalls++}
+   const resize=async(height)=>{vv.height=height;vv.dispatchEvent(new Event('resize'));await sleep(80)}
+   vv.offsetTop=35;await resize(380)
+   assert.ok(lookups>0,'focused caret checked on shrink')
+   assert.ok(caretBase-scroller.scrollTop+20<=415,'hidden caret must be revealed inside offset visual viewport')
+   assert.equal(wholeEditorCalls,0,'oversized whole-box nearest scroll does not reveal this caret')
+   const kept=scroller.scrollTop
+   await resize(720);assert.equal(scroller.scrollTop,kept,'expansion must not adjust scroll')
+   caretBase=kept+200;await resize(380);assert.equal(scroller.scrollTop,kept,'visible caret must remain undisturbed')
+   await resize(720);caretBase=kept-20;await resize(380)
+   assert.ok(caretBase-scroller.scrollTop>=80,'caret above the scrollport must also be revealed')
+   await resize(720);el.blur();scroller.scrollTop=100;caretBase=690;await resize(380)
+   assert.equal(scroller.scrollTop,100,'background editor cannot scroll')
+   assert.deepEqual(ed.state.selection.toJSON(),selection);assert.equal(ed.getHTML(),original)
+   // Collection editors can have an outer scrollable workspace in addition
+   // to the editor-surface scrollport. A middle scrollport that already fits
+   // the newly revealed caret must not prevent an outer clipped one moving.
+   vv.height=720
+   root.render(createElement('div',{id:'qa-outer-scroll',style:{overflowY:'auto'}},createElement('div',{id:'qa-middle-scroll',style:{overflowY:'auto'}},createElement(RichEditor,{key:'nested-keyboard',initial:'<p>'+('Nested தமிழ் '.repeat(150))+'</p>',onChange:h=>latest=h}))))
+   await until(()=>surface()?.textContent.includes('Nested தமிழ்'))
+   const nested=surface(),nestedEditor=nested.editor,inner=nested.parentElement,middle=document.getElementById('qa-middle-scroll'),outer=document.getElementById('qa-outer-scroll')
+   const geometry=(node,height,full,rect)=>{Object.defineProperty(node,'clientHeight',{value:height});Object.defineProperty(node,'scrollHeight',{value:full});node.getBoundingClientRect=rect}
+   Object.defineProperty(inner,'offsetParent',{value:document.body});inner.style.overflowY='auto';inner.scrollTop=100;middle.scrollTop=20;outer.scrollTop=0
+   geometry(outer,250,1200,()=>new DOMRect(0,80,390,250))
+   geometry(middle,600,1200,()=>new DOMRect(0,100-outer.scrollTop,390,600))
+   geometry(inner,620,1800,()=>new DOMRect(0,100-middle.scrollTop-outer.scrollTop,390,620))
+   nested.getBoundingClientRect=()=>new DOMRect(0,100-inner.scrollTop-middle.scrollTop-outer.scrollTop,390,1800)
+   const nestedCaretTop=()=>710-inner.scrollTop-middle.scrollTop-outer.scrollTop
+   nestedEditor.view.coordsAtPos=()=>({left:20,right:20,top:nestedCaretTop(),bottom:nestedCaretTop()+20})
+   nested.focus();await sleep(40);assert.equal(document.activeElement,nested)
+   inner.scrollTop=100;middle.scrollTop=20;outer.scrollTop=0 // reset simulated geometry after native focus scroll
+   const nestedSelection=nestedEditor.state.selection.toJSON(),nestedHTML=nestedEditor.getHTML()
+   nested.scrollIntoView=()=>{}
+   await resize(720)
+   assert.equal(outer.scrollTop,0,'outer clipping without keyboard shrink must not scroll')
+   await resize(380)
+   assert.equal(middle.scrollTop,20,'already visible middle scrollport remains unchanged')
+   assert.ok(inner.scrollTop>100,'inner scrollport reveals caret in visual viewport')
+   assert.ok(outer.scrollTop>0&&nestedCaretTop()+20<=330,'outer scrollport must reveal caret despite fitting middle scrollport')
+   assert.deepEqual(nestedEditor.state.selection.toJSON(),nestedSelection);assert.equal(nestedEditor.getHTML(),nestedHTML)
+  }finally{
+   root.render(null);await sleep(60)
+   if(width)Object.defineProperty(window,'innerWidth',width);else delete window.innerWidth
+   if(visual)Object.defineProperty(window,'visualViewport',visual);else delete window.visualViewport
+  }
+ })
  await test('Simulated quota/write exception retains draft for backup and retries safely',async()=>{
   const original=db.entries.put
   db.entries.put=function(){throw new DOMException('Synthetic quota failure','QuotaExceededError')}

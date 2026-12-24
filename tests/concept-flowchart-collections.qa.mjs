@@ -1,4 +1,4 @@
-import {openDesktopActionsDOM} from './desktop-actions-helper.mjs'
+import {openNewFilesDOM,openDesktopActionsDOM,openSettingsTileDOM} from './desktop-actions-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
@@ -91,7 +91,7 @@ const entryWindow=id=>[...document.querySelectorAll('#windows>section[data-entry
 const windowState=()=>JSON.stringify([...document.querySelectorAll('#windows>section')].map(w=>({id:w.dataset.entryId,label:w.getAttribute('aria-label'),active:w.classList.contains('active'),hidden:w.hidden})))
 const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
 async function click(label,scope=document){if(label==='Desktop actions'){openDesktopActionsDOM();await new Promise(r=>setTimeout(r,50));return}const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
-async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
+async function menu(label){label=await openNewFilesDOM(label,until);const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
 const dialog=()=>document.querySelector('dialog[open]')
 function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))}
 async function submit(text){const d=await until(dialog,'dialog');const b=await until(()=>[...d.querySelectorAll('button')].find(x=>x.textContent===text&&!x.disabled),text);b.click();await sleep(60)}
@@ -110,19 +110,21 @@ async function selectFile(file){
  pick.dispatchEvent(new Event('change',{bubbles:true}));await sleep(60)
 }
 async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
-async function backupPanel(){await click('Desktop actions');await menu('Backup & Restore');await until(dialog,'backup panel')}
+async function backupPanel(){await click('Desktop actions');await openSettingsTileDOM('Backup & Restore',until);await until(dialog,'backup panel')}
 
 try{
  await symlink(join(checkout,'node_modules'),join(bundleDir,'node_modules'),'dir')
  await build({entryPoints:[join(checkout,'src/workers/flow-worker.ts')],platform:'node',format:'esm',bundle:true,external:['mermaid'],outfile:workerBundle,logLevel:'error'})
  await writeFile(workerBridge,"import{parentPort}from'node:worker_threads';globalThis.postMessage=x=>parentPort.postMessage(x);let ready=false;const queued=[];parentPort.on('message',data=>ready?globalThis.onmessage({data}):queued.push(data));await import('./flow-worker.mjs');ready=true;for(const data of queued)globalThis.onmessage({data});")
- const harness=`import React,{useState} from 'react';import{createRoot}from'react-dom/client';import{ConceptsCollection}from'./src/features/concepts/concepts-collection';import{FlowchartsCollection}from'./src/features/flowcharts/flowcharts-collection';import{canLeaveCollection,handleCollectionBack}from'./src/desktop/collection-routing';import{init,fresh,put}from'./src/storage/store';export * from './src/storage/store';export * from './src/desktop/collection-routing';export * from './src/backup/parquet';export * from './src/features/media/image-codecs';export * from './src/features/media/image-adaptive';
+ // Collection-focused harness renders the actual documentation component in a separate window and relays the same events. The production shell is independently exercised by system-app-windows.qa.mjs.
+ const harness=`import React,{useState,useEffect} from 'react';import{createRoot}from'react-dom/client';import{ConceptsCollection}from'./src/features/concepts/concepts-collection';import{FlowchartsCollection,FlowchartDocumentation}from'./src/features/flowcharts/flowcharts-collection';import{canLeaveCollection,handleCollectionBack}from'./src/desktop/collection-routing';import{init,fresh,put}from'./src/storage/store';export * from './src/storage/store';export * from './src/desktop/collection-routing';export * from './src/backup/parquet';export * from './src/features/media/image-codecs';export * from './src/features/media/image-adaptive';
  export async function start(){
   await init();const c=fresh('concepts','','QA Concepts'),f=fresh('flowcharts','','QA Flowcharts'),lc={...fresh('concept','','Legacy concept'),label:'legacy topic',html:'<p><strong>Legacy exact</strong></p>',trick:'legacy trick'},lf={...fresh('flowchart','','Legacy flowchart'),answer:'flowchart LR\\n A-->B'};await put(c,f,lc,lf)
-  function Harness(){const [owner,setOwner]=useState(c.id),[childId,setChild]=useState<string|undefined>(),[active,setActive]=useState(true)
+  function Harness(){const [owner,setOwner]=useState(c.id),[childId,setChild]=useState<string|undefined>(),[active,setActive]=useState(true),[docs,setDocs]=useState<any>(null),[docsActive,setDocsActive]=useState(false)
+   useEffect(()=>{const open=(event:Event)=>{setDocs((event as CustomEvent).detail);setDocsActive(true)};window.addEventListener('study-open-flowchart-documentation',open);return()=>window.removeEventListener('study-open-flowchart-documentation',open)},[])
    const route=(next?:string)=>{void canLeaveCollection(owner).then(ok=>{if(ok)setChild(next)})}
    const switchTo=(next:string)=>{void canLeaveCollection(owner).then(ok=>{if(ok){setChild(undefined);setOwner(next)}})}
-   return <><button aria-label="Open concepts" onClick={()=>switchTo(c.id)}>Concepts</button><button aria-label="Open flowcharts" onClick={()=>switchTo(f.id)}>Flowcharts</button><button aria-label="Toggle active" onClick={()=>setActive(v=>!v)}>{active?'Minimize':'Restore'}</button><button aria-label="Shell Back" onClick={()=>void handleCollectionBack(owner).then(handled=>{if(!handled)route(undefined)})}>Back</button><div id="windows"><section className="window active" data-entry-id={owner} aria-label={owner===c.id?'Concepts':'Flowcharts'}>{owner===c.id?<ConceptsCollection key={owner} id={owner} childId={childId} onOpenChild={route} active={active}/>:<FlowchartsCollection key={owner} id={owner} childId={childId} onOpenChild={route} active={active}/>}</section></div></>
+   return <><button aria-label="Open concepts" onClick={()=>switchTo(c.id)}>Concepts</button><button aria-label="Open flowcharts" onClick={()=>switchTo(f.id)}>Flowcharts</button><button aria-label="Toggle active" onClick={()=>setActive(v=>!v)}>{active?'Minimize':'Restore'}</button><button aria-label="Shell Back" onClick={()=>void handleCollectionBack(owner).then(handled=>{if(!handled)route(undefined)})}>Back</button><div id="windows"><section className={"window "+(docsActive?"":"active")} data-entry-id={owner} aria-label={owner===c.id?'Concepts':'Flowcharts'}>{owner===c.id?<ConceptsCollection key={owner} id={owner} childId={childId} onOpenChild={route} active={active&&!docsActive}/>:<FlowchartsCollection key={owner} id={owner} childId={childId} onOpenChild={route} active={active&&!docsActive}/>}</section>{docs&&<section className={"window "+(docsActive?"active":"")} data-system-window="Flowchart Documentation" aria-label="Flowchart Documentation"><button aria-label="Close window" onClick={()=>{setDocs(null);setDocsActive(false)}}>Close</button><FlowchartDocumentation active={docsActive} onUseExample={source=>{window.dispatchEvent(new CustomEvent("study-use-flowchart-example",{detail:{...docs,source}}));setDocsActive(false)}}/></section>}</div></>
   }createRoot(document.getElementById('root')!).render(<Harness/>);return {c,f,lc,lf}
  }`
  await build({stdin:{contents:harness,resolveDir:checkout,loader:'tsx',sourcefile:'qa-study-collections.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
@@ -204,19 +206,25 @@ try{
   await click('Open flowcharts');await until(()=>button('Create flowchart',active()),'flowchart list')
  })
  await test('Flowchart valid local Mermaid preview required, manual Save creates only one diagram and Copy source works',async()=>{
-  const openDocs=async()=>{const details=active().querySelector('.collection-flow-docs');details.open=true;details.dispatchEvent(new Event('toggle'));await until(()=>control('Search flowchart documentation'),'offline docs opened')}
+  const openDocs=async()=>{const origin=active();assert.equal(origin.querySelector('.collection-flow-docs'),null,'documentation must not expand inside a learning window');await click('Flowchart Documentation',origin);await until(()=>active()?.dataset.systemWindow==='Flowchart Documentation'&&control('Search flowchart documentation'),'separate offline docs window');assert.equal(document.querySelectorAll('[data-system-window="Flowchart Documentation"]').length,1,'docs window must be unique')}
+  const closeDocs=async()=>{const win=document.querySelector('[data-system-window="Flowchart Documentation"]');if(win){await click('Close window',win);await until(()=>!win.isConnected,'separate docs closed')}}
   await openDocs();assert.ok(active().textContent.includes('30 diagram types'))
   await field('Search flowchart documentation','sequence diagram');await until(()=>button('Copy example: Sequence diagram',active()),'searched example');assert.equal(button('Copy example: Gantt chart',active()),null)
   await click('Copy example: Sequence diagram',active());assert.match(clipboard,/sequenceDiagram/)
   await click('Preview example: Sequence diagram',active());await until(()=>active().querySelector('.collection-flow-docs .flowchart-diagram'),'local docs example preview')
+  const docPreview=active().querySelector('.collection-flow-docs button[aria-expanded="true"]')
+  const docLabel={caption:docPreview.textContent.trim(),name:docPreview.getAttribute('aria-label')}
+  docPreview.click();await until(()=>!active().querySelector('.collection-flow-docs .flowchart-diagram'),'hide docs example')
+  await click('Preview example: Sequence diagram',active());await until(()=>active().querySelector('.collection-flow-docs .flowchart-diagram'),'reopen docs example')
   await click('Use example: Sequence diagram',active());await until(()=>control('Flowchart code'),'new example draft');assert.match(control('Flowchart code').value,/sequenceDiagram/);assert.equal(module.kids(f.id).length,0)
   await click('Cancel flowchart edit',active());await until(()=>button('Create flowchart',active()),'example discarded');assert.equal(module.kids(f.id).length,0)
   await click('Create flowchart',active());await field('Flowchart title','QA chart')
   const initialSource=control('Flowchart code').value
   await openDocs();await field('Search flowchart documentation','pie chart');await until(()=>button('Use example: Pie chart',active()),'searched pie')
-  allowDiscard=false;await click('Use example: Pie chart',active());assert.equal(control('Flowchart code').value,initialSource)
-  allowDiscard=true;await click('Use example: Pie chart',active());assert.match(control('Flowchart code').value,/pie title/);assert.equal(module.kids(f.id).length,0)
-  active().querySelector('.collection-flow-docs').open=false;active().querySelector('.collection-flow-docs').dispatchEvent(new Event('toggle'))
+  allowDiscard=false;await click('Use example: Pie chart',active());await until(()=>control('Flowchart code'),'returned to unchanged editor');assert.equal(control('Flowchart code').value,initialSource)
+  await openDocs();await field('Search flowchart documentation','pie chart');await until(()=>button('Use example: Pie chart',active()),'reopened independent docs')
+  allowDiscard=true;await click('Use example: Pie chart',active());await until(()=>control('Flowchart code'),'returned to source window');assert.match(control('Flowchart code').value,/pie title/);assert.equal(module.kids(f.id).length,0)
+  await closeDocs()
   await field('Flowchart code','%%{init:{}}%%\nflowchart LR\n A-->B')
   await until(()=>active().textContent.includes('disabled'),'unsafe source rejected');assert.equal(saveButton().disabled,true);assert.equal(module.kids(f.id).length,0);assert.equal(await saveFromIsland(f.id),false);assert.ok(draftRow(f.id));await until(()=>active().textContent.includes('Valid preview required'),'invalid flowchart error')
   const code='flowchart LR\n A[தமிழ் concept] --> B[Review]'
@@ -224,7 +232,8 @@ try{
   const svg=await blobs.get(active().querySelector('.flowchart-diagram').src).text();const xml=new DOMParser().parseFromString(svg,'image/svg+xml');const labels=[...xml.getElementsByTagNameNS('http://www.w3.org/2000/svg','text')].map(t=>{const spans=[...t.getElementsByTagNameNS('http://www.w3.org/2000/svg','tspan')];return (spans.length?spans.map(x=>x.textContent).join(' '):t.textContent).replace(/\s+/g,' ').trim()});assert.ok(labels.includes('தமிழ் concept'));assert.equal(module.kids(f.id).length,0)
   assert.equal(draftRow(f.id)?.childName,'QA chart');assert.equal(await saveFromIsland(f.id),true);assert.equal(draftRow(f.id),undefined);await until(()=>module.kids(f.id).length===1,'flowchart committed');flow=module.kids(f.id)[0];assert.equal(flow.answer,code)
   await click('Copy Mermaid code',active());assert.equal(clipboard,code);await click('All flowcharts',active());await until(()=>button('Create flowchart',active()),'flowchart list')
-  await until(()=>active().querySelector('.flowchart-diagram'),'automatic first list card preview');await click('Preview QA chart',active());await until(()=>!active().querySelector('.flowchart-diagram'),'hide list preview');await click('Preview QA chart',active());await until(()=>active().querySelector('.flowchart-diagram'),'list preview on demand')
+  await until(()=>active().querySelector('.flowchart-diagram'),'automatic first list card preview');const listPreview=active().querySelector('.collection-flow-card button[aria-pressed="true"]'),listLabel={caption:listPreview.textContent.trim(),name:listPreview.getAttribute('aria-label')};listPreview.click();await until(()=>!active().querySelector('.flowchart-diagram'),'hide list preview');await click('Preview QA chart',active());await until(()=>active().querySelector('.flowchart-diagram'),'list preview on demand')
+  assert.deepEqual({docs:docLabel,list:listLabel},{docs:{caption:'Hide preview',name:'Hide preview example: Sequence diagram'},list:{caption:'Hide preview',name:'Hide preview QA chart'}},'expanded diagram controls must expose the visible Hide preview action')
  })
  await test('Collection children and standalone legacy entries roundtrip exact JSON and Parquet',async()=>{
   const snapshot=await module.makeBackup(),decoded=await module.decodeParquet(new Blob([module.encodeParquet(snapshot)]))

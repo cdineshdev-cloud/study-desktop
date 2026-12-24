@@ -1,4 +1,4 @@
-import {openDesktopActionsDOM} from './desktop-actions-helper.mjs'
+import {openNewFilesDOM,openDesktopActionsDOM,openSettingsTileDOM} from './desktop-actions-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
@@ -54,7 +54,7 @@ const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+l
 const active=()=>document.querySelector('.window.active:not([hidden])')
 const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
 async function click(label,scope=document){if(label==='Desktop actions'){openDesktopActionsDOM();await new Promise(r=>setTimeout(r,50));return}const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
-async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
+async function menu(label){label=await openNewFilesDOM(label,until);const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
 const dialog=()=>document.querySelector('dialog[open]')
 function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))}
 async function submit(text){const d=await until(dialog,'dialog');const b=await until(()=>[...d.querySelectorAll('button')].find(x=>x.textContent===text&&!x.disabled),text);b.click();await sleep(60)}
@@ -72,7 +72,7 @@ async function selectFile(file){
  pick.dispatchEvent(new Event('change',{bubbles:true}));await sleep(60)
 }
 async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
-async function backupPanel(){await click('Desktop actions');await menu('Backup & Restore');await until(dialog,'backup panel')}
+async function backupPanel(){await click('Desktop actions');await openSettingsTileDOM('Backup & Restore',until);await until(dialog,'backup panel')}
 
 const svg=(body,root='viewBox="0 0 1 1"')=>'<svg xmlns="http://www.w3.org/2000/svg" '+root+'>'+body+'</svg>'
 const good=svg('<rect width="1" height="1" fill="#123456"/>')
@@ -97,7 +97,7 @@ try{
   assert.equal(cases.length,35);for(const [i,c] of cases.entries())assert.throws(()=>module.validateSvgWallpaper(c),/Nothing was saved/,String(i+1))
   assert.equal(svgUrls.length,0);assert.equal(rasterCalls,0)
  })
- const appearance=async()=>{await click('Desktop actions');await menu('Change Wallpaper / Appearance');return until(()=>document.querySelector('dialog[aria-label="Appearance"][open]'),'Appearance')}
+ const appearance=async()=>{await click('Desktop actions');await openSettingsTileDOM('Wallpapers',until);return until(()=>document.querySelector('dialog[aria-label="Wallpapers"][open]'),'Wallpapers')}
  const paste=async(parent,code)=>{const button=parent.querySelector('button[aria-label="Paste SVG code"]');assert.equal(button?.textContent,'Paste SVG code');await click('Paste SVG code',parent);const d=await until(()=>document.querySelector('dialog[aria-label="Paste SVG wallpaper"][open]'),'SVG dialog');setValue(d.querySelector('textarea[name=svg]'),code);return d}
  const baseline=()=>module.db.preferences.get('prefs')
  let before,parent

@@ -231,7 +231,7 @@ export async function saveUploadedAsset(name:string,blob:Blob,deduplicateRaster=
 // Bounded on-demand text cache only. Never build a global trigram index at startup.
 const decoder=document.createElement('textarea')
 function plain(html:string){if(!html)return '';const stripped=html.replace(/<[^>]*>/g,' ');if(!/[&<\r\n\0]/.test(stripped))return stripped;decoder.innerHTML=stripped;return decoder.value}
-function content(x:Entry){return norm([x.name,collectionFilename(x.name,x.type),x.label,x.answer,x.trick,plain(x.html||'')].join(' '))}
+function content(x:Entry){return norm([x.name,collectionFilename(x.name,x.type),x.type==='folder'?undefined:x.label,x.answer,x.trick,plain(x.html||'')].join(' '))}
 const textCache=new Map<string,{entry:Entry,text:string}>()
 let textUnits=0
 const textLimit=512*1024
@@ -716,9 +716,29 @@ export async function transfer(ids:string[],to:string,copy=false,guard?:()=>void
    out.push(y)
   }
  }
- // The same copy may include the linked note in a different selected root.
- // Remap only recognized associations whose actual saved note was copied.
- if(copy)for(const row of out){const target=stickyLinkedNoteId(row),mapped=target?copiedIds.get(target):undefined;if(target&&mapped&&isLinkableNote(get(target)))row.trick=stickyNoteMarker(mapped)}
+ // A copy may include the linked target in a different selected root.
+ // Remap recognized internal associations to their new IDs, without
+ // changing saved external references (including references in prose).
+ if(copy){
+  const flowIds=new Map<string,string>()
+  for(const [oldId,newId] of copiedIds){
+   const old=get(oldId)
+   if(old?.type==='flowchart'&&get(old.parentId)?.type==='flowcharts'&&!trashed(oldId))flowIds.set(oldId,newId)
+  }
+  for(const row of out){
+   const target=stickyLinkedNoteId(row),mapped=target?copiedIds.get(target):undefined;if(target&&mapped&&isLinkableNote(get(target)))row.trick=stickyNoteMarker(mapped)
+   if(!flowIds.size||!row.html||!/data-flowchart/i.test(row.html))continue
+   const doc=document.createElement('template');doc.innerHTML=row.html
+   let remapped=false
+   for(const marker of doc.content.querySelectorAll('figure[data-flowchart]:not([data-asset]):not([data-src])')){
+    const id=flowIds.get(marker.getAttribute('data-flowchart')||'')
+    if(id){marker.setAttribute('data-flowchart',id);remapped=true}
+   }
+   // Re-serialize only intentionally changed copies through the existing
+   // rich HTML sanitizer; original records and untouched markup stay exact.
+   if(remapped)row.html=clean(doc.innerHTML)
+  }
+ }
  validateUpdates(out);await safe(db.transaction('rw',[db.entries,db.assets],async()=>{await validateNewAssetRefs(out);guard?.();await db.entries.bulkPut(out)}))
  const detail=entryChange(out);for(const x of out){add(x);index(x);recoverableEntries.delete(x.id)}changed(detail);return out
  })

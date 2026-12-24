@@ -218,13 +218,15 @@ try{
   assert.equal(document.querySelector('dialog.image-choice-dialog[open]'),null)
  })
 
- await test('Settings: Ctrl+, opens Appearance modal and range sliders show live readouts',async()=>{
+ await test('Settings: Ctrl+, opens Settings window; Display & Offline panel and range sliders show live readouts',async()=>{
   const appTarget=join(bundleDir,'app.mjs')
   await build({entryPoints:[join(checkout,'src/app/main.tsx')],platform:'node',format:'esm',bundle:true,outfile:appTarget,jsx:'automatic',logLevel:'error'})
   await import(pathToFileURL(appTarget).href)
   await until(()=>document.querySelector('#desktop'),'desktop mounted')
   window.dispatchEvent(new KeyboardEvent('keydown',{key:',',ctrlKey:true,bubbles:true,cancelable:true}))
-  const dlg=await until(()=>document.querySelector('dialog.wallpaper-dialog[open]'),'Appearance dialog opened via Ctrl+,')
+  const settings=await until(()=>document.querySelector('.window[data-system-window="Settings"]'),'Settings window opened via Ctrl+,')
+  ;[...settings.querySelectorAll('button')].find(b=>b.textContent==='Display & Offline').click()
+  const dlg=await until(()=>document.querySelector('dialog.wallpaper-dialog[open]'),'Display & Offline dialog')
   const sizeInput=dlg.querySelector('input[name="size"]')
   assert.ok(sizeInput.getAttribute('aria-valuetext')?.endsWith('pixels'))
   setValue(sizeInput,'82')
