@@ -193,15 +193,15 @@ export default function StickyCollection({id,childId,onOpenChild,onOpenFile}:Pro
  if(form){
   const entry=form.entry
   return <section className="sticky-collection panel" aria-label="Sticky editor"><div className="row sticky-collection-head"><strong>{form.original?'Edit sticky':'Add sticky'}</strong><small className="muted">{dirty?'Unsaved draft':'Saved only when you choose Save'}</small></div>
-  <form ref={formRoot} className="sticky-collection-form scroll" onSubmit={submit} onKeyDown={e=>{if((e.metaKey||e.ctrlKey)&&!e.altKey&&e.key.toLowerCase()==='s'){e.preventDefault();e.stopPropagation();if(!busy)void saveSticky()}}}>
-   <label>Title (optional)<input ref={titleInput} autoFocus aria-label="Sticky title" value={entry.name} onChange={e=>update({name:e.target.value})} maxLength={160} disabled={busy}/></label>
+  <form ref={formRoot} className="sticky-collection-form" onSubmit={submit} onKeyDown={e=>{if((e.metaKey||e.ctrlKey)&&!e.altKey&&e.key.toLowerCase()==='s'){e.preventDefault();e.stopPropagation();if(!busy)void saveSticky()}}}>
+   <div className="sticky-collection-fields scroll"><label>Title (optional)<input ref={titleInput} autoFocus aria-label="Sticky title" value={entry.name} onChange={e=>update({name:e.target.value})} maxLength={160} disabled={busy}/></label>
    <div role="group" aria-label="Sticky colour" className="sticky-collection-colours"><span>Colour</span>{colours.map(c=><button key={c} type="button" data-colour={c} aria-label={c+' sticky colour'} aria-pressed={colour(entry.color)===c} disabled={busy} onClick={()=>update({color:c})}>{colour(entry.color)===c?'✓':''}</button>)}</div>
    <OptionalStickyNoteLink entry={entry} disabled={busy} onChange={trick=>update({trick})}/>
    <div className="sticky-collection-format"><span className="sticky-collection-label">Sticky text</span>
     <fieldset disabled={busy} className="sticky-rich-fieldset"><Suspense fallback={<p role="status">Opening editor…</p>}><RichEditor key={entry.id} initial={entry.html||''} accessibleLabel="Sticky text" surfaceClassName="sticky-collection-editor" imagesOnly disabled={busy} onChange={html=>update({html})} onReadHtml={bindEditorSnapshot} onReady={onEditorReady} onAttachmentBusy={onAttachmentBusy} storeAttachment={storeAttachment} resolveAttachment={resolveAttachment}/></Suspense></fieldset>
    </div>
    {error&&<p role="alert" className="delete">{error}</p>}
-   {recoveryStatus&&<small className="muted" role="status">{recoveryStatus}</small>}
+   {recoveryStatus&&<small className="muted" role="status">{recoveryStatus}</small>}</div>
    <div className="row sticky-collection-actions"><B label="Cancel sticky" disabled={busy||attachmentBusy} on={cancel}>Cancel</B><button type="submit" className="primary" disabled={busy||attachmentBusy||!editorReady}>{busy?'Saving…':attachmentBusy?'Preparing attachment…':'Save sticky'}</button></div>
   </form></section>
  }

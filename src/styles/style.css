@@ -1185,7 +1185,12 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .sticky-collection-card-actions button{min-height:30px;min-width:34px;padding:4px;color:inherit}
 .sticky-collection-card-actions button:hover{background:#ffffff50}
 .sticky-collection-card-actions svg{width:15px;height:15px}
-.sticky-collection-form{width:100%;max-width:680px;margin:0 auto;padding:10px 14px;display:flex;flex-direction:column;gap:12px}
+/* Keep the actionable form footer outside the rich editor's scroll and stacking
+   context. Expanded formatting may be taller than a small display, but
+   it must never intercept Save/Cancel or obscure the footer. */
+.sticky-collection-form{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;width:100%;max-width:680px;margin:0 auto;overflow:hidden}
+.sticky-collection-fields.scroll{display:flex;flex-direction:column;gap:12px;padding:10px 14px;scroll-padding:10px}
+.sticky-collection-fields>*{flex:none}
 .sticky-collection-form label input{margin-top:4px}
 .sticky-collection-colours{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:.875rem}
 .sticky-collection-colours button{width:30px;min-width:30px;min-height:30px;height:30px;padding:0;border:1px solid #68532363;border-radius:50%;background:var(--paper)}
@@ -1196,7 +1201,7 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .sticky-collection-toolbar button{min-width:36px;min-height:35px;padding:5px}
 .sticky-collection-editor{outline:0;min-height:115px;padding:8px 2px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;user-select:text}
 .sticky-collection-editor p{margin:0 0 5px}
-.sticky-collection-actions{justify-content:flex-end;flex:none}
+.sticky-collection-actions{justify-content:flex-end;flex:none;flex-wrap:wrap;padding:8px 14px;border-top:1px solid var(--line);background:var(--sheet)}
 .sticky-collection-preview{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}
 .sticky-rich-fieldset{border:0;min-width:0;margin:0;padding:0}.sticky-rich-fieldset .editor{min-height:115px}
 .sticky-paper-preview figure{margin:4px 0;max-width:100%}.sticky-paper-preview img{display:block;max-width:100%;max-height:130px;object-fit:contain}
@@ -1393,15 +1398,11 @@ dialog[data-operation-dialog] .operation-dialog-header:has(.dialog-operation-isl
  #root:has(.window.active:not([hidden]) :is(.collection-editor-actions,.sticky-collection-actions)) .island-pill:has(.island-tiny-summary)>:not(.island-tiny-summary),
  #root:has(.window.active:not([hidden]) :is(.collection-editor-actions,.sticky-collection-actions)) .island-pill .island-chevron{display:none}
  #root:has(.window.active:not([hidden]) :is(.collection-editor-actions,.sticky-collection-actions)) .island-tiny-summary{display:inline;font-size:.7rem;line-height:1;font-variant-numeric:tabular-nums}
- /* Split only the Sticky footer around the fixed center gesture handle.
-    At the shortest viewport, scroll end clearance and a sticky lower
-    boundary keep both buttons above that handle, even in narrow safe areas.
-    This does not change the window geometry or reserve Dock space. */
- .sticky-collection-actions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:80px}
- .sticky-collection-actions>button:first-child{justify-self:end}
- .sticky-collection-actions>button:last-child{justify-self:start}
- .sticky-collection-form{scroll-padding-bottom:54px;padding-bottom:54px}
- .sticky-collection-actions{position:sticky;bottom:54px;background:var(--sheet);z-index:1}
+ /* The Sticky form has its own flex footer and a clipped scrolling body.
+    Leave a stable clearance for the centered Dock and place actions on the
+    right of the compact Island; avoid a sticky overlay within the toolbar. */
+ .sticky-collection-form{padding-bottom:76px}
+ .sticky-collection-actions>button{min-width:44px;min-height:44px}
  /* Keep Concept/Flow actions in their natural document flow so the footer
     never covers labels or formatting controls. The scroll-end clearance lets
     every action scroll above the closed Dock and compact Island without

@@ -148,7 +148,7 @@ async function assertTermGrid(v){
  // Only the rich toolbar may scroll horizontally, not the form's field grid.
  assert.ok(body.scroll<=body.client+1&&Math.abs(body.scrollLeft)<=1,message)
 }
-async function checks(label,controls,{win,flow=false,modal=false}={}){
+async function checks(label,controls,{win,flow=false,modal=false,sticky=false}={}){
  phase=label
  for(const v of viewports){
   await viewport(v)
@@ -168,6 +168,19 @@ async function checks(label,controls,{win,flow=false,modal=false}={}){
    measured.push(await measure(locator,name,opts))
   }
   if(modal)await assertTermGrid(v)
+  if(sticky){
+   const form=win.locator('form.sticky-collection-form')
+   const geometry=await form.evaluate(el=>{
+    const fields=el.querySelector('.sticky-collection-fields.scroll'),footer=el.querySelector('.sticky-collection-actions')
+    const rect=node=>{const r=node.getBoundingClientRect();return {top:r.top,bottom:r.bottom,height:r.height}}
+    return {fields:rect(fields),footer:rect(footer),scrollable:getComputedStyle(fields).overflowY,contentHeight:fields.scrollHeight,clientHeight:fields.clientHeight,footerOutside:footer.parentElement===el&&!fields.contains(footer),extraInside:fields.contains(el.querySelector('.editor-tools.extra-tools'))}
+   })
+   assert.ok(geometry.footerOutside&&geometry.extraInside&&geometry.fields.bottom<=geometry.footer.top+1&&geometry.fields.height>44&&geometry.scrollable==='auto',label+' overlapping or clipped form regions '+JSON.stringify({viewport:v,geometry}))
+   // Also recheck post-toolbar scroll. The footer cannot depend on which
+   // formatting control was last revealed by native scrollIntoViewIfNeeded.
+   await measure(btn(win,'Save sticky'),'Save sticky after formatting scroll')
+   await measure(btn(win,'Cancel sticky'),'Cancel sticky after formatting scroll')
+  }
   const layout=await page.evaluate(()=>({root:document.documentElement.scrollWidth,body:document.body.scrollWidth,width:innerWidth}))
   assert.ok(layout.root<=layout.width+1&&layout.body<=layout.width+1,label+' horizontal viewport overflow '+JSON.stringify(layout))
   results.push({editor:label,width:v.width,height:v.height,controls:measured.map(x=>({name:x.label,width:x.width,height:x.height,font:x.fontSize}))})
@@ -264,7 +277,7 @@ try{
  await measure(btn(win,'Cancel flowchart edit'),'Flowchart Cancel before pointer interaction');await btn(win,'Cancel flowchart edit').click();await btn(win,'Edit flowchart').waitFor();await close(win)
 
  win=await open('stickies','QA Stickies.sticky','Sticky File');await btn(win,'Edit sticky: QA sticky').click()
- await checks('Sticky editor',[['Sticky title',win.getByRole('textbox',{name:'Sticky title'}),{font:true}],['Sticky Bold',btn(win,'Bold')],['Sticky Underline',btn(win,'Underline')],['Sticky yellow',btn(win,'yellow sticky colour')],['Save sticky',btn(win,'Save sticky')],['Cancel sticky',btn(win,'Cancel sticky')],...await richControls(win)],{win})
+ await checks('Sticky editor',[['Sticky title',win.getByRole('textbox',{name:'Sticky title'}),{font:true}],['Sticky Bold',btn(win,'Bold')],['Sticky Underline',btn(win,'Underline')],['Sticky yellow',btn(win,'yellow sticky colour')],['Save sticky',btn(win,'Save sticky')],['Cancel sticky',btn(win,'Cancel sticky')],...await richControls(win)],{win,sticky:true})
  await btn(win,'Cancel sticky').click();await close(win)
 
  assert.deepEqual(errors,[]);assert.deepEqual(offsite,[]);assert.equal(results.length,20)
