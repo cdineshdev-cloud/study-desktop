@@ -2470,9 +2470,18 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
  background:var(--active);
  border-color:var(--ui-field-border);
 }
+/* The active formatting fill alone is too similar to the toolbar in every
+   palette. Use an inset state ring (not a layout-affecting border). Keep
+   the separate keyboard-focus outline visible. */
+.notes-collection .notes-editor-fields>.rich-editor>.editor-tools button[aria-pressed=true] {
+ box-shadow:inset 0 0 0 2px var(--blue);
+}
 .notes-collection .notes-editor-fields>.rich-editor>.editor-tools button:focus-visible {
  outline:2px solid var(--blue);
  outline-offset:-2px;
+}
+.notes-collection .notes-editor-fields>.rich-editor>.editor-tools button[aria-pressed=true]:focus-visible {
+ outline-offset:-4px;
 }
 .notes-collection .notes-editor-fields>.rich-editor>.editor-surface {
  min-height:0;

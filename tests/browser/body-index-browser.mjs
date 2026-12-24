@@ -63,7 +63,28 @@ try{
  await search('bodytoken-'+pad(Math.floor(n/2)+33),['Open '+name(Math.floor(n/2)+33)]);await page.waitForTimeout(600);assert.deepEqual(await labels(),['Open '+name(Math.floor(n/2)+33)])
  await search('oldbodyprobe',['Open Mutable QA']);await btn(page,'Open Mutable QA').click();const win=page.locator('.window.active:not([hidden])');const editor=win.locator('.editor.tiptap[contenteditable=true]');await editor.waitFor();const before=await legacyCommitted(win);await editor.fill('newbodyprobe தமிழ்');await editor.blur();await saveLegacyDraft(win,before);await win.locator('button[aria-label="Close window"]:visible').click();await win.waitFor({state:'hidden'})
  input=await openSearch();await search('oldbodyprobe',[]);await search('newbodyprobe',['Open Mutable QA']);assert.ok(await page.evaluate(()=>window.__bodyProbe.events.some(e=>e.kind==='request'&&e.operation==='query'&&e.dirty?.includes('qa-mutable'))),'Committed Save missing dirty overlay');await closeSearch()
- async function itemMenu(id,label){const tile=page.locator('[data-file-id='+JSON.stringify(id)+'] .file-tile');await tile.click({button:'right'});const menu=page.getByRole('menu',{name:'File actions'});await menu.getByRole('menuitem',{name:label,exact:true}).click();return page.locator('dialog[open]')}
+ // The large fixture has more than 144 root groups, so exact target tiles
+ // may be on a later Desktop page. Navigate the actual visible controls;
+ // keep the same context-menu operation and durable assertions at every size.
+ async function itemMenu(id,label){
+  const root=desktop(page),tile=root.locator('[data-file-id='+JSON.stringify(id)+'] .file-tile')
+  const status=root.locator('.finder-pagination [role="status"]')
+  const previous=btn(root,'Previous page'),next=btn(root,'Next page')
+  let steps=0
+  const advance=async button=>{
+   assert.ok(++steps<=12,'Desktop pagination exceeded fixture safety bound')
+   const before=await status.textContent();assert.ok(before)
+   await button.click()
+   await page.waitForFunction(before=>{const el=document.querySelector('#desktop .finder-desktop .finder-pagination [role="status"]');return !!el&&el.textContent!==before},before,{timeout:5000})
+  }
+  if(!await tile.count()){
+   while(await previous.count()&&await previous.isEnabled())await advance(previous)
+   while(!await tile.count()&&await next.count()&&await next.isEnabled())await advance(next)
+  }
+  assert.equal(await tile.count(),1,'Exact Desktop target absent after bounded pagination: '+id)
+  if(steps)console.log('BODY_INDEX_DESKTOP_PAGE_TARGET '+JSON.stringify({id,steps,status:await status.textContent()}))
+  await tile.click({button:'right'});const menu=page.getByRole('menu',{name:'File actions'});await menu.getByRole('menuitem',{name:label,exact:true}).click();return page.locator('dialog[open]')
+ }
  let d=await itemMenu('qa-mutable','Rename');await d.locator('input[name=name]').fill('Renamed QA');await btn(d,'Rename').click();await d.waitFor({state:'hidden'});input=await openSearch();await search('newbodyprobe',['Open Renamed QA']);await closeSearch()
  d=await itemMenu('qa-mutable','Move to…');await d.getByRole('textbox',{name:'Search destination folders'}).fill('Group 0');await d.getByRole('button',{name:/Group 0 Desktop \/ Group 0/}).click();await btn(d,'Move').click();await d.waitFor({state:'hidden'});input=await openSearch();await search('newbodyprobe',['Open Renamed QA']);assert.ok((await page.locator('#results button.match small').innerText()).includes('Group 0'));await closeSearch()
  d=await itemMenu('qa-ancestor','Move to Trash');await btn(d,'Move to Trash').click();await d.waitFor({state:'hidden'});input=await openSearch();await search('ancestryprobe',[]);await closeSearch()
