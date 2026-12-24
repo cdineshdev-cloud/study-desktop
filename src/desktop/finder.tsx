@@ -20,10 +20,12 @@ let dragCancelled=false
 // Opening on stationary touch pointerup can move a new window underneath
 // the browser's trailing compatibility click. Guard that one trusted touch
 // click at document capture, including if the original Finder is unmounted.
-// Any fresh pointer gesture or timeout clears the token; keyboard and known
-// mouse clicks are not consumed.
+// Any fresh pointer gesture or timeout clears the token. An actual mouse
+// gesture has its own pointerdown, but WebKit's trailing compatibility click
+// can report pointerType='mouse' without a new pointerdown. Keyboard clicks
+// (detail=0) and nonmatching coordinates remain untouched.
 let directTouchClickCleanup:(()=>void)|undefined
-function suppressDirectTouchClick(e:React.PointerEvent<HTMLButtonElement>){
+export function suppressDirectTouchClick(e:React.PointerEvent<HTMLButtonElement>){
  if(!e.nativeEvent.isTrusted||e.pointerType!=='touch')return
  directTouchClickCleanup?.()
  const x=e.clientX,y=e.clientY,deadline=performance.now()+800
@@ -32,9 +34,9 @@ function suppressDirectTouchClick(e:React.PointerEvent<HTMLButtonElement>){
  const click=(c:MouseEvent)=>{
   if(!c.isTrusted||c.detail===0)return
   if(performance.now()>deadline){clear();return}
-  const p=c as PointerEvent,cap=(c as MouseEvent&{sourceCapabilities?:{firesTouchEvents?:boolean}|null}).sourceCapabilities?.firesTouchEvents
-  const same=Math.hypot(c.clientX-x,c.clientY-y)<=12,touch=p.pointerType==='touch'||cap===true||(!p.pointerType&&cap==null)
-  if(!same||!touch)return
+  // A trusted primary click at the completed touch coordinate with no fresh
+  // pointerdown is the compatibility click, even when reported as a mouse.
+  if(c.button!==0||Math.hypot(c.clientX-x,c.clientY-y)>12)return
   clear();c.preventDefault();c.stopImmediatePropagation()
  }
  directTouchClickCleanup=clear;document.addEventListener('pointerdown',clear,true);document.addEventListener('pointercancel',clear,true);document.addEventListener('click',click,true);timer=window.setTimeout(clear,800)
