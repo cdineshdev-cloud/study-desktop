@@ -1,8 +1,9 @@
 import {buildBodyWorker,queryBodyWorker,dropBodyWorker,bodyWorkerVersion,bodyIndexCapabilityAllows} from './body-index-client'
 import {rasterIdentity,exactStoredRaster} from './asset-dedup'
+import {DEFAULT_WORKSPACE_PREFERENCES,withDestinationUi} from './workspace-preferences'
 import Dexie,{type Table} from 'dexie'
 import DOMPurify from 'dompurify'
-import {DEFAULT_LIBRARY,CONTENT_SCHEMA,PORTABLE_SCHEMA,parseSelection,selectionRaw,switchSelection,inspectExistingLibrary,hasVerifiedPortableLibrary,discoverRetainedLibraries} from './library-pointer'
+import {DEFAULT_LIBRARY,CONTENT_SCHEMA,PORTABLE_SCHEMA,parseSelection,selectionRaw,switchSelection,inspectExistingLibrary,hasVerifiedPortableLibrary,discoverRetainedLibraries,isPortableName,definitelyMissingRetainedRefs,type LibraryRef} from './library-pointer'
 import type {IdbSdeskStage} from '../backup/idb-stage'
 import {types,names,allowedParent,isCollection,collectionFilename,STICKY_LABEL,type Kind} from './entry-model'
 export * from './entry-model'
@@ -13,7 +14,7 @@ export type Progress={id:string,level:Level,due:number,wrong:boolean}
 export type Review={id:string,card:string,level:Level,time:number,wrong:boolean}
 export type Asset={id:string,name:string,blob:Blob}
 export type Position={id:string,x:number,y:number,w:number,h:number,max:boolean,snap?:'left'|'right'}
-const defaults={id:'prefs',theme:'System',wall:'Lake',custom:'',size:74,gap:12,opacity:94,reduce:false,view:'grid',sort:'Manual',migrated:true}
+const defaults={...DEFAULT_WORKSPACE_PREFERENCES}
 function allowedPrefs(imported:Partial<typeof defaults>){const valid={...defaults};for(const k of Object.keys(defaults) as (keyof typeof defaults)[])if(Object.hasOwn(imported,k)&&typeof imported[k]===typeof defaults[k])Object.assign(valid,{[k]:imported[k]});return valid}
 type WorkspaceDb=Dexie & {entries:Table<Entry,string>,assets:Table<Asset,string>,progress:Table<Progress,string>,history:Table<Review,string>,preferences:Table<typeof defaults,string>,positions:Table<Position,string>}
 function createWorkspaceDb(name:string):WorkspaceDb{const opened=new Dexie(name) as WorkspaceDb;opened.version(1).stores(name===DEFAULT_LIBRARY?CONTENT_SCHEMA:PORTABLE_SCHEMA);return opened}
@@ -133,14 +134,46 @@ export async function clearPortableExportSnapshot(expected:string|null,verify:(f
   if(frozen.expected!==expected||!await verify(frozen))throw Error('The workspace changed after export. Nothing was cleared; export a new backup.')
   signal.throwIfAborted();frozen.check()
   await (await import('../recovery/notes-recovery')).prepareRecoveryReplacement(frozen.expected,true);signal.throwIfAborted();frozen.check();restoring=true
+  const emptyPreferences=withDestinationUi({...defaults,theme:prefs.theme,wall:prefs.wall==='Custom'?defaults.wall:prefs.wall},prefs)
   try{
-   await db.transaction('rw',contentTables(),async()=>{for(const table of contentTables())await table.clear();await db.preferences.put({...defaults,migrated:true})})
+   await db.transaction('rw',contentTables(),async()=>{for(const table of contentTables())await table.clear();await db.preferences.put(emptyPreferences)})
    items.clear();groups.clear();stickyNoteIndex.clear();clearTitles();progress.clear();positions.clear();textCache.clear();textUnits=0
-   recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();manualLegacyDraftIds.clear();prefsDirty=false;Object.assign(prefs,defaults)
+   recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();manualLegacyDraftIds.clear();prefsDirty=false;Object.assign(prefs,emptyPreferences)
   }catch(e){restoring=false;throw e}
   changed();window.dispatchEvent(new Event('study-library-replaced'))
  }finally{frozen.release()}
 }
+/** Optional cleanup only at a normal, already-authorized pointer commit.
+ * Never prune a library with recovery data, nor guess when metadata is unreadable. */
+async function missingRefsForSelection(frozen:Awaited<ReturnType<typeof freezePortableSnapshot>>,target:LibraryRef,signal?:AbortSignal){
+ // Optional metadata cleanup must never keep the normal selection switch
+ // frozen behind a slow enumeration, open, journal scan or absence probe.
+ const budget=new AbortController()
+ const cancel=()=>budget.abort(signal?.reason)
+ const timer=setTimeout(()=>budget.abort(new DOMException('Compaction budget expired','AbortError')),1500)
+ signal?.addEventListener('abort',cancel,{once:true});if(signal?.aborted)cancel()
+ const check=()=>{signal?.throwIfAborted();frozen.check();budget.signal.throwIfAborted()}
+ let stopRace:()=>void=()=>{}
+ const expired=new Promise<never>((_,reject)=>{
+  const abort=()=>reject(budget.signal.reason??new DOMException('Compaction cancelled','AbortError'))
+  stopRace=()=>budget.signal.removeEventListener('abort',abort)
+  budget.signal.addEventListener('abort',abort,{once:true});if(budget.signal.aborted)abort()
+ })
+ try{
+  // Even a browser API that never settles cannot extend the optional budget.
+  // The late work is read-only and its signal/check prevents continuation.
+  const work=async()=>{
+   const missing=await definitelyMissingRetainedRefs(frozen.expected,target,check,budget.signal)
+   check();if(!missing.size)return undefined
+   const protectedNames=await (await import('../recovery/notes-recovery')).recoveryProtectedLibraryNames(check,budget.signal)
+   check();for(const name of protectedNames)missing.delete(name)
+   return missing
+  }
+  return await Promise.race([work(),expired])
+ }catch{return undefined}
+ finally{clearTimeout(timer);stopRace();signal?.removeEventListener('abort',cancel);budget.abort()}
+}
+
 /** Stage has already verified every frame/schema/relationship and read back
  * stored bytes. Atomic single-pointer commit; never clear the old active DB. */
 export async function activatePortableStage(stage:IdbSdeskStage,signal?:AbortSignal){
@@ -152,9 +185,16 @@ export async function activatePortableStage(stage:IdbSdeskStage,signal?:AbortSig
   await (await import('../recovery/notes-recovery')).prepareRecoveryReplacement(frozen.expected,false);signal?.throwIfAborted();frozen.check()
   // Retain before pointer write, so a navigation/exception cannot trigger stage
   // cleanup that deletes a library that may already be selected.
+  const missing=await missingRefsForSelection(frozen,target,signal)
+  frozen.check();signal?.throwIfAborted()
+  const device=await db.preferences.get('prefs')
+  if(!device)throw Error('Current device settings are unavailable. Existing data was not changed.')
+  frozen.check();signal?.throwIfAborted()
+  await stage.applyDestinationUi(allowedPrefs(device),frozen.check,signal)
+  frozen.check();signal?.throwIfAborted()
   const retained=stage.retainForActivation()
   frozen.check();signal?.throwIfAborted()
-  const selected=switchSelection(frozen.expected,retained)
+  const selected=switchSelection(frozen.expected,retained,undefined,missing)
   restoring=true
   return selected
  }finally{frozen.release()}
@@ -169,14 +209,52 @@ export async function openRetainedLibrary(name:string,signal?:AbortSignal){
   await inspectExistingLibrary(name,target)
   signal?.throwIfAborted();frozen.check()
   await (await import('../recovery/notes-recovery')).prepareRecoveryReplacement(frozen.expected,false);signal?.throwIfAborted();frozen.check()
-  const selected=switchSelection(frozen.expected,target,candidates)
+  const missing=await missingRefsForSelection(frozen,target,signal)
+  frozen.check();signal?.throwIfAborted()
+  const selected=switchSelection(frozen.expected,target,candidates,missing)
   restoring=true;return selected
+ }finally{frozen.release()}
+}
+/** Explicitly confirmed removal of one verified inactive library. The caller
+ * supplies the exact selection observed at confirmation, not a newly resolved
+ * name. Preserve the active pointer byte-for-byte: a retained metadata ref for
+ * a missing DB is harmless and discovery never recreates it. */
+export async function deleteRetainedLibrary(target:LibraryRef,expectedSelectionRaw:string|null,onBlocked?:()=>void){
+ const name=target?.name,transcript=target?.transcript
+ if(!((name===DEFAULT_LIBRARY&&transcript===null)||(isPortableName(name)&&typeof transcript==='string'&&/^[0-9a-f]{64}$/.test(transcript))))throw Error('Invalid retained library identity. Nothing was deleted.')
+ if(selectionRaw()!==expectedSelectionRaw||activeSelectionRaw!==expectedSelectionRaw)throw Error('Library selection changed. Review the retained library again.')
+ const frozen=await freezePortableSnapshot()
+ try{
+  const selected=parseSelection(frozen.expected),expected=selected.retained.find(r=>r.name===name)
+  const check=()=>{
+   frozen.check()
+   if(frozen.expected!==expectedSelectionRaw||selected.active.name!==frozen.connection.name||name===selected.active.name||name===db.name)throw Error('The active library cannot be deleted. Nothing was deleted.')
+   if(expected&&expected.transcript!==transcript)throw Error('Retained library identity changed. Review it again.')
+  }
+  check()
+  await inspectExistingLibrary(name,{name,transcript},true)
+  check()
+  await (await import('../recovery/notes-recovery')).guardRetainedLibraryDeletion(name,check,async()=>{
+   // Reverify after the asynchronous recovery fence, immediately before
+   // issuance. IDB deleteDatabase cannot be cancelled once queued; onblocked
+   // must not reject/release the writer lock while deletion remains pending.
+   await inspectExistingLibrary(name,{name,transcript},true)
+   check()
+   await new Promise<void>((resolve,reject)=>{
+    const request=indexedDB.deleteDatabase(name)
+    request.onsuccess=()=>resolve()
+    request.onerror=()=>reject(request.error??Error('Retained library deletion failed.'))
+    request.onblocked=()=>{try{onBlocked?.()}catch{/* UI feedback cannot cancel the native request */}}
+   })
+  })
  }finally{frozen.release()}
 }
 /** Startup recovery is explicit, including malformed pointer repair. When
  * startup could not select data, do not silently switch or create empty DBs. */
 export async function recoverLibraryAtStartup(name:string){
+ if(portableFreeze||restoring||db.isOpen())throw Error('Startup recovery is not available while an active workspace is open.')
  await lockWorkspace()
+ if(portableFreeze||restoring||db.isOpen())throw Error('Startup recovery is not available while an active workspace is open.')
  try{
   const expected=selectionRaw(),candidates=await discoverRetainedLibraries(),target=candidates.find(r=>r.name===name)
   if(!target)throw Error('This retained library could not be verified.')

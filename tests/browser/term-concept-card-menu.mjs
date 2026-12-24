@@ -1,3 +1,4 @@
+import {portableFixture,activateVerifiedFixture} from './portable-fixture-helper.mjs'
 import {collectionSearch} from '../collection-search-helper.mjs'
 import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 /** Synthetic actual Chromium full collection visual export gate. No user data. */
@@ -25,8 +26,8 @@ async function prepare(page,touch){
  row('concepts','','concepts','QA Concepts'),row('concept-a','concepts','concept','Alpha concept',{label:'Topic',trick:'Alpha concept memory',html:'<p>Alpha concept extra</p>'}),row('concept-b','concepts','concept','Beta concept',{label:'Topic',answer:'Beta concept explanation தமிழ்',trick:'Beta concept memory தமிழ்',html:'<p><em>Beta concept extra தமிழ்</em></p>'+image})],
  prefs:{id:'prefs',theme:'Light',wall:'Lake',custom:'',size:74,gap:12,opacity:94,reduce:true,view:'grid',sort:'Manual',migrated:true},progress:[],positions:[],history:[],assets:[{id:'red',name:'qa-red.png',mime:'image/png',data:raster}]}
  await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
- const backup=page.getByRole('dialog',{name:'Backups & storage'});await backup.waitFor();await backup.locator('summary').filter({hasText:'Import older backup'}).click();const pick=page.waitForEvent('filechooser');await btn(backup,'Import older backup').click();await (await pick).setFiles({name:'card-menu.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))})
- const replace=page.getByRole('dialog',{name:'Replace this desktop?'});await replace.waitFor();await btn(replace,'Replace').click();await btn(page,'QA Terms.terms — Terms File').waitFor()
+ const backup=page.getByRole('dialog',{name:'Backups & storage'});await backup.waitFor();const pick=page.waitForEvent('filechooser');await btn(backup,'Import Study Desktop backup').click();await (await pick).setFiles(await portableFixture(fixture,'card-menu.json'))
+ await activateVerifiedFixture(page);await btn(page,'QA Terms.terms — Terms File').waitFor()
  await page.evaluate(()=>{window.__cardExports=[];new MutationObserver(records=>{for(const r of records)for(const n of r.addedNodes)if(n instanceof HTMLIFrameElement&&n.title==='Local note export')n.addEventListener('load',()=>{const a=n.contentDocument?.querySelector('article');if(!a)return;window.__cardExports.push({text:a.textContent,images:[...a.querySelectorAll('img')].map(i=>i.getAttribute('src'))});n.contentWindow.print=()=>{n.contentWindow.dispatchEvent(new Event('afterprint'))}})}).observe(document.body,{childList:true})})
 }
 const active=(page,id)=>page.locator('.window.active:not([hidden])[data-entry-id="'+id+'"]')
@@ -52,11 +53,11 @@ try{
  await term.focus();await term.press('Shift+F10');m=menu(page,'Beta term');await m.waitFor();await item(m,'Open details').click();const details=page.getByRole('dialog',{name:'Beta term'});await details.waitFor();assert.ok((await details.innerText()).includes('Beta extra தமிழ்'));await btn(details,'Close dialog').click()
  await close(win)
  win=await open(page,'concepts','QA Concepts.concept — Concept File')
- await btn(win,'Flashcard').click();const concept=win.locator('[data-card-id="concept-b"]'),conceptFace=concept.locator('.collection-turn-face');await conceptFace.waitFor();assert.equal(await conceptFace.getAttribute('data-side'),'question')
- await conceptFace.click({button:'right'});m=menu(page,'Beta concept');await m.waitFor();await item(m,'Save as PDF').click()
+ await win.getByRole('switch',{name:'Flashcard mode'}).check();const concept=win.locator('[data-card-id="concept-b"]'),conceptFace=concept.locator('.collection-turn-face');await conceptFace.waitFor();assert.equal(await conceptFace.getAttribute('data-side'),'question')
+ await conceptFace.click({button:'right'});m=menu(page,'Beta concept');await m.waitFor();await item(m,'Print selectable PDF').click()
  await page.waitForFunction(()=>window.__cardExports.some(x=>x.text.includes('Beta concept explanation தமிழ்')))
  const printed=await page.evaluate(()=>window.__cardExports.find(x=>x.text.includes('Beta concept explanation தமிழ்')));for(const text of ['Beta concept memory தமிழ்','Beta concept extra தமிழ்','Topic'])assert.ok(printed.text.includes(text));assert.ok(printed.images.some(x=>x?.startsWith('data:image/png')));assert.ok(!printed.text.includes('Alpha concept extra'));assert.equal(await conceptFace.getAttribute('data-side'),'question');desktopResults.push({conceptPdfPrepared:true})
- await btn(win,'Flashcard').click();const edit=btn(concept,'Edit Beta concept');await edit.focus();await edit.press('Shift+F10');m=menu(page,'Beta concept');await m.waitFor();await item(m,'Duplicate concept').click()
+ await win.getByRole('switch',{name:'Flashcard mode'}).uncheck();const edit=btn(concept,'Edit Beta concept');await edit.focus();await edit.press('Shift+F10');m=menu(page,'Beta concept');await m.waitFor();await item(m,'Duplicate concept').click()
  const duplicate=btn(win,'Open concept: Beta concept copy');await duplicate.waitFor();const copy=duplicate.locator('xpath=ancestor::article[1]');await copy.click({button:'right'});m=menu(page,'Beta concept copy');await m.waitFor();await item(m,'Move concept to Trash').click();const confirm=page.getByRole('dialog',{name:'Move concept to Trash?'});await confirm.waitFor();await btn(confirm,'Move to Trash').click();await duplicate.waitFor({state:'detached'});assert.ok(await btn(win,'Open concept: Beta concept').isVisible());await close(win)
  await context.close()
  context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});page=await context.newPage();page.setDefaultTimeout(30000);await prepare(page,true)
@@ -65,7 +66,7 @@ try{
  const mobileResults=[]
  for(const [id,label,cardId,name,mode,faceSelector,flipLabel] of [['terms','QA Terms.terms — Terms File','term-b','Beta term','terms','.term-paper','Tap here to flip Beta term'],['concepts','QA Concepts.concept — Concept File','concept-b','Beta concept','concept','.collection-turn-face','Tap here to flip — to details: Beta concept']]){
   win=await open(page,id,label,true)
-  if(mode==='terms')await win.getByRole('switch',{name:'Flashcard mode'}).check();else await btn(win,'Flashcard').tap()
+  await win.getByRole('switch',{name:'Flashcard mode'}).check()
   const card=win.locator('[data-card-id="'+cardId+'"]'),face=card.locator(faceSelector),flip=btn(card,flipLabel);await face.waitFor()
   const side=await face.getAttribute('data-side');await hold(flip);m=menu(page,name);await m.waitFor()
   assert.equal(await face.getAttribute('data-side'),side,'long press must not flip the card')

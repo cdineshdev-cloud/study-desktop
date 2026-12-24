@@ -78,7 +78,7 @@ try{
   const before=await module.db.entries.toArray()
   const buildRow=async r=>({id:r.id,title:r.name,group:'All saved',fields:[{label:'Meaning',value:r.answer||''},{label:'Memory Trick',value:r.trick||''}],richHtml:r.html})
   const ex=await module.prepareCollectionExport(owner.id,{buildRow});assert.equal(ex.rows,35);assert.equal(ex.article.querySelectorAll('.collection-export-row').length,35)
-  assert.match(ex.article.textContent,/Meaning 34/);assert.match(ex.article.textContent,/Extra 0/);assert.doesNotMatch(ex.article.textContent,/Trashed|Foreign/);assert.equal(ex.article.querySelectorAll('.collection-export-group').length,1)
+  assert.match(ex.article.textContent,/Meaning 34/);assert.match(ex.article.textContent,/Extra 0/);assert.doesNotMatch(ex.article.textContent,/Trashed|Foreign/);assert.equal(ex.article.querySelectorAll('.collection-export-group').length,0);assert.equal(ex.article.querySelectorAll('.term-export-card').length,35);assert.doesNotMatch(ex.article.textContent,/All saved|QA export Terms|saved entries/)
   assert.deepEqual(await module.db.entries.toArray(),before)
   const snap=module.snapshotCollectionExportRows(owner.id);assert.equal(snap.rows.length,35);const a=snap.rows[0];await module.put({...module.get(a.id),name:'Changed after snapshot',updated:1700000001000});assert.equal(snap.stillCurrent(),false)
  })
@@ -101,7 +101,7 @@ try{
   const ss=module.snapshotCollectionExportRows(sticks.id);assert.equal(ss.rows.length,1);await module.put({...module.get(note.id),name:'Renamed',updated:Date.now()});assert.equal(ss.stillCurrent(),false)
   const dirty=module.markDraftPending(notes.id);await assert.rejects(module.prepareCollectionExport(notes.id,{buildRow:async r=>({id:r.id,title:r.name,richHtml:r.html})}),/pending changes|Save or cancel/);module.markDraftSaved(notes.id)
  })
- await test('Sticky full and individual exports are neutral authored-body cards only, exact image and stored metadata preserved',async()=>{
+ await test('Sticky full and individual exports are saved pastel authored-body cards only, exact image and stored metadata preserved',async()=>{
   const owner=module.fresh('stickies','','DO NOT PRINT FILE TITLE');await module.put(owner)
   const noteOwner=module.fresh('notes','','Linked note file'),note=module.fresh('note',noteOwner.id,'DO NOT PRINT LINK TARGET');await module.put(noteOwner,note)
   const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHmQAAAAASUVORK5CYII=','base64')
@@ -112,13 +112,23 @@ try{
   const full=await module.prepareCollectionExport(owner.id,{buildRow:builder})
   assert.equal(full.article.className,'sticky-export');assert.equal(full.rows,2);assert.equal(full.article.children.length,2)
   const cards=[...full.article.children];assert.ok(cards.every(c=>c.classList.contains('sticky-export-card')))
-  assert.equal(cards[0].style.backgroundColor,'');assert.equal(cards[1].style.backgroundColor,'');assert.ok(cards.every(c=>!c.hasAttribute('data-colour')))
+  assert.equal(cards[0].style.backgroundColor,'rgb(195, 234, 231)');assert.equal(cards[1].style.backgroundColor,'rgb(245, 197, 215)');assert.ok(cards.every(c=>c.style.borderRadius==='8px'));assert.ok(cards.every(c=>!c.hasAttribute('data-colour')))
   assert.equal(cards[0].querySelector('h2').textContent,'Authored heading தமிழ்');assert.equal(cards[0].querySelector('strong').textContent,'bold text');assert.equal(cards[0].querySelector('em').textContent,'italic')
   assert.equal(cards[0].querySelector('img').src,'data:image/png;base64,'+bytes.toString('base64'))
   assert.doesNotMatch(full.article.textContent,/DO NOT PRINT|saved entries|Full file|Linked note:|Colour:|Updated:/)
   const single=await module.prepareSavedStudyCard(owner.id,module.get(a.id),builder)
   assert.equal(single.article.className,'sticky-export');assert.equal(single.article.children.length,1);assert.equal(single.article.firstElementChild.outerHTML,cards[0].outerHTML)
   assert.doesNotMatch(single.article.textContent,/Second card body|DO NOT PRINT|Linked note:|Colour:|Updated:/)
+  assert.deepEqual(await module.db.entries.toArray(),before)
+  // Prove the exporter snapshots live themed appearance, not hard-coded
+  // colour-only logic, and uses a safe opaque equivalent for translucent fill.
+  const themed=document.createElement('style');themed.textContent='.sticky-collection-paper{background-color:rgba(40,80,120,.5);color:rgb(15,25,35);border:1px solid rgb(50,60,70);border-radius:17px}'
+  document.head.append(themed)
+  try{
+   const styled=await module.prepareCollectionExport(owner.id,{buildRow:async row=>{themed.textContent='.sticky-collection-paper{background-color:red;color:blue;border:1px solid black;border-radius:2px}';return builder(row)}})
+   assert.ok([...styled.article.children].every(c=>c.style.backgroundColor==='rgb(148, 168, 188)'&&c.style.color==='rgb(15, 25, 35)'&&c.style.borderColor==='rgb(50, 60, 70)'&&c.style.borderRadius==='17px'))
+   assert.equal(document.querySelectorAll('.sticky-collection-paper[aria-hidden=true]').length,0)
+  }finally{themed.remove()}
   assert.deepEqual(await module.db.entries.toArray(),before)
   await module.patch(b.id,{html:'<p>Still present</p><figure data-asset="sticky-visual-png" data-media="file"></figure>'})
   await assert.rejects(module.prepareCollectionExport(owner.id,{buildRow:builder}),/attachment is unavailable/)

@@ -48,7 +48,7 @@ globalThis.__qaExportTransport=async(owner,format,{buildRow,signal})=>{
 }
 try{
  const plugin={name:'synthetic-export-transport',setup(b){b.onResolve({filter:/^\.\/collection-export$/},()=>({path:'export-transport',namespace:'qa'}));b.onLoad({filter:/.*/,namespace:'qa'},()=>({contents:'export const exportCollectionVisual=(...args)=>globalThis.__qaExportTransport(...args)',loader:'js'}))}}
- const source="import React from 'react';import {createRoot} from 'react-dom/client';import {CollectionExportButton} from './src/shared/collection-export-button';const root=createRoot(document.getElementById('root'));export function mount(ownerId){root.render(<CollectionExportButton ownerId={ownerId} buildRow={async row=>({id:row.id,title:'Test'})}/>)}"
+ const source="import React from 'react';import {createRoot} from 'react-dom/client';import {CollectionExportButton} from './src/shared/collection-export-button';const root=createRoot(document.getElementById('root'));export function mount(ownerId,compact=false){root.render(<CollectionExportButton ownerId={ownerId} compact={compact} buildRow={async row=>({id:row.id,title:'Test'})}/>)}"
  await build({stdin:{contents:source,resolveDir:checkout,loader:'tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',plugins:[plugin],logLevel:'error'})
  const m=await import(pathToFileURL(target).href);m.mount('full-file-id')
  const button=label=>document.querySelector('button[aria-label="'+label+'"]')
@@ -58,5 +58,7 @@ try{
  await click('Export collection');await click('Export PDF');await until(()=>calls.length===1,'PDF transport');await until(()=>document.body.textContent.includes('Print / Save as PDF opened.'),'PDF completion')
  assert.equal(calls[0].owner,'full-file-id');assert.equal(calls[0].format,'pdf');assert.deepEqual(calls[0].builder,{id:'stub-child',title:'Test'})
  await click('Export collection');await click('Export PNG');await until(()=>calls.length===2,'PNG transport');assert.equal(button('Export collection').disabled,true);await click('Cancel export');await until(()=>document.body.textContent.includes('Export cancelled.'),'abort status');assert.equal(calls[1].signal.aborted,true);assert.equal(button('Export collection').disabled,false)
+ m.mount('full-file-id',true);const compact=await until(()=>button('Export'),'compact icon');assert.equal(compact.textContent.trim(),'');assert.equal(compact.title,'Export');assert.ok(compact.querySelector('svg[aria-hidden="true"]'));assert.equal(button('Export collection'),null)
+ await click('Export');await click('Export PDF');await until(()=>calls.length===3,'icon-only PDF transport');assert.equal(calls[2].owner,'full-file-id');assert.equal(calls[2].format,'pdf')
  console.log('PASS actual shared React export button: one trigger, PDF/PNG choice, close no dispatch, owner and builder forwarded, in-flight disabled and abort; mocked transport only')
 }catch(error){console.error(error);process.exitCode=1}finally{dom.window.close();await rm(bundleDir,{recursive:true,force:true});delete globalThis.__qaExportTransport;process.exit(process.exitCode??0)}

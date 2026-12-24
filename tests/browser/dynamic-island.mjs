@@ -25,11 +25,11 @@ async function islandScreenshot(page,label){
 }
 async function assertCapsule(pill,phase){
  const visual=await pill.evaluate(el=>{
-  const r=el.getBoundingClientRect(),style=getComputedStyle(el),summary=el.querySelector('.island-summary')
+  const r=el.getBoundingClientRect(),style=getComputedStyle(el),summary=el.querySelector('.island-summary'),face=el.querySelector('.island-idle-cat'),faceRect=face?.getBoundingClientRect()
   const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2),pseudo=getComputedStyle(el,"::before"),inset=pseudo.content!=="none"&&pseudo.content!=="normal"&&pseudo.position==="absolute"
-  return {width:r.width,height:r.height,visualHeight:inset?r.height-parseFloat(pseudo.top)-parseFloat(pseudo.bottom):r.height,bg:inset?pseudo.backgroundColor:style.backgroundColor,color:style.color,radius:inset?pseudo.borderTopLeftRadius:style.borderTopLeftRadius,summary:summary?.textContent,summaryVisible:summary&&getComputedStyle(summary).display!=='none',hit:!!hit&&el.contains(hit),chevrons:el.querySelectorAll('.island-chevron').length}
+  return {width:r.width,height:r.height,visualHeight:inset?r.height-parseFloat(pseudo.top)-parseFloat(pseudo.bottom):r.height,bg:inset?pseudo.backgroundColor:style.backgroundColor,color:style.color,radius:inset?pseudo.borderTopLeftRadius:style.borderTopLeftRadius,summary:summary?.textContent,summaryVisible:!!(summary&&getComputedStyle(summary).display!=='none'),idleFace:!!(faceRect&&faceRect.width>0&&faceRect.height>0&&el.getAttribute('aria-label')==='Dynamic Island: Focus'&&face.getAttribute('aria-hidden')==='true'),hit:!!hit&&el.contains(hit),chevrons:el.querySelectorAll('.island-chevron').length}
  })
- assert.ok(visual.width/visual.height>=1.6&&visual.hit&&visual.summaryVisible&&visual.chevrons===0,phase+' capsule '+JSON.stringify(visual))
+ assert.ok(visual.width/visual.height>=1.6&&visual.hit&&(visual.summaryVisible||visual.idleFace)&&visual.chevrons===0,phase+' capsule '+JSON.stringify(visual))
  const rgb=value=>value.match(/\d+/g)?.slice(0,3).map(Number)||[]
  const bg=rgb(visual.bg),ink=rgb(visual.color)
  const luminance=([r,g,b])=>[r,g,b].map(n=>n/255).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0)
@@ -238,7 +238,7 @@ try{
  await assertHeaderClear(win,pill,'mobile idle');await assertCapsule(pill,'mobile window idle');await islandScreenshot(page,'320-window-idle')
  await btn(win,'New note').click();await win.getByRole('textbox',{name:'Note title',exact:true}).fill('தமிழ் draft')
  await win.locator('.editor.tiptap').fill('தமிழ் local draft')
- await page.waitForFunction(()=>document.querySelector('.island-pill')?.textContent.includes('1 unsaved'))
+ await page.waitForFunction(()=>document.querySelector('.island-pill')?.textContent.includes('1 unsaved'));assert.equal(await pill.locator('.island-idle-cat').count(),0,'Dirty status must not display idle animation')
  await assertHeaderClear(win,pill,'mobile dirty');await assertCapsule(pill,'mobile window dirty');await assertReachable(btn(win,'Save note'),'Notes Save');await assertReachable(btn(win,'Cancel note editing'),'Notes Cancel')
  const dockHandle=btn(page,'Show open windows');await assertReachable(dockHandle,'center Dock handle');assert.ok(!intersect(await bounds(pill),await bounds(dockHandle)))
  await dockHandle.click();const dock=page.locator('#dock');await dock.waitFor();await assertDockClear(page,'portrait open Dock')
@@ -261,7 +261,7 @@ try{
  await pill.click();await assertHeaderClear(win,pill,'desktop idle');await assertCapsule(pill,'desktop idle');await islandScreenshot(page,'1280-window-idle')
  await btn(win,'Maximize / restore window').click();await page.waitForFunction(()=>document.querySelector('.window.active')?.classList.contains('maximized'))
  await assertHeaderClear(win,pill,'maximized desktop idle')
- await pill.click();await btn(panel,'Start timer').click();await btn(panel,'Pause timer').waitFor();await pill.click()
+ await pill.click();await btn(panel,'Start timer').click();await btn(panel,'Pause timer').waitFor();await pill.click();assert.equal(await pill.locator('.island-idle-cat').count(),0,'Running timer must not display idle animation')
  await assertHeaderClear(win,pill,'maximized desktop running timer');await assertCapsule(pill,'desktop running timer')
  await win.locator('header strong').dblclick();await page.waitForFunction(()=>!document.querySelector('.window.active')?.classList.contains('maximized'))
  await assertHeaderClear(win,pill,'restored desktop running timer')
@@ -293,10 +293,10 @@ try{
  await verifyDirectUnsavedList(page,true,[{width:320,height:780},{width:390,height:844}])
  await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
  const backup=page.locator('dialog[open]');await btn(backup,'Export Study Desktop backup').waitFor()
- await page.evaluate(()=>{window.__islandStates=[];const root=document.querySelector('dialog[open][data-operation-dialog]');const record=()=>{const badge=root.querySelector('.dialog-operation-island');if(!badge)return;const r=badge.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);window.__islandStates.push({text:badge.textContent,visible:r.width>0&&r.height>0&&r.y>=0&&r.y+r.height<=innerHeight+1&&!!hit&&badge.contains(hit),rootHidden:getComputedStyle(document.querySelector('.dynamic-island')).visibility==='hidden'})};new MutationObserver(record).observe(root,{childList:true,subtree:true,characterData:true});record()})
+ await page.evaluate(()=>{window.__islandStates=[];const root=document.querySelector('dialog[open][data-operation-dialog]');const record=()=>{const badge=root.querySelector('.dialog-operation-island');if(!badge)return;const r=badge.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);window.__islandStates.push({text:badge.textContent,visible:r.width>0&&r.height>0&&r.y>=0&&r.y+r.height<=innerHeight+1&&!!hit&&badge.contains(hit),rootHidden:getComputedStyle(document.querySelector('.dynamic-island')).visibility==='hidden',idleFace:!!document.querySelector('.island-idle-cat')})};new MutationObserver(record).observe(root,{childList:true,subtree:true,characterData:true});record()})
  const download=page.waitForEvent('download');await btn(backup,'Export Study Desktop backup').click();const file=await download;assert.ok(file.suggestedFilename().endsWith('.dc'));const payload=await readFile(await file.path());assert.equal(payload.subarray(0,8).toString(),'SDESK01\n')
  await page.waitForFunction(()=>window.__islandStates.some(s=>s.visible&&s.rootHidden&&/Export/.test(s.text)))
- const states=await page.evaluate(()=>window.__islandStates);assert.ok(states.some(s=>s.visible&&s.rootHidden&&/Export/.test(s.text)),JSON.stringify(states))
+ const states=await page.evaluate(()=>window.__islandStates);assert.ok(states.some(s=>s.visible&&s.rootHidden&&/Export/.test(s.text)&&!s.idleFace),JSON.stringify(states))
  console.log('DYNAMIC_ISLAND_VERIFIED '+JSON.stringify({manualSave:true,timer:true,windowGeometryUnchanged:true,viewport:[320,390,568,1280],asymmetricSafeArea:true,actualPortableExport:true,states}))
  await context.close();context=await browser.newContext({viewport:{width:1280,height:800},reducedMotion:'reduce'});const desktop=await context.newPage();desktop.setDefaultTimeout(45000);await desktop.goto(url);await desktop.locator('.island-pill').waitFor();await verifyDirectUnsavedList(desktop,false,[{width:1280,height:800}])
 }finally{await context?.close();await browser?.close();server.closeAllConnections?.();await new Promise(ok=>server.close(ok))}

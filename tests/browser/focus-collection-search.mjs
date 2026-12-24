@@ -1,3 +1,4 @@
+import {portableFixture,activateVerifiedFixture} from './portable-fixture-helper.mjs'
 import {collectionSearch} from '../collection-search-helper.mjs'
 import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 /** Synthetic actual Chromium full collection visual export gate. No user data. */
@@ -36,7 +37,7 @@ try{
   const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser')
   const now=1700000000000, entries=[['terms','deck','Terms'],['notes','notes','Notes'],['concepts','concepts','Concepts'],['flows','flowcharts','Flows'],['sticky','stickies','Sticky']].map(([id,type,name])=>({id,type,name,parentId:'',updated:now,order:now}))
   const fixture={version:2,entries,prefs:{id:'prefs',theme:'Focus',wall:'Lake',custom:'',size:74,gap:12,opacity:94,reduce:true,view:'grid',sort:'Manual',migrated:true},progress:[],positions:[],history:[],assets:[]}
-  await backup.locator('summary').filter({hasText:'Import older backup'}).click();await btn(backup,'Import older backup').click();await (await chooser).setFiles({name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))});await btn(page.getByRole('dialog',{name:'Replace this desktop?'}),'Replace').click()
+  await btn(backup,'Import Study Desktop backup').click();await (await chooser).setFiles(await portableFixture(fixture,'fixture.json'));await activateVerifiedFixture(page)
   for(const [id,label] of [['terms','Search terms'],['notes','Search notes'],['concepts','Search concepts'],['flows','Search flowcharts'],['sticky','Search sticky notes']]){
    const tile=page.locator('[data-file-id="'+id+'"] .file-tile');await tile.waitFor();if(touch)await tile.tap();else await tile.dblclick()
    const win=page.locator('.window.active:not([hidden])');await win.waitFor()

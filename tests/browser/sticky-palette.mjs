@@ -1,3 +1,4 @@
+import {portableFixture,activateVerifiedFixture} from './portable-fixture-helper.mjs'
 import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 /** Focused actual Chromium collection touch layout; synthetic local-only fixture.
  * This does not repeat the full responsive matrix, persistence or backup suite.
@@ -26,9 +27,9 @@ try{
   const page=await context.newPage();page.setDefaultTimeout(30000);await page.goto(url);await page.locator('#files').waitFor()
   await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
   const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser')
-  await backup.locator('summary').filter({hasText:'Import older backup'}).click();await btn(backup,'Import older backup').click()
-  await (await chooser).setFiles({name:'palette.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))})
-  await btn(page.getByRole('dialog',{name:'Replace this desktop?'}),'Replace').click()
+  await btn(backup,'Import Study Desktop backup').click()
+  await (await chooser).setFiles(await portableFixture(fixture,'palette.json'))
+  await activateVerifiedFixture(page)
   const tile=btn(page,'Palette.sticky — Sticky File');await tile.waitFor()
   if(v.touch)await tile.tap();else await tile.dblclick()
   const win=page.locator('.window.active:not([hidden])[data-entry-id="stickies"]')

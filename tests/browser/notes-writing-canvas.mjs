@@ -1,3 +1,4 @@
+import {portableFixture,activateVerifiedFixture} from './portable-fixture-helper.mjs'
 import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 /** Focused actual Chromium collection touch layout; synthetic local-only fixture.
  * This does not repeat the full responsive matrix, persistence or backup suite.
@@ -46,8 +47,8 @@ try{
  page=await context.newPage();page.setDefaultTimeout(45000);page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{const u=new URL(r.url());if(/^https?:$/.test(u.protocol)&&(u.origin!==origin||!u.pathname.startsWith(prefix)))offsite.push(r.url())})
  await page.goto(url);await page.locator('#files').waitFor();assert.equal(await page.locator('#files [data-file-id]').count(),0)
  await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
- const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await backup.locator('summary').filter({hasText:'Import older backup'}).click();await btn(backup,'Import older backup').click();await (await chooser).setFiles({name:'touch-fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))})
- const replace=page.getByRole('dialog',{name:'Replace this desktop?'});await replace.waitFor();await btn(replace,'Replace').click()
+ const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await btn(backup,'Import Study Desktop backup').click();await (await chooser).setFiles(await portableFixture(fixture,'touch-fixture.json'))
+ await activateVerifiedFixture(page);
  await btn(page,'QA Notes.notes — Notes File').waitFor()
 
 
@@ -85,7 +86,7 @@ try{
   assert.equal(await win.locator('.notes-reader-heading button').count(),0);assert.equal(await win.locator('.notes-reader-disclosure').count(),0)
   await win.locator('.notes-reader-heading h1').click();assert.equal(await win.locator('.notes-reader-heading h1').innerText(),'QA note')
   await win.locator('.notes-reader-body .rich').waitFor();assert.ok(await win.locator('.notes-reader-body').isVisible())
-  assert.ok(await btn(win,'Print / Save as PDF').isEnabled()&&await btn(win,'Save note as PNG').isEnabled());assert.ok(await win.getByRole('region',{name:'Linked sticky notes'}).isVisible())
+  assert.ok(await btn(win,'Download note PDF').isEnabled()&&await btn(win,'Save note as PNG').isEnabled());assert.ok(await win.getByRole('region',{name:'Linked sticky notes'}).isVisible())
   console.log('PASS_NOTES_COMPACT_READER '+JSON.stringify({viewport:v,readerGeo}))
   await page.screenshot({path:join(dir,'notes-reader-'+v.width+'.png')})
   // Wave4 reading-scale remains visually meaningful in the reader and preview.

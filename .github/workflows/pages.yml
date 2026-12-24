@@ -28,7 +28,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 55
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -111,6 +111,50 @@ jobs:
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/install-app.mjs dist
+      - name: Display and Offline staged preferences and update route
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/display-offline-settings.mjs dist
+      - name: Native Backup and Storage cards, portable roundtrip and retained controls
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 8
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/backup-settings.mjs dist
+      - name: Native portable backup data and selected appearance scope
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/portable-backup-scope.mjs dist
+      - name: Native retained library deletion and optional compaction safeguards
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 8
+        run: STUDY_RETAINED_DELETE_RUN=YES STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/retained-delete-browser.mjs dist
+      - name: Native Settings Info read-only storage and accessible cards
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 8
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/info-settings.mjs dist
+      - name: Native Glassmorphism Light Dark and Bubble Glass themes
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 8
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/glassmorphism-theme.mjs dist
+      - name: Native compact desktop Dock labels and mobile geometry
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 8
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/dock-compact-labels.mjs dist
+      - name: Notes rich formatting groups and contextual table commands
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 8
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/notes-formatting-groups.mjs dist
+      - name: Native collection action and flashcard alignment
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 8
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/terms-toolbar-alignment.mjs dist
+      - name: Native standalone and linked Sticky text spacing
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 8
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/sticky-text-spacing.mjs dist
+      - name: Notes reader and draft link styling and safe local navigation
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 8
+        run: STUDY_NOTE_LINK_THEMES='Light,Dark,Focus,Retro,Glassmorphism Light,Glassmorphism Dark,Bubble Glass' STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/notes-link-appearance.mjs dist
       - name: Actual Finder keyboard selection and menu accessibility
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
@@ -197,6 +241,14 @@ jobs:
         env:
           STUDY_ISLAND_SCREENSHOTS: ${{ runner.temp }}/study-finder-qa/dynamic-island
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/dynamic-island.mjs dist
+      - name: Idle Island expressions and accessible animation preference
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/island-idle-animation.mjs dist
+      - name: Native Pomodoro automatic break screen and safe Stop
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/pomodoro-break-overlay.mjs dist
       - name: Local Pomodoro clock model regression
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         run: node --test tests/focus-timer.test.mjs
@@ -218,10 +270,30 @@ jobs:
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/sticky-basic-toolbar.mjs dist
+      - name: Native local App Groups in desktop and nested Finder
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/app-groups.mjs dist
       - name: Native saved Terms and Concepts context actions
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/term-concept-card-menu.mjs dist
+      - name: Native Notes themed direct exports and image link integrity
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 12
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/notes-reading-theme-export.mjs dist
+      - name: Native Terms themed direct exports and full card sections
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 12
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/terms-themed-export.mjs dist
+      - name: Native Concepts clean themed direct exports and long pages
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 12
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/concept-clean-export.mjs dist
+      - name: Native Flowchart preview direct export and themed diagram pixels
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/flowchart-preview-export.mjs dist
       - name: Native saved Sticky and Flowchart context actions
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5

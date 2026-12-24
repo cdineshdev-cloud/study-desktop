@@ -60,9 +60,10 @@ try{
  const original='<p><strong>தமிழ் Extra</strong></p><figure data-asset="historical-png" data-media="image"></figure><figure data-asset="historical-opaque" data-media="file"></figure>'
  const concepts=Array.from({length:51},(_,i)=>row('c'+i,'concept','Concept '+i,{label:i?'Topic':'தமிழ் Topic',trick:'Memory '+i,html:original,...(!i?{answer:'Legacy explanation'}:{})}))
  const built=await Promise.all(concepts.map(x=>m.buildConceptExportRow(x,{signal})))
- assert.equal(built.length,51);assert.equal(built.at(-1).title,'Concept 50');assert.deepEqual(built[0].fields,[{label:'Topic',value:'தமிழ் Topic'},{label:'Memory Trick',value:'Memory 0'},{label:'Explanation',value:'Legacy explanation'}])
+ assert.equal(built.length,51);assert.equal(built.at(-1).title,'Concept 50');assert.deepEqual(built[0].concept,{topic:'தமிழ் Topic',memory:'Memory 0',explanation:'Legacy explanation'})
  for(let i=0;i<51;i++){assert.equal(built[i].id,concepts[i].id);assert.equal(built[i].richHtml,original)}
- assert.ok(built.every(x=>!x.fields.some(f=>/Tamil Meaning/i.test(f.label))))
+ assert.ok(built.every(x=>x.fields===undefined));assert.ok(built.every((x,i)=>x.concept.memory===concepts[i].trick&&x.concept.topic===concepts[i].label))
+ const empty=await m.buildConceptExportRow(row('empty','concept','No topic'),{signal});assert.deepEqual(empty.concept,{topic:'',memory:'',explanation:''})
  console.log('PASS concept row builder preserves every provided row including beyond page 48, rich HTML/legacy image references and memory/extra')
  const valid=[row('f1','flowchart','Tamil diagram',{answer:'flowchart LR\n A[தமிழ்] --> B[Review]'}),row('f2','flowchart','Sequence',{answer:'sequenceDiagram\n A->>B: Request\n B-->>A: Response'})]
  for(const item of valid){

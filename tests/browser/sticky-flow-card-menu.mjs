@@ -1,3 +1,4 @@
+import {portableFixture,activateVerifiedFixture} from './portable-fixture-helper.mjs'
 import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 import assert from 'node:assert/strict'
 import {PDFDocument,PDFName,PDFRawStream} from 'pdf-lib'
@@ -35,7 +36,7 @@ async function waitForDatabase(page,fn){for(let n=0;n<120;n++){const data=await 
 async function exportOne(page,touch,card,name,other,image){
  await openCardMenu(page,card,touch);await page.evaluate(()=>window.__cardPrint=null)
  let proof
- if(name.includes('sticky')){
+ if(name.includes('sticky')||name.includes('flow')){
   const pdfEvent=page.waitForEvent('download');await choose(page,'Save PDF',touch)
   const download=await pdfEvent,bytes=await readFile(await download.path());assert.ok(download.suggestedFilename().endsWith('.pdf'));assert.equal(bytes.subarray(0,5).toString(),'%PDF-')
   const pdf=await PDFDocument.load(bytes);assert.equal(pdf.getPageCount(),1);assert.equal(await page.evaluate(()=>window.__cardPrint),null)
@@ -48,7 +49,7 @@ async function exportOne(page,touch,card,name,other,image){
  await openCardMenu(page,card,touch);const dl=page.waitForEvent('download');await choose(page,'Save PNG',touch)
  const download=await dl,png=await readFile(await download.path());assert.ok(download.suggestedFilename().endsWith('.png'));assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(png.readUInt32BE(16),800)
  const ink=await page.evaluate(async(base64)=>{const img=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),c=>c.charCodeAt(0))],{type:'image/png'}));const canvas=new OffscreenCanvas(img.width,img.height),ctx=canvas.getContext('2d');ctx.drawImage(img,0,0);const b=ctx.getImageData(0,0,img.width,img.height).data;let dark=0,red=0,pink=0;for(let i=0;i<b.length;i+=4){if(b[i]<80&&b[i+1]<80&&b[i+2]<80)dark++;if(b[i]>200&&b[i+1]<80&&b[i+2]<110)red++;if(b[i]===255&&b[i+1]===214&&b[i+2]===229)pink++}img.close();return {dark,red,pink}},png.toString('base64'))
- assert.ok(ink.dark>100);if(name.includes('sticky'))assert.ok(ink.red>1000&&ink.pink===0,'Selected Sticky image must render without pastel paper')
+ assert.ok(ink.dark>100);if(name.includes('sticky'))assert.ok(ink.red>1000&&ink.pink>1000,'Selected Sticky image and saved pastel paper must render')
  console.log('INDIVIDUAL_CARD_EXPORT '+JSON.stringify({name,bytes:png.length,proof,ink,touch}))
 }
 try{
@@ -64,8 +65,8 @@ try{
   const stamp=1700000000000,row=(id,parentId,type,name,fields={})=>({id,parentId,type,name,updated:stamp,order:stamp,...fields})
   const fixture={version:2,entries:[row('notes','','notes','Notes target'),row('note','notes','note','Note target',{html:'<p>Target note</p>'}),row('stickies','','stickies','Sticky QA'),row('sticky-a','stickies','note','Alpha sticky',{label:'Study Desktop Sticky Note v1',trick:'study-note-link:v1:note',color:'pink',html:stickyHtml}),row('sticky-b','stickies','note','Beta sibling sticky',{label:'Study Desktop Sticky Note v1',color:'blue',html:'<p>Other sticky secret</p>'}),row('flows','','flowcharts','Flow QA'),row('flow-a','flows','flowchart','Alpha flow',{answer:source}),row('flow-b','flows','flowchart','Beta sibling flow',{answer:'flowchart LR\n A[Other Flow] --> B[Sibling]'} )],prefs:{id:'prefs',theme:'Light',wall:'Lake',custom:'',size:74,gap:12,opacity:94,reduce:true,view:'grid',sort:'Manual',migrated:true},progress:[],positions:[],history:[],assets:[{id:'red',name:'legacy-red.png',mime:'image/png',data:red}]}
   await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
-  const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await backup.locator('summary').filter({hasText:'Import older backup'}).click();await btn(backup,'Import older backup').click();await (await chooser).setFiles({name:'synthetic-cards.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))})
-  const replace=page.getByRole('dialog',{name:'Replace this desktop?'});await replace.waitFor();await btn(replace,'Replace').click();await btn(page,'Sticky QA.sticky — Sticky File').waitFor()
+  const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await btn(backup,'Import Study Desktop backup').click();await (await chooser).setFiles(await portableFixture(fixture,'synthetic-cards.json'))
+  await activateVerifiedFixture(page);await btn(page,'Sticky QA.sticky — Sticky File').waitFor()
   await page.evaluate(()=>{window.__cardContextEvents=[];document.addEventListener('contextmenu',event=>setTimeout(()=>window.__cardContextEvents.push({trusted:event.isTrusted,prevented:event.defaultPrevented,target:event.target.tagName}),0),true);new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export')node.addEventListener('load',()=>{node.contentWindow.print=()=>{const d=node.contentDocument;window.__cardPrint={text:d.body.textContent,images:d.images.length,cards:[...d.querySelectorAll('.sticky-export-card')].map(c=>c.ownerDocument.defaultView.getComputedStyle(c).backgroundColor),headers:d.querySelectorAll('article>header,article>h1,article>.meta').length};node.contentWindow.dispatchEvent(new Event('afterprint'))}},true)}).observe(document.body,{childList:true})})
   const original=await database(page),sticky=original.entries.find(r=>r.id==='sticky-a'),flow=original.entries.find(r=>r.id==='flow-a')
   const open=async(label,id)=>{const tile=btn(page,label);if(touch)await tile.tap();else await tile.dblclick();const win=page.locator('.window.active:not([hidden])[data-entry-id='+JSON.stringify(id)+']');await win.waitFor();return win}

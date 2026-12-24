@@ -73,27 +73,27 @@ try{
  module=await import(pathToFileURL(target).href);await module.init()
  await test('Actual full Terms snapshot includes all 35 durable rows independent of UI search and flip',async()=>{
   const owner=module.fresh('deck','','Export Terms'),other=module.fresh('deck','','Another file');await module.put(owner,other)
-  const rows=Array.from({length:35},(_,i)=>({...module.fresh('card',owner.id,i===0?'Only needle தமிழ்':'Term '+i),updated:1700000000000+i*86400000,answer:'Meaning '+i,trick:'Memory '+i,html:'<p><strong>Synonyms</strong> '+i+'</p><p>Antonyms, Examples '+i+'</p>'}))
+  const rows=Array.from({length:35},(_,i)=>({...module.fresh('card',owner.id,i===0?'Only needle தமிழ்':'Term '+i),updated:1700000000000+i*86400000,answer:'Meaning '+i,trick:'Memory '+i,html:'<p><strong>Definition:</strong> '+i+'</p><p><strong>Synonyms:</strong> '+i+'</p><h3>Antonyms</h3><p>Antonyms, Examples '+i+'</p><p>Free form content '+i+'</p>'}))
   await module.put(...rows,module.fresh('card',other.id,'Other file'),{...module.fresh('card',owner.id,'Trash item'),trash:Date.now()})
   const before=await module.db.entries.toArray()
   module.mount(owner.id);const cards=()=>[...document.querySelectorAll('article[data-card-id]')]
-  await until(()=>cards().length===24,'first page 24 items')
+  await until(()=>cards().length===24,'first page 24 items');await until(()=>cards()[0].querySelector('.term-extra-details .rich')?.textContent.includes('Definition:'),'rich detail');assert.equal(cards()[0].querySelectorAll('.term-extra-details .term-study-group').length,3,cards()[0].querySelector('.term-extra-details')?.innerHTML);assert.ok(cards()[0].querySelector('.term-extra-details .term-study-group strong').textContent==='Definition:')
   await click('Next results page');await until(()=>cards().length===11,'second page 11 items')
   const search=await collectionSearchDOM(document,'Search terms',until);setValue(search,'Only needle');await until(()=>cards().length===1&&cards()[0].textContent.includes('Only needle'),'active filter one result')
   const mode=document.querySelector('[role=switch][aria-label="Flashcard mode"]');mode.click();await until(()=>cards()[0]?.classList.contains('term-flash'),'flash mode')
   await click('Tap here to flip Only needle தமிழ்');await until(()=>cards()[0]?.classList.contains('term-flipped'),'answer displayed')
-  await click('Export collection');await until(()=>document.querySelector('dialog[open]')?.textContent.includes('every saved item'),'full file export action')
+  await click('Export');await until(()=>document.querySelector('dialog[open]')?.textContent.includes('every saved item'),'full file export action')
   const menu=document.querySelector('dialog[open]');assert.ok(button('Export PDF',menu));assert.ok(button('Export PNG',menu))
   // Actual shared immutable snapshot API rather than viewport, DOM card IDs,
   // a mocked traversal, or constructing rows from the current search result.
   const snap=await module.snapshotCollectionExportRows(owner.id),saved=Array.isArray(snap)?snap:snap.rows
   assert.equal(saved.length,35);assert.ok(saved.every(r=>r.parentId===owner.id&&!r.trash))
   const output=await Promise.all(saved.map(r=>module.buildTermExportRow(r,{signal:new AbortController().signal})))
-  assert.equal(output.length,35);for(const row of output){const original=rows.find(r=>r.id===row.id);assert.ok(original);assert.equal(row.fields.find(f=>f.label==='Text').value,original.name);assert.equal(row.fields.find(f=>f.label==='Meaning').value,original.answer);assert.equal(row.fields.find(f=>f.label==='Memory Trick').value,original.trick);assert.equal(row.richHtml,original.html)}
+  assert.equal(output.length,35);for(const row of output){const original=rows.find(r=>r.id===row.id);assert.ok(original);assert.equal(row.title,original.name);assert.equal(row.group,undefined);assert.equal(row.fields.some(f=>['Text','Date'].includes(f.label)),false);assert.equal(row.fields.find(f=>f.label==='Meaning').value,original.answer);assert.equal(row.fields.find(f=>f.label==='Memory Trick').value,original.trick);assert.equal(row.richHtml,original.html)}
   const prepared=await module.prepareCollectionExport(owner.id,{buildRow:module.buildTermExportRow})
   assert.equal(prepared.rows,35);assert.equal(prepared.article.querySelectorAll('.collection-export-row').length,35)
-  assert.equal(prepared.article.querySelectorAll('.collection-export-group').length,35)
-  for(const r of rows){const block=[...prepared.article.querySelectorAll('.collection-export-row')].find(el=>el.querySelector('h3')?.textContent===r.name);assert.ok(block);assert.ok(block.textContent.includes(r.answer));assert.ok(block.textContent.includes(r.trick));assert.ok(block.querySelector('strong'));assert.ok(block.textContent.includes('Antonyms, Examples'))}
+  assert.equal(prepared.article.querySelectorAll('.collection-export-group,.collection-export-heading,.meta').length,0);assert.equal(prepared.article.querySelectorAll('.term-export-card').length,35);assert.doesNotMatch(prepared.article.textContent,/Date:|Text:|saved entries|Full file/)
+  for(const r of rows){const block=[...prepared.article.querySelectorAll('.collection-export-row')].find(el=>el.querySelector('h3')?.textContent===r.name);assert.ok(block);assert.ok(block.textContent.includes(r.answer));assert.ok(block.textContent.includes(r.trick));assert.ok(block.querySelector('strong'));assert.ok(block.textContent.includes('Antonyms, Examples'));assert.equal(block.querySelectorAll('.term-export-extra-block').length,3);assert.ok(block.textContent.includes('Free form content'))}
   assert.deepEqual(await module.db.entries.toArray(),before)
   assert.equal(cards().length,1);assert.ok(cards()[0].classList.contains('term-flipped'))
  })

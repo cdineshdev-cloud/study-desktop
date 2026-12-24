@@ -4,7 +4,7 @@ import {unsaved,get,title,trashed,toast} from '../storage/store'
 import {draft,draftStatus,saveDraft} from '../shared/editor/drafts'
 import {getCollectionDraftActionsSnapshot,subscribeCollectionDraftActions,saveCollectionDraft,discardCollectionDraft,canDiscardCollectionDraft,displayFileName,type CollectionDraftAction} from '../desktop/collection-routing'
 import {hasActiveOperations} from '../shared/operation-progress'
-import {requestSafeOfflineReload} from './pwa'
+import {requestSafeOfflineReload,offlinePreparation} from './pwa'
 
 type LegacyReview={ownerId:string,name:string,saving:boolean}
 const EMPTY_LEGACY:readonly LegacyReview[]=[]
@@ -34,27 +34,38 @@ async function verifySavedState(){
  }catch{return 'Could not verify your saved work. Keep Study Desktop open and try again.'}
 }
 
-function RestartPrompt({close}:{close:()=>void}){
+const subscribeOffline=(notify:()=>void)=>{window.addEventListener('study-offline-status',notify);return()=>window.removeEventListener('study-offline-status',notify)}
+function RestartPrompt({close,closeOnly}:{close:()=>void;closeOnly:boolean}){
  const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),run=useRef(false),panel=useRef<HTMLDivElement>(null),live=useRef(true)
+ const state=useSyncExternalStore(subscribeOffline,offlinePreparation,offlinePreparation)
+ // Keep an explicitly close-only review read-only even if the worker state
+ // changes. If an update arrives during an existing restart dialog, switch
+ // from the reload action to closure guidance before the user confirms.
+ const waiting=closeOnly||state==='update-waiting'
  useEffect(()=>{live.current=true;return()=>{live.current=false}},[])
- const yes=async()=>{
+ const confirmAction=async()=>{
   if(run.current)return
   if(hasReviewRows()){close();openLater(openUnsavedReview);return}
   run.current=true;setBusy(true);setMessage('Checking…')
-  try{const result=await requestSafeOfflineReload({blocked:localBlocker,recovery:verifySavedState,isCurrent:()=>live.current&&!!panel.current?.closest('dialog[open][aria-label="Restart Study Desktop"]')})
+  try{const result=await requestSafeOfflineReload({blocked:localBlocker,recovery:verifySavedState,isCurrent:()=>live.current&&!!panel.current?.closest('dialog[open].restart-review-dialog'),mode:waiting?'close-only':'reload'})
    if(live.current)setMessage(result)
-  }catch{if(live.current)setMessage('Could not verify a safe restart. Your saved work is unchanged.')}
+  }catch{if(live.current)setMessage('Could not verify a safe operation. Your saved work is unchanged.')}
   finally{run.current=false;if(live.current)setBusy(false)}
  }
  return <div ref={panel} className="restart-review-prompt">
-  <p>Study Desktop needs to restart.</p><p>Restart now?</p>
-  <div className="actions"><button type="button" disabled={busy} onClick={close}>No</button><button type="button" className="primary" disabled={busy} onClick={()=>void yes()}>Yes</button></div>
+  {waiting?<>
+   <p><strong>The update is ready, but the browser cannot install it while Study Desktop is open.</strong></p>
+   <ol className="update-close-steps"><li>Review and save any unsaved files.</li><li>Close every Study Desktop browser tab and installed app window.</li><li>Reopen Study Desktop online to activate the update.</li></ol>
+   <p className="muted">Reloading this page does not safely activate the waiting version. Do not clear browser data or uninstall the app.</p>
+  </>:<><p>Restart the currently verified Study Desktop version?</p><p className="muted">This reloads the active app only after checking for unsaved work and other open tabs.</p></>}
+  <div className="actions"><button type="button" disabled={busy} onClick={close}>Cancel</button><button type="button" className="primary" disabled={busy} onClick={()=>void confirmAction()}>{waiting?'Check if safe to close':'Restart now'}</button></div>
   {message&&<p role="status" className="muted">{message}</p>}
  </div>
 }
 
 type ReviewRow={record:CollectionDraftAction|LegacyReview,manual:boolean}
 function UnsavedReview({close}:{close:()=>void}){
+ const waiting=useSyncExternalStore(subscribeOffline,offlinePreparation,offlinePreparation)==='update-waiting'
  const manual=useSyncExternalStore(subscribeCollectionDraftActions,getCollectionDraftActionsSnapshot,getCollectionDraftActionsSnapshot)
  const legacy=useSyncExternalStore(subscribeLegacy,getLegacyRows,()=>EMPTY_LEGACY)
  const [message,setMessage]=useState(''),running=useRef(false)
@@ -83,7 +94,7 @@ function UnsavedReview({close}:{close:()=>void}){
   }catch{toast('Could not finish this item. Your draft is still pending.')}
  }
  return <div className="restart-review-list">
-  {rows.length?<><p>Save or discard each file before restarting.</p><ul aria-label="Unsaved files list">{rows.map(row=>{
+  {rows.length?<><p>Save or discard each file before {waiting?'closing to update':'restarting'}.</p><ul aria-label="Unsaved files list">{rows.map(row=>{
    const name=rowTitle(row.record),canDiscard=row.manual&&canDiscardCollectionDraft(row.record as CollectionDraftAction)
    return <li key={(row.manual?'manual:':'legacy:')+row.record.ownerId}><strong>{row.record.name}</strong>{'childName' in row.record&&row.record.childName&&<small>{row.record.childName}</small>}
     <div className="row restart-review-actions"><button type="button" aria-label={'Open '+name} onClick={()=>open(row)}>Open</button><button type="button" className="primary" aria-label={'Save '+name} disabled={row.record.saving} onClick={()=>void act(row,'save')}>{row.record.saving?'Saving…':'Save'}</button><button type="button" className="delete" aria-label={'Discard '+name} disabled={!canDiscard||row.record.saving} title={!canDiscard?'Open or save this pending write first':undefined} onClick={()=>void act(row,'discard')}>Discard</button></div>
@@ -94,8 +105,9 @@ function UnsavedReview({close}:{close:()=>void}){
  </div>
 }
 export function openRestartPrompt(){
- if(document.querySelector('dialog[open][aria-label="Restart Study Desktop"]'))return
- modal('Restart Study Desktop',close=><RestartPrompt close={close}/>,undefined,undefined,false,'restart-review-dialog')
+ if(document.querySelector('dialog[open][aria-label="Restart Study Desktop"],dialog[open][aria-label="Finish Study Desktop update"]'))return
+ const waiting=offlinePreparation()==='update-waiting'
+ modal(waiting?'Finish Study Desktop update':'Restart Study Desktop',close=><RestartPrompt close={close} closeOnly={waiting}/>,undefined,undefined,false,'restart-review-dialog')
 }
 export function openUnsavedReview(){
  if(document.querySelector('dialog[open][aria-label="Unsaved files"]'))return

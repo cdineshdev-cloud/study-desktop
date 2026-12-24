@@ -75,7 +75,7 @@ try{
   const unrelated=module.fresh('card',other.id,'Other item'),trashed={...module.fresh('card',owner.id,'Trash item'),trash:Date.now()};await module.put(...rows,unrelated,trashed)
   const before=await module.db.entries.toArray(),saved=before.filter(r=>r.parentId===owner.id&&!r.trash)
   const controller=new AbortController(),prepared=await Promise.all(saved.map(r=>module.buildTermExportRow(r,{signal:controller.signal})))
-  assert.equal(prepared.length,35);for(const row of prepared){const original=rows.find(r=>r.id===row.id);assert.ok(original);assert.equal(row.title,original.name);assert.equal(row.group,new Date(original.updated).toLocaleDateString(undefined,{dateStyle:'medium'}));assert.deepEqual(row.fields.map(f=>f.label),['Date','Text','Meaning','Memory Trick']);assert.equal(row.fields[1].value,original.name);assert.equal(row.fields[2].value,original.answer);assert.equal(row.fields[3].value,original.trick);assert.equal(row.richHtml,original.html)}
+  assert.equal(prepared.length,35);for(const row of prepared){const original=rows.find(r=>r.id===row.id);assert.ok(original);assert.equal(row.title,original.name);assert.equal(row.group,undefined);assert.deepEqual(row.fields.map(f=>f.label),['Meaning','Memory Trick']);assert.equal(row.fields[0].value,original.answer);assert.equal(row.fields[1].value,original.trick);assert.equal(row.richHtml,original.html)}
   assert.deepEqual(await module.db.entries.toArray(),before)
   controller.abort();await assert.rejects(module.buildTermExportRow(rows[0],{signal:controller.signal}))
   await assert.rejects(module.buildTermExportRow(owner,{signal:new AbortController().signal}),/incompatible/)

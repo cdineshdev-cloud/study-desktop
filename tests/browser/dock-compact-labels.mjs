@@ -1,0 +1,70 @@
+/** Native Chromium verifies actual theme changes and first-paint bootstrap.
+ * OS chrome pixels are outside headless browser and are NOT claimed tested. */
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {readFile,stat,mkdir} from 'node:fs/promises'
+import {resolve,join,extname} from 'node:path'
+import {createRequire} from 'node:module'
+import {openDesktopActions,openSettingsTile,closeSettingsWindow,openNewFiles} from '../desktop-actions-helper.mjs'
+const require=createRequire(import.meta.url),{chromium}=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
+const dist=resolve(process.argv[2]||'dist'),prefix='/study-desktop/',mime={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.wasm':'application/wasm','.woff2':'font/woff2'}
+await stat(join(dist,'index.html'));const server=createServer(async(req,res)=>{try{const u=new URL(req.url,'http://localhost'),leaf=decodeURIComponent(u.pathname.slice(prefix.length))||'index.html';if(req.method!=='GET'||!u.pathname.startsWith(prefix)||leaf.includes('/')||leaf.includes('\\')||leaf==='.'||leaf==='..'){res.writeHead(404);return res.end('not found')}const data=await readFile(join(dist,leaf));res.writeHead(200,{'Content-Type':mime[extname(leaf)]||'application/octet-stream','Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});res.end(data)}catch{if(!res.headersSent)res.writeHead(404);res.end('not found')}})
+await new Promise((ok,bad)=>server.listen(0,'127.0.0.1',ok).once('error',bad));const url='http://127.0.0.1:'+server.address().port+prefix
+
+const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
+const active=page=>page.locator('.window.active:not([hidden])')
+const ready=page=>page.locator('#desktop .finder-desktop[role="region"]').waitFor()
+const shot=async(page,name)=>{if(process.env.STUDY_DOCK_LABEL_SCREENSHOTS){const dir=resolve(process.env.STUDY_DOCK_LABEL_SCREENSHOTS);await mkdir(dir,{recursive:true});await page.screenshot({path:join(dir,name+'.png')})}}
+async function create(page,scope,type,name){
+ if(scope===page)await openDesktopActions(page);else await btn(scope,'Create item').click()
+ await page.getByRole('menuitem',{name:await openNewFiles(page,'New '+type),exact:true}).click()
+ const d=page.locator('dialog[open]');await d.locator('input[name=name]').fill(name);await btn(d,'Create').click();await d.waitFor({state:'hidden'})
+}
+async function named(page,name){await page.waitForFunction(n=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')===n,name);return active(page)}
+const close=async(win)=>{const key=await win.getAttribute('data-win');await btn(win,'Close window').click();await win.page().locator('[data-win='+JSON.stringify(key)+']').waitFor({state:'detached'})}
+const openTile=async(scope,label,touch)=>{const b=btn(scope,label);if(touch)await b.tap();else await b.dblclick()}
+
+let browser,context
+const dock=page=>page.locator('#dock')
+const home=page=>btn(page.locator('#dock-shell'),'Show desktop')
+async function reveal(page){if(!await dock(page).isVisible())await btn(page.locator('#dock-shell'),'Show open windows').click();await dock(page).waitFor({state:'visible'})}
+async function showDesk(page){await reveal(page);await home(page).click();await page.waitForFunction(()=>!document.querySelector('.window.active:not([hidden])'))}
+async function onDesktop(page,name,touch){const b=btn(page,name+' — Folder');if(touch)await b.tap();else await b.dblclick();return named(page,name)}
+async function createFolder(page,name,touch){await create(page,page,'Folder',name);return onDesktop(page,name,touch)}
+async function geometry(page){return page.locator('#dock-shell').evaluate(shell=>{
+ const rect=n=>{const r=n.getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom}}
+ const row=shell.querySelector('.dock-items'),buttons=[...row.querySelectorAll('.dock-window')]
+ return{shell:rect(shell),row:rect(row),scroll:row.scrollWidth,client:row.clientWidth,items:buttons.map(b=>{
+  const label=b.querySelector('.dock-label'),icon=b.querySelector('.fileicon,.dock-system-icon,[class$="-art"]'),l=getComputedStyle(label),p=getComputedStyle(b,'::after')
+  return{name:label.textContent,label:rect(label),display:l.display,ellipsis:l.textOverflow,overflow:l.overflow,font:l.fontSize,icon:rect(icon),button:rect(b),description:b.getAttribute('aria-description'),dot:p.backgroundColor,current:b.getAttribute('aria-current'),key:b.getAttribute('data-dock-key')}
+ }),viewport:{w:innerWidth,h:innerHeight},mobile:shell.classList.contains('mobile-dock'),shortcuts:rect(document.querySelector('.desktop-system-shortcuts')),island:rect(document.querySelector('.island-pill'))}
+})}
+try{
+ browser=await chromium.launch({headless:true})
+ for(const width of [1024,1366,1920,320,390]){
+  const touch=width<=390;context=await browser.newContext({viewport:{width,height:width===320?640:900},isMobile:touch,hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'allow'})
+  const page=await context.newPage();page.setDefaultTimeout(45000);const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(url);await ready(page)
+  let win=await createFolder(page,'Alpha',touch);await create(page,win,'Terms File (.terms)','Same long தமிழ் file name for truncation');win=await named(page,'Same long தமிழ் file name for truncation.terms');await showDesk(page)
+  win=await createFolder(page,'Beta',touch);await create(page,win,'Terms File (.terms)','Same long தமிழ் file name for truncation');win=await named(page,'Same long தமிழ் file name for truncation.terms');await showDesk(page)
+  for(const n of (width===1024?['Study','Coursework','Reading','Projects','Long title தமிழ் sample for Dock recognition','Practice','Review','Timeline']:['Practice','Review'])){win=await createFolder(page,n,touch);await showDesk(page)}
+  const betaDuplicate=btn(dock(page),'Show Same long தமிழ் file name for truncation.terms').nth(1)
+  await betaDuplicate.scrollIntoViewIfNeeded();if(touch)await betaDuplicate.tap();else await betaDuplicate.click();win=await named(page,'Same long தமிழ் file name for truncation.terms');const before=await win.boundingBox()
+  await reveal(page);const g=await geometry(page)
+  assert.equal(g.mobile,touch);assert.ok(g.shell.x>=-1&&g.shell.right<=width+1&&g.shell.bottom<=g.viewport.h+1&&g.shell.h<=60,JSON.stringify(g))
+  assert.ok(g.shortcuts.bottom<=g.shell.y+1||g.shortcuts.right<=g.shell.x-4,JSON.stringify({width,shortcuts:g.shortcuts,dock:g.shell}));assert.ok(g.island.bottom<=g.shell.y+1||g.island.right<=g.shell.x||g.island.x>=g.shell.right,JSON.stringify(g))
+  assert.deepEqual(await win.boundingBox(),before);assert.equal(g.items.length,width===1024?12:6);assert.equal(g.items.filter(i=>i.current==='true').length,1)
+  for(const i of g.items){assert.ok(i.button.h>=44&&i.button.h<=45,JSON.stringify(i));if(touch){assert.equal(i.display,'none');assert.equal(i.button.w,44);assert.equal(i.icon.w,32)}else{assert.equal(i.display,'block');assert.equal(i.ellipsis,'ellipsis');assert.equal(i.overflow,'hidden');assert.equal(i.font,'11px');assert.equal(i.icon.w,34);assert.equal(i.icon.h,34);assert.ok(i.button.w>=64&&i.button.w<=119&&i.label.w>0&&i.label.w<=70&&i.label.right<=i.button.right+1,JSON.stringify(i))}}
+  if(!touch){const visibleTip=page.locator('.dock-tooltip');if(await visibleTip.isVisible()){const t=await visibleTip.boundingBox(),i=await page.locator('.island-pill').boundingBox();assert.ok(t.x+t.width<=i.x||i.x+i.width<=t.x||t.y+t.height<=i.y||i.y+i.height<=t.y,JSON.stringify({tooltip:t,island:i}))}}
+  await shot(page,'compact-dock-'+width);if(!touch){
+   assert.equal(g.items.filter(i=>i.description.endsWith('Desktop / Alpha')).length,1);assert.equal(g.items.filter(i=>i.description.endsWith('Desktop / Beta')).length,1)
+   const overflow=width===1024;assert.equal(g.scroll>g.client,overflow,JSON.stringify({width,g}));if(overflow){const tail=dock(page).locator('.dock-window').last();await tail.focus();assert.ok(await tail.evaluate(el=>{const r=el.getBoundingClientRect(),b=el.closest('.dock-items').getBoundingClientRect();return r.left>=b.left-1&&r.right<=b.right+1}));await page.mouse.move(0,0)}
+   const first=btn(dock(page),'Show Same long தமிழ் file name for truncation.terms').first();await first.scrollIntoViewIfNeeded();await first.hover();const tip=page.locator('.dock-tooltip');await tip.waitFor();assert.match(await tip.innerText(),/Desktop \/ Alpha$/)
+   await first.focus();await page.keyboard.press('Shift+F10');const menu=page.getByRole('menu',{name:'Window actions for Same long தமிழ் file name for truncation.terms'});await menu.waitFor();await menu.getByRole('menuitem',{name:'Restore window',exact:true}).click()
+   await reveal(page);await first.scrollIntoViewIfNeeded();await first.focus();await page.keyboard.press('Enter');win=await named(page,'Same long தமிழ் file name for truncation.terms')
+   await reveal(page);assert.equal(await first.getAttribute('aria-current'),'true');await first.focus();await page.keyboard.press('Shift+F10');await menu.waitFor();await menu.getByRole('menuitem',{name:'Close window',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('#dock [aria-label="Show Same long தமிழ் file name for truncation.terms"]').length===1)
+   await reveal(page);assert.equal(await btn(dock(page),'Show Same long தமிழ் file name for truncation.terms').count(),1)
+  }else{await btn(page.locator('#dock-shell'),'Hide open windows').tap();await dock(page).waitFor({state:'hidden'});assert.deepEqual(await win.boundingBox(),before)}
+  assert.deepEqual(errors,[]);console.log('DOCK_LABEL_NATIVE '+JSON.stringify({width,touch,geometry:g}));await context.close();context=undefined
+ }
+ console.log('DOCK_LABEL_NATIVE_PASS')
+}finally{await context?.close();await browser?.close();server.closeAllConnections?.();await new Promise(ok=>server.close(ok))}

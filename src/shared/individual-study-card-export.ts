@@ -1,7 +1,10 @@
 import {get,trashed,unsaved,clean,isCollection,collectionItemKind,STICKY_LABEL,linkedNote,stickyLinkedNoteId,type Entry} from '../storage/store'
 import {beginOperationProgress} from './operation-progress'
 import {displayPath,getCollectionDraftActionsSnapshot} from '../desktop/collection-routing'
-import {stickyExportArticle,stickyExportCard} from './sticky-visual-export'
+import {captureTermExportAppearance,termExportArticle,termExportCard} from '../features/terms/term-visual-export'
+import {stickyExportArticle,stickyExportCard,stickyExportAppearance} from './sticky-visual-export'
+import {captureReadingNoteTheme,applyReadingNoteTheme} from '../features/notes/note-export-theme'
+import {appendConceptExportDetails} from '../features/concepts/concept-collection-export'
 import type {CollectionExportBuilder} from './collection-export'
 import {linkedFlowchartIds,savedFlowchart} from '../features/flowcharts/linked-flowchart'
 
@@ -21,20 +24,30 @@ const fileName=(name:string)=>{const cleaned=name.trim().replace(/[<>:"/\\|?*\u0
  * same rich-content sanitizer and local raster resolver as Notes owns media. */
 export async function prepareSavedStudyCard(ownerId:string,row:Entry,buildRow:CollectionExportBuilder,signal=new AbortController().signal){
  assertSavedStudyCard(ownerId,row);if(unsaved())throw Error('Wait for pending changes or Save / Cancel before exporting.')
+ const termAppearance=get(ownerId)?.type==='deck'?captureTermExportAppearance():undefined
+ const stickyAppearance=get(ownerId)?.type==='stickies'?stickyExportAppearance([row.color])(row.color):undefined
  const diagramIds=linkedFlowchartIds(row.html??'')
  const related=()=>{const note=linkedNote(row);return JSON.stringify([stickyLinkedNoteId(row)??null,note??null,note?displayPath(note.id):null,diagramIds.map(id=>[id,savedFlowchart(id)??null])])}
- const snapshot=related()
+ const snapshot=related(),conceptTheme=row.type==='concept'?captureReadingNoteTheme():undefined
  const stillCurrent=()=>{try{assertSavedStudyCard(ownerId,row);return !signal.aborted&&!unsaved()&&related()===snapshot}catch{return false}}
  const check=()=>{signal.throwIfAborted();if(!stillCurrent())throw Error('The saved item or its links changed during export. Nothing was exported.')}
  check();const data=await buildRow({...row},{signal});check()
  if(data.id!==row.id)throw Error('Export row identity does not match the saved item.')
+ if(termAppearance){
+  const {prepareNoteExport}=await import('../features/notes/note-export');check()
+  const prepared=await prepareNoteExport({...row,html:data.richHtml??row.html??''},[],signal,termAppearance.theme);check()
+  if(prepared.nonVisual)throw Error('Export stopped: a Terms attachment is unavailable. Restore it first.')
+  const body=prepared.article.querySelector<HTMLElement>(':scope>section');if(!body)throw Error('Terms export content is unavailable.')
+  const article=termExportArticle(termAppearance);article.append(termExportCard(data,body,termAppearance))
+  return {article,title:data.title,stillCurrent,check,sticky:false,terms:true}
+ }
  if(get(ownerId)?.type==='stickies'){
   const {prepareNoteExport}=await import('../features/notes/note-export');check()
   const prepared=await prepareNoteExport({...row,html:data.richHtml??row.html??''},[],signal);check()
   if(prepared.nonVisual)throw Error('Export stopped: an attachment is unavailable. Restore the content first.')
   const body=prepared.article.querySelector<HTMLElement>(':scope>section');if(!body)throw Error('Sticky export body is unavailable.')
-  const article=stickyExportArticle();article.append(stickyExportCard(body))
-  return {article,title:data.title,stillCurrent,check,sticky:true}
+  const article=stickyExportArticle();article.append(stickyExportCard(body,stickyAppearance!))
+  return {article,title:data.title,stillCurrent,check,sticky:true,terms:false}
  }
  const content=element('div')
  for(const field of data.fields??[]){
@@ -44,8 +57,13 @@ export async function prepareSavedStudyCard(ownerId:string,row:Entry,buildRow:Co
  if(data.linkedNotes?.length){content.append(element('h2','Linked notes'));for(const note of data.linkedNotes){content.append(element('h3',note.title));const detail=element('div');detail.innerHTML=clean(note.html);content.append(detail)}}
  // The existing renderer sanitizes the entire string before its DOM is mounted.
  const {prepareNoteExport}=await import('../features/notes/note-export');check()
- const prepared=await prepareNoteExport({...row,name:data.title,html:content.innerHTML},[],signal);check()
+ const prepared=await prepareNoteExport({...row,name:data.title,html:data.concept?(data.richHtml??row.html??''):content.innerHTML,...(data.concept?{label:''}:{})},[],signal,conceptTheme);check()
  if(prepared.nonVisual)throw Error('Export stopped: '+(prepared.article.querySelector('.file-label')?.textContent||'An attachment is unavailable')+'. Restore the content first.')
+ if(data.concept){
+  const body=prepared.article.querySelector<HTMLElement>(':scope>section');if(!body)throw Error('Concept export body is unavailable.')
+  prepared.article.classList.add('concept-export');if(conceptTheme)applyReadingNoteTheme(prepared.article,conceptTheme);prepared.article.querySelector(':scope>.meta')?.remove()
+  const details=document.createElement('div');appendConceptExportDetails(details,data.concept);body.prepend(...Array.from(details.children))
+ }
  if(data.diagram){
   const body=prepared.article.querySelector(':scope>section');if(!body)throw Error('Export content is unavailable.')
   body.append(element('h2','Diagram'),element('pre',data.diagram.source))
@@ -55,15 +73,17 @@ export async function prepareSavedStudyCard(ownerId:string,row:Entry,buildRow:Co
    img.alt=data.title+' diagram';img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(diagram.svg);img.style.width='100%';img.style.height='auto';body.append(img)
   }else body.append(element('p',data.diagram.warning||'Diagram unavailable; original source preserved.'))
  }
- return {article:prepared.article,title:data.title,stillCurrent,check,sticky:false}
+ return {article:prepared.article,title:data.title,stillCurrent,check,sticky:false,terms:false}
 }
-export async function exportSavedStudyCard(ownerId:string,row:Entry,format:'pdf'|'png',buildRow:CollectionExportBuilder,signal=new AbortController().signal):Promise<void>{
+export async function exportSavedStudyCard(ownerId:string,row:Entry,format:'pdf'|'png'|'print',buildRow:CollectionExportBuilder,signal=new AbortController().signal):Promise<void>{
  const progress=beginOperationProgress('export','Preparing saved item',row.name)
  try{
   const prepared=await prepareSavedStudyCard(ownerId,row,buildRow,signal)
-  const {printPreparedArticle,encodePreparedPng,downloadVisualBlob}=await import('../features/notes/note-export');prepared.check()
-  if(prepared.sticky){const {exportStickyArticleVisual}=await import('./collection-export');prepared.check();await exportStickyArticleVisual(prepared.article,prepared.title,format,signal,prepared.stillCurrent);return}
-  if(format==='pdf'){if(!await printPreparedArticle(prepared.article,prepared.stillCurrent))throw Error('Export cancelled or changed.');return}
+  const {printPreparedArticle,encodePreparedPng,downloadVisualBlob,VISUAL_EXPORT_MAX_HEIGHT}=await import('../features/notes/note-export');prepared.check()
+  if(prepared.terms&&format!=='print'){const [{termVisualPages},{exportReadingPages}]=await Promise.all([import('../features/terms/term-export-pages'),import('./collection-export')]);prepared.check();await exportReadingPages(await termVisualPages(prepared.article,format,signal,prepared.stillCurrent),prepared.title,format,signal,prepared.stillCurrent);return}
+  if(prepared.sticky){if(format==='print')throw Error('Selectable print is unavailable for Sticky cards.');const {exportStickyArticleVisual}=await import('./collection-export');prepared.check();await exportStickyArticleVisual(prepared.article,prepared.title,format,signal,prepared.stillCurrent);return}
+  if(prepared.article.classList.contains('concept-export')&&format!=='print'){const {notePngPages,exportReadingPages}=await import('./collection-export');prepared.check();const pages=await notePngPages(prepared.article,signal,prepared.stillCurrent,format==='pdf'?1100:VISUAL_EXPORT_MAX_HEIGHT,format==='pdf');await exportReadingPages(pages,prepared.title,format,signal,prepared.stillCurrent);return}
+  if(format==='pdf'||format==='print'){if(!await printPreparedArticle(prepared.article,prepared.stillCurrent))throw Error('Export cancelled or changed.');return}
   const blob=await encodePreparedPng(prepared.article,prepared.stillCurrent)
   if(!blob)throw Error('Export cancelled or changed.')
   prepared.check();downloadVisualBlob(blob,fileName(prepared.title))

@@ -11,7 +11,7 @@ const dist=resolve(process.argv[2]||'dist'),prefix='/study-desktop/',mime={'.htm
 await stat(join(dist,'index.html'));const server=createServer(async(req,res)=>{try{const u=new URL(req.url,'http://localhost'),leaf=decodeURIComponent(u.pathname.slice(prefix.length))||'index.html';if(req.method!=='GET'||!u.pathname.startsWith(prefix)||leaf.includes('/')||leaf.includes('\\')||leaf==='.'||leaf==='..'){res.writeHead(404);return res.end('not found')}const data=await readFile(join(dist,leaf));res.writeHead(200,{'Content-Type':mime[extname(leaf)]||'application/octet-stream','Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});res.end(data)}catch{if(!res.headersSent)res.writeHead(404);res.end('not found')}})
 await new Promise((ok,bad)=>server.listen(0,'127.0.0.1',ok).once('error',bad));const url='http://127.0.0.1:'+server.address().port+prefix
 const key='study-desktop.theme-paint.v1'
-const palette={Light:'#f4f7fc',Dark:'#202839',Focus:'#252523',Retro:'#fff4dc',Sketch:'#fafaf9',Notebook:'#f7edda','Index Cards':'#f4eee1'}
+const palette={Light:'#f4f7fc',Dark:'#202839',Focus:'#252523',Retro:'#fff4dc',Sketch:'#fafaf9',Notebook:'#f7edda','Index Cards':'#f4eee1','Glassmorphism Light':'#edf5fb','Glassmorphism Dark':'#20364d','Bubble Glass':'#fff3e5'}
 const rgb=hex=>'rgb('+[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)).join(', ')+')'
 const ready=page=>page.locator('#desktop .finder-desktop[role="region"]').waitFor()
 async function applyTheme(page,name){
@@ -21,7 +21,7 @@ async function applyTheme(page,name){
  await page.waitForFunction(name=>document.documentElement.dataset.theme===name,name)
 }
 async function verify(page,name,resolved,inset=0,standalone=false,phase='theme'){
- const expected=palette[resolved],dark=['Dark','Focus'].includes(resolved)
+ const expected=palette[resolved],dark=['Dark','Focus','Glassmorphism Dark'].includes(resolved)
  const state=await page.evaluate(key=>{
   const root=document.documentElement,style=getComputedStyle(root),before=getComputedStyle(document.body,'::before')
   return {theme:root.dataset.theme,dark:root.classList.contains('dark'),scheme:style.colorScheme,meta:[...document.querySelectorAll('meta[name="theme-color"]')].map(m=>({color:m.content,media:m.media})),token:style.getPropertyValue('--study-system-bar').trim(),background:style.backgroundColor,hint:localStorage.getItem(key),paint:{height:before.height,background:before.backgroundColor,pointer:before.pointerEvents,position:before.position},standalone:matchMedia('(display-mode: standalone)').matches||navigator.standalone===true,nativeDisplayMode:matchMedia('(display-mode: standalone)').matches}

@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react'
-import {Image as ImageIcon,GitBranch} from 'lucide-react'
+import {Image as ImageIcon,GitBranch,Type,AlignLeft,AlignCenter,AlignRight,AlignJustify,Table2,Code2,Braces,Link2,Ellipsis,IndentIncrease,IndentDecrease,Quote,Minus,Rows3,Columns3,Trash2,Undo2,Redo2,Search,Highlighter} from 'lucide-react'
 import {CompactToolbar} from './compact-toolbar'
 import {Editor,Node,mergeAttributes,Extension} from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
@@ -42,15 +42,15 @@ const LinkedFlowchartNode=Node.create({
  }}
 })
 const Indent=Extension.create({name:'indent',addGlobalAttributes(){return [{types:['paragraph','heading'],attributes:{indent:{default:0,parseHTML:el=>Math.max(0,Math.min(8,parseInt(el.style.marginLeft)||0)/24),renderHTML:a=>a.indent?{style:'margin-left:'+a.indent*24+'px'}:{}}}}]}})
-export type RichEditorProps={initial:string,toolbarMode?:'full'|'basic',accessibleLabel?:string,surfaceClassName?:string,imagesOnly?:boolean,disabled?:boolean,flowchartLinkOwner?:string,allowHd?:boolean,onChange:(html:string)=>void,storeAttachment?:(file:File,image:boolean,quality?:ImageQuality)=>Promise<string>,resolveAttachment?:(id:string)=>Promise<Asset|undefined>,onAttachmentBusy?:(busy:boolean)=>void,onReady?:(ready:boolean)=>void,onReadHtml?:(read:(()=>string)|undefined)=>void,onPlainTextPaste?:(text:string)=>void}
+export type RichEditorProps={initial:string,toolbarMode?:'full'|'basic'|'notes',accessibleLabel?:string,surfaceClassName?:string,imagesOnly?:boolean,disabled?:boolean,flowchartLinkOwner?:string,allowHd?:boolean,onChange:(html:string)=>void,storeAttachment?:(file:File,image:boolean,quality?:ImageQuality)=>Promise<string>,resolveAttachment?:(id:string)=>Promise<Asset|undefined>,onAttachmentBusy?:(busy:boolean)=>void,onReady?:(ready:boolean)=>void,onReadHtml?:(read:(()=>string)|undefined)=>void,onPlainTextPaste?:(text:string)=>void}
 export default function RichEditor({initial,toolbarMode='full',accessibleLabel,surfaceClassName,imagesOnly,disabled,flowchartLinkOwner,allowHd,onChange,storeAttachment,resolveAttachment,onAttachmentBusy,onReady,onReadHtml,onPlainTextPaste}:RichEditorProps){
  const ref=useRef<HTMLDivElement>(null), editor=useRef<Editor|null>(null),change=useRef(onChange);change.current=onChange
  const plainPaste=useRef(onPlainTextPaste);plainPaste.current=onPlainTextPaste
  const [ready,setReady]=useState(false),[more,setMore]=useState(false),[active,setActive]=useState(''),[textStyle,setTextStyle]=useState('p')
- const [pending,setPending]=useState(0)
+ const [pending,setPending]=useState(0),[fontSize,setFontSize]=useState('16px'),[inTable,setInTable]=useState(false)
 
  const marks=['bold','italic','underline','strike','bulletList','orderedList','taskList','code','codeBlock','blockquote']
- const syncActive=(e:Editor)=>{setActive(marks.filter(m=>e.isActive(m)).join(' '));const level=e.getAttributes('heading').level;setTextStyle(e.isActive('heading')&&level>=1&&level<=6?String(level):'p')}
+ const syncActive=(e:Editor)=>{setActive(marks.filter(m=>e.isActive(m)).join(' '));const level=e.getAttributes('heading').level;setTextStyle(e.isActive('heading')&&level>=1&&level<=6?String(level):'p');if(toolbarMode==='notes'){const size=e.getAttributes('textStyle').fontSize;setFontSize(typeof size==='string'&&/^\d+(?:\.\d+)?px$/.test(size)?size:'16px');setInTable(e.isActive('table'))}}
  useEffect(()=>{
   let alive=true,queue=Promise.resolve();let queued=0;const lifetime=new AbortController()
   const surface=ref.current!;const knownAssets=new Set<string>()
@@ -184,9 +184,9 @@ export default function RichEditor({initial,toolbarMode='full',accessibleLabel,s
  },[])
  useEffect(()=>{if(disabled!==undefined){editor.current?.setEditable(!disabled,false);notifyClipboardTarget()}},[disabled])
  const run=(f:(e:Editor)=>unknown)=>{if(editor.current&&!disabled)f(editor.current)}
- const button=(label:string,f:(e:Editor)=>unknown,caption=label)=>{
+ const button=(label:string,f:(e:Editor)=>unknown,caption:React.ReactNode=label,unavailable=false)=>{
   const mark=({'Bold':'bold','Italic':'italic','Underline':'underline','Strikethrough':'strike','Bullets':'bulletList','Numbered list':'orderedList','Checklist':'taskList','Inline code':'code','Code block':'codeBlock','Quote':'blockquote'} as Record<string,string>)[label]
-  return <button type="button" key={label} title={label} aria-label={label} disabled={!ready} aria-pressed={mark?active.split(' ').includes(mark):undefined} className={mark&&active.split(' ').includes(mark)?'pressed':''} onMouseDown={e=>e.preventDefault()} onClick={()=>run(f)}>{caption}</button>
+  return <button type="button" key={label} title={label} aria-label={label} disabled={!ready||unavailable||(toolbarMode==='notes'&&!!disabled)} aria-pressed={mark?active.split(' ').includes(mark):undefined} className={mark&&active.split(' ').includes(mark)?'pressed':''} onMouseDown={e=>e.preventDefault()} onClick={()=>run(f)}>{caption}</button>
  }
  const addImage=()=>pick('image/*',f=>ref.current?.dispatchEvent(new CustomEvent('choose-study-image',{detail:f})))
  const addFlowchart=()=>{if(!flowchartLinkOwner)return;modal('Link saved flowchart',close=><FlowchartLinkPicker ownerId={flowchartLinkOwner} onSelect={row=>{
@@ -217,13 +217,68 @@ export default function RichEditor({initial,toolbarMode='full',accessibleLabel,s
   let tr=e.state.tr;for(const m of matches.reverse())tr=tr.insertText(replacement,m.from,m.to);e.view.dispatch(tr);toast(matches.length+' replacements')
  })
  })
- return <div className="rich-editor" data-attachment-busy={pending>0?'':undefined}><div className={'tools editor-tools'+(toolbarMode==='basic'?' basic-editor-tools':'')} role="toolbar" aria-label="Formatting">
- {toolbarMode==='basic'?<CompactToolbar active={active.split(' ')} heading={textStyle} disabled={!ready||!!disabled} run={run}/>:<>
+
+ const notesStyleSelect=<select aria-label="Text style" value={textStyle} disabled={!ready||!!disabled} onChange={ev=>run(e=>ev.target.value==='p'?e.chain().focus().setParagraph().run():e.chain().focus().setHeading({level:Number(ev.target.value) as 1|2|3|4|5|6}).run())}><option value="p">Text</option><option value="1">Heading 1</option><option value="2">Heading 2</option><option value="3">Heading 3</option><option value="4">Heading 4</option><option value="5">Heading 5</option><option value="6">Heading 6</option></select>
+ const sizeOptions=['12px','14px','16px','18px','20px','24px','28px','32px']
+ const mainNotes=toolbarMode==='notes'?<>
+  <div className="notes-primary-format">
+   {notesStyleSelect}
+   <label className="notes-font-size"><span>Size</span><select aria-label="Font size" value={fontSize} disabled={!ready||!!disabled} onChange={ev=>{const value=ev.target.value;run(e=>{if(e.chain().focus().setFontSize(value).run())setFontSize(value)})}}>{(!sizeOptions.includes(fontSize)?[...sizeOptions,fontSize]:sizeOptions).map(size=><option key={size} value={size}>{size}</option>)}</select></label>
+   <button type="button" className="notes-more-format" aria-label="More formatting" title="More formatting" aria-expanded={more} onClick={()=>setMore(x=>!x)}><Ellipsis aria-hidden="true"/><span>More</span></button>
+  </div>
+  <div className="notes-format-actions" aria-label="Common formatting">
+   {button('Bold',e=>e.chain().focus().toggleBold().run(),<b>B</b>)}{button('Italic',e=>e.chain().focus().toggleItalic().run(),<i>I</i>)}{button('Underline',e=>e.chain().focus().toggleUnderline().run(),<u>U</u>)}{button('Strikethrough',e=>e.chain().focus().toggleStrike().run(),<s>S</s>)}
+   {button('Bullets',e=>e.chain().focus().toggleBulletList().run(),'• List')}{button('Numbered list',e=>e.chain().focus().toggleOrderedList().run(),'1. List')}{button('Checklist',e=>e.chain().focus().toggleTaskList().run(),'☑')}
+   <button type="button" className="editor-image-choice" aria-label="Insert image" title="Insert image" disabled={!ready||!!disabled||pending>0} onClick={addImage}><ImageIcon aria-hidden="true"/></button>
+   {flowchartLinkOwner&&<B label="Link diagram (flowchart)" disabled={!ready||!!disabled} on={addFlowchart}><GitBranch/> Link diagram</B>}
+  </div>
+ </>:null
+ const group=(name:string,icon:React.ReactNode,children:React.ReactNode)=><section className="notes-format-group" aria-label={name} role="group"><h3>{icon}<span>{name}</span></h3><div className="notes-format-group-actions">{children}</div></section>
+ const actionCaption=(icon:React.ReactNode,caption:string)=><>{icon}<span>{caption}</span></>
+ const tableCommand=(name:string,action:(e:Editor)=>unknown,caption:React.ReactNode,can:(e:Editor)=>boolean)=>button(name,action,caption,!editor.current||!can(editor.current))
+ const notesAdvanced=more&&toolbarMode==='notes'?<div className="tools editor-tools extra-tools notes-advanced-tools" aria-label="Advanced formatting">
+  {group('Text',<Type aria-hidden="true"/>,<>
+   <label><Type aria-hidden="true"/> Text color<input type="color" aria-label="Text color" onChange={v=>run(e=>e.chain().focus().setColor(v.target.value).run())}/></label>
+   <label><Highlighter aria-hidden="true"/> Highlight<input type="color" aria-label="Highlight color" defaultValue="#fff090" onChange={v=>run(e=>e.chain().focus().setHighlight({color:v.target.value}).run())}/></label>
+  </>)}
+  {group('Paragraph',<AlignLeft aria-hidden="true"/>,<>
+   {(['left','center','right','justify'] as const).map((a,index)=>{const Icon=[AlignLeft,AlignCenter,AlignRight,AlignJustify][index];return button('Align '+a,e=>e.chain().focus().setTextAlign(a).run(),actionCaption(<Icon aria-hidden="true"/>,a[0].toUpperCase()+a.slice(1)))})}
+   {button('Indent',e=>{const t=e.state.selection.$from.parent.type.name==='heading'?'heading':'paragraph';e.chain().focus().updateAttributes(t,{indent:Math.min(8,(e.getAttributes(t).indent||0)+1)}).run()},actionCaption(<IndentIncrease aria-hidden="true"/>,'Indent'))}
+   {button('Outdent',e=>{const t=e.state.selection.$from.parent.type.name==='heading'?'heading':'paragraph';e.chain().focus().updateAttributes(t,{indent:Math.max(0,(e.getAttributes(t).indent||0)-1)}).run()},actionCaption(<IndentDecrease aria-hidden="true"/>,'Outdent'))}
+   {button('Quote',e=>e.chain().focus().toggleBlockquote().run(),actionCaption(<Quote aria-hidden="true"/>,'Quote'))}
+   {button('Divider',e=>e.chain().focus().setHorizontalRule().run(),actionCaption(<Minus aria-hidden="true"/>,'Divider'))}
+  </>)}
+  {group('Table',<Table2 aria-hidden="true"/>,<>
+   {button('Table',e=>e.chain().focus().insertTable({rows:3,cols:3,withHeaderRow:true}).run(),actionCaption(<Table2 aria-hidden="true"/>,'Insert table'))}
+   {inTable?<div className="notes-context-table-actions">
+    <span className="notes-format-hint">Rows and columns</span>
+    {tableCommand('Add table row',e=>e.chain().focus().addRowAfter().run(),actionCaption(<Rows3 aria-hidden="true"/>,'Add row below'),e=>e.can().addRowAfter())}
+    {tableCommand('Delete table row',e=>e.chain().focus().deleteRow().run(),actionCaption(<Trash2 aria-hidden="true"/>,'Delete row'),e=>e.can().deleteRow())}
+    {tableCommand('Add column',e=>e.chain().focus().addColumnAfter().run(),actionCaption(<Columns3 aria-hidden="true"/>,'Add column right'),e=>e.can().addColumnAfter())}
+    {tableCommand('Delete column',e=>e.chain().focus().deleteColumn().run(),actionCaption(<Trash2 aria-hidden="true"/>,'Delete column'),e=>e.can().deleteColumn())}
+    {tableCommand('Delete table',e=>e.chain().focus().deleteTable().run(),actionCaption(<Trash2 aria-hidden="true"/>,'Delete table'),e=>e.can().deleteTable())}
+   </div>:<p className="notes-format-hint">Select a table cell to edit rows and columns.</p>}
+  </>)}
+  {group('Code',<Code2 aria-hidden="true"/>,<>
+   {button('Inline code',e=>e.chain().focus().toggleCode().run(),actionCaption(<Code2 aria-hidden="true"/>,'Inline code'))}
+   {button('Code block',e=>e.chain().focus().toggleCodeBlock().run(),actionCaption(<Braces aria-hidden="true"/>,'Code block'))}
+  </>)}
+  {group('Links & media',<Link2 aria-hidden="true"/>,<>
+   {(imagesOnly?['link']:['link','audio','video','youtube']).map(k=><B key={k} label={'Insert '+k+(k==='link'?'':' URL')} on={()=>addLink(k)}>{k==='link'?'Link':k==='youtube'?'YouTube URL':k[0].toUpperCase()+k.slice(1)+' URL'}</B>)}
+  </>)}
+  {group('Editing',<Undo2 aria-hidden="true"/>,<>
+   <B label="Find and replace" on={replace}><Search aria-hidden="true"/>Find / replace</B>
+   {button('Undo',e=>e.chain().focus().undo().run(),actionCaption(<Undo2 aria-hidden="true"/>,'Undo'))}
+   {button('Redo',e=>e.chain().focus().redo().run(),actionCaption(<Redo2 aria-hidden="true"/>,'Redo'))}
+  </>)}
+ </div>:null
+ return <div className={'rich-editor'+(toolbarMode==='notes'?' notes-full-editor':'')} data-attachment-busy={pending>0?'':undefined}><div className={'tools editor-tools'+(toolbarMode==='basic'?' basic-editor-tools':toolbarMode==='notes'?' notes-main-tools':'')} role="toolbar" aria-label="Formatting">
+ {toolbarMode==='basic'?<CompactToolbar active={active.split(' ')} heading={textStyle} disabled={!ready||!!disabled} run={run}/>:toolbarMode==='notes'?mainNotes:<>
  {button('Bold',e=>e.chain().focus().toggleBold().run(),'B')}{button('Italic',e=>e.chain().focus().toggleItalic().run(),'I')}{button('Underline',e=>e.chain().focus().toggleUnderline().run(),'U')}{button('Strikethrough',e=>e.chain().focus().toggleStrike().run(),'S')}
  <select aria-label="Text style" value={textStyle} onChange={ev=>run(e=>ev.target.value==='p'?e.chain().focus().setParagraph().run():e.chain().focus().setHeading({level:Number(ev.target.value) as 1|2|3|4|5|6}).run())}><option value="p">Text</option><option value="1">Heading 1</option><option value="2">Heading 2</option><option value="3">Heading 3</option><option value="4">Heading 4</option><option value="5">Heading 5</option><option value="6">Heading 6</option></select>
  {button('Bullets',e=>e.chain().focus().toggleBulletList().run(),'• List')}{button('Numbered list',e=>e.chain().focus().toggleOrderedList().run(),'1. List')}{button('Checklist',e=>e.chain().focus().toggleTaskList().run(),'☑')}
  <button type="button" className="editor-image-choice" aria-label="Insert image" title="Insert image" disabled={!ready||pending>0} onClick={addImage}><ImageIcon aria-hidden="true"/></button>{flowchartLinkOwner&&<B label="Link diagram (flowchart)" disabled={!ready} on={addFlowchart}><GitBranch/> Link diagram</B>}<button type="button" aria-label="More formatting" title="More formatting" aria-expanded={more} onClick={()=>setMore(x=>!x)}>···</button>
- </>}</div>{toolbarMode==='full'&&more&&<div className="tools editor-tools extra-tools">
+ </>}</div>{notesAdvanced}{toolbarMode==='full'&&more&&<div className="tools editor-tools extra-tools">
  <label>Size <select aria-label="Font size" defaultValue="16px" onChange={v=>run(e=>e.chain().focus().setFontSize(v.target.value).run())}>{[12,14,16,18,20,24,28,32].map(n=><option key={n}>{n}px</option>)}</select></label>
  <label>Text <input type="color" aria-label="Text color" onChange={v=>run(e=>e.chain().focus().setColor(v.target.value).run())}/></label>
  <label>Highlight <input type="color" aria-label="Highlight color" defaultValue="#fff090" onChange={v=>run(e=>e.chain().focus().setHighlight({color:v.target.value}).run())}/></label>

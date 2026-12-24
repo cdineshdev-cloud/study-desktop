@@ -1,3 +1,4 @@
+import {portableFixture,activateVerifiedFixture} from './portable-fixture-helper.mjs'
 import {collectionSearch} from '../collection-search-helper.mjs'
 import {verifyFlashcardMotion} from './flashcard-motion.mjs'
 import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
@@ -248,8 +249,8 @@ try{
  const red=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=32;c.height=32;const g=c.getContext('2d');g.fillStyle='#f02040';g.fillRect(0,0,32,32);return c.toDataURL('image/png').split(',')[1]})
  fixture.assets.push({id:'flash-raster',name:'qa-flash-raster.png',mime:'image/png',data:red})
  await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
- const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await backup.locator('summary').filter({hasText:'Import older backup'}).click();await btn(backup,'Import older backup').click();await (await chooser).setFiles({name:'touch-fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))})
- const replace=page.getByRole('dialog',{name:'Replace this desktop?'});await replace.waitFor();await btn(replace,'Replace').click()
+ const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await btn(backup,'Import Study Desktop backup').click();await (await chooser).setFiles(await portableFixture(fixture,'touch-fixture.json'))
+ await activateVerifiedFixture(page);
  await btn(page,'QA Notes.notes — Notes File').waitFor()
 
  let win=await open('notes','QA Notes.notes','Notes File');await assertCompactCollectionSearch(win,'Search notes');await btn(win,'Open note QA note').click();await btn(win,'Edit note').click()
@@ -337,7 +338,7 @@ try{
  await measure(btn(win,'Cancel concept edit'),'Concept Cancel before pointer interaction');await btn(win,'Cancel concept edit').click();await btn(win,'Edit QA concept').waitFor()
  phase='Concept long-text tablet motion, details raster and native keyboard'
  await viewport(viewports[3]);await settleWindow(win,viewports[3]);await (await collectionSearch(win,'Search concepts')).fill(longQuestion)
- await btn(win,'Flashcard').click()
+ await win.getByRole('switch',{name:'Flashcard mode'}).check()
  // Playwright's has locator starts at each candidate card, not the document.
  // The active-window ancestor is already scoped by win and must not be in has.
  const longConcept=win.locator('.collection-concept-card').filter({has:btn(page,'Edit '+longQuestion)})

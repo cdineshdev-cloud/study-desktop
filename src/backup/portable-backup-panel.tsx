@@ -1,51 +1,83 @@
 import {beginOperationProgress,reportPortableProgress,type OperationKind} from '../shared/operation-progress'
 import {PORTABLE_IMPORT_ACCEPT} from './portable-name'
 import React,{useEffect,useRef,useState} from 'react'
-import {Download,Upload} from 'lucide-react'
+import {Download,Upload,HardDrive,Clock3,FolderOpen,Archive,ShieldCheck,Trash2,Database,CheckCircle2,AlertCircle,type LucideIcon} from 'lucide-react'
 import {B,pick,modal} from '../shared/common'
 import {choosePortableDestination,exportPortable,preparePortableImport,confirmPortableReplace,supportsDirectSave,readLastPortableBackup,type LastPortableBackup,type BackupProgress,type PreparedPortable,verifyPortableClearFile,clearAfterPortableExport,invalidatePortableClearReceipt,type PortableClearReceipt,type VerifiedPortableClear} from './portable-backup'
-import {discoverRetainedLibraries,currentSelection,describeLibrary,DEFAULT_LIBRARY,type LibraryDescription} from '../storage/library-pointer'
-import {openRetainedLibrary,recoverLibraryAtStartup,toast} from '../storage/store'
+import {discoverRetainedLibraries,currentSelection,selectionRaw,describeLibrary,DEFAULT_LIBRARY,type LibraryDescription} from '../storage/library-pointer'
+import {openRetainedLibrary,recoverLibraryAtStartup,deleteRetainedLibrary,toast} from '../storage/store'
 import {flushAll} from '../shared/editor/drafts'
 import {opfsPotentiallyAvailable,listTemporaryBackups,offerTemporaryDownload,removeTemporaryBackup,storageOverview,persistentRequestAvailable,requestPersistentStorage,type TemporaryBackup,type StorageOverview} from './opfs-download'
 const formatBytes=(n:number)=>n<1024?Math.round(n)+' bytes':n<1024**2?(n/1024).toFixed(1)+' KiB':n<1024**3?(n/1024**2).toFixed(1)+' MiB':(n/1024**3).toFixed(2)+' GiB'
 const textError=(e:unknown)=>e instanceof Error?e.message:'Unable to complete backup operation.'
+function SettingIcon({icon:Icon,tone}:{icon:LucideIcon;tone:string}){
+ return <span aria-hidden="true" className={'backup-setting-icon backup-icon-'+tone}><Icon/></span>
+}
+function DeleteWaitingNotice({subscribe}:{subscribe:(callback:()=>void)=>void}){
+ const [waiting,setWaiting]=useState(false)
+ useEffect(()=>{subscribe(()=>setWaiting(true));return()=>subscribe(()=>{})},[subscribe])
+ return waiting?<p role="status">Deletion is waiting for another open browser tab. Close other Study Desktop tabs and do not reopen this library while deletion is pending.</p>:null
+}
+function GroupHeading({icon,tone,children}:{icon:LucideIcon;tone:string;children:React.ReactNode}){
+ return <header className="backup-group-heading"><SettingIcon icon={icon} tone={tone}/><h3>{children}</h3></header>
+}
 function useLibraryChoices(startup:boolean,refresh=0){
- const [list,setList]=useState<LibraryDescription[]>([]),[loading,setLoading]=useState(true)
- useEffect(()=>{let alive=true;setLoading(true)
-  void discoverRetainedLibraries().then(async refs=>{
-   let active:string|undefined
-   if(!startup)try{active=currentSelection().active.name}catch{/* recovery mode */}
+ const [list,setList]=useState<LibraryDescription[]>([]),[loading,setLoading]=useState(true),[selection,setSelection]=useState<{raw:string|null}|null>(null),[failure,setFailure]=useState('')
+ useEffect(()=>{let alive=true;setLoading(true);setSelection(null);setFailure('')
+  void (async()=>{
+   let active:string|undefined,expected:{raw:string|null}|null=null
+   if(!startup)try{const raw=selectionRaw();active=currentSelection().active.name;if(selectionRaw()===raw)expected={raw}}catch{/* recovery mode: deletion unavailable */}
+   const refs=await discoverRetainedLibraries()
    const choices=await Promise.all(refs.filter(r=>r.name!==active).map(r=>describeLibrary(r).catch(()=>null)))
-   if(alive)setList(choices.filter((r):r is LibraryDescription=>r!==null))
-  }).catch(()=>{if(alive)setList([])}).finally(()=>{if(alive)setLoading(false)})
+   if(alive){
+    setList(choices.filter((r):r is LibraryDescription=>r!==null))
+    if(expected&&selectionRaw()===expected.raw)setSelection(expected)
+   }
+  })().catch(e=>{if(alive){setList([]);setFailure(textError(e))}}).finally(()=>{if(alive)setLoading(false)})
   return()=>{alive=false}
  },[startup,refresh])
- return {list,loading}
+ return {list,loading,selection,failure}
 }
-function choiceLabel(x:LibraryDescription,i:number){return (x.ref.name===DEFAULT_LIBRARY?'Original local library':'Verified retained library '+(i+1))+' · '+x.entries+' items'+(x.createdAt?' · '+new Date(x.createdAt).toLocaleString():'')}
-export function LibraryRecovery({startup=false,disabled=false,refresh=0}:{startup?:boolean;disabled?:boolean;refresh?:number}){
- const {list,loading}=useLibraryChoices(startup,refresh),[selected,setSelected]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
- const chosen=list.find(x=>x.ref.name===selected)
- if(!startup&&!list.length&&!loading)return null
- const recover=()=>{
-  if(!chosen||busy)return
-  modal('Open retained library?',<p>Open {choiceLabel(chosen,list.indexOf(chosen))}. Your other libraries remain stored; no library is erased.</p>,'Open library',async()=>{
-   setBusy(true);setMessage('')
+function libraryName(x:LibraryDescription,i:number){return x.ref.name===DEFAULT_LIBRARY?'Original local library':'Verified retained library '+(i+1)}
+function choiceLabel(x:LibraryDescription,i:number){return libraryName(x,i)+' · '+x.entries+' items'+(x.createdAt?' · '+new Date(x.createdAt).toLocaleString():'')}
+export function LibraryRecovery({startup=false,disabled=false,refresh=0,onBusy,onChange}:{startup?:boolean;disabled?:boolean;refresh?:number;onBusy?:(busy:boolean)=>void;onChange?:()=>void}){
+ const [revision,setRevision]=useState(0),{list,loading,selection,failure}=useLibraryChoices(startup,refresh+revision),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('')
+ const busyRef=useRef(false)
+ const markBusy=(value:boolean)=>{busyRef.current=value;setBusy(value);onBusy?.(value)}
+ const recover=(chosen:LibraryDescription,index:number)=>{
+  if(busyRef.current||disabled)return
+  modal('Open retained library?',<p>Open {choiceLabel(chosen,index)}. Your other libraries remain stored; no library is erased.</p>,'Open library',async()=>{
+   markBusy(true);setMessage('');setError('')
    try{
     if(startup)await recoverLibraryAtStartup(chosen.ref.name)
     else {await flushAll();await openRetainedLibrary(chosen.ref.name)}
     location.reload()
-   }catch(e){const msg=textError(e);setMessage(msg);throw Error(msg)}finally{setBusy(false)}
+   }catch(e){const msg=textError(e);setError(msg);throw Error(msg)}finally{markBusy(false)}
   })
  }
- return <section className="backup-receipt">
- <h3>Retained libraries</h3>
- <p className="muted">Verified libraries can be reopened without deleting your current data. Keeping previous libraries uses device storage.</p>
- {loading?<p role="status">Looking for retained local libraries…</p>:!list.length?<p>No verified retained library was found. Keep your existing data and restore from a backup if available.</p>:<>
- <label>Choose library<select aria-label="Choose retained library" value={selected} onChange={e=>setSelected(e.target.value)} disabled={disabled||busy}><option value="">Select a verified library</option>{list.map((x,i)=><option key={x.ref.name} value={x.ref.name}>{choiceLabel(x,i)}</option>)}</select></label>
- <B label="Open retained library" disabled={!chosen||busy||disabled} on={recover}>Open retained library</B></>}
- {message&&<p role="alert">{message}</p>}
+ const remove=(chosen:LibraryDescription,index:number)=>{
+  if(startup||!selection||busyRef.current||disabled)return
+  const target=Object.freeze({...chosen.ref}),expected=selection.raw,label=libraryName(chosen,index)
+  let waitingNotice=()=>{}
+  const subscribe=(callback:()=>void)=>{waitingNotice=callback}
+  modal('Delete retained library permanently?',<>
+   <p><strong>{choiceLabel(chosen,index)}</strong></p><p>This permanently deletes this inactive library and its stored data. It cannot be undone. Export a backup first if you may need it again.</p><p>Your active library and other retained libraries will not be deleted.</p><DeleteWaitingNotice subscribe={subscribe}/>
+  </>,'Delete library',async()=>{
+   markBusy(true);setError('');setMessage('Deleting '+label+'…')
+   try{await deleteRetainedLibrary(target,expected,()=>waitingNotice());setRevision(v=>v+1);onChange?.();setMessage(label+' deleted. Your active library was not changed.')}
+   catch(e){setError(textError(e));setMessage('');throw e}finally{markBusy(false)}
+  },true)
+ }
+ return <section className="backup-receipt backup-settings-card backup-retained" aria-label="Retained libraries">
+ <GroupHeading icon={Database} tone="library">Retained libraries</GroupHeading>
+ <p className="muted">Previous verified libraries remain available until you explicitly remove them. Open a library to use it or export its backup.</p>
+ {loading?<p role="status">Looking for retained local libraries…</p>:failure?<p role="alert">{failure}</p>:!list.length?<p className="backup-empty">No retained libraries.</p>:<div className="backup-list">
+ {list.map((chosen,index)=><div className="backup-list-row" key={chosen.ref.name} data-library-key={chosen.ref.name}>
+  <SettingIcon icon={FolderOpen} tone="library"/><div className="backup-row-copy"><strong>{libraryName(chosen,index)}</strong><small>{chosen.entries} items{chosen.createdAt?' · '+new Date(chosen.createdAt).toLocaleString():''}</small></div>
+  <div className="backup-row-actions"><B label={'Open '+libraryName(chosen,index)} disabled={disabled||busy} on={()=>recover(chosen,index)}>Open</B>
+  {!startup&&selection&&<B label={'Delete '+libraryName(chosen,index)} cls="backup-delete-action" disabled={disabled||busy} on={()=>remove(chosen,index)}><Trash2/> Delete</B>}</div>
+ </div>)}</div>}
+ {message&&<p role="status">{message}</p>}{error&&<p role="alert">{error}</p>}
  </section>
 }
 function TemporaryBackupDownloads({disabled,refresh,onChange}:{disabled:boolean;refresh:number;onChange:()=>void}){
@@ -67,15 +99,15 @@ function TemporaryBackupDownloads({disabled,refresh,onChange}:{disabled:boolean;
    try{await removeTemporaryBackup(item.id);onChange();setMessage('Temporary copy removed. Your library has not changed.')}catch(e){setError(textError(e));throw e}finally{setBusy(false)}
   },true)
  }
- return <section className="backup-receipt">
-  <h3>Temporary backup downloads</h3>
+ return <section className="backup-receipt backup-settings-card">
+  <GroupHeading icon={Archive} tone="download">Temporary backup downloads</GroupHeading>
   <p className="muted">Large temporary files are kept in this browser until you explicitly remove them. Save and confirm your downloaded file first.</p>
-  {loading?<p role="status">Checking temporary backups…</p>:!items.length?<p>No temporary backup copies.</p>:items.map(item=><div className="backup-receipt" key={item.id} aria-label={item.displayName}>
-   <strong>{item.ready?item.displayName:'Incomplete temporary backup'}</strong>
-   <p className="muted">{formatBytes(item.bytes)}{item.createdAt?' · '+new Date(item.createdAt).toLocaleString():''}{item.ready?' · Ready to download':' · Not a completed backup'}</p>
-   <div className="row flex-wrap">{item.ready&&<B label="Download temporary backup again" disabled={busy||disabled} on={()=>void offer(item)}><Download/> Download again</B>}
-    <B label={item.ready?'Remove temporary backup':'Remove incomplete temporary backup'} disabled={busy||disabled} on={()=>remove(item)}>Remove temporary copy</B></div>
-  </div>)}
+  {loading?<p role="status">Checking temporary backups…</p>:!items.length?<p className="backup-empty">No temporary backup copies.</p>:<div className="backup-list">{items.map(item=><div className="backup-list-row" key={item.id} aria-label={item.displayName}>
+   <SettingIcon icon={Archive} tone="download"/><div className="backup-row-copy"><strong>{item.ready?item.displayName:'Incomplete temporary backup'}</strong>
+   <small>{formatBytes(item.bytes)}{item.createdAt?' · '+new Date(item.createdAt).toLocaleString():''}{item.ready?' · Ready to download':' · Not a completed backup'}</small></div>
+   <div className="backup-row-actions">{item.ready&&<B label="Download temporary backup again" disabled={busy||disabled} on={()=>void offer(item)}><Download/> Download again</B>}
+    <B label={item.ready?'Remove temporary backup':'Remove incomplete temporary backup'} disabled={busy||disabled} on={()=>remove(item)} cls="backup-delete-action"><Trash2/> Remove</B></div>
+  </div>)}</div>}
   {error&&<p role="alert">{error}</p>}{message&&<p role="status">{message}</p>}
  </section>
 }
@@ -83,19 +115,28 @@ function PortableStorageStatus({refresh,last}:{refresh:number;last:LastPortableB
  const [info,setInfo]=useState<StorageOverview|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false)
  useEffect(()=>{let alive=true;void storageOverview().then(value=>{if(alive)setInfo(value)});return()=>{alive=false}},[refresh])
  const persist=async()=>{setBusy(true);setMessage('');try{const result=await requestPersistentStorage();setMessage(result===true?'Browser reports persistent storage is granted. Backups are still important.':result===false?'Persistent storage was not granted. Keep downloaded backups.':'Persistent storage requests are unavailable here.');setInfo(await storageOverview())}catch(e){setMessage(textError(e))}finally{setBusy(false)}}
- const available=info?.quota!==undefined&&info.usage!==undefined?Math.max(0,info.quota-info.usage):undefined
- return <section className="backup-receipt">
-  <h3>Device storage and last backup</h3>
-  <p className="muted">{info?.quota!==undefined&&info.usage!==undefined?'Estimated site storage: '+formatBytes(info.usage)+' used of '+formatBytes(info.quota)+' ('+formatBytes(available!)+' available).':'Device storage estimate unavailable.'}</p>
-  <p className="muted">{info?.persistent===true?'Persistent storage: granted by browser.':info?.persistent===false?'Persistent storage: not granted. Browser eviction or clearing data may remove local files.':'Persistent storage status unavailable.'}</p>
-  {persistentRequestAvailable()&&info?.persistent!==true&&<B label="Request persistent storage" disabled={busy} on={()=>void persist()}>Request persistent storage</B>}
+ const known=info?.quota!==undefined&&info.usage!==undefined&&info.quota>0&&info.usage>=0
+ const used=known?info!.usage!:0,quota=known?info!.quota!:0,available=known?Math.max(0,quota-used):undefined
+ return <section className="backup-receipt backup-settings-card backup-storage" aria-label="Device storage and last backup">
+  <GroupHeading icon={HardDrive} tone="storage">Device storage</GroupHeading>
+  {known?<div className="backup-storage-meter">
+   <div className="backup-storage-total"><strong>{formatBytes(used)}</strong><span>of {formatBytes(quota)} used</span></div>
+   <progress aria-label="Estimated site storage usage" max={quota} value={Math.min(used,quota)}/>
+   <div className="backup-storage-labels"><span><i/> Estimated site storage</span><span>{formatBytes(available!)} available</span></div>
+   <small>Browser estimate for this site, including cached assets and retained libraries.</small>
+  </div>:<p className="muted">{!info?'Checking device storage…':'Device storage estimate unavailable.'}</p>}
+  <div className="backup-list-row backup-persistence"><SettingIcon icon={ShieldCheck} tone="shield"/><div className="backup-row-copy"><strong>Persistent storage</strong><small>{info?.persistent===true?'Granted by browser.':info?.persistent===false?'Not granted. Keep downloaded backups.':'Status unavailable.'}</small></div>
+   {persistentRequestAvailable()&&info?.persistent!==true&&<div className="backup-row-actions"><B label="Request persistent storage" disabled={busy} on={()=>void persist()}>Request</B></div>}</div>
   {message&&<p role="status">{message}</p>}
-  {last?<p><strong>Last portable backup prepared</strong><br/>{last.name}<br/><small>{formatBytes(last.bytes)} · {new Date(last.preparedAt).toLocaleString()} · {last.mode==='direct'?'Direct file saved':last.mode==='opfs'?(last.downloadOffered?'Temporary file prepared; download offered':'Temporary file prepared; download not confirmed'):'Download offered (save not confirmed)'}</small></p>:<p className="muted">No portable backup preparation recorded yet.</p>}
+  <div className="backup-list-row"><SettingIcon icon={Clock3} tone="history"/><div className="backup-row-copy"><strong>Last portable backup prepared</strong>
+   {last?<><span>{last.name}</span><small>{formatBytes(last.bytes)} · {new Date(last.preparedAt).toLocaleString()} · {last.mode==='direct'?'Direct file saved':last.mode==='opfs'?(last.downloadOffered?'Temporary file prepared; download offered':'Temporary file prepared; download not confirmed'):'Download offered (save not confirmed)'}</small></>:<small>No portable backup preparation recorded yet.</small>}</div></div>
  </section>
 }
-export function PortableBackupPanel({disabled,onBlockLegacy}:{disabled:boolean;onBlockLegacy:(blocked:boolean)=>void}){
- const mounted=useRef(true),controller=useRef<AbortController|null>(null),candidateRef=useRef<PreparedPortable|null>(null),block=useRef(onBlockLegacy);block.current=onBlockLegacy
+export function PortableBackupPanel({disabled,onBusy}:{disabled:boolean;onBusy:(blocked:boolean)=>void}){
+ const mounted=useRef(true),controller=useRef<AbortController|null>(null),candidateRef=useRef<PreparedPortable|null>(null),block=useRef(onBusy);block.current=onBusy
  const [candidate,setCandidate]=useState<PreparedPortable|null>(null),[working,setWorking]=useState(false),[confirm,setConfirm]=useState(''),[status,setStatus]=useState<BackupProgress|null>(null),[error,setError]=useState(''),[success,setSuccess]=useState(''),[refresh,setRefresh]=useState(0),[lastBackup,setLastBackup]=useState<LastPortableBackup|null>(()=>readLastPortableBackup())
+ const [libraryBusy,setLibraryBusy]=useState(false)
+ const onLibraryBusy=(busy:boolean)=>{setLibraryBusy(busy);block.current(busy||!!controller.current||!!candidateRef.current)}
  const [offerClear,setOfferClear]=useState(false),[clearReceipt,setClearReceipt]=useState<PortableClearReceipt|undefined>(),[clearProof,setClearProof]=useState<VerifiedPortableClear|undefined>(),[clearConfirm,setClearConfirm]=useState('')
  const receiptRef=useRef<PortableClearReceipt|undefined>(undefined)
  const resetClear=()=>{invalidatePortableClearReceipt(receiptRef.current);receiptRef.current=undefined;setClearReceipt(undefined);setClearProof(undefined);setClearConfirm('')}
@@ -153,37 +194,47 @@ export function PortableBackupPanel({disabled,onBlockLegacy}:{disabled:boolean;o
   location.reload()
  })}
  const stats=status?.stats,records=stats?Object.values(stats.counts).reduce((a,b)=>a+b,0):0
- const blocked=disabled||working||candidate!==null
- return <section className="backup-receipt">
-  <h3>Portable Study Desktop backup (.dc)</h3>
-  <p>One file with compressed records, exact stored attachment bytes and integrity checks. Imports verify a separate local library before you choose to open it.</p>
-  <p className="muted">{supportsDirectSave()?'Direct file save is available. Large backups stream to a single file.':!opfsPotentiallyAvailable()?'This browser uses a memory download compatibility mode limited to 64 MiB. Use a browser with direct or temporary file writing for larger backups.':'This browser may use temporary device storage for large backups. If a writable temporary file is unavailable, memory downloads are limited to 64 MiB.'}</p>
-  <div className="row flex-wrap"><B label="Export Study Desktop backup" cls="primary" disabled={blocked} on={startExport}><Download/> Export .dc</B>
-   <B label="Import Study Desktop backup" disabled={blocked} on={startImport}><Upload/> Import backup</B></div>
-  <label className="row"><input type="checkbox" checked={offerClear} disabled={blocked} onChange={e=>{setOfferClear(e.target.checked);if(!e.target.checked)resetClear()}}/> Offer to clear active local data after a verified export</label>
-  {clearReceipt&&<div className="backup-receipt">
-   <p><strong>Optional clearing is not automatic.</strong> Save the exported .dc file outside this app, then reselect that saved file to verify before clearing this active library. Retained other libraries remain unchanged.</p>
-   {!clearProof?<B label="Verify saved portable backup for clearing" disabled={blocked} on={verifyClear}>Verify saved .dc file</B>:<>
-    <p>Saved file verified: {clearProof.entries} items and {clearProof.assets} attachments. Clearing removes the active local library contents. Keep your saved file to restore them. Changes since export prevent clearing.</p>
-    <label>Type CLEAR to confirm<input aria-label="Confirm portable backup clearing" value={clearConfirm} onChange={e=>setClearConfirm(e.target.value)} autoComplete="off" disabled={working}/></label>
-    <B label="Clear verified active local library" cls="danger" disabled={blocked||clearConfirm!=='CLEAR'} on={confirmClear}>Clear active local library</B>
-   </>}
-   <B label="Cancel optional portable clearing" disabled={working} on={resetClear}>Keep local data</B>
-  </div>}
-  {working&&<div role="status" aria-live="polite"><p>{status?.phase??'Working…'}</p>
-   {stats&&<><p>{formatBytes(stats.archiveBytes)} {status?.totalBytes?'of '+formatBytes(status.totalBytes)+' read':'processed'} · {records}{status?.totalRecords!==undefined?' / '+status.totalRecords:''} records and assets · {formatBytes(stats.mediaBytes)} media</p>
-    {status?.totalBytes!==undefined?<progress aria-label="Backup file read progress" value={Math.min(stats.archiveBytes,status.totalBytes)} max={Math.max(1,status.totalBytes)}/>:status?.totalMediaBytes?<progress aria-label="Backup media progress" value={Math.min(stats.mediaBytes,status.totalMediaBytes)} max={status.totalMediaBytes}/>:status?.totalRecords!==undefined?<progress aria-label="Backup item progress" value={Math.min(records,status.totalRecords)} max={Math.max(1,status.totalRecords)}/>:null}</>}
-   <B label="Cancel backup operation" on={()=>controller.current?.abort()}>Cancel operation</B>
-  </div>}
-  {candidate&&<div className="backup-receipt">
-   <p><strong>Backup verified.</strong> {candidate.report.counts.entries} items, {candidate.report.counts.assets} attachments ({formatBytes(candidate.report.mediaBytes)}). Nothing in your current library has been replaced.</p>
-   <p>Opening this verified library switches your workspace. The previous library remains stored and can be reopened below.</p>
-   <label>Type REPLACE to confirm<input aria-label="Confirm verified backup replacement" value={confirm} onChange={e=>setConfirm(e.target.value)} placeholder="REPLACE" autoComplete="off" disabled={working}/></label>
-   <div className="row flex-wrap"><B label="Replace with verified backup" cls="danger" disabled={working||confirm!=='REPLACE'} on={replace}>Replace with verified backup</B><B label="Discard verified backup" disabled={working} on={discard}>Discard staging</B></div>
-  </div>}
-  {error&&<p role="alert">{error}</p>}{success&&<p role="status">{success}</p>}
-  <TemporaryBackupDownloads disabled={blocked} refresh={refresh} onChange={()=>setRefresh(v=>v+1)}/>
+ const blocked=disabled||working||candidate!==null||libraryBusy
+ const measured=status?.totalBytes&&status.totalBytes>0&&stats?{label:'Backup file read progress',phase:'File read',value:Math.min(stats.archiveBytes,status.totalBytes),max:status.totalBytes}:status?.totalMediaBytes&&status.totalMediaBytes>0&&stats&&stats.mediaBytes>0?{label:'Backup media progress',phase:'Media',value:Math.min(stats.mediaBytes,status.totalMediaBytes),max:status.totalMediaBytes}:status?.totalRecords&&status.totalRecords>0&&stats?{label:'Backup item progress',phase:'Records',value:Math.min(records,status.totalRecords),max:status.totalRecords}:null
+ return <section className="backup-receipt portable-backup-settings">
   <PortableStorageStatus refresh={refresh} last={lastBackup}/>
-  <LibraryRecovery disabled={blocked} refresh={refresh}/>
+  <section className="backup-settings-card" aria-label="Portable backup operations">
+   <GroupHeading icon={Archive} tone="download">Portable Study Desktop backup (.dc)</GroupHeading>
+   <p className="muted">.dc includes saved study files, the selected theme and wallpaper, and custom images. Device display controls and window geometry stay local.</p>
+   <div className="backup-list">
+    <div className="backup-list-row"><SettingIcon icon={Download} tone="download"/><div className="backup-row-copy"><strong>Export backup</strong><small>Save a copy of your current learning library.</small></div><div className="backup-row-actions"><B label="Export Study Desktop backup" cls="primary" disabled={blocked} on={startExport}>Export .dc</B></div></div>
+    <div className="backup-list-row"><SettingIcon icon={Upload} tone="restore"/><div className="backup-row-copy"><strong>Restore backup</strong><small>Verify before replacing. Restore the archive’s theme and wallpaper; keep this device’s controls.</small></div><div className="backup-row-actions"><B label="Import Study Desktop backup" disabled={blocked} on={startImport}>Import .dc</B></div></div>
+   </div>
+   <small className="backup-capability">{supportsDirectSave()?'Direct file save is available. Large backups stream to a single file.':!opfsPotentiallyAvailable()?'This browser uses a memory download compatibility mode limited to 64 MiB. Use a browser with direct or temporary file writing for larger backups.':'This browser may use temporary device storage for large backups. If a writable temporary file is unavailable, memory downloads are limited to 64 MiB.'}</small>
+   {working&&<div className="backup-operation-status" role="status" aria-live="polite">
+    <div className="backup-operation-title"><strong>{status?.phase??'Working…'}</strong>{measured&&<span>{measured.phase} {Math.floor(measured.value/measured.max*100)}%</span>}</div>
+    {measured?<progress aria-label={measured.label} value={measured.value} max={measured.max}/>:<progress aria-label="Backup operation progress"/>}
+    {stats&&<small>{formatBytes(stats.archiveBytes)} {status?.totalBytes?'of '+formatBytes(status.totalBytes)+' read':'processed'} · {records}{status?.totalRecords!==undefined?' / '+status.totalRecords:''} records and assets · {formatBytes(stats.mediaBytes)} media</small>}
+    <B label="Cancel backup operation" on={()=>controller.current?.abort()}>Cancel operation</B>
+   </div>}
+   {candidate&&<div className="backup-confirmation">
+    <div className="backup-inline-heading"><CheckCircle2/><strong>Backup verified.</strong></div><p>{candidate.report.counts.entries} items, {candidate.report.counts.assets} attachments ({formatBytes(candidate.report.mediaBytes)}). Nothing in your current library has been replaced.</p>
+    <p>Opening this verified library switches your workspace and restores its theme and wallpaper, keeping this device’s controls. The previous library remains stored and can be reopened below.</p>
+    <label>Type REPLACE to confirm<input aria-label="Confirm verified backup replacement" value={confirm} onChange={e=>setConfirm(e.target.value)} placeholder="REPLACE" autoComplete="off" disabled={working}/></label>
+    <div className="row flex-wrap"><B label="Replace with verified backup" cls="danger" disabled={working||confirm!=='REPLACE'} on={replace}>Replace with verified backup</B><B label="Discard verified backup" disabled={working} on={discard}>Discard staging</B></div>
+   </div>}
+   {error&&<p className="backup-error" role="alert">{error}</p>}{success&&<p className="backup-success" role="status">{success}</p>}
+  </section>
+  <LibraryRecovery disabled={disabled||working||candidate!==null} refresh={refresh} onBusy={onLibraryBusy} onChange={()=>setRefresh(v=>v+1)}/>
+  <TemporaryBackupDownloads disabled={blocked} refresh={refresh} onChange={()=>setRefresh(v=>v+1)}/>
+  <section className="backup-settings-card backup-optional-clear" aria-label="Optional local data clearing">
+   <GroupHeading icon={AlertCircle} tone="warning">Optional local data clearing</GroupHeading>
+   <p className="muted">No automatic deletion. Clearing is available only after an exported backup is independently verified.</p>
+   <label className="row backup-clear-choice"><input type="checkbox" checked={offerClear} disabled={blocked} onChange={e=>{setOfferClear(e.target.checked);if(!e.target.checked)resetClear()}}/> Offer to clear active local data after a verified export</label>
+   {clearReceipt&&<div className="backup-confirmation">
+    <p><strong>Optional clearing is not automatic.</strong> Save the exported .dc file outside this app, then reselect that saved file to verify before clearing this active library. Retained other libraries remain unchanged.</p>
+    {!clearProof?<B label="Verify saved portable backup for clearing" disabled={blocked} on={verifyClear}>Verify saved .dc file</B>:<>
+     <p>Saved file verified: {clearProof.entries} items and {clearProof.assets} attachments. Clearing removes the active local library contents. Keep your saved file to restore them. Changes since export prevent clearing.</p>
+     <label>Type CLEAR to confirm<input aria-label="Confirm portable backup clearing" value={clearConfirm} onChange={e=>setClearConfirm(e.target.value)} autoComplete="off" disabled={working}/></label>
+     <B label="Clear verified active local library" cls="danger" disabled={blocked||clearConfirm!=='CLEAR'} on={confirmClear}>Clear active local library</B>
+    </>}
+    <B label="Cancel optional portable clearing" disabled={working} on={resetClear}>Keep local data</B>
+   </div>}
+  </section>
  </section>
 }

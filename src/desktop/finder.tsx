@@ -2,6 +2,7 @@ import CollectionSearch from '../shared/collection-search'
 import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
 import SystemAppIcon from './system-app-icon'
+import AppGroups,{createAppGroup} from './app-groups'
 import {scanFinderChunk} from './finder-scan'
 import {OfflineUpdateCue} from '../pwa/offline-status'
 import {InstallAppButton,requestAppInstall,useInstallAvailability} from '../pwa/install-app'
@@ -123,6 +124,7 @@ function DesktopCreationHint({empty}:{empty:boolean}){
 }
 function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,canForward,onNavigate,desktop=false,onTrash,onFavourites,onSettings,onShortcuts,onFlowDocumentation,onAppearance,onSoftwareUpdate,onThemes,onWallpapers,onBackup,onSpotlight}:FinderProps){
  const installAvailability=useInstallAvailability()
+ const groupLaunchers={onOpen,systems:{Settings:onSettings,Trash:onTrash,Shortcuts:onShortcuts,'Flowchart Documentation':onFlowDocumentation,Favourites:onFavourites}}
  const [rev,setRev]=useState(0),[,setClipboardRev]=useState(0)
  useEffect(()=>{const update=(event:Event)=>{
   const detail=(event as CustomEvent<StudyChange>).detail
@@ -353,7 +355,8 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
  // group. Keep folder creation distinct from the authored file submenu.
  function creationActions():Action[]{return [
    {label:'New Folder',icon:<FolderPlus/>,run:()=>newItem('folder'),group:'Files'},
-   {label:'New File',icon:<FileText/>,submenu:newFileActions(),group:'Files'}
+   {label:'New File',icon:<FileText/>,submenu:newFileActions(),group:'Files'},
+   {label:'Create App Group',icon:<Grid2X2/>,run:()=>createAppGroup(id,groupLaunchers),group:'Files'}
  ]}
  function backgroundActions():Action[]{
   return [
@@ -666,6 +669,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
    {searching&&<div className="finder-empty empty finder-searching" role="status"><Search/><b>Searching this folder…</b><p>Results appear when the search is complete.</p></div>}
    {!searching&&!filtered.length&&!desktop&&<div className="finder-empty empty"><Folder/><b>{q?'No matching items':favorites?'No favourites':'This folder is empty'}</b><p>{q?'Try a different search.':favorites?'Star an item from its menu.':'Create a folder or a .terms, .notes, .concept, .flowchart or .sticky file.'}</p>{!q&&!favorites&&<B label="Create an item" cls="finder-empty-create" on={e=>viaButton(e,creationActions())}><Plus aria-hidden="true"/></B>}</div>}
   </div>
+  <AppGroups parentId={id} desktop={desktop} launchers={groupLaunchers} suppressTouchClick={suppressDirectTouchClick}/>
   {!desktop&&selectionUI}
   {lastPage>0&&<div className="finder-pagination row"><B label="Previous page" disabled={pageIndex===0} on={()=>setPage(p=>Math.max(0,p-1))}><ArrowLeft/></B><span role="status">Page {pageIndex+1} of {lastPage+1} <small>({pageIndex*pageSize+1}–{Math.min(filtered.length,(pageIndex+1)*pageSize)} of {filtered.length})</small></span><B label="Next page" disabled={pageIndex===lastPage} on={()=>setPage(p=>Math.min(lastPage,p+1))}><ArrowRight/></B></div>}
   {!desktop&&<>

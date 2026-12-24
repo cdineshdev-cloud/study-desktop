@@ -32,7 +32,21 @@ function useDockTooltip(label:string,mobile:boolean,hidden=false){
   else if(hovering.current)selectTooltip(owner,'hover')
   return()=>releaseTooltip(owner)
  },[eligible,owner])
- useLayoutEffect(()=>{if(!show||!bubble.current||!anchor.current)return;const place=()=>{if(!bubble.current||!anchor.current)return;const r=anchor.current.getBoundingClientRect();placeFixedOverlay(bubble.current,t=>({x:r.left+r.width/2-t.width/2,y:r.top-t.height-7}))};place();window.addEventListener('resize',place);return()=>window.removeEventListener('resize',place)},[show,label])
+ useLayoutEffect(()=>{if(!show||!bubble.current||!anchor.current)return
+  const row=anchor.current.closest('.dock-items')
+  const place=()=>{if(!bubble.current||!anchor.current)return
+   const r=anchor.current.getBoundingClientRect(),clip=row?.getBoundingClientRect()
+   const left=Math.max(r.left,clip?.left??r.left),right=Math.min(r.right,clip?.right??r.right)
+   if(right<=left){bubble.current.style.visibility='hidden';return}
+   placeFixedOverlay(bubble.current,(t,bounds)=>{const x=Math.max(bounds.left,Math.min((left+right-t.width)/2,bounds.right-t.width))
+    let y=r.top-t.height-7
+    const pill=document.querySelector('.island-pill')?.getBoundingClientRect()
+    if(pill&&pill.width>0&&x<pill.right&&x+t.width>pill.left&&y<pill.bottom&&y+t.height>pill.top)y=pill.top-t.height-6
+    return{x,y}
+   })
+  };place();row?.addEventListener('scroll',place,{passive:true});window.addEventListener('resize',place)
+  return()=>{row?.removeEventListener('scroll',place);window.removeEventListener('resize',place)}
+ },[show,label])
  const tooltip=show?createPortal(<div ref={bubble} className="dock-tooltip" style={initialOverlayStyle} aria-hidden="true">{label}</div>,document.body):null
  return {anchor,tooltip,onFocus:()=>{if(eligible)selectTooltip(owner,'focus')},onBlur:()=>releaseTooltip(owner,'focus'),onPointerEnter:(e:React.PointerEvent)=>{if(e.pointerType==='mouse'){hovering.current=true;if(eligible)selectTooltip(owner,'hover')}},onPointerMove:(e:React.PointerEvent)=>{if(e.pointerType==='mouse'&&(e.movementX||e.movementY)){hovering.current=true;if(eligible)selectTooltip(owner,'hover')}},onPointerLeave:()=>{hovering.current=false;releaseTooltip(owner,'hover')}}
 }
@@ -40,13 +54,13 @@ export function DockDesktopButton({mobile,onShow,children}:{mobile:boolean;onSho
  const {anchor,tooltip,...events}=useDockTooltip('Show desktop',mobile)
  return <button ref={anchor} {...events} type="button" className="dock-desktop" aria-label="Show desktop" onClick={e=>onShow(e.detail===0)}>{children}{tooltip}</button>
 }
-export function DockWindowButton({windowKey,label,active,minimized,expanded,mobile,onShow,onMenu,children}:{windowKey:string;label:string;active:boolean;minimized:boolean;expanded:boolean;mobile:boolean;onShow:(keyboard:boolean)=>void;onMenu:(request:DockMenuRequest)=>void;children:React.ReactNode}){
- const {anchor,tooltip,onPointerLeave,onPointerMove,...tooltipEvents}=useDockTooltip(label,mobile,expanded)
+export function DockWindowButton({windowKey,label,location,active,minimized,expanded,mobile,onShow,onMenu,children}:{windowKey:string;label:string;location?:string;active:boolean;minimized:boolean;expanded:boolean;mobile:boolean;onShow:(keyboard:boolean)=>void;onMenu:(request:DockMenuRequest)=>void;children:React.ReactNode}){
+ const {anchor,tooltip,onPointerLeave,onPointerMove,...tooltipEvents}=useDockTooltip(location?label+' — '+location:label,mobile,expanded)
  const timer=useRef<ReturnType<typeof setTimeout>|null>(null),gesture=useRef<{id:number;x:number;y:number}|null>(null),suppression=useRef(0),held=useRef(false)
  const clear=()=>{if(timer.current!==null){clearTimeout(timer.current);timer.current=null}gesture.current=null}
  useEffect(()=>()=>clear(),[])
  const show=(anchor:HTMLButtonElement,x:number,y:number)=>onMenu({key:windowKey,anchor,x,y})
- return <button ref={anchor} {...tooltipEvents} type="button" className={'dock-window '+(active?'current ':'')+(minimized?'min':'')} aria-label={'Show '+label} aria-current={active?'true':undefined} aria-description={active?'Active window':minimized?'Minimized window':'Open window'} aria-haspopup="menu" aria-expanded={expanded} onClick={e=>{if(held.current||performance.now()<suppression.current){e.preventDefault();e.stopPropagation();held.current=false;suppression.current=0;return}onShow(e.detail===0)}}
+ return <button ref={anchor} {...tooltipEvents} type="button" className={'dock-window '+(active?'current ':'')+(minimized?'min':'')} aria-label={'Show '+label} aria-current={active?'true':undefined} aria-description={(active?'Active window':minimized?'Minimized window':'Open window')+(location?' · '+location:'')} aria-haspopup="menu" aria-expanded={expanded} onClick={e=>{if(held.current||performance.now()<suppression.current){e.preventDefault();e.stopPropagation();held.current=false;suppression.current=0;return}onShow(e.detail===0)}}
  onContextMenu={e=>{e.preventDefault();e.stopPropagation();const wasTouch=!!gesture.current||held.current;clear();if(wasTouch){held.current=true;suppression.current=performance.now()+1000}show(e.currentTarget,e.clientX,e.clientY)}}
  onKeyDown={e=>{if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){e.preventDefault();e.stopPropagation();held.current=false;suppression.current=0;const r=e.currentTarget.getBoundingClientRect();show(e.currentTarget,r.left,r.top)}}}
  onPointerDown={e=>{clear();if(e.button!==0)return;held.current=false;suppression.current=0;if(e.pointerType!=='touch'||e.isPrimary===false)return;const anchor=e.currentTarget,x=e.clientX,y=e.clientY;gesture.current={id:e.pointerId,x,y};timer.current=setTimeout(()=>{timer.current=null;if(!gesture.current||!anchor.isConnected||anchor.closest('[hidden]'))return;held.current=true;suppression.current=performance.now()+1000;show(anchor,x,y)},550)}}

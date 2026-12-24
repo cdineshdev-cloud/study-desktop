@@ -77,7 +77,7 @@ let archive,initialNote,oldSecond,previous,restoredName,latest
 const allModules=[]
 let reloadBundle
 async function freshStore(label){
- if(!reloadBundle){reloadBundle=join(bundleDir,'reload.mjs');await build({stdin:{contents:"export * from './src/storage/store';export * from './src/storage/library-pointer';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-portable-reload-entry.tsx'},bundle:true,platform:'node',format:'esm',outfile:reloadBundle,logLevel:'error'})}
+ if(!reloadBundle){reloadBundle=join(bundleDir,'reload.mjs');await build({stdin:{contents:"export * from './src/storage/store';export * from './src/storage/library-pointer';export {preparePortableImport,confirmPortableReplace} from './src/backup/portable-backup';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-portable-reload-entry.tsx'},bundle:true,platform:'node',format:'esm',outfile:reloadBundle,logLevel:'error'})}
  const m=await import(pathToFileURL(reloadBundle).href+'?'+label);allModules.push(m);return m
 }
 const currentPointer=()=>JSON.parse(localStorage.getItem(SELECTION))
@@ -222,6 +222,23 @@ try{
   assert.equal(await previous.entries.count(),6)
   localStorage.setItem(SELECTION,raw)
  })
+ await test('Actual verified .dc import compacts definitely absent metadata only at normal pointer commit',async()=>{
+  const stable=currentPointer(),missing={name:'study-desktop-library-'+crypto.randomUUID(),transcript:'9'.repeat(64)}
+  const raw=JSON.stringify({...stable,retained:[...stable.retained,missing]});localStorage.setItem(SELECTION,raw)
+  simulateReload();const importer=await freshStore('normal-import-compaction');await importer.init()
+  const signal=new AbortController().signal
+  const candidate=await importer.preparePortableImport(archive,signal,()=>{})
+  assert.equal(candidate.report.verified,true);assert.equal(localStorage.getItem(SELECTION),raw,'Staging must not compact current pointer')
+  const allBefore=(await indexedDB.databases()).map(x=>x.name).sort();assert.ok(!allBefore.includes(missing.name))
+  await importer.confirmPortableReplace(candidate,signal)
+  const next=currentPointer();assert.equal(next.active.name,candidate.stage.name);assert.equal(next.generation,stable.generation+1)
+  assert.ok(!next.retained.some(r=>r.name===missing.name),'Verified absent metadata should be omitted only at normal activation')
+  assert.ok(next.retained.some(r=>r.name===stable.active.name),'Previous active retained')
+  for(const r of stable.retained)assert.ok(next.retained.some(x=>x.name===r.name),'Existing retained library preserved')
+  assert.deepEqual((await indexedDB.databases()).map(x=>x.name).sort(),allBefore,'Compaction itself never deletes or creates any DB')
+  assert.equal(await importer.db.entries.count(),5);assert.equal(await previous.entries.count(),6)
+ })
+
 }finally{
  for(const m of allModules)try{m.db.close()}catch{}
  dom.window.close();await rm(bundleDir,{recursive:true,force:true})

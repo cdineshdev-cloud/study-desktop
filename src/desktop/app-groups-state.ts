@@ -1,0 +1,32 @@
+import {currentSelection} from '../storage/library-pointer'
+import {db} from '../storage/store'
+
+/** Deliberately local-only appearance metadata. Portable .dc preferences
+ * use an exact-field contract; do not overload them or create fake entries. */
+export const APP_GROUP_LIMIT=128,APP_GROUP_SHORTCUT_LIMIT=24
+export const appGroupEvent='study-app-groups-change'
+export type GroupShortcut=`system:${string}`|`file:${string}`
+export type AppGroup={id:string;name:string;parentId:string;shortcuts:GroupShortcut[]}
+const systemNames=new Set(['Settings','Trash','Shortcuts','Flowchart Documentation','Favourites'])
+const plain=(x:unknown):x is Record<string,unknown>=>!!x&&Object.getPrototypeOf(x)===Object.prototype
+const validShortcut=(x:unknown):x is GroupShortcut=>typeof x==='string'&&(x.startsWith('system:')&&systemNames.has(x.slice(7))||x.startsWith('file:')&&x.length>5&&x.length<=205&&!/[\u0000-\u001f]/.test(x))
+const validName=(name:unknown):name is string=>typeof name==='string'&&name.trim()===name&&name.length>=1&&name.length<=64
+const validId=(id:unknown):id is string=>typeof id==='string'&&/^[0-9a-f-]{36}$/.test(id)
+export function appGroupScope(){const active=currentSelection().active.name;if(active!==db.name)throw Error('The active library changed. Reopen Study Desktop before editing App Groups.');return 'study.desktop.app-groups.v1:'+active}
+export function readAppGroups(scope:string):AppGroup[]{
+ const raw=localStorage.getItem(scope);if(raw===null)return []
+ if(raw.length>1000000)throw Error('App Groups metadata is too large. No groups were changed.')
+ const parsed:unknown=JSON.parse(raw)
+ if(!plain(parsed)||parsed.version!==1||!Array.isArray(parsed.groups)||parsed.groups.length>APP_GROUP_LIMIT)throw Error('App Groups metadata is unreadable. No groups were changed.')
+ const seen=new Set<string>()
+ return parsed.groups.map((g:unknown)=>{
+  if(!plain(g)||!validId(g.id)||seen.has(g.id)||!validName(g.name)||typeof g.parentId!=='string'||g.parentId.length>200||!Array.isArray(g.shortcuts)||g.shortcuts.length>APP_GROUP_SHORTCUT_LIMIT||!g.shortcuts.every(validShortcut)||new Set(g.shortcuts).size!==g.shortcuts.length)throw Error('App Groups metadata is unreadable. No groups were changed.')
+  seen.add(g.id);return {id:g.id,name:g.name,parentId:g.parentId,shortcuts:[...g.shortcuts]}
+ })
+}
+export function changeAppGroups(scope:string,edit:(groups:AppGroup[])=>AppGroup[]){
+ if(appGroupScope()!==scope)throw Error('The active library changed. Reopen Study Desktop before editing App Groups.')
+ const next=edit(readAppGroups(scope));if(next.length>APP_GROUP_LIMIT)throw Error(`Create up to ${APP_GROUP_LIMIT} App Groups on this device.`)
+ for(const g of next)if(!validName(g.name)||!validId(g.id)||typeof g.parentId!=='string'||g.parentId.length>200||g.shortcuts.length>APP_GROUP_SHORTCUT_LIMIT||!g.shortcuts.every(validShortcut)||new Set(g.shortcuts).size!==g.shortcuts.length)throw Error('Invalid App Group. Nothing was changed.')
+ localStorage.setItem(scope,JSON.stringify({version:1,groups:next}));window.dispatchEvent(new Event(appGroupEvent));return next
+}

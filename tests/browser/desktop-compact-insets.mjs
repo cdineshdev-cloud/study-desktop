@@ -1,3 +1,4 @@
+import {portableFixture,activateVerifiedFixture} from './portable-fixture-helper.mjs'
 /** Actual native compact Home geometry, safe overlay clearance and single composite focus. */
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
@@ -21,8 +22,8 @@ try{
   context=await browser.newContext({viewport:{width,height},isMobile:touch,hasTouch:touch,deviceScaleFactor:1,reducedMotion:'reduce'});const page=await context.newPage();page.setDefaultTimeout(30000)
   await page.goto(url);await page.locator('#files').waitFor();await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
   const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser')
-  await backup.locator('summary').filter({hasText:'Import older backup'}).click();await btn(backup,'Import older backup').click();await (await chooser).setFiles({name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture(n,theme)))})
-  await btn(page.getByRole('dialog',{name:'Replace this desktop?'}),'Replace').click()
+  await btn(backup,'Import Study Desktop backup').click();await (await chooser).setFiles(await portableFixture(fixture(n,theme),'fixture.json'))
+  await activateVerifiedFixture(page)
   const tile=btn(page,'Home 0 — Folder');await tile.waitFor()
   if(!touch)await page.waitForFunction(expected=>document.getElementById('desktop').dataset.compactHomeTop===expected,n===5?'compact':'reserved')
   const report=await page.evaluate(()=>{const d=document.getElementById('desktop'),a=d.querySelector('#files .file-tile'),s=d.querySelector('.desktop-system-shortcuts'),r=a.getBoundingClientRect(),t=s.getBoundingClientRect(),st=getComputedStyle(d),controls=[document.querySelector('.desktop-actions'),document.querySelector('.island-pill')].filter(e=>e&&e.getClientRects().length).map(e=>e.getBoundingClientRect()),tiles=[...d.querySelectorAll('#files .file-tile')].map(e=>e.getBoundingClientRect());return {left:r.left,top:r.top,shortcutLeft:t.left,padTop:parseFloat(st.paddingTop),padLeft:parseFloat(st.paddingLeft),flag:d.dataset.compactHomeTop,overlap:tiles.some(r=>controls.some(c=>r.left<c.right&&r.right>c.left&&r.top<c.bottom&&r.bottom>c.top))}})

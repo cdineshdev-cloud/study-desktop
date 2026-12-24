@@ -1,8 +1,11 @@
 import {useEffect,useRef,useState} from 'react'
 import {type RawDiagram,type RenderRequest,type RenderResponse,validateDiagramSource,validRawDiagram,RENDER_TIMEOUT_MS} from './mermaid-policy'
 import {sanitizeDiagram} from './mermaid-svg'
+import {diagramPalette,paletteKey} from './diagram-theme'
 type Preview={state:'waiting'|'rendering'|'cancelled'|'paused',source:string}|{state:'error',source:string,error:string}|{state:'ready',source:string,diagram:RawDiagram}
 export function useMermaidPreview(source:string,active=true){
+ const [palette,setPalette]=useState(diagramPalette),theme=paletteKey(palette),renderedTheme=useRef('')
+ useEffect(()=>{const refresh=()=>{const next=diagramPalette();setPalette(old=>paletteKey(old)===paletteKey(next)?old:next)};const observer=typeof MutationObserver==='function'?new MutationObserver(refresh):undefined;observer?.observe(document.documentElement,{attributes:true,attributeFilter:['class','data-theme']});return()=>observer?.disconnect()},[])
  const [preview,setPreview]=useState<Preview>({state:'waiting',source}),[retry,setRetry]=useState(0)
  const currentPreview=useRef<Preview>(preview),handledRetry=useRef(-1),enabled=useRef(active)
  const worker=useRef<Worker|null>(null),inFlight=useRef(false),timer=useRef<ReturnType<typeof setTimeout>|null>(null),delay=useRef<ReturnType<typeof setTimeout>|null>(null),generation=useRef(0),latest=useRef(source)
@@ -20,8 +23,8 @@ export function useMermaidPreview(source:string,active=true){
   // their expensive renderer. An interrupted render restarts only after the window resumes.
   if(!active){terminate();return}
   const previous=currentPreview.current
-  if(handledRetry.current===retry&&previous.source===source&&['ready','error','cancelled'].includes(previous.state))return
-  handledRetry.current=retry
+  if(renderedTheme.current===theme&&handledRetry.current===retry&&previous.source===source&&['ready','error','cancelled'].includes(previous.state))return
+  handledRetry.current=retry;renderedTheme.current=theme
   const current=++generation.current,blocked=validateDiagramSource(source)
   if(blocked){publish({state:'error',source,error:blocked});return}
   publish({state:'waiting',source})
@@ -44,12 +47,12 @@ export function useMermaidPreview(source:string,active=true){
     renderer.onerror=()=>fail('The local Mermaid renderer could not start. Retry the preview.')
     renderer.onmessageerror=()=>fail('The diagram preview response could not be read.')
     timer.current=setTimeout(()=>fail('Preview exceeded the time limit. Source saved; simplify the diagram or retry.'),RENDER_TIMEOUT_MS)
-    renderer.postMessage({kind:'render',id:current,source} satisfies RenderRequest)
+    renderer.postMessage({kind:'render',id:current,source,palette} satisfies RenderRequest)
    }catch(error){fail((error as Error).message||'Unable to start local diagram preview.')}
   },350)
   return()=>invalidate()
- },[source,retry,active])
- const current=preview.source===source?preview:{state:'waiting',source} as Preview
+ },[source,retry,active,theme])
+ const current=preview.source===source&&renderedTheme.current===theme?preview:{state:'waiting',source} as Preview
  const visible:Preview=!active&&(current.state==='waiting'||current.state==='rendering')?{state:'paused',source}:current
  return {preview:visible,cancel:()=>{invalidate();terminate();handledRetry.current=retry;publish({state:'cancelled',source})},retry:()=>setRetry(n=>n+1)}
 }

@@ -1,8 +1,9 @@
 /** Temporary IndexedDB implementation of sdesk staging contract.
  * This proof never opens the live "study-desktop" database.
  */
-import {TABLES, validateStagedWorkspace, type Table,type Row,type Manifest,type AssetHeader,type Report,type Stage,type StagedLookup} from './sdesk'
+import {TABLES, validateStagedWorkspace, validateRow, type Table,type Row,type Manifest,type AssetHeader,type Report,type Stage,type StagedLookup} from './sdesk'
 import {LIBRARY_PREFIX,PORTABLE_SCHEMA,isPortableName,currentSelection,type LibraryRef} from '../storage/library-pointer'
+import {portablePreferences,withDestinationUi,type WorkspacePreferences} from '../storage/workspace-preferences'
 const PREFIX=LIBRARY_PREFIX
 // Bound the number of native Blob transports as well as bytes. Chromium
 // representative 1000-image verification crashed during parallel readback
@@ -29,6 +30,19 @@ function open(name:string):Promise<IDBDatabase>{
  r.onerror=()=>reject(r.error??Error('Could not open staging database'))
  r.onblocked=()=>reject(Error('Staging database is blocked'))
  r.onsuccess=()=>{if(!created){r.result.close();reject(Error('Staging name already exists. No existing database was changed.'))}else resolve(r.result)}
+ })
+}
+/** Retry a previously retained sealed stage without creating a replacement
+ * database if it was removed. The verified marker is checked before writes. */
+function openExistingStage(name:string):Promise<IDBDatabase>{
+ return new Promise((resolve,reject)=>{
+  assert(isPortableName(name),'Unrecognized activation stage')
+  const r=indexedDB.open(name);let settled=false
+  const fail=(e:unknown)=>{if(!settled){settled=true;reject(e)}}
+  r.onupgradeneeded=()=>{r.transaction?.abort();fail(Error('Verified stage is missing. No empty library was created.'))}
+  r.onerror=()=>fail(r.error??Error('Verified stage could not be reopened.'))
+  r.onblocked=()=>fail(Error('Verified stage is blocked by another browser tab.'))
+  r.onsuccess=()=>{if(settled){r.result.close();return}settled=true;resolve(r.result)}
  })
 }
 function drop(name:string):Promise<void>{
@@ -187,6 +201,39 @@ export class IdbSdeskStage implements Stage,StagedLookup {
   try{tx.objectStore('assetMeta').clear();tx.objectStore('marks').clear();tx.objectStore('workspaceMeta').put({id:'activation',status:'verified',report,createdAt:Date.now()});await done}catch(e){try{tx.abort()}catch{}await done.catch(()=>{});throw e}
   this.state='sealed';this.transcript=report.transcript
   // Activation deliberately separate. No live workspace opened by this class.
+ }
+ /** Run only after the complete archive was verified and the old active
+  * workspace is frozen. The activation marker records the verified archive
+  * transcript, not the subsequent device-local UI policy. No study row,
+  * asset, relationship or old active library is modified. Historic window
+  * geometry parses/verifies first, then is omitted from the new workspace. */
+ async applyDestinationUi(device:WorkspacePreferences,check:()=>void,signal?:AbortSignal){
+  assert(this.state==='sealed'&&this.transcript,'Only a verified stage can apply destination settings')
+  check();signal?.throwIfAborted()
+  assert(currentSelection().active.name!==this.name,'Active library cannot be modified as a staging candidate')
+  const owned=!this.db,connection=this.db??await openExistingStage(this.name)
+  try{
+   check();signal?.throwIfAborted()
+   assert(currentSelection().active.name!==this.name,'Active library cannot be modified as a staging candidate')
+   const tx=connection.transaction(['preferences','positions','workspaceMeta'],'readwrite'),done=completion(tx)
+   const cancel=()=>{try{tx.abort()}catch{/* transaction already settled */}}
+   signal?.addEventListener('abort',cancel,{once:true})
+   try{
+    signal?.throwIfAborted()
+    const prefs=tx.objectStore('preferences'),positions=tx.objectStore('positions')
+    const [saved,marker]=await Promise.all([idbRequest(prefs.get('prefs')),idbRequest(tx.objectStore('workspaceMeta').get('activation'))])
+    assert(marker?.status==='verified'&&marker.report?.verified===true&&marker.report?.transcript===this.transcript,'Activation verification marker changed')
+    validateRow('preferences',saved)
+    const next=withDestinationUi(portablePreferences(saved),device)
+    validateRow('preferences',next);check();signal?.throwIfAborted()
+    await Promise.all([idbRequest(prefs.put(next)),idbRequest(positions.clear())])
+    const [actual,count]=await Promise.all([idbRequest(prefs.get('prefs')),idbRequest(positions.count())])
+    const verified=validateRow('preferences',actual)
+    assert(Object.entries(next).every(([key,value])=>verified[key]===value)&&count===0,'Destination settings readback differs')
+    check();signal?.throwIfAborted();await done
+   }catch(e){cancel();await done.catch(()=>{});throw e}finally{signal?.removeEventListener('abort',cancel)}
+   check();signal?.throwIfAborted()
+  }finally{if(owned)connection.close()}
  }
  /** Retention is irreversible here: once pointer commit may occur, don't
   * allow this staging object to delete the candidate database. */

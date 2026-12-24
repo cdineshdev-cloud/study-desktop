@@ -37,12 +37,14 @@ function uniqueRefs(active:LibraryRef,refs:LibraryRef[]){
  * single, synchronous atomic setItem. A failed storage write leaves the old
  * selection untouched. No database clear/delete occurs here.
  */
-export function switchSelection(expectedRaw:string|null,target:LibraryRef,recovered?:LibraryRef[]):LibrarySelection{
+export function switchSelection(expectedRaw:string|null,target:LibraryRef,recovered?:LibraryRef[],definitelyMissing?:ReadonlySet<string>):LibrarySelection{
  const targetRef=ref(target)
  if(selectionRaw()!==expectedRaw)throw Error('The active library selection changed. Reload before switching libraries.')
  let previous:LibrarySelection,validPrevious=true
  try{previous=parseSelection(expectedRaw)}catch(e){if(!recovered)throw e;validPrevious=false;previous={version:1,generation:0,active:standard(),retained:[]}}
- const prior=validPrevious?[previous.active,...previous.retained]:[]
+ // Only a normal selection change may omit an independently verified missing
+ // prior ref. Always keep the previous active and any discovered verified ref.
+ const prior=validPrevious?[previous.active,...previous.retained.filter(r=>!definitelyMissing?.has(r.name))]:[]
  const available=recovered?[...recovered.map(ref),...prior]:prior
  const retained=uniqueRefs(targetRef,available)
  if(retained.length>1000||previous.generation>=Number.MAX_SAFE_INTEGER)throw Error('Too many retained library selections; export and review them before switching.')
@@ -63,18 +65,71 @@ async function openExisting(name:string):Promise<IDBDatabase>{
   r.onsuccess=()=>{if(missing){r.result.close();reject(Error('The selected library is missing.'))}else resolve(r.result)}
  })
 }
+/** Confirm absence without allowing an empty replacement DB to be created.
+ * A blocked, timed-out, unexpected-version or failed probe is uncertain, so
+ * retain the pointer. Even a late upgrade event is unconditionally aborted. */
+function definitelyAbsentLibrary(name:string,signal?:AbortSignal):Promise<boolean>{
+ return new Promise(resolve=>{
+  let absent=false,settled=false
+  const abort=()=>finish(false)
+  const finish=(value:boolean)=>{if(!settled){settled=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);resolve(value)}}
+  const timer=setTimeout(()=>finish(false),1000)
+  signal?.addEventListener('abort',abort,{once:true})
+  if(signal?.aborted){finish(false);return}
+  try{
+   const request=indexedDB.open(name)
+   request.onupgradeneeded=e=>{absent=e.oldVersion===0;try{request.transaction?.abort()}catch{absent=false;finish(false)}}
+   request.onerror=()=>finish(absent&&request.error?.name==='AbortError')
+   request.onblocked=()=>finish(false)
+   request.onsuccess=()=>{request.result.close();finish(false)}
+  }catch{finish(false)}
+ })
+}
+/** Optional metadata compaction preflight, called only under the existing
+ * writer freeze during a normal import/switch. Require reliable enumeration
+ * with both known-existing DBs, then independently confirm every absent ref.
+ * Lack of support or any ambiguity keeps the existing metadata intact. */
+export async function definitelyMissingRetainedRefs(expectedRaw:string|null,target:LibraryRef,check:()=>void,signal?:AbortSignal):Promise<Set<string>>{
+ try{
+  const previous=parseSelection(expectedRaw)
+  if(!previous.retained.length||typeof indexedDB.databases!=='function')return new Set()
+  check();signal?.throwIfAborted()
+  // Enumeration cannot itself be cancelled; discard late results without
+  // starting probes. The optional caller bounds its entire preflight.
+  const listing=indexedDB.databases(),listed=await new Promise<IDBDatabaseInfo[]>((resolve,reject)=>{
+   const clean=()=>signal?.removeEventListener('abort',abort)
+   const abort=()=>{clean();reject(signal?.reason??new DOMException('Compaction cancelled','AbortError'))}
+   signal?.addEventListener('abort',abort,{once:true})
+   listing.then(value=>{clean();resolve(value)},error=>{clean();reject(error)})
+   if(signal?.aborted)abort()
+  })
+  check();signal?.throwIfAborted()
+  if(!Array.isArray(listed)||listed.some(x=>!x||typeof x.name!=='string'||!Number.isSafeInteger(x.version)||Number(x.version)<=0))return new Set()
+  const names=new Set(listed.map(x=>x.name))
+  if(names.size!==listed.length||!names.has(previous.active.name)||!names.has(target.name))return new Set()
+  const absent=previous.retained.filter(r=>r.name!==target.name&&!names.has(r.name)),missing=new Set<string>(),deadline=performance.now()+1500
+  // Compaction is optional. Bound the extra probe work even for a historical
+  // pointer with hundreds of missing names; any unexamined refs are retained.
+  for(let i=0;i<absent.length&&performance.now()<deadline;i+=8){
+   check();const batch=absent.slice(i,i+8),results=await Promise.all(batch.map(r=>definitelyAbsentLibrary(r.name,signal)));check();signal?.throwIfAborted()
+   for(let j=0;j<batch.length;j++)if(results[j])missing.add(batch[j].name)
+  }
+  return missing
+ }catch{return new Set()}
+}
 /** Verify marker, schema, and preferences in the existing database without a
  * schema upgrade or write. Marker is not a continuous content hash: later
  * legitimate user edits do not update the initial import transcript.
  */
-export async function inspectExistingLibrary(name:string,expected?:LibraryRef):Promise<LibraryRef>{
+export async function inspectExistingLibrary(name:string,expected?:LibraryRef,strictForDeletion=false):Promise<LibraryRef>{
  const connection=await openExisting(name)
  try{
   const portable=isPortableName(name),schema=portable?PORTABLE_SCHEMA:CONTENT_SCHEMA
   for(const table of Object.keys(schema))if(!connection.objectStoreNames.contains(table))throw Error('Selected library has an incompatible database schema.')
+  if(strictForDeletion&&connection.objectStoreNames.length!==Object.keys(schema).length)throw Error('Retained library has unknown database tables. It was not deleted.')
   const tx=connection.transaction(Object.keys(schema),'readonly'),done=completion(tx)
   try{
-   for(const [table,description] of Object.entries(schema)){const [keyPath,...indexes]=description.split(','),store=tx.objectStore(table);if(store.keyPath!==keyPath||indexes.some(index=>!store.indexNames.contains(index)||store.index(index).keyPath!==index))throw Error('Selected library has incompatible database indexes.')}
+   for(const [table,description] of Object.entries(schema)){const [keyPath,...indexes]=description.split(','),store=tx.objectStore(table);if(store.keyPath!==keyPath||indexes.some(index=>!store.indexNames.contains(index)||store.index(index).keyPath!==index)||strictForDeletion&&(store.autoIncrement||store.indexNames.length!==indexes.length||indexes.some(index=>{const actual=store.index(index);return actual.unique||actual.multiEntry})))throw Error('Selected library has incompatible database indexes.')}
    const prefsRequest=request(tx.objectStore('preferences').get('prefs'))
    const markerRequest=portable?request(tx.objectStore('workspaceMeta').get('activation')):Promise.resolve(undefined)
    const [prefs,marker]=await Promise.all([prefsRequest,markerRequest]);await done

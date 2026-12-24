@@ -2,7 +2,9 @@
 export const MERMAID_LIMITS={maxSourceLength:32000,maxNodes:250,maxEdges:500,maxDepth:30,maxOutputLength:1000000,maxLayoutWork:600000} as const
 export const RENDER_TIMEOUT_MS=20000
 export const MAX_DIAGRAM_DIMENSION=30000
-export type RenderRequest={kind:'render',id:number,source:string}
+export type DiagramPalette={paper:string;ink:string;soft:string;accent:string}
+export const validDiagramPalette=(p:unknown):p is DiagramPalette=>!!p&&typeof p==='object'&&['paper','ink','soft','accent'].every(k=>typeof (p as Record<string,unknown>)[k]==='string'&&/^#[0-9a-f]{6}$/i.test((p as Record<string,string>)[k]))
+export type RenderRequest={kind:'render',id:number,source:string,palette?:DiagramPalette}
 export type RawDiagram={svg:string,width:number,height:number,diagramType:string,warnings:string[]}
 export type RenderResponse={kind:'result',id:number,diagram:RawDiagram}|{kind:'error',id:number,message:string}
 export function validateDiagramSource(source:string):string|null{

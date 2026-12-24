@@ -224,7 +224,7 @@ export default function StickyCollection({id,childId,onOpenChild,onOpenFile,acti
    <div className="row sticky-collection-actions"><B label="Cancel sticky" disabled={busy||attachmentBusy} on={cancel}>Cancel</B><button type="submit" className="primary" disabled={busy||attachmentBusy||!editorReady}>{busy?'Saving…':attachmentBusy?'Preparing attachment…':'Save sticky'}</button></div>
   </form></section>
  }
- return <section className="sticky-collection panel" aria-label="Sticky Notes"><div className="row sticky-collection-head"><strong>Sticky Notes</strong><CollectionSearch label="Search sticky notes" value={query} onChange={value=>{setQuery(value);setPage(0)}}/><CollectionExportButton ownerId={id} buildRow={buildStickyExportRow}/><B cls="primary" label="Add sticky" disabled={blockedRecovery} on={add}><Plus/>Add sticky</B></div>
+ return <section className="sticky-collection panel" aria-label="Sticky Notes"><div className="row sticky-collection-head sticky-collection-list-head"><strong className="sr-only">Sticky Notes</strong><CollectionSearch label="Search sticky notes" value={query} onChange={value=>{setQuery(value);setPage(0)}}/><div className="collection-toolbar-actions"><CollectionExportButton ownerId={id} buildRow={buildStickyExportRow} compact/><B cls="primary" label="Add sticky" disabled={blockedRecovery} on={add}><Plus/>Add sticky</B></div></div>
  <CollectionRecoveryBanner recovery={recovery} onRestore={restoreSticky}/>
  
  <div className="scroll sticky-collection-scroll" aria-busy={searching}>{error&&<p role="alert">{error}<B label="Return to sticky list" on={finish}>Back</B></p>}

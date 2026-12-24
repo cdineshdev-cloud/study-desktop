@@ -155,7 +155,7 @@ try{
   resume.click();await until(()=>icon('Pause timer'),'resumed timer')
   await click('Pause timer');await until(()=>JSON.parse(localStorage.getItem(key)).deadline===null,'pause again')
   const mode=[...document.querySelectorAll('.island-modes button')].find(b=>b.textContent==='Break 5m');mode.click();await until(()=>document.querySelector('.island-time').textContent==='05:00','break mode')
-  await click('Start timer');await click('Reset timer');await until(()=>document.querySelector('.island-time').textContent==='05:00'&&JSON.parse(localStorage.getItem(key)).deadline===null,'reset')
+  await click('Start timer');await until(()=>dialog()?.classList.contains('focus-break-overlay'),'manual break overlay');await click('Stop break',dialog());await until(()=>!dialog()&&document.querySelector('.island-time').textContent==='25:00'&&JSON.parse(localStorage.getItem(key)).deadline===null,'stop break resets focus')
   pill().click()
   assert.deepEqual(resumeEvidence,{caption:'Resume',name:'Resume timer'},'accessible name must match the visible Resume action')
  })

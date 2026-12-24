@@ -1,7 +1,8 @@
 import type {ImagePdfNote} from './pdf-note-assembler'
-type Command={kind:'begin';title:string}|{kind:'page';buffer:ArrayBuffer}|{kind:'finish'}
+import type {VisualPdfLink} from './pdf-note-links'
+type Command={kind:'begin';title:string}|{kind:'page';buffer:ArrayBuffer;links?:readonly VisualPdfLink[]}|{kind:'finish'}
 type Reply={id:number;ok:true;buffer?:ArrayBuffer}|{id:number;ok:false;error:string}
-export type PdfNoteClient={begin:(title:string)=>Promise<void>;page:(buffer:ArrayBuffer)=>Promise<void>;finish:()=>Promise<ArrayBuffer>;dispose:()=>void}
+export type PdfNoteClient={begin:(title:string)=>Promise<void>;page:(buffer:ArrayBuffer,links?:readonly VisualPdfLink[])=>Promise<void>;finish:()=>Promise<ArrayBuffer>;dispose:()=>void}
 const TIMEOUT=60_000
 /** Worker transfer is one PNG page at a time, then one finished PDF. Abort
  * immediately terminates the isolated assembler rather than waiting for PDF
@@ -16,7 +17,7 @@ export function createPdfNoteClient(signal:AbortSignal):PdfNoteClient{
   const dispose=()=>{disposed=true;note=undefined;signal.removeEventListener('abort',dispose)}
   signal.addEventListener('abort',dispose,{once:true})
   return {async begin(title){check();const {ImagePdfNote}=await import('./pdf-note-assembler');check();const next=await ImagePdfNote.create(title);check();note=next},
-   async page(buffer){check();if(!note)throw Error('No image-based PDF is being prepared.');await note.addPage(buffer);check()},
+   async page(buffer,links){check();if(!note)throw Error('No image-based PDF is being prepared.');await note.addPage(buffer,links);check()},
    async finish(){check();if(!note)throw Error('No image-based PDF is being prepared.');const bytes=await note.finish();check();note=undefined;return bytes},dispose}
  }
  let closed=false,serial=0,pending:{id:number;resolve:(value?:ArrayBuffer)=>void;reject:(error:unknown)=>void;timer:ReturnType<typeof setTimeout>}|undefined
@@ -41,7 +42,7 @@ export function createPdfNoteClient(signal:AbortSignal):PdfNoteClient{
   pending={id,resolve,reject,timer}
   try{worker!.postMessage({...command,id},command.kind==='page'?[command.buffer]:[])}catch(error){stop(error)}
  })
- return {async begin(title){await send({kind:'begin',title})},async page(buffer){await send({kind:'page',buffer})},
+ return {async begin(title){await send({kind:'begin',title})},async page(buffer,links){await send({kind:'page',buffer,links})},
   async finish(){const bytes=await send({kind:'finish'});if(!(bytes instanceof ArrayBuffer))throw Error('PDF worker returned no PDF bytes.');return bytes},
   dispose:()=>stop(Error('PDF assembly stopped.'))}
 }

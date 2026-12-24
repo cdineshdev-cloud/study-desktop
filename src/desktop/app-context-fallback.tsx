@@ -101,7 +101,7 @@ function relevantActions(scope:HTMLElement,target:HTMLElement):Action[]{
   else {const trigger=Array.from(win.querySelectorAll<HTMLButtonElement>('.study-collection-search>button[aria-expanded=false]')).find(enabled);if(trigger)add({label:'Search',icon:<Search/>,run:()=>{if(enabled(trigger)){trigger.focus({preventScroll:true});trigger.click()}}})}
   add(command(win,['Add term','New note','Add concept','Create flowchart','Add sticky','Create item','Create an item'],<Plus/>))
   add(command(win,['Folder actions'],<Folder/>))
-  add(command(win,['Export collection','Export PDF','Export PNG'],<Download/>))
+  add(command(win,['Export','Export collection','Export PDF','Export PNG'],<Download/>))
   add(command(win,['Flowchart Documentation']))
   if(header)add(command(header,['Minimize window'],<Minus/>))
  }else if(scope.matches('dialog[open]')){

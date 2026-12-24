@@ -50,7 +50,7 @@ try {
  auditReply={type:'study-update-safety',version:reply.version,ready:true,sourcePresent:true,clients:2}
  assert.match(await pwa.requestSafeOfflineReload(guard),/Another Study Desktop tab/)
  auditReply={...auditReply,clients:1}
- assert.match(await pwa.requestSafeOfflineReload(guard),/This window is safe to close/)
+ assert.match(await pwa.requestSafeOfflineReload({...guard,mode:'close-only'}),/This window is safe to close/)
  auditReply={...auditReply,version:'study-desktop-shell-'+'b'.repeat(24)}
  assert.match(await pwa.requestSafeOfflineReload(guard),/cannot verify which Study Desktop windows/)
  auditReply=undefined
@@ -61,7 +61,9 @@ try {
  let guardCalls=0
  assert.match(await pwa.requestSafeOfflineReload({...guard,blocked:()=>++guardCalls===3?'New operation started':undefined}),/New operation started/)
  assert.equal(reloads,0,'Late local blocker must prevent reload')
- assert.match(await pwa.requestSafeOfflineReload(guard),/Reloading the verified active release/)
+ assert.match(await pwa.requestSafeOfflineReload({...guard,mode:'close-only'}),/No waiting update remains/)
+ assert.equal(reloads,0,'A stale close-only review must not turn into an active reload')
+ assert.match(await pwa.requestSafeOfflineReload({...guard,mode:'reload'}),/Reloading the verified active release/)
  assert.equal(reloads,1)
  navigator.onLine=false;assert.match(await pwa.checkOfflineUpdate(),/Connect to the internet/);assert.equal(updates,2);navigator.onLine=true
  const manual=pwa.checkOfflineUpdate();await until(()=>updates===3);assert.match(await pwa.checkOfflineUpdate(),/already in progress/);finishCheck();assert.match(await manual,/Update check complete/)
