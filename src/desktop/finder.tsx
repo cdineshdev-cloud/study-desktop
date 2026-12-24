@@ -97,7 +97,7 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
  const rawSort=(desktop?prefs.sort:folder?.sort??prefs.sort) as Sort|undefined
  const sort=rawSort&&orderNames.includes(rawSort)?rawSort:'Manual'
  const view=(desktop?'grid':folder?.view??prefs.view)==='list'?'list':'grid'
- const [menu,setMenu]=useState<{x:number,y:number,actions:Action[]}|null>(null)
+ const [menu,setMenu]=useState<{x:number,y:number,actions:Action[],label?:string}|null>(null)
  const menuGeneration=useRef(0)
  const actionTouch=useRef<{pointer:number,entry:string,x:number,y:number,moved:boolean}|null>(null)
  const menuRef=useRef<HTMLDivElement>(null),menuReturn=useRef<HTMLElement|null>(null),menuDismissArmed=useRef(false), hold=useRef<{timer:number,x:number,y:number}|null>(null), contextSuppressUntil=useRef(0), container=useRef<HTMLDivElement>(null)
@@ -307,11 +307,19 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
    {label:'Properties',icon:<Info/>,group:settings,run:()=>folder?properties(folder):modal('Desktop properties',<><p>{kids('').length} items on Desktop</p><p className="muted">Stored locally in this browser. No cloud sync. Use Backup &amp; Restore to create a copy.</p></>)}
   ]
  }
- function showMenu(x:number,y:number,actions:Action[]){
+ function showMenu(x:number,y:number,actions:Action[],label?:string){
   menuGeneration.current++
   menuReturn.current=document.activeElement instanceof HTMLElement?document.activeElement:null
   menuDismissArmed.current=false
-  setMenu({x,y,actions})
+  setMenu({x,y,actions,label})
+ }
+ function showSystemSettings(button:HTMLButtonElement){
+  const actions:Action[]=[
+   ...(onAppearance?[{label:'Appearance',icon:<Palette/>,run:onAppearance}]:[]),
+   {label:'Shortcuts',icon:<Keyboard/>,run:showShortcuts},
+   ...(onBackup?[{label:'Backup & Restore',icon:<Download/>,run:onBackup}]:[])
+  ]
+  button.focus({preventScroll:true});const r=button.getBoundingClientRect();showMenu(r.left,r.bottom+5,actions,'Settings')
  }
  function closeMenu(restore=true){
   const generation=++menuGeneration.current,target=menuReturn.current
@@ -523,7 +531,14 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
   else if(meta&&k==='d'&&ids.length){e.preventDefault();e.stopPropagation();duplicate(ids)}
   else if(meta&&k==='i'&&selected.length===1){e.preventDefault();e.stopPropagation();properties(selected[0])}
   else if(e.key==='F2'&&selected.length===1){e.preventDefault();e.stopPropagation();rename(selected[0])}
-  else if((e.shiftKey&&e.key==='F10')||e.key==='ContextMenu'){e.preventDefault();e.stopPropagation();const r=(e.target as HTMLElement).getBoundingClientRect();if(focused)itemMenu(undefined,focused,r.left,r.bottom);else showMenu(r.left,r.bottom,desktop&&target===container.current?backgroundActions():selected.length?itemActions(selected[0],ids):backgroundActions())}
+  else if((e.shiftKey&&e.key==='F10')||e.key==='ContextMenu'){
+   e.preventDefault();e.stopPropagation()
+   // The overflow is its own exact-file command even if some other rows
+   // are selected. Match Enter/click/right-click on that same control.
+   const action=target.closest<HTMLButtonElement>('.file-actions'),actionId=action?.closest<HTMLElement>('[data-file-id]')?.dataset.fileId,actionEntry=action&&visible.find(x=>x.id===actionId)
+   if(action&&actionEntry){actionAtButton(action,actionEntry);return}
+   const r=target.getBoundingClientRect();if(focused)itemMenu(undefined,focused,r.left,r.bottom);else showMenu(r.left,r.bottom,desktop&&target===container.current?backgroundActions():selected.length?itemActions(selected[0],ids):backgroundActions())
+  }
   else if(meta&&e.shiftKey&&k==='n'){e.preventDefault();e.stopPropagation();newItem('folder')}
  }
  const ids=selected.map(x=>x.id)
@@ -532,7 +547,7 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
   e.stopPropagation();menuDismissArmed.current=true;freshPointer()
  }} onPointerUp={e=>e.stopPropagation()} onPointerCancel={e=>{e.stopPropagation();if(menuDismissArmed.current)closeMenu(false)}} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{
   e.preventDefault();e.stopPropagation();if(menuDismissArmed.current){menuDismissArmed.current=false;closeMenu()}
- }}/><div ref={menuRef} className="finder-menu" role="menu" aria-label="File actions" style={{...initialOverlayStyle,position:'fixed',zIndex:20000}} onPointerDown={()=>freshPointer()} onKeyDown={e=>{
+ }}/><div ref={menuRef} className="finder-menu" role="menu" aria-label={menu.label||"File actions"} style={{...initialOverlayStyle,position:'fixed',zIndex:20000}} onPointerDown={()=>freshPointer()} onKeyDown={e=>{
   e.stopPropagation();if(e.key==='Escape'||e.key==='Tab'){e.preventDefault();closeMenu();return}
    if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();const controls=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')),i=controls.indexOf(document.activeElement as HTMLButtonElement),n=controls.length;if(n)controls[e.key==='Home'?0:e.key==='End'?n-1:e.key==='ArrowDown'?(i+1+n)%n:(i+n-1)%n]?.focus()}
  }}>{menu.actions.reduce<{group?:string,actions:Action[]}[]>((runs,action)=>{const last=runs.at(-1);if(last&&last.group===action.group)last.actions.push(action);else runs.push({group:action.group,actions:[action]});return runs},[]).map(({group,actions},i)=>{
@@ -573,6 +588,7 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
    <footer>{searching?'Searching…':filtered.length+' '+(filtered.length===1?'item':'items')}{ids.length>0?' · '+ids.length+' selected':''}</footer>
   </>}
   {touchGhost&&createPortal(<div ref={ghostRef} className="desktop-icon-drag-ghost" aria-hidden style={{transform:'translate3d('+touchGhost.x+'px,'+touchGhost.y+'px,0)'}}><Icon x={touchGhost.entry}/><span>{displayFileName(touchGhost.entry)}</span></div>,document.body)}
+  {desktop&&(onAppearance||onBackup)&&<button className="desktop-settings-shortcut" type="button" aria-label="Settings" aria-haspopup="menu" aria-expanded={menu?.label==='Settings'} title="Open Settings" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation();showSystemSettings(e.currentTarget)}} onKeyDown={e=>{if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'){e.preventDefault();e.stopPropagation();showSystemSettings(e.currentTarget)}}} onClick={e=>{e.stopPropagation();showSystemSettings(e.currentTarget)}}><span className="desktop-settings-art" aria-hidden="true"><Settings strokeWidth={1.65}/></span><span>Settings</span></button>}
   {desktop&&onTrash&&<button className="desktop-trash-shortcut" type="button" aria-label="Trash" title="Open Trash" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onTrash()}}><span className="desktop-trash-art" aria-hidden="true"><Trash2 strokeWidth={1.65}/></span><span>Trash</span></button>}
   {menuUI}
  </div>

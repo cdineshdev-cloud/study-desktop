@@ -542,7 +542,7 @@ function App(){
  {dockCollapsible&&!phone&&!dockShown&&<button id="dock-trigger" type="button" aria-label="Show open windows" title="Show open windows" aria-expanded={false} aria-controls="dock" onClick={e=>{setDockOpen(true);if(e.detail===0)requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock .dock-items button')?.focus({preventScroll:true}))}}><Layers3 aria-hidden="true"/><span>{wins.length}</span></button>}
 
  </div>}
- {dockMenu&&menuWin&&dockShown&&<DockContextMenu request={dockMenu} label={menuLabel} actions={menuActions} onClose={closeDockMenu}/>}
+ {dockMenu&&menuWin&&dockShown&&<DockContextMenu request={dockMenu} label={menuLabel} actions={menuActions} onClose={closeDockMenu} onDismissTouch={()=>{closeDockMenu(false);if(dockCollapsible)setDockOpen(false)}}/>}
  <DynamicIsland dockVisible={dockShown&&wins.length>0}/>
  <ClipboardTray activeKey={top?top.key+'|'+top.id+'|'+(top.childId??''):''}/>
  <SelectionTerms onOpen={openSelectedTerm}/>

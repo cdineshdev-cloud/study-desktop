@@ -2021,19 +2021,21 @@ body:has(#toast:not([hidden])) #root:has(.window.active:not([hidden])) .dynamic-
 .finder-shortcuts dt,.finder-shortcuts dd{margin:0;padding:8px 0;border-bottom:1px solid var(--line);font-size:.82rem;overflow-wrap:anywhere;min-width:0}
 .finder-shortcuts dd{color:var(--sub)}
 .finder-shortcuts kbd{display:inline-block;background:var(--soft);color:var(--ink);border:1px solid var(--edge);border-radius:5px;padding:2px 4px;font:inherit;font-size:.74rem;line-height:1.1}
-#desktop .desktop-trash-shortcut{position:fixed;left:calc(10px + var(--safe-left));bottom:calc(10px + var(--safe-bottom));z-index:3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-width:60px;min-height:62px;max-width:76px;border:0;border-radius:9px;padding:4px;background:transparent;color:white;font-size:.75rem;font-weight:600;line-height:1.2;text-shadow:0 1px 4px #000,0 0 7px #00112b9a;touch-action:manipulation}
-#desktop .desktop-trash-shortcut:hover,#desktop .desktop-trash-shortcut:focus-visible{background:#1c324780}
-.desktop-trash-art{width:44px;height:44px;border-radius:10px;display:grid;place-items:center;background:linear-gradient(155deg,#f8f9fb,#adb5bd);box-shadow:0 2px 5px #0005;color:#39404a;text-shadow:none}
-.desktop-trash-art svg{width:29px;height:29px}
+#desktop .desktop-trash-shortcut,#desktop .desktop-settings-shortcut{position:fixed;left:calc(10px + var(--safe-left));bottom:calc(10px + var(--safe-bottom));z-index:3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-width:60px;min-height:62px;max-width:76px;border:0;border-radius:9px;padding:4px;background:transparent;color:white;font-size:.75rem;font-weight:600;line-height:1.2;text-shadow:0 1px 4px #000,0 0 7px #00112b9a;touch-action:manipulation}
+#desktop .desktop-settings-shortcut{left:calc(82px + var(--safe-left))}
+#desktop .desktop-trash-shortcut:hover,#desktop .desktop-trash-shortcut:focus-visible,#desktop .desktop-settings-shortcut:hover,#desktop .desktop-settings-shortcut:focus-visible{background:#1c324780}
+.desktop-trash-art,.desktop-settings-art{width:44px;height:44px;border-radius:10px;display:grid;place-items:center;background:linear-gradient(155deg,#f8f9fb,#adb5bd);box-shadow:0 2px 5px #0005;color:#39404a;text-shadow:none}
+.desktop-trash-art svg,.desktop-settings-art svg{width:29px;height:29px}
 /* Reserve scroll clearance so the fixed system target cannot make the last
    file impossible to reach. Grid columns and saved slot placement stay intact. */
-#root #desktop:has(.desktop-trash-shortcut){padding-bottom:max(calc(86px + var(--safe-bottom)),calc(78px + var(--safe-bottom)));scroll-padding-bottom:calc(86px + var(--safe-bottom))}
+#root #desktop:has(.desktop-trash-shortcut,.desktop-settings-shortcut){padding-bottom:max(calc(86px + var(--safe-bottom)),calc(78px + var(--safe-bottom)));scroll-padding-bottom:calc(86px + var(--safe-bottom))}
 @media(max-width:650px),(max-height:480px) and (pointer:coarse){
- #desktop .desktop-trash-shortcut{left:calc(6px + var(--safe-left));bottom:calc(6px + var(--safe-bottom));min-width:54px;min-height:58px;font-size:.70rem}
- .desktop-trash-art{width:40px;height:40px}
- .desktop-trash-art svg{width:26px;height:26px}
+ #desktop .desktop-trash-shortcut,#desktop .desktop-settings-shortcut{left:calc(6px + var(--safe-left));bottom:calc(6px + var(--safe-bottom));min-width:54px;min-height:58px;font-size:.70rem}
+ #desktop .desktop-settings-shortcut{left:calc(68px + var(--safe-left))}
+ .desktop-trash-art,.desktop-settings-art{width:40px;height:40px}
+ .desktop-trash-art svg,.desktop-settings-art svg{width:26px;height:26px}
 }
-@media(forced-colors:active){.desktop-trash-art,#desktop .desktop-trash-shortcut{color:ButtonText;background:ButtonFace;border:1px solid ButtonText;text-shadow:none}}
+@media(forced-colors:active){.desktop-trash-art,.desktop-settings-art,#desktop .desktop-trash-shortcut,#desktop .desktop-settings-shortcut{color:ButtonText;background:ButtonFace;border:1px solid ButtonText;text-shadow:none}}
 
 
 /* Appearance: actual theme palettes, lightweight previews, native radio selection. */
@@ -2625,9 +2627,10 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
 /* On touch devices, an outside context-menu tap dismisses only. A transparent
    shield owns the complete gesture, so an underlying file/window cannot open
    or close before dismissal finishes. Fine desktop pointer behavior is unchanged. */
-.finder-menu-dismiss-shield{display:none}
+.finder-menu-dismiss-shield,.dock-menu-dismiss-shield{display:none}
 @media(any-pointer:coarse),(pointer:coarse),(max-width:650px){
  .finder-menu-dismiss-shield{display:block;position:fixed;inset:0;z-index:19999;touch-action:none;background:transparent}
+ .dock-menu-dismiss-shield{display:block;position:fixed;inset:0;z-index:29999;touch-action:none;background:transparent}
 }
 
 /* Keep a genuine 44px coarse pointer command row in compact tablet

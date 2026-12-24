@@ -77,9 +77,15 @@ try{
  rows[211]={...rows[211],html:'<p>தமிழ் கெ Café</p>'}
  const invisible={id:'hidden-note',parentId:hidden.id,type:'note',name:'Hidden search',html:'<p>தமிழ் கெ Café</p>',order:0,updated:0}
  await module.db.open();await module.db.entries.bulkPut([root,hidden,invisible,...rows]);await module.db.preferences.put({...module.prefs});module.db.close()
- await module.startApp()
+ // Observe one hidden-in-folder ordinary title during actual init. For this
+ // noncollection row, exact and token indexing should share its normalized
+ // title; duplicate normalizations are needless work for every hydrated row.
+ const originalNormalize=String.prototype.normalize;let titleNormalizations=0
+ String.prototype.normalize=function(...args){if(String(this)===rows[211].name)titleNormalizations++;return originalNormalize.apply(this,args)}
+ try{await module.startApp();await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'actual cold startup ready')}
+ finally{String.prototype.normalize=originalNormalize}
  await test('Actual cold startup preserves all 228 records across 128-row batches',async()=>{
-  await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'actual cold startup ready')
+  assert.equal(titleNormalizations,1,'exact and token title indexes normalize the same noncollection title once')
   assert.equal(module.items.size,228);assert.equal(module.kids(root.id).length,225);assert.equal(module.kids(hidden.id).length,0)
   assert.deepEqual(module.get('n-211'),rows[211])
   assert.equal(document.querySelector('.desktop-actions').childElementCount,0)

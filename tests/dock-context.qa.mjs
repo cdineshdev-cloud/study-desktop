@@ -124,6 +124,31 @@ try{
   document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await until(()=>!context(),'mobile menu dismissed');assert.equal(document.activeElement,a);assert.equal(document.querySelector('.dock-tooltip'),null)
   await click('Show desktop',document.querySelector('#dock-shell'));assert.equal(active(),null);assert.equal(document.querySelectorAll('[data-win]').length,2);assert.equal(dock().hidden,false);await click('Show Alpha',dock());assert.equal(active().getAttribute('aria-label'),'Alpha')
  })
+ await test('Touch outside Dock context dismisses menu without closing underlying active window',async()=>{
+  assert.equal(active()?.getAttribute('aria-label'),'Alpha')
+  await click('Show open windows',document.querySelector('#dock-shell'))
+  const context=()=>document.querySelector('.dock-context-menu')
+  const b=button('Show Beta',document.querySelector('#dock'))
+  const dispatch=(el,type,id,x,y)=>{const ev=new MouseEvent(type,{bubbles:true,cancelable:true,clientX:x,clientY:y,button:0,detail:type==='click'?1:0});Object.defineProperties(ev,{pointerId:{value:id},pointerType:{value:'touch'},isPrimary:{value:true}});el.dispatchEvent(ev)}
+  dispatch(b,'pointerdown',21,30,800);await until(context,'Beta Dock touch context menu')
+  dispatch(b,'pointerup',21,30,800);dispatch(b,'click',21,30,800);assert.equal(active()?.getAttribute('aria-label'),'Alpha')
+  const close=active().querySelector('button.phone[aria-label="Close window"]')
+  // jsdom has no layout hit-testing. Route the tap to the real dismissal
+  // surface if present; otherwise the underlying mobile Close button.
+  const dismiss=document.querySelector('.dock-menu-dismiss-shield')||close
+  dispatch(dismiss,'pointerdown',22,375,25);await sleep(30)
+  dispatch(dismiss,'pointerup',22,375,25);dispatch(dismiss,'click',22,375,25)
+  await until(()=>!context(),'outside touch dismissed')
+  await sleep(80)
+  assert.equal(document.querySelectorAll('[data-win]').length,2,'dismissal must not close or otherwise activate the underlying window')
+  assert.equal(active()?.getAttribute('aria-label'),'Alpha')
+  assert.equal(document.querySelector('#dock').hidden,true,'outside tap hides the mobile Dock')
+  dispatch(close,'pointerdown',23,375,25);dispatch(close,'pointerup',23,375,25);dispatch(close,'click',23,375,25)
+  await until(()=>document.querySelectorAll('[data-win]').length===1,'fresh deliberate Close still works')
+  assert.equal(document.querySelector('[data-win]').getAttribute('aria-label'),'Beta','other logical window retained')
+  await click('Show open windows',document.querySelector('#dock-shell'));await click('Show Beta',document.querySelector('#dock'));assert.equal(active()?.getAttribute('aria-label'),'Beta')
+ })
+
 }finally{
  module?.db.close();dom.window.close();await rm(bundleDir,{recursive:true,force:true})
  const failed=results.filter(x=>x.status==='FAIL').length

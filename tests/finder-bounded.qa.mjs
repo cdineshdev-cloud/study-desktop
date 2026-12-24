@@ -140,6 +140,25 @@ try{
   const input=scoped().querySelector('input[aria-label="Search this folder"]')
   input.focus();key(input,'n',{ctrlKey:true,shiftKey:true});key(input,'Delete');key(input,'a',{ctrlKey:true});await sleep(50);assert.equal(dialog(),null)
  })
+ await test('Keyboard context keys on per-file overflow target that exact file, not old selection',async()=>{
+  await returnToRoot();key(scoped(),'Escape');await sleep(45)
+  const a=tile('folder-000'),b=tile('folder-001'),more=b.parentElement.querySelector('.file-actions')
+  try{
+   for(const [contextKey,extra] of [['ContextMenu',{}],['F10',{shiftKey:true}]]){
+    a.focus();key(a,' ');await until(()=>a.getAttribute('aria-pressed')==='true','old selection remains selected')
+    b.focus();more.focus();await until(()=>document.activeElement===more,'focused per-item overflow')
+    key(more,contextKey,extra);await until(()=>document.querySelector('.finder-menu'),'overflow keyboard menu')
+    assert.equal(b.getAttribute('aria-pressed'),'true','overflow must select its exact item')
+    assert.equal(a.getAttribute('aria-pressed'),'false','overflow cannot select the old item')
+    const property=[...document.querySelectorAll('.finder-menu button')].find(n=>n.textContent==='Properties')
+    assert.ok(property,'exact file actions');property.click()
+    const d=await until(dialog,'exact properties dialog');assert.equal(d.querySelector('input[name=name]').value,'Folder 001','the opened Properties must belong to the overflow file')
+    await click('Cancel',d);await until(()=>!dialog(),'dismiss exact properties')
+    await until(()=>document.activeElement===more,'dialog returns to per-item overflow')
+    key(scoped(),'Escape');await sleep(40)
+   }
+  }finally{if(dialog()){await click('Cancel',dialog());await until(()=>!dialog(),'close test properties')}if(document.querySelector('.finder-menu')){key(document.activeElement,'Escape');await sleep(45)}key(scoped(),'Escape');await sleep(45)}
+ })
  await test('Cross-page selection, clipboard and nested folder navigation remain operational',async()=>{
   ctrlClick(tile('folder-000'));await sleep(80)
   await click('Next page',scoped());await until(()=>tile('folder-144'),'second page')

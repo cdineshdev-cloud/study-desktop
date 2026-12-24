@@ -93,7 +93,9 @@ try{
  })
  await test('Jump last page, bounded Tamil search and formatted Extra; manual edit keeps search',async()=>{
   const input=dw.querySelector('input[aria-label="Go to terms page"]')
-  setValue(input,'209');await sleep(100);await click('Jump to page',dw);await until(()=>cardNodes()[0]?.dataset.cardId===makeId(8),'last page')
+  const go=button('Go to page',dw);assert.equal(go.textContent.trim(),'Go')
+  assert.ok(go.getAttribute('aria-label').startsWith(go.textContent.trim()),'Voice access must match Terms Go caption')
+  setValue(input,'209');await sleep(100);await click('Go to page',dw);await until(()=>cardNodes()[0]?.dataset.cardId===makeId(8),'last page')
   assert.equal(cardNodes().length,8);assert.equal(cardNodes().at(-1).dataset.cardId,makeId(1))
   const search=dw.querySelector('input[aria-label="Search terms"]')
   setValue(search,'Card 0');setValue(search,'Unique far');setValue(search,'Unique far Tamil')

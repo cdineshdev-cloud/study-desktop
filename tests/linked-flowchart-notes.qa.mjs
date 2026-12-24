@@ -71,7 +71,10 @@ try{
  const local=m.fresh('folder','','Local'),remote=m.fresh('folder','','Remote'),notes=m.fresh('notes',local.id,'Networking'),localFile=m.fresh('flowcharts',local.id,'Local diagrams'),remoteFile=m.fresh('flowcharts',remote.id,'Other diagrams'),localDiagram={...m.fresh('flowchart',localFile.id,'Local diagram'),answer:'flowchart LR\n A[Local original] --> B[Review]'},remoteDiagram={...m.fresh('flowchart',remoteFile.id,'Remote diagram'),answer:'flowchart LR\n A[Remote original] --> B[Review]'}
  await m.put(local,remote,notes,localFile,remoteFile,localDiagram,remoteDiagram);unmount=m.mount(notes.id)
  async function link(name){
-  await click('Link flowchart');const d=await until(dialog,'picker')
+  const linkControl=await until(()=>button('Link diagram (flowchart)'),'link diagram control')
+  assert.equal(linkControl.textContent.trim(),'Link diagram')
+  assert.ok(linkControl.getAttribute('aria-label').startsWith(linkControl.textContent.trim()),'Voice access must match Link diagram caption')
+  await click('Link diagram (flowchart)');const d=await until(dialog,'picker')
   const localOption=await until(()=>[...d.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')?.startsWith('Link Local diagram')),'local-first option')
   const options=[...d.querySelectorAll('button')].filter(b=>b.getAttribute('aria-label')?.startsWith('Link '));assert.equal(options[0],localOption)
   fill('Search saved flowcharts',name,d)
