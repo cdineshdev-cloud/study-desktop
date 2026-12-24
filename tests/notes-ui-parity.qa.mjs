@@ -1,3 +1,4 @@
+import {collectionSearchDOM} from './collection-search-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
@@ -52,7 +53,7 @@ try{
  const excerpt=notesRoot.querySelector('[aria-label="Open note Note 48"] .notes-excerpt');assert.equal(excerpt.textContent,'தமிழ் network needle next line')
  console.log('PASS full filtered topic count across initial page, paragraph/inline-aware Tamil preview')
  await pause(100);await click(notesRoot,'Show more notes');await until(()=>notesRoot.querySelectorAll('.notes-card').length===49,'expanded page');assert.match(count(),/\(49\)/)
- await input(notesRoot.querySelector('[aria-label="Search notes"]'),'needle')
+ await input(await collectionSearchDOM(notesRoot,'Search notes',until),'needle')
  await until(()=>notesRoot.querySelectorAll('.notes-card').length===2,'search results');assert.match(count(),/\(2\)/)
  console.log('PASS Show more retains full count; search heading reflects matched rows only')
  const autoCard=stickyRoot.querySelector('[data-sticky-id="'+auto.id+'"] .sticky-collection-hit'),namedCard=stickyRoot.querySelector('[data-sticky-id="'+named.id+'"] .sticky-collection-hit')
@@ -90,7 +91,7 @@ try{
  assert.equal(notesRoot.querySelector('.notes-reading').dataset.readingScale,'comfortable')
  assert.deepEqual(await s.db.entries.get(notes[48].id),original)
  console.log('PASS Wave4 reader scale survives editor preview, no authored changes')
- await click(notesRoot,'All notes');await input(notesRoot.querySelector('[aria-label="Search notes"]'),'')
+ await click(notesRoot,'All notes');await input(await collectionSearchDOM(notesRoot,'Search notes',until),'')
  const other={...s.fresh('note',n.id,'Ungrouped note'),html:'<p>misc</p>',updated:Date.now()+1000};await s.put(other)
  await until(()=>notesRoot.querySelector('[aria-label="New note in Other notes"]'),'ungrouped add');await click(notesRoot,'New note in Other notes');assert.equal(notesRoot.querySelector('[aria-label="Topic / tags"]').value,'')
  const noteEdit=notesRoot.querySelector('.notes-edit'),header=noteEdit.querySelector('.notes-editor-header')

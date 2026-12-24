@@ -1,4 +1,4 @@
-/** Focused QA tests for independent polish: Terms/Concept dictionary 404 + cancel + Ctrl/Cmd+S,
+/** Focused QA tests for independent polish: Terms dictionary 404 + cancel, manual Concepts + Ctrl/Cmd+S,
  * Flowchart keyboard zoom/reset + Ctrl/Cmd+S, Sticky autoFocus + Ctrl/Cmd+S,
  * Image Choice metadata + crop Escape, Settings Ctrl/Cmd+, + live range readouts. */
 import assert from 'node:assert/strict'
@@ -123,7 +123,7 @@ try{
   }finally{globalThis.fetch=origFetch}
  })
 
- await test('Concepts: dictionary 404, Cancel lookup, and Cmd+S explicit save',async()=>{
+ await test('Concepts: manual-only editor and Cmd+S explicit save',async()=>{
   const col=s.fresh('concepts','','Polish Concepts')
   await s.put(col)
   mod.mountComponent('concepts',col.id)
@@ -135,19 +135,19 @@ try{
   setValue(form.querySelector('[aria-label="Concept memory trick"]'),'Same result every retry')
   const origFetch=globalThis.fetch
   try{
-   globalThis.fetch=async()=>({ok:false,status:404})
-   form.querySelector('button[aria-label="Look up (online)"]').click()
-   await until(()=>form.textContent.includes('No dictionary result for this text.'),'concept 404 message')
-
-   globalThis.fetch=async(_url,opts)=>new Promise((_,reject)=>{opts.signal.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')))})
-   form.querySelector('button[aria-label="Look up (online)"]').click()
-   const cancelBtn=await until(()=>form.querySelector('button[aria-label="Cancel dictionary lookup"]'),'concept Cancel lookup')
-   cancelBtn.click()
-   await until(()=>form.textContent.includes('Dictionary request cancelled or timed out.'),'concept cancel status')
+   let requests=0
+   globalThis.fetch=async()=>{requests++;throw Error('Concept typing must remain offline')}
+   assert.equal(form.querySelector('.term-lookup,.term-extra-chips,.term-lookup-result'),null)
+   assert.equal(form.querySelector('button[aria-label="Look up (online)"]'),null)
+   assert.equal(form.querySelector('button[aria-label="AI Prompt"]'),null)
+   const editor=form.querySelector('.editor.tiptap').editor
+   editor.commands.setContent('<p><strong>Own explanation தமிழ்</strong></p>',{emitUpdate:true})
+   assert.equal(requests,0)
+   assert.equal(s.kids(col.id).length,0)
 
    form.dispatchEvent(new KeyboardEvent('keydown',{key:'s',metaKey:true,bubbles:true,cancelable:true}))
    await until(()=>s.kids(col.id).length===1,'concept saved via Cmd+S')
-   assert.equal(s.kids(col.id)[0].name,'idempotency')
+   assert.equal(s.kids(col.id)[0].name,'idempotency');assert.match(s.kids(col.id)[0].html,/<strong>Own explanation தமிழ்<\/strong>/);assert.equal(requests,0)
   }finally{globalThis.fetch=origFetch}
  })
 

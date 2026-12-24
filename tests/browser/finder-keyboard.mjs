@@ -383,10 +383,27 @@ async function nativeTrashFocus(page,scope){
  assert.ok(await opener.evaluate(el=>document.activeElement===el),'Cancel must restore originating Trash control')
  confirm=await openConfirm();await page.keyboard.press('Escape');await confirm.waitFor({state:'detached'})
  assert.ok(await opener.evaluate(el=>document.activeElement===el),'Escape must restore originating Trash control')
- confirm=await openConfirm();await btn(confirm,'Delete permanently').press('Enter')
+ confirm=await openConfirm()
+ // A native dialog becomes hidden before its asynchronous close event.
+ // Hold only this successful delete's event, leaving all trusted keyboard
+ // input, actual IndexedDB purge and browser implicit focus untouched.
+ await page.evaluate(()=>{
+  const listener=event=>{
+   const el=event.target
+   if(!(el instanceof HTMLDialogElement)||el.getAttribute('aria-label')!=='Permanently delete?')return
+   document.removeEventListener('close',listener,true);event.stopImmediatePropagation()
+   window.__releaseTrashDeleteClose=()=>{delete window.__releaseTrashDeleteClose;el.dispatchEvent(new Event('close'))}
+  }
+  document.addEventListener('close',listener,true)
+ })
+ await btn(confirm,'Delete permanently').press('Enter')
  await confirm.waitFor({state:'detached'});await opener.waitFor({state:'detached'})
+ await page.waitForFunction(()=>typeof window.__releaseTrashDeleteClose==='function')
  assert.ok(await trash.isVisible(),'successful nested delete must not close Trash')
- assert.ok(await closeTrash.evaluate(el=>document.activeElement===el),'successful permanent delete must focus surviving Trash close control')
+ assert.ok(await closeTrash.evaluate(el=>document.activeElement===el),'successful permanent delete must focus surviving Trash close control before deferred native close event')
+ await page.evaluate(()=>window.__releaseTrashDeleteClose())
+ await page.locator('dialog[aria-label="Permanently delete?"]').waitFor({state:'detached'})
+ assert.ok(await closeTrash.evaluate(el=>document.activeElement===el),'deferred native close must preserve surviving Trash close control')
  const durable=await page.evaluate(async id=>{
   const pointer=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null')
   const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(pointer?.active.name||'study-desktop');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Unexpected DB creation'))}})

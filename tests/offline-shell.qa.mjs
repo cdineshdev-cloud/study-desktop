@@ -20,7 +20,7 @@ for(const entry of assets)lookup.set(new URL(entry.path,root).href,await fs.read
 
 const packLookup=new Map();for(const p of packs){const bytes=await fs.readFile(path.join(dist,p.path));verifyPackBytes(p,bytes,transport.byName);packLookup.set(new URL(p.path,root).href,bytes)}
 function harness({streams=true,securityHeaders=()=>({'Content-Security-Policy':"default-src 'self'"})}={}){
- const events={},maps=new Map(),network=[],removed=[],state={online:true,claimed:false,navigatorOnline:undefined,hintAfterRequests:undefined,hang:false,aborts:0,timers:[]},stale=new Set()
+ const events={},maps=new Map(),network=[],removed=[],state={online:true,claimed:false,windowClients:[],clientQuery:undefined,navigatorOnline:undefined,hintAfterRequests:undefined,hang:false,aborts:0,timers:[]},stale=new Set()
  const key=req=>new URL(typeof req==='string'?req:req.url,root).href
  const caches={
   keys:async()=>[...maps.keys()],
@@ -38,15 +38,16 @@ function harness({streams=true,securityHeaders=()=>({'Content-Security-Policy':"
   const bytes=lookup.get(url)??packLookup.get(url);if(!bytes)return new Response('Missing',{status:404})
   return new Response(stale.has(url)?Buffer.from('stale release bytes'):bytes,{headers:{...(packLookup.has(url)?{'Referrer-Policy':'no-referrer'}:{}),'Content-Type':url.endsWith('.html')?'text/html':url.endsWith('.js')?'application/javascript':'application/octet-stream',...securityHeaders(new URL(url).pathname.split('/').pop())}})
  }
- const self={location:{href:root+'sw.js',origin},navigator:{get onLine(){return state.navigatorOnline??(state.hintAfterRequests!==undefined&&network.length>=state.hintAfterRequests?false:state.online)}},addEventListener:(event,fn)=>events[event]=fn,clients:{claim:async()=>{state.claimed=true}}}
+ const self={location:{href:root+'sw.js',origin},navigator:{get onLine(){return state.navigatorOnline??(state.hintAfterRequests!==undefined&&network.length>=state.hintAfterRequests?false:state.online)}},addEventListener:(event,fn)=>events[event]=fn,clients:{claim:async()=>{state.claimed=true},matchAll:async options=>{state.clientQuery=options;return state.windowClients}}}
  vm.runInNewContext(worker,{URL,Request,Response,Headers,DecompressionStream:streams?DecompressionStream:undefined,AbortController,setTimeout:(callback,ms)=>{state.timers.push(ms);return setTimeout(callback,state.hang&&ms===15000?1:ms)},clearTimeout,crypto:webcrypto,self,caches,fetch:fetcher,Uint8Array,Promise,Map,Error})
  const lifecycle=async name=>{let task;events[name]({waitUntil:p=>task=p});await task}
  const handle=(url,mode='navigate',method='GET',headers={})=>{
   let response;events.fetch({request:{url:key(url),mode,method,headers:new Headers(headers)},respondWith:p=>response=p});return response
  }
  const status=async()=>{let task,result;events.message({data:{type:'study-shell-status'},ports:[{postMessage:r=>result=r}],waitUntil:p=>task=p});await task;return result}
+ const audit=async(source,expectedVersion)=>{let task,result;events.message({data:{type:'study-update-safety',expectedVersion},source,ports:[{postMessage:r=>result=r}],waitUntil:p=>task=p});await task;return result}
  const seed=async(name,url,body)=>{await(await caches.open(name)).put(url,new Response(body))}
- return {maps,network,removed,state,stale,lifecycle,handle,status,seed}
+ return {maps,network,removed,state,stale,lifecycle,handle,status,seed,audit}
 }
 
 test('PWA manifest and actual built runtime assets use deterministic versioned content hashes',async()=>{
@@ -149,4 +150,19 @@ test('Unreachable hanging request obeys original 15-second abort deadline and pr
  const h=harness();await h.seed('study-desktop-shell-old',index,'previous');h.state.navigatorOnline=false;h.state.hang=true
  await assert.rejects(h.lifecycle('install'));assert.equal(h.maps.has(version),false);assert.ok(h.maps.has('study-desktop-shell-old'));assert.equal(h.state.claimed,false)
  assert.ok(h.network.length>0&&h.network.length<=6);assert.equal(h.state.aborts,h.network.length);assert.equal(h.state.timers.length,h.network.length);assert.ok(h.state.timers.every(ms=>ms===15000))
+})
+
+
+test('Read-only update census requires exact release and matching scoped source, includes uncontrolled windows, never activates',async()=>{
+ const h=harness();await h.lifecycle('install')
+ const source={id:'qa-source',type:'window',url:root},second={id:'qa-second',type:'window',url:root+'index.html'},outside={id:'outside',type:'window',url:origin+'/other/'}
+ h.state.windowClients=[source,outside]
+ const valid=await h.audit(source,version)
+ assert.equal(valid.ready,true);assert.equal(valid.sourcePresent,true);assert.equal(valid.clients,1);assert.equal(h.state.clientQuery.type,'window');assert.equal(h.state.clientQuery.includeUncontrolled,true)
+ h.state.windowClients=[source,second,outside];assert.equal((await h.audit(source,version)).clients,2)
+ assert.equal((await h.audit(source,'wrong-version')).sourcePresent,false)
+ assert.equal((await h.audit(outside,version)).sourcePresent,false)
+ assert.equal((await h.audit({...source,id:'not-sender'},version)).sourcePresent,false)
+ assert.equal((await h.audit(null,version)).ready,false)
+ assert.equal(h.state.claimed,false);assert.deepEqual(h.removed,[])
 })

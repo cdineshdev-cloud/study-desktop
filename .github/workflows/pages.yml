@@ -99,6 +99,14 @@ jobs:
         env:
           STUDY_DESKTOP_POLISH_SCREENSHOTS: ${{ runner.temp }}/study-finder-qa/desktop-polish
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/desktop-polish.mjs dist
+      - name: Verify joint split-pane divider and preserved drafts
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/split-divider.mjs dist
+      - name: Compact Settings and desktop system label geometry
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/settings-compact.mjs dist
       - name: Actual Finder keyboard selection and menu accessibility
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
@@ -166,6 +174,10 @@ jobs:
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/cupertino-collection-targets.mjs dist
+      - name: Native linked Sticky auto-create, cancel and reuse
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/linked-sticky-auto.mjs dist
       - name: Native Notes writing canvas and reader visual acceptance
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5

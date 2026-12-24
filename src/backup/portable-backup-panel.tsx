@@ -159,7 +159,7 @@ export function PortableBackupPanel({disabled,onBlockLegacy}:{disabled:boolean;o
   <p>One file with compressed records, exact stored attachment bytes and integrity checks. Imports verify a separate local library before you choose to open it.</p>
   <p className="muted">{supportsDirectSave()?'Direct file save is available. Large backups stream to a single file.':!opfsPotentiallyAvailable()?'This browser uses a memory download compatibility mode limited to 64 MiB. Use a browser with direct or temporary file writing for larger backups.':'This browser may use temporary device storage for large backups. If a writable temporary file is unavailable, memory downloads are limited to 64 MiB.'}</p>
   <div className="row flex-wrap"><B label="Export Study Desktop backup" cls="primary" disabled={blocked} on={startExport}><Download/> Export .dc</B>
-   <B label="Import Study Desktop backup" disabled={blocked} on={startImport}><Upload/> Import .dc / .sdesk</B></div>
+   <B label="Import Study Desktop backup" disabled={blocked} on={startImport}><Upload/> Import backup</B></div>
   <label className="row"><input type="checkbox" checked={offerClear} disabled={blocked} onChange={e=>{setOfferClear(e.target.checked);if(!e.target.checked)resetClear()}}/> Offer to clear active local data after a verified export</label>
   {clearReceipt&&<div className="backup-receipt">
    <p><strong>Optional clearing is not automatic.</strong> Save the exported .dc file outside this app, then reselect that saved file to verify before clearing this active library. Retained other libraries remain unchanged.</p>

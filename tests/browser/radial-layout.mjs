@@ -48,6 +48,27 @@ try{
  for(let i=0;i<5;i++){
   await tap(page.locator('#desktop'),'Radial '+i+' — Folder');await page.waitForFunction(n=>document.querySelectorAll('section[data-win]').length===n,i+1);
   if(i<2){const identity=await page.locator('.window.active:not([hidden])').getAttribute('data-win');await nativeSwipe(0,-55,true);assert.equal(await dock.isVisible(),false);await nativeSwipe(0,-55);await dock.waitFor({state:'visible'});await page.waitForTimeout(350);assert.equal(await dock.isVisible(),true,'completed native swipe must not close its own Dock');assert.equal(await page.locator('.window.active:not([hidden])').getAttribute('data-win'),identity);assert.equal(await page.locator('section[data-win]').count(),i+1);await tap(page.locator('#dock-shell'),'Hide open windows');await dock.waitFor({state:'hidden'})}
+  if(i===0){
+   // A real completed swipe can be followed by a trusted Hide touch with
+   // pointerdown/up but no compatibility click (observed in native tests).
+   // Repeat that physical target sequence, suppressing only the next
+   // synthesized click to reproduce the missing-click case deterministically.
+   await nativeSwipe(0,-55);await dock.waitFor({state:'visible'})
+   const hide=btn(page.locator('#dock-shell'),'Hide open windows')
+   const dragHide=async(cancel)=>{const r=await hide.boundingBox();assert.ok(r);const x=r.x+r.width/2,y=r.y+r.height/2;await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:2}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x-30,y,id:2}]});await cdp.send('Input.dispatchTouchEvent',{type:cancel?'touchCancel':'touchEnd',touchPoints:[]})}
+   await dragHide(true);assert.equal(await dock.isVisible(),true,'cancelled touch on Hide must not dismiss')
+   await dragHide(false);assert.equal(await dock.isVisible(),true,'moving touch on Hide must not dismiss')
+   await page.evaluate(()=>{
+    const block=event=>{if(event.detail!==0&&event.target instanceof Element&&event.target.closest('#dock-shell')){event.preventDefault();event.stopImmediatePropagation()}}
+    window.addEventListener('click',block,true);window.__finishMissingDockClickFixture=()=>{window.removeEventListener('click',block,true);delete window.__finishMissingDockClickFixture}
+   })
+   await hide.tap();await dock.waitFor({state:'hidden',timeout:3000})
+   await page.evaluate(()=>window.__finishMissingDockClickFixture())
+   await page.waitForTimeout(350);assert.equal(await dock.isVisible(),false,'trailing click must not reopen dismissed Dock')
+   await show();await hide.focus();await page.keyboard.press('Enter');await dock.waitFor({state:'hidden'})
+   await show();const mouse=await hide.boundingBox();assert.ok(mouse);await page.mouse.click(mouse.x+mouse.width/2,mouse.y+mouse.height/2);await dock.waitFor({state:'hidden'})
+   console.log('NATIVE_DOCK_DISMISS_MISSING_CLICK_PASS '+JSON.stringify({touch:true,moveNoDismiss:true,cancelNoDismiss:true,keyboard:true,mouse:true}))
+  }
   if(i<4){await show();await tap(page.locator('#dock-shell'),'Show desktop')}
  }
  await show();const home=btn(page.locator('#dock-shell'),'Show desktop');await home.focus();await page.keyboard.press('Enter');await page.waitForFunction(()=>!document.querySelector('.window.active:not([hidden])'));assert.equal(await page.locator('section[data-win]').count(),5);await page.waitForFunction(()=>document.activeElement?.classList.contains('dock-window'));assert.equal(await home.count(),0);await tap(dock,'Show Radial 4')

@@ -86,7 +86,7 @@ try{
  confirmAction(dialog)
  await until(()=>!dialog.open&&!origin.isConnected&&closeQueue.some(e=>e.dialog===dialog),'deleted row / pending native close')
  assert.equal(await m.db.entries.get(rowA.id),undefined)
- assert.equal(document.activeElement,document.body,'old implicit focus target has disappeared')
+ assert.ok(document.activeElement===closeTrash,'focus designated surviving control immediately, before queued native close')
  deliver(dialog)
  console.log('TRASH_SUCCESS_FOCUS',document.activeElement?.getAttribute('aria-label'),document.activeElement?.tagName)
  assert.ok(document.activeElement===closeTrash,'successful deletion must focus surviving Trash close control')
@@ -95,6 +95,7 @@ try{
  // after native close but before its delayed event.
  ;({dialog,origin}=await confirm(rowB.name));confirmAction(dialog)
  await until(()=>!dialog.open&&!origin.isConnected&&closeQueue.some(e=>e.dialog===dialog),'second delete / pending close')
+ assert.ok(document.activeElement===closeTrash,'second successful deletion restores focus before queued event')
  const surviving=btn(trash,'Restore '+survivor.name);surviving.focus();assert.equal(document.activeElement,surviving)
  deliver(dialog);assert.equal(document.activeElement,surviving)
  assert.ok(trash.isConnected&&!trash.hidden);assert.ok(await m.db.entries.get(survivor.id))

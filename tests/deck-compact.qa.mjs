@@ -137,6 +137,10 @@ try{
  })
  await test('One Terms list, individual dedicated flip and optional full details; old review progress unchanged',async()=>{
   const dw=await until(()=>active()?.getAttribute('aria-label')==='QA Deck.terms'&&active(),'terms owner')
+  const spoken=[],localVoice={localService:true,lang:'en-IN'},remoteVoice={localService:false,lang:'en-IN'}
+  const speech={getVoices:()=>[remoteVoice,localVoice],cancel(){},speak:u=>{spoken.push(u);u.onstart?.({})}}
+  set('speechSynthesis',speech);Object.defineProperty(dom.window,'speechSynthesis',{value:speech,configurable:true});set('SpeechSynthesisUtterance',class{constructor(text){this.text=text}})
+  await click('Pronounce QA Question',dw);assert.equal(spoken.length,1);assert.equal(spoken[0].voice,localVoice);assert.equal(spoken[0].text,'QA Question')
   const sw=dw.querySelector('[role=switch][aria-label="Flashcard mode"]');assert.ok(sw);sw.click()
   const face=await until(()=>dw.querySelector('.term-paper[data-side=question]'),'front')
   assert.match(face.textContent,/QA Question/);assert.doesNotMatch(face.textContent,/QA Answer|QA Trick|Extra தமிழ்/)

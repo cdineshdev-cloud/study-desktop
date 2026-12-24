@@ -21,10 +21,15 @@ export function transformPosition(original:Position,edge:ResizeEdge|'move',dx:nu
 }
 export type SnapTarget='left'|'right'|'max'
 export function floatingPosition(p:Position):Position{const {snap:_,...rest}=p;return {...rest,max:false}}
-export function displayPosition(p:Position,width:number,height:number):Position{
+// A single shared integer boundary prevents fractional-pixel gaps or
+// overlaps. On narrow desktop/tablet screens each pane keeps at least 320px
+// whenever the viewport can fit both, otherwise a balanced split.
+export function splitBoundaryBounds(width:number){const w=Math.max(2,Math.floor(width)),min=Math.min(320,Math.floor(w/2));return {min,max:w-min}}
+export function fitSplitBoundary(width:number,x:number){const {min,max}=splitBoundaryBounds(width);return clamp(Math.round(x),min,max)}
+export function displayPosition(p:Position,width:number,height:number,splitBoundary?:number):Position{
  const w=Math.max(1,width),h=Math.max(1,height)
  if(p.max)return {...p,x:0,y:0,w,h}
- if(p.snap){const half=Math.floor(w/2);return {...p,x:p.snap==='left'?0:half,y:0,w:p.snap==='left'?Math.max(1,half):Math.max(1,w-half),h}}
+ if(p.snap){const half=splitBoundary===undefined?Math.floor(w/2):fitSplitBoundary(w,splitBoundary);return {...p,x:p.snap==='left'?0:half,y:0,w:p.snap==='left'?Math.max(1,half):Math.max(1,w-half),h}}
  return fitPosition(p,width,height)
 }
 export function snapTarget(x:number,y:number,width:number,height:number):SnapTarget|undefined{

@@ -515,7 +515,7 @@ export function put(...a:Entry[]){
  * transaction; discard unreferenced ones by releasing caller-owned references.
  * The caller must retain its draft on errors and clear draft state only on save
  * success or deliberate cancel. Existing assets are never overwritten. */
-export type LinkedStickySaveGuard={note:Entry;destination:Entry}
+export type LinkedStickySaveGuard={note:Entry;destination?:Entry}
 export function saveCollectionItemManual(entry:Entry,assets:readonly Asset[]=[],expected?:Entry,queuedStickies:readonly Entry[]=[],linkedGuard?:LinkedStickySaveGuard):Promise<Entry>{
  return saveManualItem(entry,assets,expected,false,queuedStickies,linkedGuard)
 }
@@ -523,11 +523,40 @@ export function saveLegacyItemManual(entry:Entry,assets:readonly Asset[],expecte
  if(!expected||expected.id!==entry.id)throw Error('An existing standalone item is required.')
  return saveManualItem(entry,assets,expected,true,[])
 }
+/** Find the Note collection's companion Sticky file only at explicit Save.
+ * The parent index lookup and any new companion file share the entry transaction.
+ * Existing links survive folder moves/renames. Never guess among duplicate names. */
+async function automaticStickyDestination(note:Entry):Promise<{id:string;created?:Entry}>{
+ const owner=get(note.parentId),durableOwner=await db.entries.get(note.parentId)
+ if(!owner||owner.type!=='notes'||!durableOwner||durableOwner.type!=='notes'||durableOwner.trash||durableOwner.parentId!==owner.parentId||durableOwner.name!==owner.name)throw Error('The Notes file changed. Reopen it before saving.')
+ const validatePath=async(start:string,kind:Kind)=>{
+  let at=start;const seen=new Set<string>()
+  while(at){const saved=await db.entries.get(at),known=get(at);if(!saved||!known||saved.trash||saved.parentId!==known.parentId||saved.type!==known.type||saved.name!==known.name||seen.has(at)||at===start&&saved.type!==kind)throw Error('The linked file or folder is unavailable. Nothing was saved.');seen.add(at);at=saved.parentId}
+ }
+ await validatePath(owner.id,'notes')
+ const base=durableOwner.name.replace(/\.notes$/i,'').trim()||title(durableOwner).replace(/\.notes$/i,'')
+ const name=collectionFilename(base,'stickies'),folder=durableOwner.parentId
+ const matches=await db.entries.where('parentId').equals(folder).filter(x=>x.type==='stickies'&&!x.trash&&norm(collectionFilename(x.name,x.type))===norm(name)).limit(2).toArray()
+ const stable=new Set<string>()
+ for(const linked of linkedStickyRows(note.id)){
+  const row=await db.entries.get(linked.id),dest=await db.entries.get(linked.parentId)
+  if(row&&!row.trash&&stickyLinkedNoteId(row)===note.id&&row.parentId===linked.parentId&&dest?.type==='stickies'&&!dest.trash&&get(dest.id)&&!trashed(dest.id))stable.add(dest.id)
+ }
+ let chosen:string|undefined
+ if(stable.size===1)chosen=stable.values().next().value
+ else if(matches.length===1&&(stable.size===0||stable.has(matches[0].id)))chosen=matches[0].id
+ else if(stable.size||matches.length>1)throw Error('Multiple linked or same-name Sticky files exist. Resolve the duplicate files in Finder first. Nothing was saved.')
+ if(chosen){await validatePath(chosen,'stickies');return {id:chosen}}
+ const created=fresh('stickies',folder,name)
+ return {id:created.id,created}
+}
 function saveManualItem(entry:Entry,assets:readonly Asset[],expected:Entry|undefined,legacy:boolean,queuedStickies:readonly Entry[],linkedGuard?:LinkedStickySaveGuard):Promise<Entry>{
  assertWrite()
  const snapshot=sanitizeEntry(entry),queued=queuedStickies.map(sanitizeEntry)
+ const autoLinked=!!linkedGuard&&!linkedGuard.destination,autoQueued=queued.some(row=>!row.parentId)
+ let committed=snapshot,committedQueued=queued,newDestination:Entry|undefined
  const sameEntry=(a:Entry|undefined,b:Entry)=>!!a&&[...new Set([...Object.keys(a),...Object.keys(b)])].every(k=>Object.is(a[k as keyof Entry],b[k as keyof Entry]))
- if(linkedGuard&&(legacy||expected||queued.length||assets.length||stickyLinkedNoteId(snapshot)!==linkedGuard.note.id||snapshot.parentId!==linkedGuard.destination.id||linkedGuard.destination.type!=='stickies'||!isLinkableNote(linkedGuard.note)))throw Error('Invalid linked sticky save guard.')
+ if(linkedGuard&&(legacy||expected||queued.length||assets.length||snapshot.trash||stickyLinkedNoteId(snapshot)!==linkedGuard.note.id||(linkedGuard.destination?snapshot.parentId!==linkedGuard.destination.id||linkedGuard.destination.type!=='stickies':snapshot.parentId!==''||assetRefs(snapshot.html||'').length>0)||!isLinkableNote(linkedGuard.note)))throw Error('Invalid linked sticky save guard.')
  const staged=new Map<string,Asset>()
  for(const a of assets){
   if(!a||!validId(a.id)||typeof a.name!=='string'||!(a.blob instanceof Blob)||staged.has(a.id))throw Error('Invalid staged attachment.')
@@ -542,7 +571,7 @@ function saveManualItem(entry:Entry,assets:readonly Asset[],expected:Entry|undef
    if(!expected||!['note','concept','flowchart'].includes(snapshot.type)||snapshot.trash||trashed(snapshot.id)||
       snapshot.parentId!==''&&(!parent||parent.type!=='folder')||!allowedParent(snapshot,parent,snapshot.parentId===''))
     throw Error('The original standalone item is unavailable or incompatible.')
-  }else if(!parent||!isCollection(parent.type)||trashed(parent.id)||snapshot.trash||!allowedParent(snapshot,parent,false))throw Error('The original collection is unavailable or incompatible.')
+  }else if(!autoLinked&&(!parent||!isCollection(parent.type)||trashed(parent.id)||snapshot.trash||!allowedParent(snapshot,parent,false)))throw Error('The original collection is unavailable or incompatible.')
   // Disallow unknown persistent fields rather than creating an unreadable backup.
   const supported=new Set(['id','parentId','type','name','updated','order','slot','trash','star',...stringFields])
   if(Object.keys(snapshot).some(k=>!supported.has(k)))throw Error('Unsupported collection item field.')
@@ -551,9 +580,10 @@ function saveManualItem(entry:Entry,assets:readonly Asset[],expected:Entry|undef
   for(const sticky of queued){
    if(Object.keys(sticky).some(k=>!supported.has(k))||stickyLinkedNoteId(sticky)!==snapshot.id||sticky.trash||get(sticky.id)||recoverableEntries.has(sticky.id)||recoverablePatches.has(sticky.id))throw Error('Invalid or already saved queued sticky.')
    const destination=get(sticky.parentId)
-   if(!destination||destination.type!=='stickies'||trashed(destination.id)||assetRefs(sticky.html||'').length)throw Error('Choose an available sticky file for each queued sticky.')
+   if(sticky.parentId&&(!destination||destination.type!=='stickies'||trashed(destination.id))||assetRefs(sticky.html||'').length)throw Error('Choose an available sticky file for each queued sticky.')
   }
-  validateUpdates([snapshot,...queued])
+  if(!autoLinked&&!autoQueued)validateUpdates([snapshot,...queued])
+  else validateUpdates([...(autoLinked?[]:[snapshot]),...queued.filter(row=>row.parentId)])
   const nextLink=stickyLinkedNoteId(snapshot),previousLink=stickyLinkedNoteId(expected)
   if(expected?.type==='note'&&expected.label===STICKY_LABEL&&expected.trick&&!previousLink&&expected.trick!==snapshot.trick)throw Error('This sticky has existing legacy metadata. It cannot be replaced by a note link.')
   const newLinkedNote=nextLink!==previousLink&&nextLink?linkedNote(snapshot):undefined
@@ -561,7 +591,7 @@ function saveManualItem(entry:Entry,assets:readonly Asset[],expected:Entry|undef
   const refs=[...new Set(assetRefs(snapshot.html||''))]
   await safe(db.transaction('rw',[db.entries,db.assets],async()=>{
    // Check database existence as well as committed map (e.g. imported collision).
-   if(linkedGuard&&(!sameEntry(get(linkedGuard.note.id),linkedGuard.note)||!sameEntry(get(linkedGuard.destination.id),linkedGuard.destination)||!sameEntry(await db.entries.get(linkedGuard.note.id),linkedGuard.note)||!sameEntry(await db.entries.get(linkedGuard.destination.id),linkedGuard.destination)))throw Error('The saved note or sticky destination changed. Nothing was saved.')
+   if(linkedGuard&&(!sameEntry(get(linkedGuard.note.id),linkedGuard.note)||!sameEntry(await db.entries.get(linkedGuard.note.id),linkedGuard.note)||linkedGuard.destination&&(!sameEntry(get(linkedGuard.destination.id),linkedGuard.destination)||!sameEntry(await db.entries.get(linkedGuard.destination.id),linkedGuard.destination))))throw Error('The saved note or sticky destination changed. Nothing was saved.')
    const current=await db.entries.get(snapshot.id)
    if(Boolean(current)!==Boolean(expected)||current&&expected&&[...new Set([...Object.keys(current),...Object.keys(expected)])].some(key=>!Object.is(current[key as keyof Entry],expected[key as keyof Entry])))throw Error('This item changed while saving. Reopen it before saving.')
    if(newLinkedNote){
@@ -573,6 +603,13 @@ function saveManualItem(entry:Entry,assets:readonly Asset[],expected:Entry|undef
     // Verify the destination and its ancestry from the durable transaction.
     let at=sticky.parentId;const seen=new Set<string>()
     while(at){const durable=await db.entries.get(at),known=get(at);if(!durable||!known||durable.trash||durable.parentId!==known.parentId||durable.type!==known.type||seen.has(at))throw Error('A sticky destination changed. Nothing was saved.');seen.add(at);at=durable.parentId}
+   }
+   if(autoLinked||autoQueued){
+    const result=await automaticStickyDestination(autoLinked?linkedGuard!.note:snapshot)
+    newDestination=result.created
+    if(autoLinked)committed={...snapshot,parentId:result.id}
+    if(autoQueued)committedQueued=queued.map(row=>row.parentId?row:{...row,parentId:result.id})
+    validateUpdates([...(newDestination?[newDestination]:[]),committed,...committedQueued])
    }
    const found=await db.assets.bulkGet(refs),additions:Asset[]=[]
    for(let i=0;i<refs.length;i++){
@@ -587,11 +624,12 @@ function saveManualItem(entry:Entry,assets:readonly Asset[],expected:Entry|undef
     else if(!found[i])throw new MissingAssetError('Attachment unavailable. Remove the missing attachment or insert its file again. Nothing was saved.')
    }
    if(additions.length)await db.assets.bulkAdd(additions)
-   if(expected)await db.entries.put(snapshot);else await db.entries.add(snapshot)
-   if(queued.length)await db.entries.bulkAdd(queued)
+   if(newDestination)await db.entries.add(newDestination)
+   if(expected)await db.entries.put(committed);else await db.entries.add(committed)
+   if(committedQueued.length)await db.entries.bulkAdd(committedQueued)
   }))
-  const detail=entryChange([snapshot,...queued]);for(const row of [snapshot,...queued]){add(row);index(row)}changed(detail)
-  return snapshot
+  const rows=[...(newDestination?[newDestination]:[]),committed,...committedQueued],detail=entryChange(rows);for(const row of rows){add(row);index(row)}changed(detail)
+  return committed
  })
 }
 export function patch(id:string,fields:Partial<Entry>){

@@ -1,5 +1,6 @@
+import CollectionSearch from '../../shared/collection-search'
 import React,{useDeferredValue,useEffect,useMemo,useRef,useState} from 'react'
-import {ArrowLeft,ArrowRight,Copy,Edit3,Eye,Layers3,MoreHorizontal,Plus,RotateCcw,Search,Trash2,Volume2} from 'lucide-react'
+import {ArrowLeft,ArrowRight,Copy,Edit3,Eye,Layers3,MoreHorizontal,Plus,RotateCcw,Trash2,Volume2} from 'lucide-react'
 import {B,Rich,modal,field} from '../../shared/common'
 import {get,groups,items,match,norm,path,put,title,toast,transfer,trashed,type Entry,type StudyChange} from '../../storage/store'
 import {flushAll} from '../../shared/editor/drafts'
@@ -11,20 +12,13 @@ import {releaseRecoveryReservation} from '../../recovery/notes-recovery'
 import {useCollectionRecovery,CollectionRecoveryBanner,type RestoredCollectionDraft} from '../../recovery/collection-recovery'
 import {COLLECTION_NEW_ITEM} from '../../desktop/collection-routing'
 import {useFlashcardTurn} from '../../shared/flashcard-turn'
+import {pronounceLocal} from '../../shared/concept-assist'
 const PAGE=24,EMPTY:string[]=[]
 const visibleText=(s?:string)=>!!s?.trim()
 const richContent=(s?:string)=>!!s&&(/<(?:figure|table|hr)\b/i.test(s)||s.replace(/<[^>]*>/g,'').replace(/(?:&nbsp;|&#160;|\s)/g,'').length>0)
 const liveTerm=(key:string,id:string)=>{const x=get(key);return x?.type==='card'&&x.parentId===id&&!x.trash?x:undefined}
 const dateKey=(n:number)=>new Date(n).toDateString()
 const dateLabel=(n:number)=>new Date(n).toLocaleDateString(undefined,{dateStyle:'medium'})
-function say(text:string){
- try{
-  if(!('speechSynthesis' in window)||!text.trim()){toast('Pronunciation is unavailable.');return}
-  const tamil=/[\u0B80-\u0BFF]/.test(text),voice=speechSynthesis.getVoices().find(v=>v.localService&&v.lang.toLowerCase().startsWith(tamil?'ta':'en'))
-  if(!voice){toast('Offline pronunciation voice unavailable on this device.');return}
-  speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.voice=voice;u.lang=voice.lang;speechSynthesis.speak(u)
- }catch{toast('Pronunciation is unavailable.')}
-}
 function Details({x}:{x:Entry}){
  return <div className="term-details">
   {visibleText(x.answer)&&<section><small>Meaning</small><p>{x.answer}</p></section>}
@@ -38,12 +32,12 @@ const TermCard=React.memo(function TermCard({x,flash,flipped,onFlip,onEdit,onMor
  const turn=useFlashcardTurn(flipped,flash),shown=turn.shown
  const info=()=>modal(name,<Details x={x}/>,undefined,undefined,false,'term-info-dialog')
  return <article data-card-id={x.id} className={'term-card'+(flash?' term-flash':'')+(shown&&flash?' term-flipped':'')} tabIndex={-1}>
-  {!flash?<><div className="term-card-head"><h3>{name}</h3><div className="term-card-actions"><B label={'Pronounce '+name} disabled={!visibleText(x.name)} on={()=>say(x.name)}><Volume2/></B><B label={'Edit '+name} disabled={editDisabled} on={()=>onEdit(x.id)}><Edit3/></B><B label={'More actions for '+name} on={()=>onMore(x)}><MoreHorizontal/></B></div></div><Details x={x}/></>:
+  {!flash?<><div className="term-card-head"><h3>{name}</h3><div className="term-card-actions"><B label={'Pronounce '+name} disabled={!visibleText(x.name)} on={e=>pronounceLocal(x.name,e.currentTarget)}><Volume2/></B><B label={'Edit '+name} disabled={editDisabled} on={()=>onEdit(x.id)}><Edit3/></B><B label={'More actions for '+name} on={()=>onMore(x)}><MoreHorizontal/></B></div></div><Details x={x}/></>:
     <><div ref={turn.face} className={'term-paper flashcard-motion-face'+(shown?' term-paper-back':'')} data-side={shown?'answer':'question'} id={'term-face-'+x.id}>
        {shown?<><small className="term-side-label">Memory Trick</small><p className="term-trick-only">{x.trick?.trim()?x.trick:'Memory Trick not added.'}</p><B label={'Show all details for '+name} cls="term-info" on={info}><Eye/></B></>:
         <><small className="term-side-label">Text</small><h3>{name}</h3>{!complete&&<small className="muted">Draft</small>}</>}
       </div>
-      <div className="term-flash-footer"><B label={'Pronounce '+name} disabled={!visibleText(x.name)} on={()=>say(x.name)}><Volume2/></B><button type="button" className="term-flip-button" aria-label={(shown?'Flip to text for ':'Tap here to flip ')+name} aria-pressed={shown} aria-controls={'term-face-'+x.id} onClick={()=>onFlip(x.id)}><RotateCcw/>{shown?'Flip to text':'Tap here to flip'}</button><B label={'Edit '+name} disabled={editDisabled} on={()=>onEdit(x.id)}><Edit3/></B></div></>}
+      <div className="term-flash-footer"><B label={'Pronounce '+name} disabled={!visibleText(x.name)} on={e=>pronounceLocal(x.name,e.currentTarget)}><Volume2/></B><button type="button" className="term-flip-button" aria-label={(shown?'Flip to text for ':'Tap here to flip ')+name} aria-pressed={shown} aria-controls={'term-face-'+x.id} onClick={()=>onFlip(x.id)}><RotateCcw/>{shown?'Flip to text':'Tap here to flip'}</button><B label={'Edit '+name} disabled={editDisabled} on={()=>onEdit(x.id)}><Edit3/></B></div></>}
  </article>
 })
 export default function Deck({id,childId,onOpenChild,active=true,onMinimize,termPrefill}:{id:string,childId?:string,termPrefill?:string,onOpenChild:(id?:string)=>void,active?:boolean,onMinimize?:()=>void}){
@@ -75,7 +69,7 @@ export default function Deck({id,childId,onOpenChild,active=true,onMinimize,term
   </div>)
  }
  return <div className="deck-view panel terms-view" aria-label="Terms collection">
-  <div className="term-toolbar"><div className="term-search"><Search/><input type="search" aria-label="Search terms" placeholder="Search" value={query} onChange={e=>{setQuery(e.target.value);setPage(0);setFlipped(new Set());scroll.current?.scrollTo({top:0})}}/></div>
+  <div className="term-toolbar"><CollectionSearch label="Search terms" value={query} onChange={value=>{setQuery(value);setPage(0);setFlipped(new Set());scroll.current?.scrollTo({top:0})}}/>
    <CollectionExportButton ownerId={id} buildRow={buildTermExportRow}/><B label="Add term" cls="primary term-add" disabled={busy||blockedRecovery} on={()=>routeTerm(COLLECTION_NEW_ITEM)}><Plus/><span>Add term</span></B>
   </div>
   <CollectionRecoveryBanner recovery={recovery} onRestore={restoreTerm}/>

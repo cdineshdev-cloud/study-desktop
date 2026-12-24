@@ -109,9 +109,26 @@ self.addEventListener('activate',event=>event.waitUntil((async()=>{
   }
   await self.clients.claim();
 })()));
+// Read-only update audit. Never force activation: a new client can arrive
+// between a client census and skipWaiting, which would strand an old editor.
+function scopedClient(client){
+  if(client?.type!=='window')return false;
+  try{const url=new URL(client.url);return url.origin===root.origin&&url.pathname.startsWith(root.pathname)}catch{return false}
+}
+async function updateSafety(source,expectedVersion){
+  if(expectedVersion!==version||!scopedClient(source))return {type:'study-update-safety',version,ready:false,sourcePresent:false,clients:null};
+  const [status,windows]=await Promise.all([shellStatus(),self.clients.matchAll({type:'window',includeUncontrolled:true})]);
+  const local=windows.filter(scopedClient),sourcePresent=local.some(client=>client.id===source.id&&client.url===source.url);
+  return {type:'study-update-safety',version,ready:status.ready,sourcePresent,clients:local.length};
+}
 self.addEventListener('message',event=>{
-  if(event.data?.type!=='study-shell-status'||!event.ports?.[0])return;
+  if(!event.ports?.[0])return;
   const port=event.ports[0];
+  if(event.data?.type==='study-update-safety'){
+    event.waitUntil(updateSafety(event.source,event.data.expectedVersion).then(result=>port.postMessage(result)).catch(()=>port.postMessage({type:'study-update-safety',version,ready:false,sourcePresent:false,clients:null})));
+    return;
+  }
+  if(event.data?.type!=='study-shell-status')return;
   event.waitUntil(shellStatus().then(status=>port.postMessage(status)).catch(()=>port.postMessage({type:'study-shell-status',version,ready:false,expected:assets.length,cached:0})));
 });
 self.addEventListener('fetch',event=>{
