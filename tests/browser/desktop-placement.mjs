@@ -31,10 +31,13 @@ async function point(page,manual){
  const tile=btn(page,'Hi A — Folder');await tile.waitFor()
  return tile.evaluate((el,manual)=>{
   const g=el.closest('#files'),item=el.closest('[data-file-id]'),r=g.getBoundingClientRect(),t=el.getBoundingClientRect(),css=getComputedStyle(g)
-  const widths=css.gridTemplateColumns.split(/\s+/).map(parseFloat).filter(n=>n>0),gap=parseFloat(css.columnGap)||0,rowGap=parseFloat(css.rowGap)||0,row=parseFloat(css.gridTemplateRows)||parseFloat(css.gridAutoRows)
-  const left=r.right-(parseFloat(css.paddingRight)||0)-widths.reduce((a,b)=>a+b,0)-Math.max(0,widths.length-1)*gap,top=r.top+(parseFloat(css.paddingTop)||0)
+  const widths=css.gridTemplateColumns.split(/\s+/).map(parseFloat).filter(n=>n>0),rowGap=parseFloat(css.rowGap)||0,row=parseFloat(css.gridTemplateRows)||parseFloat(css.gridAutoRows)
+  const top=r.top+(parseFloat(css.paddingTop)||0)
   const col=manual?Number(item.style.gridColumnStart)-1:0,oldRow=manual?Number(item.style.gridRowStart)-1:0
-  const x=left+widths.slice(0,col).reduce((a,b)=>a+b+gap,0)+widths[col]/2,y=manual?top+(oldRow+2)*(row+rowGap)+row/2:Math.min(r.bottom-25,innerHeight-110)
+  // Target the same actual rendered grid column. Assuming right-aligned
+  // tracks gives the wrong physical drop point on a start-aligned Desktop.
+  const cell=item.getBoundingClientRect()
+  const x=cell.x+cell.width/2,y=manual?top+(oldRow+2)*(row+rowGap)+row/2:Math.min(r.bottom-25,innerHeight-110)
   const from={x:t.x+t.width/2,y:t.y+t.height/2},hit=document.elementFromPoint(x,y)
   return {from,to:{x,y},slot:manual?(oldRow+2)*widths.length+col:null,row:manual?oldRow+3:null,col:manual?col+1:null,valid:!!hit&&g.contains(hit)&&!hit.closest('[data-file-id]')&&y<innerHeight-60,grid:{x:r.x,y:r.y}}
  },manual)
