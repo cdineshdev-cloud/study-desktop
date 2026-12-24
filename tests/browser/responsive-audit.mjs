@@ -1,7 +1,7 @@
 import {openDesktopActions} from '../desktop-actions-helper.mjs'
 import {legacyCommitted,saveLegacyDraft} from './manual-legacy-save.mjs'
 import {seedLegacyNote} from './legacy-note-fixture.mjs'
-/** Actual Chromium responsive/keyboard smoke with synthetic data and isolated
+/** Actual browser-engine responsive/keyboard smoke with synthetic data and isolated
  * browser contexts. Viewport/touch/safe-area emulation is not physical-device QA.
  * Intentional inner scrollers (Finder grid, editor toolbar, Dock) are allowed;
  * key controls must still be reachable, in viewport, and actionable. */
@@ -11,7 +11,9 @@ import {readFile,stat,mkdir} from 'node:fs/promises'
 import {resolve,join,extname} from 'node:path'
 import {createRequire} from 'node:module'
 const require=createRequire(import.meta.url)
-const {chromium}=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
+const playwright=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
+const engine=process.env.STUDY_RESPONSIVE_ENGINE||'chromium'
+assert.ok(['chromium','firefox','webkit'].includes(engine),'Unsupported responsive engine')
 const widths=[320,360,375,390,414,430,600,768,820,1024,1280,1440,1920,2560]
 const requested=(process.env.STUDY_RESPONSIVE_WIDTHS||widths.join(',')).split(',').map(Number)
 assert.ok(requested.length&&requested.every(x=>widths.includes(x)),'Only requested viewport widths are supported')
@@ -109,25 +111,34 @@ async function keyboardMenu(page,scope){
 const results=[]
 let browser
 try{
- browser=await chromium.launch({headless:true})
+ browser=await playwright[engine].launch({headless:true})
  for(const width of requested){
   const touch=width<=820,phone=width<=650,height=width===320?568:width<=430?844:width<=820?1000:width<1440?800:width<1920?900:1080
-  const context=await browser.newContext({viewport:{width,height},isMobile:touch,hasTouch:touch,deviceScaleFactor:touch?2:1,reducedMotion:'reduce',serviceWorkers:'allow'})
+  // Firefox supports hasTouch but rejects isMobile:true (Playwright #16622).
+  // Do not spoof pointer media or user agents to manufacture mobile coverage.
+  const mobileEmulation=engine!=='firefox'&&touch
+  const context=await browser.newContext({viewport:{width,height},...(engine==='firefox'?{}:{isMobile:touch}),hasTouch:touch,deviceScaleFactor:touch?2:1,reducedMotion:'reduce',serviceWorkers:'allow'})
   const page=await context.newPage();page.setDefaultTimeout(30000)
-  const errors=[],unexpectedRequests=[],stages=[];let phase='launch'
+  const errors=[],unexpectedRequests=[],stages=[];let phase='launch',capabilities=null,tileInput=null
   page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{const u=new URL(r.url());if(/^https?:$/.test(u.protocol)&&(u.origin!==origin||!u.pathname.startsWith(prefix)))unexpectedRequests.push(r.url())})
   try{
    const response=await page.goto(url,{waitUntil:'domcontentloaded'});assert.equal(response?.status(),200)
    await wait(page.locator('#desktop .finder-desktop[role="region"]'))
    assert.equal(await page.evaluate(()=>innerWidth),width,'actual CSS viewport width')
    assert.ok(await page.evaluate(()=>matchMedia('(prefers-reduced-motion: reduce)').matches))
-   // Headless Chromium normally reports zero env(safe-area-*) values. Exercise
+   capabilities=await page.evaluate(()=>({coarse:matchMedia('(pointer: coarse)').matches,hover:matchMedia('(hover: hover)').matches,maxTouchPoints:navigator.maxTouchPoints,devicePixelRatio}))
+   // Preserve the Chromium/WebKit touch path. Firefox's engine may expose tap
+   // events without coarse-pointer media; at tablet widths that implies the
+   // application's intentionally different fine-pointer double-click contract.
+   tileInput=touch&&(engine!=='firefox'||phone||capabilities.coarse)?'tap':'double-click'
+   diag('native-input-capabilities',{engine,width,mobileEmulation,touchConfigured:touch,tileInput,...capabilities})
+   // Headless engines normally report zero env(safe-area-*) values. Exercise
    // CSS safe-area handling separately via synthetic custom property overrides.
    const inset=phone?{top:20,right:8,bottom:24,left:8}:null
    if(inset)await page.evaluate(i=>{for(const [side,value] of Object.entries(i))document.documentElement.style.setProperty('--safe-'+side,value+'px')},inset)
    phase='desktop/Finder';await layout(page,'desktop')
    const folder='தமிழ் QA Folder '+width,note='தமிழ் note '+width,deck='QA deck '+width,question='தமிழ் question '+width,answer='தமிழ் answer '+width
-   await create(page,'Folder',folder,true);await openTile(page,folder+' — Folder',touch);let fw=await named(page,folder)
+   await create(page,'Folder',folder,true);await openTile(page,folder+' — Folder',tileInput==='tap');let fw=await named(page,folder)
    await layout(page,'finder');await reach(btn(fw,'Create item'),'Finder New')
    await reach(fw.getByRole('textbox',{name:'Search this folder'}),'Finder search')
    phase='keyboard focus and modal';await keyboardMenu(page,fw)
@@ -168,15 +179,15 @@ try{
    await layout(page,'flashcard-question')
    stages.push('reduced-motion flip with pointer and keyboard, answer not exposed early')
    assert.equal(errors.length,0,JSON.stringify(errors));assert.equal(unexpectedRequests.length,0,JSON.stringify(unexpectedRequests))
-   const result={width,height,touch,phone,status:'PASS',syntheticSafeArea:inset,stages};results.push(result);console.log('RESPONSIVE_RESULT '+JSON.stringify(result))
+   const result={engine,width,height,touch,phone,mobileEmulation,capabilities,tileInput,status:'PASS',syntheticSafeArea:inset,stages};results.push(result);console.log('RESPONSIVE_RESULT '+JSON.stringify(result))
   }catch(e){
-   const result={width,height,touch,phone,status:'FAIL',phase,error:String(e?.stack||e),stages,errors,unexpectedRequests}
+   const result={engine,width,height,touch,phone,mobileEmulation,capabilities,tileInput,status:'FAIL',phase,error:String(e?.stack||e),stages,errors,unexpectedRequests}
    results.push(result);console.log('RESPONSIVE_RESULT '+JSON.stringify(result))
-   if(process.env.STUDY_RESPONSIVE_SCREENSHOTS){const out=resolve(process.env.STUDY_RESPONSIVE_SCREENSHOTS);await mkdir(out,{recursive:true});await page.screenshot({path:join(out,'synthetic-'+width+'-failure.png')}).catch(()=>{})}
+   if(process.env.STUDY_RESPONSIVE_SCREENSHOTS){const out=resolve(process.env.STUDY_RESPONSIVE_SCREENSHOTS);await mkdir(out,{recursive:true});await page.screenshot({path:join(out,'synthetic-'+engine+'-'+width+'-failure.png')}).catch(()=>{})}
   }finally{await context.close()}
  }
 }finally{
  await browser?.close();await new Promise(resolve=>{server.close(resolve);server.closeAllConnections?.()})
- console.log('RESPONSIVE_MATRIX '+JSON.stringify({results,disclaimer:'Actual headless Chromium, emulated viewports/touch/reduced motion/insets. No physical device, full WCAG audit or native install claim.'},null,2))
+ console.log('RESPONSIVE_MATRIX '+JSON.stringify({engine,results,disclaimer:'Actual headless browser; emulated viewports, configured touch, reduced motion and synthetic insets. Firefox isMobile is unsupported; reported media capabilities and actual tile input distinguish its coverage. No physical device, full WCAG audit, native install or swipe/long-press coverage claim.'},null,2))
  if(results.length!==requested.length||results.some(r=>r.status!=='PASS'))process.exitCode=1
 }
