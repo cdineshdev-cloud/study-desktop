@@ -200,7 +200,7 @@ try{
    phase='editor/formatting';await create(page,'Note',note);let nw=await named(page,note)
    const editor=await wait(nw.locator('.editor.tiptap[contenteditable=true]'));const text='தமிழ் Café '+('LongUnbrokenStudyToken'.repeat(7))
    const beforeLegacy=await legacyCommitted(nw);await editor.fill(text)
-   diag('editor-after-native-select-all',{engine,width,...await selectAllRichText(editor,text)})
+   diag('editor-after-native-selection',{engine,width,...await selectAllRichText(editor,text)})
    if(diagnoseTouch&&touch)await observeInput(page)
    await click(nw,'Bold')
    if(diagnoseTouch&&touch)diag('editor-after-bold',{engine,width,trace:await inputTrace(page),...await editorSelection(editor)})
