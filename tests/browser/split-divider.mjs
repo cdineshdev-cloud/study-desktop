@@ -50,9 +50,10 @@ try{
  await btn(left,'Minimize window').click();await left.waitFor({state:'hidden'});await divider.waitFor({state:'hidden'});await btn(page.locator('#dock'),'Show Split left').click();await divider.waitFor();await expectBoundary(1030)
  await page.setViewportSize({width:1024,height:768});await expectBoundary(704);await dragBoundary(512);await expectBoundary(512);await divider.press('ArrowRight');await expectBoundary(528)
  const ratio=528/1024;await page.setViewportSize({width:390,height:844})
- // The CSS media query can hide the separator before React processes the
- // resize. Wait for the actual conditional DOM removal, not just styling.
- await divider.waitFor({state:'detached'});assert.equal(await page.locator('.window:not([hidden])').count(),1);assert.equal(await page.locator('.window').count(),2,'mobile switch must retain both panes')
+ // The CSS media query hides the separator from the accessibility tree
+ // immediately. A role locator's "detached" state can therefore resolve
+ // prior to the React resize commit. Use the actual DOM node selector.
+ await page.locator('.split-window-divider').waitFor({state:'detached'});assert.equal(await page.locator('.window:not([hidden])').count(),1);assert.equal(await page.locator('.window').count(),2,'mobile switch must retain both panes')
  const mobile=await bounds(page.locator('.window:not([hidden])'));assert.equal(mobile.width,390);assert.equal(mobile.height,844)
  await page.setViewportSize({width:1366,height:900});await divider.waitFor();await expectBoundary(Math.round(1366*ratio))
  assert.equal(await right.getByRole('textbox',{name:'Note title',exact:true}).inputValue(),'UNSAVED split draft');assert.match(await editor.innerText(),/Keep my unsaved தமிழ் draft/)
