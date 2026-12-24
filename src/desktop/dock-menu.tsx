@@ -62,7 +62,7 @@ export function DockContextMenu({request,label,actions,onClose}:{request:DockMen
   menu.querySelector<HTMLButtonElement>('button')?.focus({preventScroll:true})
  },[request])
  useEffect(()=>{
-  const outside=(e:PointerEvent)=>{if(e.target instanceof Node&&!ref.current?.contains(e.target))close.current(true)}
+  const outside=(e:PointerEvent)=>{if(e.target instanceof Node&&!ref.current?.contains(e.target))close.current(false)}
   const resize=()=>close.current(true)
   document.addEventListener('pointerdown',outside,true);window.addEventListener('resize',resize)
   return()=>{document.removeEventListener('pointerdown',outside,true);window.removeEventListener('resize',resize)}

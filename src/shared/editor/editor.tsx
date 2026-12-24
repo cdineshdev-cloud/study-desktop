@@ -172,10 +172,10 @@ export default function RichEditor({initial,flowchartLinkOwner,allowHd,onChange,
  <label>Text <input type="color" aria-label="Text color" onChange={v=>run(e=>e.chain().focus().setColor(v.target.value).run())}/></label>
  <label>Highlight <input type="color" aria-label="Highlight color" defaultValue="#fff090" onChange={v=>run(e=>e.chain().focus().setHighlight({color:v.target.value}).run())}/></label>
  {(['left','center','right','justify'] as const).map(a=>button('Align '+a,e=>e.chain().focus().setTextAlign(a).run(),a))}
- {button('Indent',e=>e.chain().focus().updateAttributes('paragraph',{indent:Math.min(8,(e.getAttributes('paragraph').indent||0)+1)}).run())}
- {button('Outdent',e=>e.chain().focus().updateAttributes('paragraph',{indent:Math.max(0,(e.getAttributes('paragraph').indent||0)-1)}).run())}
+ {button('Indent',e=>{const t=e.state.selection.$from.parent.type.name==='heading'?'heading':'paragraph';e.chain().focus().updateAttributes(t,{indent:Math.min(8,(e.getAttributes(t).indent||0)+1)}).run()})}
+ {button('Outdent',e=>{const t=e.state.selection.$from.parent.type.name==='heading'?'heading':'paragraph';e.chain().focus().updateAttributes(t,{indent:Math.max(0,(e.getAttributes(t).indent||0)-1)}).run()})}
  {button('Quote',e=>e.chain().focus().toggleBlockquote().run())}{button('Divider',e=>e.chain().focus().setHorizontalRule().run())}{button('Inline code',e=>e.chain().focus().toggleCode().run(),'< >')}{button('Code block',e=>e.chain().focus().toggleCodeBlock().run(),'Code block')}
- {button('Table',e=>e.chain().focus().insertTable({rows:3,cols:3,withHeaderRow:true}).run())}{button('Add table row',e=>e.chain().focus().addRowAfter().run(),'+ row')}{button('Add column',e=>e.chain().focus().addColumnAfter().run(),'+ col')}{button('Delete table',e=>e.chain().focus().deleteTable().run())}
+ {button('Table',e=>e.chain().focus().insertTable({rows:3,cols:3,withHeaderRow:true}).run())}{button('Add table row',e=>e.chain().focus().addRowAfter().run(),'+ row')}{button('Delete table row',e=>e.chain().focus().deleteRow().run(),'− row')}{button('Add column',e=>e.chain().focus().addColumnAfter().run(),'+ col')}{button('Delete column',e=>e.chain().focus().deleteColumn().run(),'− col')}{button('Delete table',e=>e.chain().focus().deleteTable().run())}
  {['link','audio','video','youtube'].map(k=><B key={k} label={'Insert '+k+(k==='link'?'':' URL')} on={()=>addLink(k)}>{k}</B>)}
  <B label="Find and replace" on={replace}>Find / replace</B>
  {button('Undo',e=>e.chain().focus().undo().run(),'↶')}{button('Redo',e=>e.chain().focus().redo().run(),'↷')}

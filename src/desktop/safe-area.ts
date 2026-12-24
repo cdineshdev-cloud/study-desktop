@@ -20,7 +20,7 @@ export function safeViewport(insets:Insets,width:number,height:number,gap=8){
 export function clampOverlay(x:number,y:number,width:number,height:number,bounds:ReturnType<typeof safeViewport>){
  return {x:Math.max(bounds.left,Math.min(x,bounds.right-width)),y:Math.max(bounds.top,Math.min(y,bounds.bottom-height))}
 }
-export const overlayBounds=()=>safeViewport(currentSafeInsets(),window.innerWidth,window.innerHeight)
+export const overlayBounds=()=>safeViewport(currentSafeInsets(),Math.min(window.innerWidth,window.visualViewport?.width??window.innerWidth),Math.min(window.innerHeight,window.visualViewport?.height??window.innerHeight))
 
 /** The requested point is in viewport coordinates. CSS clamps it relative
  * to the safe origin using percentage translation (100% is the overlay's
