@@ -357,8 +357,23 @@ async function nativeTrashFocus(page,scope){
  const move=await wait(page.getByRole('dialog',{name:'Move to Trash?',exact:true}))
  await btn(move,'Move to Trash').press('Enter');await move.waitFor({state:'detached'});await tile.waitFor({state:'detached'})
  const desktop=page.locator('#desktop .finder-desktop[role="region"]'),trashButton=await wait(btn(desktop,'Trash'))
+ // Deliberately hold the old deferred window-header focus frame. A slow
+ // browser can commit the new window while that frame remains pending;
+ // focusing the actual Delete control and pressing Enter must remain valid.
+ // All unrelated animation frames and real keyboard events stay untouched.
+ await page.evaluate(()=>{
+  const raf=window.requestAnimationFrame,held=[]
+  window.requestAnimationFrame=function(callback){if(String(callback).includes('.window.active:not([hidden])>header')){held.push(callback);return raf.call(window,()=>{})}return raf.call(window,callback)}
+  window.__releaseTrashHeaderFocusFrame=()=>{window.requestAnimationFrame=raf;delete window.__releaseTrashHeaderFocusFrame;for(const callback of held)callback(performance.now());return held.length}
+ })
  await trashButton.focus();await page.keyboard.press('Enter')
  const trash=await wait(page.getByRole('region',{name:'Trash',exact:true})),opener=await wait(btn(trash,'Permanently delete Trash focus QA')),closeTrash=btn(trash,'Close window')
+ const initialHeaderFocus=await trash.evaluate(el=>document.activeElement===el.querySelector(':scope > header'))
+ await opener.focus()
+ const delayedFrames=await page.evaluate(()=>window.__releaseTrashHeaderFocusFrame())
+ assert.ok(await opener.evaluate(el=>document.activeElement===el),'Deferred system-window header focus must not steal the newly focused Trash Delete control')
+ assert.equal(initialHeaderFocus,true,'System window must initially focus its keyboard header with the open commit')
+ console.log('TRASH_HEADER_FOCUS_FRAME_SCENARIO '+JSON.stringify({delayedFrames,initialHeaderFocus,retained:true}))
  const openConfirm=async()=>{
   await opener.focus();await page.keyboard.press('Enter')
   return wait(page.getByRole('dialog',{name:'Permanently delete?',exact:true}))

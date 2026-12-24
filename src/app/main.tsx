@@ -378,6 +378,7 @@ function App(){
  },[])
  const systemPositions=useRef(new Map<SystemWindow,Position>())
  const systemOpeners=useRef(new Map<SystemWindow,HTMLElement>())
+ const openingSystemFocus=useRef<{system:SystemWindow,previous:Element|null}|null>(null)
  const closingSystemFocus=useRef<{key:string,system:SystemWindow,previous:Element|null}|null>(null)
  const latest=useRef(wins);latest.current=wins
  // Restore focus in the React commit that removes the window. A native
@@ -398,6 +399,19 @@ function App(){
   // whenever it remains usable, even with a visible background window.
   const target=available(opener)?opener:available(header)?header:available(shortcut)?shortcut:null
   target?.focus({preventScroll:true})
+ },[wins])
+ // Opening a system window commits its initial header focus with the DOM,
+ // just like closing it. A deferred frame could otherwise steal focus from
+ // a Delete/Restore button that the keyboard user already reached.
+ useLayoutEffect(()=>{
+  const opening=openingSystemFocus.current
+  if(!opening)return
+  openingSystemFocus.current=null
+  const active=document.querySelector<HTMLElement>('.window.active:not([hidden])')
+  if(active?.dataset.systemWindow!==opening.system)return
+  const current=document.activeElement
+  if(current&&current!==document.body&&current!==opening.previous&&current.isConnected)return
+  active.querySelector<HTMLElement>(':scope > header')?.focus({preventScroll:true})
  },[wins])
  const shellRef=useRef(''),menuOpenRef=useRef(false);menuOpenRef.current=!!dockMenu;shellRef.current=shellSignature(wins,menuOpenRef.current)
  useEffect(()=>{const cleanupOffline=prepareOffline(),refresh=(event:Event)=>{const detail=(event as CustomEvent<StudyChange>).detail;if(detail?.kind==='progress')return;const signature=shellSignature(latest.current,menuOpenRef.current);if(!detail||signature!==shellRef.current){shellRef.current=signature;setTick(n=>n+1)}},resize=()=>{setPhone(mobile());setViewport(v=>v.width===innerWidth&&v.height===innerHeight?v:{width:innerWidth,height:innerHeight})};window.addEventListener('study-change',refresh);window.addEventListener('resize',resize);const dark=matchMedia('(prefers-color-scheme:dark)');dark.addEventListener('change',appearance)
@@ -607,10 +621,10 @@ function App(){
  const openSystem=useCallback((system:SystemWindow)=>{
   const origin=document.activeElement
   if(origin instanceof HTMLElement&&origin!==document.body&&origin.closest('.window')?.getAttribute('data-system-window')!==system)systemOpeners.current.set(system,origin)
+  openingSystemFocus.current={system,previous:origin}
   void flushAll().catch(()=>{});setDockOpen(false)
   setWins(a=>{const existing=a.find(w=>w.system===system);return existing?a.map(w=>w.key===existing.key?{...w,min:false,z:++serial}:w):[...a,{key:crypto.randomUUID(),id:'',system,back:[],forward:[],min:false,z:++serial,p:systemPositions.current.get(system)??initialPos('system-'+system,undefined,true)}]})
-  focusActiveWindow()
- },[focusActiveWindow])
+ },[])
  const settings=useCallback(()=>openSystem('Settings'),[openSystem]),trash=useCallback(()=>openSystem('Trash'),[openSystem]),favourites=useCallback(()=>openSystem('Favourites'),[openSystem]),shortcuts=useCallback(()=>openSystem('Shortcuts'),[openSystem]),flowDocumentation=useCallback(()=>{setFlowOrigin(null);openSystem('Flowchart Documentation')},[openSystem])
  useEffect(()=>{
   const launch=(event:Event)=>{
