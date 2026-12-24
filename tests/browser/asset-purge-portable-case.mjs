@@ -40,7 +40,8 @@ const keepMixed=row('qa-retained-mixed','Retained mixed-case HTML',mixed(b),{tra
 const goneLower=row('qa-trashed-lower','Trash shared lowercase',lower(a)+lower(b),{trash:3})
 const goneUpper=row('qa-trashed-upper','Trash unique uppercase',upper(c),{trash:3})
 const rows=[keepUpper,keepMixed,goneLower,goneUpper]
-const base64='UklGRhwAAABXRUJQVlA4TA8AAAAvAAAAAAfQ//73v/+BiOh/AAA='
+// Valid 1×1 lossless WebP, RGB(37,79,127), generated offline.
+const base64='UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQp5b0r/+BiOh/AAA='
 let browser,context
 try{
  browser=await chromium.launch({headless:true})
@@ -48,6 +49,8 @@ try{
  const page=await context.newPage();page.setDefaultTimeout(45000)
  await page.goto(url);await desktop(page).waitFor()
  await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000})
+ const originalDecode=await page.evaluate(async base64=>{const bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:'image/webp'}));try{const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;const ctx=canvas.getContext('2d');ctx.drawImage(bitmap,0,0);return {width:bitmap.width,height:bitmap.height,rgba:[...ctx.getImageData(0,0,1,1).data]}}finally{bitmap.close()}},base64)
+ assert.deepEqual(originalDecode,{width:1,height:1,rgba:[37,79,127,255]},'Synthetic fixture must decode before any app operation')
  // ONLY the initial synthetic legacy rows are seeded. Normal editors normalize
  // attribute casing; portable import deliberately preserves historical raw HTML.
  // No direct writes occur after this seed; export/import/replace/purge/restore
