@@ -17,13 +17,23 @@ const url='http://127.0.0.1:'+server.address().port+'/'
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const snap=async(page,name)=>{if(screens){await mkdir(screens,{recursive:true});await page.screenshot({path:join(screens,name+'.png')})}}
 const box=async l=>{const r=await l.boundingBox();assert.ok(r);return r}
+// Playwright's native mobile bounding box can round one visual coordinate
+// by half a CSS pixel after a touch/screenshot (CI measured y=3.5 then 3).
+// Verify exact DOM layout relative to the fixed Island host and its computed
+// anchor, plus the real visual hit extent. Only subpixel coordinate rounding
+// is tolerated; a changed size, host anchor, or local layout still fails.
+const fixedLayout=async pill=>pill.evaluate(el=>{const r=el.getBoundingClientRect(),host=el.closest('.dynamic-island'),h=host.getBoundingClientRect(),s=getComputedStyle(host),p=getComputedStyle(el,'::before'),b=getComputedStyle(el),inset=p.position==='absolute'&&p.content!=='none'&&p.content!=='normal',hit=y=>el.contains(document.elementFromPoint(r.x+r.width/2,y));return {localX:r.x-h.x,localY:r.y-h.y,width:r.width,height:r.height,hostWidth:h.width,hostHeight:h.height,top:s.top,left:s.left,position:s.position,transform:s.transform,paintHeight:inset?r.height-parseFloat(p.top)-parseFloat(p.bottom):r.height,paintColor:inset?p.backgroundColor:b.backgroundColor,paintRadius:inset?p.borderTopLeftRadius:b.borderTopLeftRadius,hitTop:hit(r.y+2),hitCenter:hit(r.y+r.height/2),hitBottom:hit(r.bottom-2)}})
+function assertVisualStable(actual,expected){
+ assert.deepEqual({x:actual.x,width:actual.width,height:actual.height},{x:expected.x,width:expected.width,height:expected.height},'Island hit size or horizontal anchor changed during idle animation')
+ assert.ok(Math.abs(actual.y-expected.y)<=.5,'Island position changed beyond native half-pixel quantization: '+JSON.stringify({actual,expected}))
+}
 // Actual rendered-pixel motion (not mere expression names). Reopening the
 // pill remounts a fresh face; motion inside its first calm frame must begin
 // before 1 second, independently of the 30 semantic expression timer.
 async function assertLively(page,pill,face,activation,tag){
  await activation();await page.getByRole('region',{name:'Activity and focus timer'}).waitFor();await activation();await face.waitFor()
  await page.waitForFunction(()=>document.querySelector('.island-idle-cat')?.dataset.motion==='running')
- const initial=await box(pill),start=await face.evaluate(()=>performance.now()),samples=[]
+ const initial=await box(pill),layout=await fixedLayout(pill),start=await face.evaluate(()=>performance.now()),samples=[]
  while(true){
   const elapsed=await face.evaluate(()=>performance.now()-0)-start;if(elapsed>=940)break
   const state=await face.evaluate(el=>{const eye=el.querySelector('.island-cat-blink-eye'),move=el.querySelector('.island-cat-pupil-motion');return{expression:el.dataset.expression,shape:eye?getComputedStyle(eye).transform:'none',glance:move?getComputedStyle(move).transform:'none',animations:el.getAnimations({subtree:true}).filter(a=>a.playState==='running').length}})
@@ -40,7 +50,7 @@ async function assertLively(page,pill,face,activation,tag){
  assert.ok(delta>=4,'First calm frame must have visually measurable motion pixels: '+delta)
  if(screens){await mkdir(screens,{recursive:true});for(const [i,s] of stable.entries())await writeFile(join(screens,'idle-frame-'+tag+'-'+String(i).padStart(2,'0')+'-'+Math.round(s.elapsed)+'ms.png'),s.png)}
  const blink=await page.waitForFunction(()=>{const e=document.querySelector('.island-cat-blink-eye');return !!e&&new DOMMatrixReadOnly(getComputedStyle(e).transform).d<.4},undefined,{timeout:7000})
- assert.ok(blink);assert.deepEqual(await box(pill),initial)
+ assert.ok(blink);const finalLayout=await fixedLayout(pill),finalVisual=await box(pill);assert.ok(layout.hitTop&&layout.hitCenter&&layout.hitBottom&&finalLayout.hitTop&&finalLayout.hitCenter&&finalLayout.hitBottom,'Idle Island must retain all three actual hit points');assert.deepEqual(finalLayout,layout,'Island fixed DOM geometry/anchor/paint changed during calm/blink');assertVisualStable(finalVisual,initial);console.log('IDLE_GEOMETRY_NATIVE '+JSON.stringify({tag,initial,finalVisual,layout,finalLayout}))
  await snap(page,'idle-lively-'+tag)
  console.log('IDLE_LIVELY_NATIVE '+JSON.stringify({tag,firstChangedMs:Math.round(changed.elapsed),maxChangedPixels:delta,distinctCalmRasters:new Set(stable.map(s=>s.hash)).size,stablePill:initial,regularBlink:true,firstExpression:'calm'}))
 }
