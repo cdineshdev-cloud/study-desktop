@@ -49,7 +49,18 @@ try{
   assert.ok(tileBoxes.every(t=>t.width>=44&&t.height>=44),'Minimum touch targets')
   if(!baseline){
    assert.equal(rows.length,2);assert.equal(tileBoxes.filter(t=>Math.round(t.y)===rows[0]).length,3);assert.equal(tileBoxes.filter(t=>Math.round(t.y)===rows[1]).length,3)
-   assert.ok(await win.locator('.system-settings').evaluate(el=>el.scrollWidth<=el.clientWidth&&el.scrollHeight<=el.clientHeight),'Settings initial grid should fit without scrolling at target sizes')
+   const geometry=()=>win.locator('.system-settings').evaluate(el=>({scrollWidth:el.scrollWidth,clientWidth:el.clientWidth,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight,labels:[...el.querySelectorAll('.system-settings-label')].map(n=>({label:n.textContent,height:n.getBoundingClientRect().height,width:n.getBoundingClientRect().width}))}))
+   const initial=await geometry();console.log('SETTINGS_INITIAL_GEOMETRY '+JSON.stringify({width,height,...initial}))
+   assert.ok(initial.scrollWidth<=initial.clientWidth&&initial.scrollHeight<=initial.clientHeight,'Settings initial grid should fit without scrolling at target sizes')
+   if(!touch){
+    // Both longer settings labels may wrap on another host's fallback font.
+    // Reproduce the worst-case two-line geometry without changing production CSS.
+    const stress=await page.addStyleTag({content:'.system-settings-label{max-width:80px!important}'})
+    const wrapped=await geometry();console.log('SETTINGS_WRAPPED_GEOMETRY '+JSON.stringify({width,height,...wrapped}))
+    assert.ok(wrapped.labels.find(x=>x.label==='Backup & Restore').height>24&&wrapped.labels.find(x=>x.label==='Display & Offline').height>24,'Stress must make both long labels wrap')
+    assert.ok(wrapped.scrollWidth<=wrapped.clientWidth&&wrapped.scrollHeight<=wrapped.clientHeight,'Settings must fit with both long labels on two lines')
+    await stress.evaluate(el=>el.remove())
+   }
   }
   if(touch){assert.ok(first.width>=width-2&&first.height>=height-2,'Phone settings should fill viewport')}
   else if(!baseline){assert.equal(first.width,540);assert.equal(first.height,400)}

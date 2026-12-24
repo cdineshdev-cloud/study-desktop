@@ -383,6 +383,7 @@ function App(){
  const [flowOrigin,setFlowOrigin]=useState<FlowDocumentationRoute|null>(null)
  const [dockMenu,setDockMenu]=useState<DockMenuRequest|null>(null)
  const dockGesture=useRef<{id:number,x:number,y:number}|null>(null),suppressDockPointerClick=useRef(false)
+ const dockDismissTouch=useRef<{id:number,x:number,y:number,moved:boolean}|null>(null)
  // Opening the Dock unmounts its handle before the browser's compatibility
  // click. Consume that click even if it retargets to a newly exposed control.
  // A fresh physical press always starts a new sequence; keyboard clicks stay usable.
@@ -727,6 +728,24 @@ function App(){
   if(dy>=25&&dy>Math.abs(dx)*1.2){setDockOpen(true);return}
   if(Math.abs(dx)>=28&&Math.abs(dx)>Math.abs(dy)*1.2&&wins.length){const current=top||[...wins].sort((a,b)=>b.z-a.z)[0],index=wins.findIndex(w=>w.key===current?.key),next=wins[(index+(dx>0?1:-1)+wins.length)%wins.length];if(next)raise(next.key)}
  }
+ const hideDock=()=>{setDockOpen(false);requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock-trigger')?.focus({preventScroll:true}))}
+ // After a real swipe, Chromium can deliver a complete fresh touch on
+ // Hide without synthesizing a click. Dismiss on the button's own valid
+ // stationary touch release, retaining normal click/keyboard behavior for
+ // other pointers. Consume any resulting compatibility click if retargeted
+ // to the newly exposed handle. Movement/cancellation never dismisses.
+ const startDockDismiss=(e:React.PointerEvent<HTMLButtonElement>)=>{
+  if(e.pointerType!=='touch'||e.button!==0||e.isPrimary===false)return
+  dockDismissTouch.current={id:e.pointerId,x:e.clientX,y:e.clientY,moved:false}
+  try{e.currentTarget.setPointerCapture(e.pointerId)}catch{}
+ }
+ const moveDockDismiss=(e:React.PointerEvent<HTMLButtonElement>)=>{const g=dockDismissTouch.current;if(g?.id===e.pointerId&&Math.hypot(e.clientX-g.x,e.clientY-g.y)>12)g.moved=true}
+ const cancelDockDismiss=(e:React.PointerEvent<HTMLButtonElement>)=>{if(dockDismissTouch.current?.id===e.pointerId)dockDismissTouch.current=null}
+ const finishDockDismiss=(e:React.PointerEvent<HTMLButtonElement>)=>{
+  const g=dockDismissTouch.current;if(e.pointerType!=='touch'||!g||g.id!==e.pointerId)return
+  dockDismissTouch.current=null;suppressDockPointerClick.current=true;e.preventDefault()
+  if(!g.moved&&Math.hypot(e.clientX-g.x,e.clientY-g.y)<=12)hideDock()
+ }
  const dockCollapsible=phone||!!top?.p.max,dockShown=!dockCollapsible||dockOpen
  const closeDockMenu=(restoreFocus:boolean)=>{const anchor=dockMenu?.anchor;setDockMenu(null);if(restoreFocus&&anchor?.isConnected&&!anchor.closest('[hidden]'))anchor.focus({preventScroll:true})}
  const showDockMenu=useCallback((request:DockMenuRequest)=>{setDockOpen(true);setDockMenu(request)},[])
@@ -766,7 +785,7 @@ function App(){
  <div className="dock-items">
  {wins.map(w=>{const x=get(w.id),label=w.system??(x?displayFileName(x):'Desktop folder'),active=top?.key===w.key;return <DockItem key={w.key} windowKey={w.key} entryId={w.id} system={w.system} label={label} iconKey={iconVersion(x)} active={active} minimized={w.min} expanded={dockMenu?.key===w.key} mobile={phone} onRaise={raise} onFocus={focusActiveWindow} onMenu={showDockMenu}/>})}
  </div></nav>
- {dockShown&&phone&&<button type="button" className="dock-dismiss" aria-label="Hide open windows" title="Hide open windows" onClick={()=>{setDockOpen(false);requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock-trigger')?.focus({preventScroll:true}))}}><X/></button>}
+ {dockShown&&phone&&<button type="button" className="dock-dismiss" aria-label="Hide open windows" title="Hide open windows" onPointerDown={startDockDismiss} onPointerMove={moveDockDismiss} onPointerUp={finishDockDismiss} onPointerCancel={cancelDockDismiss} onLostPointerCapture={cancelDockDismiss} onClick={hideDock}><X/></button>}
  {phone&&!dockShown&&<button ref={dockHandleRef} id="dock-trigger" type="button" aria-label="Show open windows" aria-description="Swipe up to open the Dock; swipe left or right to switch windows" title="Show open windows" aria-expanded={false} aria-controls="dock" onPointerDown={startDockGesture} onPointerUp={finishDockGesture} onPointerCancel={cancelDockGesture} onLostPointerCapture={cancelDockGesture} onClick={e=>{setDockOpen(true);if(e.detail===0)requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock .dock-items button')?.focus({preventScroll:true}))}}><span className="dock-handle-dash" aria-hidden="true"/></button>}
  {dockCollapsible&&!phone&&!dockShown&&<button id="dock-trigger" type="button" aria-label="Show open windows" title="Show open windows" aria-expanded={false} aria-controls="dock" onClick={e=>{setDockOpen(true);if(e.detail===0)requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock .dock-items button')?.focus({preventScroll:true}))}}><Layers3 aria-hidden="true"/><span>{wins.length}</span></button>}
 
