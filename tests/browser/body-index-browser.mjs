@@ -51,7 +51,7 @@ try{
  await search('bodytoken-'+pad(Math.floor(n/2)),['Open '+name(Math.floor(n/2))]);const build=await warm()
  const beginCapture=()=>page.evaluate(()=>Object.assign(window.__bodyProbe,{capture:true,gets:0,scans:0,maxTxGets:0,maxGetAll:0}))
  const endCapture=()=>page.evaluate(()=>{const p=window.__bodyProbe;p.capture=false;return {gets:p.gets,scans:p.scans,maxTxGets:p.maxTxGets,maxGetAll:p.maxGetAll}})
- await beginCapture();await search('குறிப்பு-'+pad(Math.floor(n/2)+11),['Open '+name(Math.floor(n/2)+11)]);const reads=await endCapture();assert.equal(reads.scans,0,'Warm selective query unexpectedly full-scanned');assert.ok(reads.gets>0&&reads.maxTxGets<=32,'Durable candidate reads not bounded')
+ await beginCapture();await search('குறிப்பு-'+pad(Math.floor(n/2)+11),['Open '+name(Math.floor(n/2)+11)]);const reads=await endCapture();assert.equal(reads.scans,0,'Warm selective query unexpectedly full-scanned');assert.ok(reads.gets>0&&reads.maxTxGets<=32,'Durable candidate reads not bounded');assert.ok(reads.gets<=4,'Intersected rare trigrams should leave only the exact fixture match and uncovered rows')
  const candidateReply=await page.evaluate(()=>window.__bodyProbe.events.findLast(e=>e.kind==='reply'&&e.operation==='query'&&Array.isArray(e.result)));assert.ok(candidateReply?.result.includes('qa-row-'+pad(Math.floor(n/2)+11)))
  await search('Cafe\u0301 & selective',['Open Mutable QA']);await search('oversized-only',['Open Oversized QA']);await search('hidden-only',[])
  await input.fill('pageprobe');const seen=[];for(let i=0;i<5;i++){seen.push(...await complete('pageprobe'));const more=btn(page,'More search results');if(!await more.count())break;await more.click()}
