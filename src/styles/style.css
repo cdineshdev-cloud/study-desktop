@@ -1250,10 +1250,15 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 @media(max-width:650px),(max-height:480px) and (pointer:coarse){
  #dock-shell.mobile-dock{bottom:calc(2px + var(--safe-bottom));width:auto;max-width:calc(100% - 12px - var(--safe-left) - var(--safe-right));gap:0}
  #dock-shell.mobile-dock:has(#dock:not([hidden])){bottom:calc(8px + var(--safe-bottom))}
+ /* The collapsed mobile Dock reserves this same 44px-high strip already.
+    Make only that safe usable-width strip a gesture surface; no extra
+    overlap with content, no change to the expanded capsule or desktop. */
+ #dock-shell.mobile-dock:has(>#dock[hidden]){width:calc(100% - 12px - var(--safe-left) - var(--safe-right))}
+
  #dock-shell.mobile-dock #dock{width:max-content;max-width:min(440px,calc(100vw - var(--safe-left) - var(--safe-right) - 12px));padding:5px 7px 7px;gap:3px;border-radius:18px}
  #dock-shell.mobile-dock #dock .dock-items{display:flex;grid-template-columns:none;gap:3px;overflow-x:auto;overflow-y:hidden;max-width:100%;padding:2px;overscroll-behavior-x:contain;scrollbar-width:none}
  #dock-shell.mobile-dock #dock .dock-items>button{width:54px;min-width:54px;max-width:54px;min-height:58px;padding:3px 2px 8px;flex:0 0 54px}
- #dock-shell.mobile-dock #dock-trigger{width:70px;min-width:70px;height:44px;min-height:44px;padding:0;border:0;box-shadow:none;background:transparent;color:inherit;display:grid;place-items:end center;touch-action:none;user-select:none}
+ #dock-shell.mobile-dock #dock-trigger{width:100%;min-width:70px;height:44px;min-height:44px;padding:0;border:0;box-shadow:none;background:transparent;color:inherit;display:grid;place-items:end center;touch-action:none;user-select:none}
  #dock-shell.mobile-dock #dock-trigger .dock-handle-dash{display:block;width:40px;height:4px;min-height:4px;margin-bottom:6px;border-radius:999px;background:var(--ink);opacity:0;animation:dock-cue 3s ease-out}
  #dock-shell.mobile-dock #dock-trigger:is(:focus-visible,:active) .dock-handle-dash{opacity:.75;animation:none}
  #dock-shell.mobile-dock #dock-trigger:focus-visible{outline:2px solid var(--blue);outline-offset:-7px}
@@ -2771,6 +2776,16 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
    Desktop Dock and all other editors are untouched. */
 @media (max-width:650px),(max-height:480px) and (pointer:coarse){
  .window .finder-window.panel{padding-bottom:56px}
+ /* A full-width band cannot float over a side-aligned sticky Save or
+    Cancel control. Reserve a fixed clearance for windows without their own dock-safe
+    scrolling padding, in BOTH Dock states. Immersive cards stay unchanged. */
+ #root:has(>#dock-shell.mobile-dock) .window:not(:has(.finder-window.panel,.deck-full,.study-collection-editor,.sticky-collection-form,.system-settings)){padding-bottom:calc(64px + var(--safe-bottom))}
+ /* Legacy manual editing uses a sticky bottom bar. Keep its status above
+    the two left-aligned controls, clear of the existing right-corner Island. */
+ #root:has(>#dock-shell.mobile-dock) .window .legacy-manual-actions{justify-content:flex-start}
+ #root:has(>#dock-shell.mobile-dock) .window .legacy-manual-actions>span{flex:1 0 100%;margin-inline-end:0}
+ #root:has(>#dock-shell.mobile-dock) .window .legacy-manual-actions button{min-height:44px}
+
  #root:has(.window.active:not([hidden]) .finder-window.panel) #dock-shell.mobile-dock:has(>#dock:not([hidden])){padding-block:1px}
  #root:has(.window.active:not([hidden]) .finder-window.panel) #dock-shell.mobile-dock #dock .dock-items{padding-block:0}
  #root:has(.window.active:not([hidden]) .finder-window.panel) #dock-shell.mobile-dock #dock-trigger{place-items:start center}

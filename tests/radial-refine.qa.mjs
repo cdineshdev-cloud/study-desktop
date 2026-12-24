@@ -72,6 +72,11 @@ try{
  module=await import(pathToFileURL(target).href)
 
  phoneMode=true;set('innerWidth',390);set('innerHeight',844);window.innerWidth=390;window.innerHeight=844;window.dispatchEvent(new Event('resize'))
+ // JSDOM has no CSS layout; the actual mobile geometry is independently
+ // verified in native radial-layout. Give the synthetic handle its normal
+ // safe-area rectangle so center-vs-side touch routing is meaningful here.
+ const getRect=dom.window.HTMLElement.prototype.getBoundingClientRect
+ dom.window.HTMLElement.prototype.getBoundingClientRect=function(){return this.id==='dock-trigger'?new DOMRect(6,794,378,44):getRect.call(this)}
  const dock=()=>document.querySelector('#dock'),dash=()=>document.querySelector('#dock-trigger'),windows=()=>[...document.querySelectorAll('section[data-win]')]
  const open=async()=>{if(dock()?.hidden){await sleep(520);await click('Show open windows');await until(()=>!dock().hidden,'dock open')}}
  const synth=(el,type,x,y,id=7)=>{const ev=new MouseEvent(type,{bubbles:true,cancelable:true,clientX:x,clientY:y,button:0});Object.defineProperty(ev,'pointerId',{value:id});Object.defineProperty(ev,'pointerType',{value:'touch'});el.dispatchEvent(ev)}
