@@ -211,11 +211,11 @@ export default function NotesCollection({id,childId,onOpenChild,onOpenFile,activ
    // can still land while the immutable save snapshot is being committed.
    // Retain it against the committed row, not the stale pre-save base.
    const pending=editRef.current
-   if(pending&&pending.html!==latest.html){
+   if(pending&&(pending.html!==latest.html||pending.row.name!==latest.row.name||(pending.row.label??'')!==(latest.row.label??''))){
     const savedMedia=document.createElement('template');savedMedia.innerHTML=row.html??''
     const assets=new Map(pending.assets)
     for(const figure of savedMedia.content.querySelectorAll<HTMLElement>('figure[data-asset]'))assets.delete(figure.dataset.asset!)
-    const rebased={...pending,base:row,row:{...row},assets,queued:[],reservation:undefined}
+    const rebased={...pending,base:row,row:{...row,name:pending.row.name,label:pending.row.label},assets,queued:[],reservation:undefined}
     if(recoveryClean)beginJournal()
     update(rebased)
     setError('Earlier changes saved locally. Newer changes remain unsaved; choose Save again.')

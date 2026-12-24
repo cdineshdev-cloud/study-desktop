@@ -3,12 +3,14 @@ type Job={id:number;kind:'ready'|'compress'|'decompress';bytes?:Uint8Array<Array
 type Response={id:number;ok:true;bytes?:Uint8Array<ArrayBuffer>}|{id:number;ok:false;error:string}
 const scope=globalThis as typeof globalThis&{onmessage:((event:MessageEvent<Job>)=>void)|null;postMessage:(r:Response,transfer?:Transferable[])=>void}
 let queue=Promise.resolve()
+let codecPromise:Promise<Awaited<ReturnType<(typeof import('@hpcc-js/wasm-zstd'))['Zstd']['load']>>>|null=null
+const loadCodec=()=>codecPromise??(codecPromise=import('@hpcc-js/wasm-zstd').then(({Zstd})=>Zstd.load()).catch(e=>{codecPromise=null;throw e}))
 scope.onmessage=event=>{
  const job=event.data
  if(!job||!Number.isSafeInteger(job.id))return
  queue=queue.then(async()=>{
   try{
-   const {Zstd}=await import('@hpcc-js/wasm-zstd'),codec=await Zstd.load()
+   const codec=await loadCodec()
    if(job.kind==='ready'){scope.postMessage({id:job.id,ok:true});return}
    if(!(job.bytes instanceof Uint8Array)||job.bytes.length===0||job.bytes.length>CHUNK+65536)throw Error('Invalid backup worker input')
    let result:Uint8Array

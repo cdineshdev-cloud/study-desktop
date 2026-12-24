@@ -26,12 +26,15 @@ export function desktopGridShape(el:HTMLElement){
  const row=Number.parseFloat(css.gridTemplateRows)||Number.parseFloat(css.gridAutoRows)
  const gapX=length(css.columnGap),gapY=length(css.rowGap),total=widths.reduce((s,n)=>s+n,0)+Math.max(0,widths.length-1)*gapX
  if(!widths.length||!Number.isFinite(row)||row<=0)return null
- const left=rect.right-length(css.paddingRight)-total,top=rect.top+length(css.paddingTop)
- return {widths,row,gapX,gapY,left,top,rect}
+ const padL=length(css.paddingLeft),padR=length(css.paddingRight),innerW=Math.max(0,rect.width-padL-padR)
+ const justify=(css.justifyContent||'').trim()
+ const left=justify.includes('center')?rect.left+padL+Math.max(0,(innerW-total)/2):justify.includes('start')?rect.left+padL:rect.right-padR-total
+ const top=rect.top+length(css.paddingTop)
+ return {widths,row,gapX,gapY,left,right:rect.right-padR,top,rect}
 }
 export function desktopSlotAt(shape:NonNullable<ReturnType<typeof desktopGridShape>>,x:number,y:number,limit=DESKTOP_SLOT_LIMIT){
- const {widths,row,gapX,gapY,left,top,rect}=shape
- if(x<rect.left||x>=rect.right||y<top||y>=rect.bottom)return null
+ const {widths,row,gapX,gapY,left,right,top,rect}=shape
+ if(x<left||x>=right||y<top||y>=rect.bottom)return null
  let col=0,edge=left
  while(col<widths.length-1&&x>=edge+widths[col]+gapX/2){edge+=widths[col]+gapX;col++}
  const r=Math.max(0,Math.floor((y-top+gapY/2)/(row+gapY))),slot=r*widths.length+col

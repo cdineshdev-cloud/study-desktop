@@ -82,7 +82,7 @@ async function installVerified(cache){
       return;
     }catch{/* Fall back to verified original URLs, never trust mixed/unverified bytes. */}
   }
-  await fill(cache,assets);
+  await fill(cache,await missing(cache));
 }
 async function shellStatus(){
   const cache=await caches.open(version), left=await missing(cache);
