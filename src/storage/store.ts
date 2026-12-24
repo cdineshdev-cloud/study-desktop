@@ -351,9 +351,13 @@ export async function searchCommittedPage(query:string,after:SearchCursor|null,l
 }
 /** Session-only optional body accelerator. The existing cursor is always the fallback; no derived bytes are stored in library or backup. */
 type BodyReady={workspace:WorkspaceDb,scope:string|null,version:number}
+// One bounded continuation list (<=2048 IDs); never reuse it for a new
+// search or after a revision, write, worker, or library change.
+type BodyContinuation={ready:BodyReady,query:string,revision:number,serial:number,cursor:SearchCursor,last:string,ids:string[]}
+let bodyContinuation:BodyContinuation|undefined
 let bodyReady:BodyReady|undefined,bodyBuildTimer=0,bodyBuilding:symbol|undefined,bodyFailedRevision=-1
 const bodyDirty=new Set<string>()
-function stopBodyIndex(){clearTimeout(bodyBuildTimer);bodyBuildTimer=0;bodyReady=undefined;bodyBuilding=undefined;bodyDirty.clear();dropBodyWorker()}
+function stopBodyIndex(){clearTimeout(bodyBuildTimer);bodyBuildTimer=0;bodyReady=undefined;bodyContinuation=undefined;bodyBuilding=undefined;bodyDirty.clear();dropBodyWorker()}
 function bodyIdle(){try{return locked&&!restoring&&!portableFreeze&&!queued&&!pending&&selectionRaw()===activeSelectionRaw}catch{return false}}
 function bodyBuildAllowed(){try{return typeof Worker==='function'&&bodyIndexCapabilityAllows(items.size,(navigator as Navigator & {deviceMemory?:number}).deviceMemory,navigator.hardwareConcurrency,document.visibilityState==='visible')}catch{return false}}
 function scheduleBodyIndex(){
@@ -386,7 +390,12 @@ export async function searchSelectiveCommittedPage(query:string,after:SearchCurs
  if(after&&(after.query!==q||after.revision!==revision||typeof after.last!=='string'))return fallback()
  const valid=()=>!signal?.aborted&&bodyIdle()&&bodyReady===ready&&ready.version===bodyWorkerVersion()&&db===ready.workspace&&activeSelectionRaw===ready.scope&&queryRevision===revision&&serial===bodyWriteSerial
  try{
-  const ids=await queryBodyWorker(q,[...bodyDirty],signal);if(!ids||!valid())return fallback()
+  // Consume a preceding selective page's bounded candidate IDs only on
+  // its exact cursor. Avoid decoding/sorting/IPC of the same candidate set
+  // for every page, while preserving all durable per-row verification.
+  const cached=bodyContinuation;bodyContinuation=undefined
+  const reuse=after&&cached&&cached.ready===ready&&cached.query===q&&cached.revision===revision&&cached.serial===serial&&cached.cursor===after&&cached.last===after.last
+  const ids=reuse?cached.ids:await queryBodyWorker(q,[...bodyDirty],signal);if(!ids||!valid())return fallback()
   const candidates=ids.filter(id=>after===null||id>after.last)
   const rows:Entry[]=[],visible=searchVisibleMemo();let scanned=0,last=after?.last
   const units=(x:Entry)=>{let sum=128;for(const k in x){const v=x[k as keyof Entry];if(typeof v==='string')sum+=v.length;else if(v!==null&&typeof v==='object')return Infinity}return sum}
@@ -408,7 +417,9 @@ export async function searchSelectiveCommittedPage(query:string,after:SearchCurs
    }
   }
   if(!valid())return fallback()
-  return {rows,next:scanned<candidates.length&&last!==undefined?{query:q,last,revision}:null,scanned}
+  const next=scanned<candidates.length&&last!==undefined?{query:q,last,revision}:null
+  if(next)bodyContinuation={ready,query:q,revision,serial,cursor:next,last:next.last,ids}
+  return {rows,next,scanned}
  }catch{return fallback()}
 }
 
