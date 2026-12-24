@@ -70,7 +70,7 @@ async function closeActive(){const a=await until(active,'active window');await c
 async function backupPanel(){await click('Desktop actions');await menu('Backup & Restore');await until(dialog,'backup panel')}
 
 try{
- await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
+ await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export {suppressDirectTouchClick} from './src/desktop/finder';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href)
  await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'desktop ready')
  const folder=module.fresh('folder','','Touch QA');await module.put(folder)
@@ -78,6 +78,39 @@ try{
  assert.ok(tile.closest('.desktop-slot-grid'),'Manual desktop slot grid precondition')
  let hit=tile;document.elementFromPoint=()=>hit
  const ptr=(type,id,x=50,y=90,ctrlKey=false)=>{const ev=new MouseEvent(type,{bubbles:true,cancelable:true,clientX:x,clientY:y,button:0,ctrlKey});Object.defineProperties(ev,{pointerType:{value:'touch'},pointerId:{value:id},isPrimary:{value:true}});tile.dispatchEvent(ev)}
+ await test('Document-capture guard consumes trusted same-point compatibility mouse click only until a new pointer gesture',async()=>{
+  // JSDOM cannot generate trusted DOM input. Observe the actual guard's
+  // registration/removal and invoke its click listener with event-shaped
+  // inputs to exercise native trust classification independently. Real
+  // trusted WebKit input is covered by desktop-touch-activation.mjs.
+  const add=document.addEventListener,remove=document.removeEventListener
+  const capture=new Set()
+  document.addEventListener=function(type,listener,options){if(type==='click'&&options===true)capture.add(listener);return add.call(this,type,listener,options)}
+  document.removeEventListener=function(type,listener,options){if(type==='click'&&options===true)capture.delete(listener);return remove.call(this,type,listener,options)}
+  const arm=(trusted=true)=>module.suppressDirectTouchClick({nativeEvent:{isTrusted:trusted},pointerType:'touch',clientX:148,clientY:132})
+  const click=(overrides={})=>{
+   const result={prevented:false,stopped:false},event={isTrusted:true,pointerType:'mouse',detail:1,button:0,clientX:148,clientY:132,preventDefault(){result.prevented=true},stopImmediatePropagation(){result.stopped=true},...overrides}
+   for(const listener of [...capture])listener(event)
+   return result
+  }
+  try{
+   arm(false);assert.equal(capture.size,0,'synthetic touch must not arm a native guard')
+   arm();assert.equal(capture.size,1)
+   assert.deepEqual(click({detail:0}),{prevented:false,stopped:false},'keyboard click must be untouched')
+   assert.deepEqual(click({isTrusted:false}),{prevented:false,stopped:false},'untrusted click must be untouched')
+   assert.deepEqual(click({clientX:200}),{prevented:false,stopped:false},'nonmatching coordinates must be untouched')
+   assert.deepEqual(click(),{prevented:true,stopped:true},'trusted WebKit compatibility mouse click must be suppressed')
+   assert.equal(capture.size,0,'guard must be single-use')
+   arm();document.dispatchEvent(new MouseEvent('pointerdown',{bubbles:true,clientX:148,clientY:132}))
+   assert.equal(capture.size,0,'fresh pointerdown clears guard before an intentional mouse click')
+   assert.deepEqual(click(),{prevented:false,stopped:false})
+   arm();document.dispatchEvent(new Event('pointercancel',{bubbles:true}))
+   assert.equal(capture.size,0,'pointer cancellation clears guard')
+  }finally{
+   document.dispatchEvent(new Event('pointercancel',{bubbles:true}))
+   document.addEventListener=add;document.removeEventListener=remove
+  }
+ })
  await test('A short fresh touch opens from pointerup even with no compatibility click',async()=>{
   ptr('pointerdown',1);ptr('pointerup',1)
   await until(()=>active()?.dataset.entryId===folder.id,'short touch activation',3000)

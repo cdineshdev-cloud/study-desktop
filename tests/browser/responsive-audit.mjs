@@ -1,6 +1,7 @@
 import {openDesktopActions} from '../desktop-actions-helper.mjs'
 import {legacyCommitted,saveLegacyDraft} from './manual-legacy-save.mjs'
 import {seedLegacyNote} from './legacy-note-fixture.mjs'
+import {selectAllRichText} from './native-editor-selection.mjs'
 /** Actual browser-engine responsive/keyboard smoke with synthetic data and isolated
  * browser contexts. Viewport/touch/safe-area emulation is not physical-device QA.
  * Intentional inner scrollers (Finder grid, editor toolbar, Dock) are allowed;
@@ -14,6 +15,9 @@ const require=createRequire(import.meta.url)
 const playwright=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
 const engine=process.env.STUDY_RESPONSIVE_ENGINE||'chromium'
 assert.ok(['chromium','firefox','webkit'].includes(engine),'Unsupported responsive engine')
+const diagnoseTouch=process.env.STUDY_RESPONSIVE_TOUCH_DIAGNOSTIC==='1'
+const viewportOnly=process.env.STUDY_RESPONSIVE_WEBKIT_VIEWPORT_ONLY==='1'
+assert.ok(!viewportOnly||engine==='webkit','Viewport-only alternate input is restricted to WebKit diagnostics')
 const widths=[320,360,375,390,414,430,600,768,820,1024,1280,1440,1920,2560]
 const requested=(process.env.STUDY_RESPONSIVE_WIDTHS||widths.join(',')).split(',').map(Number)
 assert.ok(requested.length&&requested.every(x=>widths.includes(x)),'Only requested viewport widths are supported')
@@ -82,7 +86,48 @@ async function create(page,kind,name,root=false){
  await dialog.locator('input[name=name]').fill(name)
  await click(dialog,'Create');await dialog.waitFor({state:'hidden'})
 }
-async function openTile(scope,name,touch){const l=btn(scope,name);await reach(l,name);if(touch)await l.tap();else await l.dblclick()}
+// Native-input observer only. Never dispatch synthetic events or change app
+// event handling, media queries, target geometry, pointer capture or defaults.
+async function observeInput(page){
+ await page.evaluate(()=>{
+  window.__responsiveInputObserver?.abort()
+  const observer=new AbortController()
+  window.__responsiveInputObserver=observer
+  window.__responsiveInput=[]
+  for(const kind of ['pointerdown','pointerup','pointercancel','gotpointercapture','lostpointercapture','touchstart','touchend','touchcancel','mousedown','mouseup','click','dblclick']){
+   document.addEventListener(kind,e=>{
+    const target=e.target?.closest?.('button')||e.target
+    window.__responsiveInput.push({type:e.type,trusted:e.isTrusted,pointerType:e.pointerType??null,button:e.button??null,detail:e.detail??null,defaultPrevented:e.defaultPrevented,target:target?.getAttribute?.('aria-label')||target?.id||target?.tagName,clientX:e.clientX??null,clientY:e.clientY??null})
+   },{capture:true,signal:observer.signal})
+  }
+ })
+}
+async function inputTrace(page){return page.evaluate(()=>window.__responsiveInput||[])}
+async function editorSelection(editor){
+ return editor.evaluate(el=>{
+  const selection=document.getSelection(),within=node=>!!node&&el.contains(node)
+  return {active:document.activeElement?.getAttribute('aria-label')||document.activeElement?.className||document.activeElement?.tagName,selection:selection?.toString()||'',anchorWithin:within(selection?.anchorNode),focusWithin:within(selection?.focusNode),anchorOffset:selection?.anchorOffset,focusOffset:selection?.focusOffset,isCollapsed:selection?.isCollapsed,html:el.innerHTML}
+ })
+}
+async function nativeTapProbe(context,width){
+ const probe=await context.newPage()
+ try{
+  await probe.setContent('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><button id="native-tap" style="width:160px;height:90px;margin:40px;touch-action:none">Tap</button>')
+  await observeInput(probe)
+  const target=probe.getByRole('button',{name:'Tap',exact:true})
+  await target.tap({timeout:5000})
+  // Record compatibility clicks that may be delayed by the engine.
+  await probe.waitForTimeout(500)
+  diag('native-plain-button-tap',{engine,width,trace:await inputTrace(probe)})
+ }catch(e){diag('native-plain-button-tap',{engine,width,error:String(e),trace:await inputTrace(probe).catch(()=>[])})}
+ finally{await probe.close()}
+}
+async function openTile(scope,name,input){
+ const l=btn(scope,name);await reach(l,name)
+ if(input==='tap')await l.tap()
+ else if(input==='keyboard')await l.press('Enter')
+ else await l.dblclick()
+}
 async function switchWindow(page,name,phone){
  const dock=page.locator('#dock')
  if(!await dock.isVisible())await click(page.locator('#dock-shell'),'Show open windows')
@@ -118,6 +163,7 @@ try{
   // Do not spoof pointer media or user agents to manufacture mobile coverage.
   const mobileEmulation=engine!=='firefox'&&touch
   const context=await browser.newContext({viewport:{width,height},...(engine==='firefox'?{}:{isMobile:touch}),hasTouch:touch,deviceScaleFactor:touch?2:1,reducedMotion:'reduce',serviceWorkers:'allow'})
+  if(diagnoseTouch&&touch)await nativeTapProbe(context,width)
   const page=await context.newPage();page.setDefaultTimeout(30000)
   const errors=[],unexpectedRequests=[],stages=[];let phase='launch',capabilities=null,tileInput=null
   page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{const u=new URL(r.url());if(/^https?:$/.test(u.protocol)&&(u.origin!==origin||!u.pathname.startsWith(prefix)))unexpectedRequests.push(r.url())})
@@ -130,7 +176,7 @@ try{
    // Preserve the Chromium/WebKit touch path. Firefox's engine may expose tap
    // events without coarse-pointer media; at tablet widths that implies the
    // application's intentionally different fine-pointer double-click contract.
-   tileInput=touch&&(engine!=='firefox'||phone||capabilities.coarse)?'tap':'double-click'
+   tileInput=viewportOnly&&touch?'keyboard':touch&&(engine!=='firefox'||phone||capabilities.coarse)?'tap':'double-click'
    diag('native-input-capabilities',{engine,width,mobileEmulation,touchConfigured:touch,tileInput,...capabilities})
    // Headless engines normally report zero env(safe-area-*) values. Exercise
    // CSS safe-area handling separately via synthetic custom property overrides.
@@ -138,14 +184,27 @@ try{
    if(inset)await page.evaluate(i=>{for(const [side,value] of Object.entries(i))document.documentElement.style.setProperty('--safe-'+side,value+'px')},inset)
    phase='desktop/Finder';await layout(page,'desktop')
    const folder='தமிழ் QA Folder '+width,note='தமிழ் note '+width,deck='QA deck '+width,question='தமிழ் question '+width,answer='தமிழ் answer '+width
-   await create(page,'Folder',folder,true);await openTile(page,folder+' — Folder',tileInput==='tap');let fw=await named(page,folder)
+   await create(page,'Folder',folder,true)
+   if(diagnoseTouch&&touch)await observeInput(page)
+   try{
+    await openTile(page,folder+' — Folder',tileInput)
+    await named(page,folder)
+   }finally{
+    if(diagnoseTouch&&touch)diag('actual-folder-tile-input',{engine,width,tileInput,trace:await inputTrace(page),activeWindow:await active(page).getAttribute('aria-label',{timeout:500}).catch(()=>null)})
+   }
+   let fw=active(page)
    await layout(page,'finder');await reach(btn(fw,'Create item'),'Finder New')
    await reach(fw.getByRole('textbox',{name:'Search this folder'}),'Finder search')
    phase='keyboard focus and modal';await keyboardMenu(page,fw)
    stages.push('desktop, Finder, keyboard menu and modal focus return')
    phase='editor/formatting';await create(page,'Note',note);let nw=await named(page,note)
    const editor=await wait(nw.locator('.editor.tiptap[contenteditable=true]'));const text='தமிழ் Café '+('LongUnbrokenStudyToken'.repeat(7))
-   const beforeLegacy=await legacyCommitted(nw);await editor.fill(text);await editor.press('Control+a');await click(nw,'Bold');await editor.locator('strong').waitFor();assert.equal((await editor.locator('strong').innerText()).trim(),text)
+   const beforeLegacy=await legacyCommitted(nw);await editor.fill(text)
+   diag('editor-after-native-select-all',{engine,width,...await selectAllRichText(editor,text)})
+   if(diagnoseTouch&&touch)await observeInput(page)
+   await click(nw,'Bold')
+   if(diagnoseTouch&&touch)diag('editor-after-bold',{engine,width,trace:await inputTrace(page),...await editorSelection(editor)})
+   await editor.locator('strong').waitFor();assert.equal((await editor.locator('strong').innerText()).trim(),text)
    await editor.blur();await saveLegacyDraft(nw,beforeLegacy)
    await layout(page,'rich-editor');await reach(btn(nw,'More formatting'),'More formatting')
    await click(nw,'More formatting');await reach(btn(nw,'Find and replace'),'Find and replace reachable in toolbar')
@@ -179,7 +238,7 @@ try{
    await layout(page,'flashcard-question')
    stages.push('reduced-motion flip with pointer and keyboard, answer not exposed early')
    assert.equal(errors.length,0,JSON.stringify(errors));assert.equal(unexpectedRequests.length,0,JSON.stringify(unexpectedRequests))
-   const result={engine,width,height,touch,phone,mobileEmulation,capabilities,tileInput,status:'PASS',syntheticSafeArea:inset,stages};results.push(result);console.log('RESPONSIVE_RESULT '+JSON.stringify(result))
+   const result={engine,width,height,touch,phone,mobileEmulation,capabilities,tileInput,status:'PASS',coverage:viewportOnly&&touch?'viewport-and-keyboard-not-touch':'standard',syntheticSafeArea:inset,stages};results.push(result);console.log('RESPONSIVE_RESULT '+JSON.stringify(result))
   }catch(e){
    const result={engine,width,height,touch,phone,mobileEmulation,capabilities,tileInput,status:'FAIL',phase,error:String(e?.stack||e),stages,errors,unexpectedRequests}
    results.push(result);console.log('RESPONSIVE_RESULT '+JSON.stringify(result))
@@ -188,6 +247,6 @@ try{
  }
 }finally{
  await browser?.close();await new Promise(resolve=>{server.close(resolve);server.closeAllConnections?.()})
- console.log('RESPONSIVE_MATRIX '+JSON.stringify({engine,results,disclaimer:'Actual headless browser; emulated viewports, configured touch, reduced motion and synthetic insets. Firefox isMobile is unsupported; reported media capabilities and actual tile input distinguish its coverage. No physical device, full WCAG audit, native install or swipe/long-press coverage claim.'},null,2))
+ console.log('RESPONSIVE_MATRIX '+JSON.stringify({engine,viewportOnly,results,disclaimer:'Actual headless browser; emulated viewports, configured touch, reduced motion and synthetic insets. Firefox isMobile is unsupported; reported media capabilities and actual tile input distinguish its coverage. No physical device, full WCAG audit, native install or swipe/long-press coverage claim.'},null,2))
  if(results.length!==requested.length||results.some(r=>r.status!=='PASS'))process.exitCode=1
 }
