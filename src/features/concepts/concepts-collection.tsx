@@ -1,3 +1,4 @@
+import {dictionaryStatus,dictionaryFailure,dictionaryDetails,DICTIONARY_DISCLOSURE} from '../../shared/dictionary-assist'
 import {useCollectionRecovery,CollectionRecoveryBanner,type RestoredCollectionDraft} from '../../recovery/collection-recovery'
 import {releaseRecoveryReservation} from '../../recovery/notes-recovery'
 import {CollectionExportButton} from '../../shared/collection-export-button'
@@ -9,11 +10,13 @@ import {fresh,get,kids,norm,title,toast,type Entry} from '../../storage/store'
 import {COLLECTION_NEW_ITEM} from '../../desktop/collection-routing'
 import {useStudyCollectionRows,useCollectionPager,useManualStudyDraft,type StudyCollectionProps} from '../../shared/collection-study-shared'
 import {lookupConcept,conceptPrompt,pronounceConcept,type ConceptLookup} from '../../shared/concept-assist'
+import {useFlashcardTurn} from '../../shared/flashcard-turn'
 import LazyOutletBoundary from '../../shared/lazy-outlet-boundary'
 const Editor=lazy(()=>import('../../shared/editor/editor'))
 const topicKey=(x:Entry)=>norm(x.label||'')
 function ConceptCard({entry,flash,onEdit,editDisabled=false}:{entry:Entry;flash:boolean;onEdit:()=>void;editDisabled?:boolean}){
- const [turned,setTurned]=useState(false)
+ const [requested,setTurned]=useState(false)
+ const turn=useFlashcardTurn(requested,flash),turned=turn.shown
  useEffect(()=>setTurned(false),[flash,entry.id])
  const memory=<div className="collection-memory"><strong>Memory trick</strong><p>{entry.trick||'No memory trick yet.'}</p></div>
  const details=<>{memory}{entry.answer&&<div><strong>Explanation</strong><p className="collection-prewrap">{entry.answer}</p></div>}{entry.html&&<div className="collection-extra"><strong>Extra details</strong><Rich html={entry.html}/></div>}</>
@@ -23,7 +26,7 @@ function ConceptCard({entry,flash,onEdit,editDisabled=false}:{entry:Entry;flash:
    <B label={'Pronounce '+title(entry)} disabled={!entry.name.trim()} on={()=>pronounceConcept(entry.name)}><Volume2/></B>
    <B label={'Edit '+title(entry)} disabled={editDisabled} on={onEdit}><Edit3/></B>
   </div></div>
-  {!flash?<h3><B label={'Open concept: '+title(entry)} cls="concept-title-edit" disabled={editDisabled} on={onEdit}>{title(entry)}</B></h3>:!turned?<h3>{title(entry)}</h3>:<div className="collection-answer">{memory}</div>}
+  {!flash?<h3><B label={'Open concept: '+title(entry)} cls="concept-title-edit" disabled={editDisabled} on={onEdit}>{title(entry)}</B></h3>:<div ref={turn.face} className="flashcard-motion-face collection-turn-face" data-side={turned?'answer':'question'}>{!turned?<h3>{title(entry)}</h3>:<div className="collection-answer">{memory}</div>}</div>}
   {!flash&&details}
   {flash&&<button type="button" className="collection-flip" aria-pressed={turned} aria-label={(turned?'Flip to concept: ':'Flip to details: ')+title(entry)} onClick={()=>setTurned(v=>!v)}><RotateCw size={16}/> Tap here to flip</button>}
  </article>
@@ -50,8 +53,8 @@ function ConceptEditor({owner,child,initialTopic,back,saved,recovered,onEditorOp
   const query=d.currentValue().name.trim();if(!query||query.length>80||lookupAbort.current||blocked)return
   const controller=new AbortController();lookupAbort.current=controller;setLooking(true);setLookup(null);setApplied(false);setLookupStatus('Looking up online…')
   const current=()=>mounted.current&&lookupAbort.current===controller&&d.currentValue().name.trim()===query,timer=window.setTimeout(()=>controller.abort(),8000)
-  try{const value=await lookupConcept(query,controller.signal);if(current()&&!controller.signal.aborted){setLookup(value);setLookupStatus('Dictionary suggestion (English). Add what you need to Extra. Nothing is saved yet.')}}
-  catch{if(current())setLookupStatus(controller.signal.aborted?'Dictionary request cancelled or timed out.':'Dictionary unavailable offline or for this text. You can keep editing.')}
+  try{const value=await lookupConcept(query,controller.signal);if(current()&&!controller.signal.aborted){setLookup(value);setLookupStatus(value.source?dictionaryStatus(value):'Dictionary suggestion (English). Add what you need to Extra. Nothing is saved yet.')}}
+  catch(e){if(current())setLookupStatus(dictionaryFailure(e,controller.signal.aborted))}
   finally{clearTimeout(timer);if(lookupAbort.current===controller){lookupAbort.current=null;if(mounted.current)setLooking(false)}}
  }
  async function copyPrompt(){
@@ -62,7 +65,7 @@ function ConceptEditor({owner,child,initialTopic,back,saved,recovered,onEditorOp
  function insertDetails(){
   if(!lookup||lookup.query!==d.currentValue().name.trim()||applied||blocked||!editorReady)return
   const surface=extra.current?.querySelector('.editor-surface');if(!surface)return
-  const rows=[{label:'Definition',text:lookup.definition},{label:'Examples',text:lookup.examples.join('\n')},{label:'Synonyms',text:lookup.synonyms.join(', ')},{label:'Antonyms',text:lookup.antonyms.join(', ')}].filter(r=>r.text)
+  const rows=dictionaryDetails(lookup)
   if(!surface.dispatchEvent(new CustomEvent('insert-study-dictionary',{detail:rows,cancelable:true})))setApplied(true)
  }
  function snippet(label:string){extra.current?.querySelector('.editor-surface')?.dispatchEvent(new CustomEvent('insert-study-snippet',{detail:label}))}
@@ -92,14 +95,14 @@ function ConceptEditor({owner,child,initialTopic,back,saved,recovered,onEditorOp
  d.saveAction.current=saveDraft
  return <section className="scroll collection-editor study-collection-editor">
   <header className="collection-editor-header"><B label="Back to concepts" disabled={blocked} on={d.cancel}><ArrowLeft/></B><h2>{child?'Edit concept':'Add concept'}</h2><span className="muted" role="status">{d.busy?'Saving…':d.dirty?'Unsaved changes':'Manual save'}</span></header>
-  <form ref={formRoot} onSubmit={e=>{e.preventDefault();if(!blocked)void saveDraft()}} className="collection-form">
+  <form ref={formRoot} onSubmit={e=>{e.preventDefault();if(!blocked)void saveDraft()}} onKeyDown={e=>{if((e.metaKey||e.ctrlKey)&&!e.altKey&&e.key.toLowerCase()==='s'){e.preventDefault();e.stopPropagation();if(!blocked&&editorReady)void saveDraft()}}} className="collection-form">
    <fieldset disabled={blocked}><label>Text<input ref={titleInput} aria-label="Concept text" autoFocus value={d.value.name} required maxLength={180} placeholder="Maintain business continuity" onChange={e=>changeText(e.target.value)}/></label>
    <label>Topic (optional)<input ref={topicInput} aria-label="Concept topic" value={d.value.label||''} maxLength={180} placeholder="Type a topic or leave blank" list={"concept-topics-"+owner} onChange={e=>d.change({label:e.target.value})}/><datalist id={'concept-topics-'+owner}>{topicOptions.map(t=><option key={t} value={t}/>)}</datalist></label>
    <div className="term-required"><label>Memory Trick <span aria-hidden="true">*</span><textarea ref={memoryInput} aria-label="Concept memory trick" required rows={3} value={d.value.trick||''} placeholder="A short memory hook" onChange={e=>d.change({trick:e.target.value})}/></label><small>This is the only answer on the flashcard.</small></div></fieldset>
-   <div className="term-lookup row"><B label="Look up (online)" disabled={!d.value.name.trim()||d.value.name.trim().length>80||looking||blocked} on={()=>void lookUp()}><BookOpen/> {looking?'Looking up…':'Look up (online)'}</B><B label="AI Prompt" disabled={!d.value.name.trim()||blocked} on={()=>void copyPrompt()}><Copy/> AI Prompt</B></div>
-   <small className="muted">Look up sends only the Text to the English dictionary service. AI Prompt copies locally.</small>
+   <div className="term-lookup row"><B label="Look up (online)" disabled={!d.value.name.trim()||d.value.name.trim().length>80||looking||blocked} on={()=>void lookUp()}><BookOpen/> {looking?'Looking up…':'Look up (online)'}</B>{looking&&<B label="Cancel dictionary lookup" on={()=>{lookupAbort.current?.abort()}}>Cancel lookup</B>}<B label="AI Prompt" disabled={!d.value.name.trim()||blocked} on={()=>void copyPrompt()}><Copy/> AI Prompt</B></div>
+   <small className="muted">{DICTIONARY_DISCLOSURE}</small>
    {lookupStatus&&<small role="status">{lookupStatus}</small>}
-   {lookup&&lookup.query===d.value.name.trim()&&<div className="term-lookup-result"><strong>{lookup.definition}</strong>{lookup.examples.length>0&&<p>Examples: {lookup.examples.join(' • ')}</p>}{lookup.synonyms.length>0&&<p>Synonyms: {lookup.synonyms.join(', ')}</p>}{lookup.antonyms.length>0&&<p>Antonyms: {lookup.antonyms.join(', ')}</p>}<B label="Add dictionary details to Extra" disabled={!editorReady||applied||blocked} on={insertDetails}>{applied?'Details added':'Add dictionary details to Extra'}</B></div>}
+   {lookup&&lookup.query===d.value.name.trim()&&<div className="term-lookup-result"><strong>{lookup.definition}</strong>{lookup.source&&<p className="muted"><a href={lookup.source.url} target="_blank" rel="noopener noreferrer">Source: Wiktionary contributors</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>; formatted as plain text.</p>}{lookup.examples.length>0&&<p>Examples: {lookup.examples.join(' • ')}</p>}{lookup.synonyms.length>0&&<p>Synonyms: {lookup.synonyms.join(', ')}</p>}{lookup.antonyms.length>0&&<p>Antonyms: {lookup.antonyms.join(', ')}</p>}<B label="Add dictionary details to Extra" disabled={!editorReady||applied||blocked} on={insertDetails}>{applied?'Details added':'Add dictionary details to Extra'}</B></div>}
    {copyStatus&&<small role="status" className="term-copy-status">{copyStatus}</small>}
    <p className="collection-extra-title">Extra details (rich text, links, images and attachments)</p>
    <div className="term-extra-chips row" aria-label="Insert into Extra">{['Definition','Examples','Synonyms','Antonyms'].map(label=><B key={label} label={'Insert '+label+' in Extra'} disabled={!editorReady||blocked} on={()=>snippet(label)}>{label}</B>)}</div>

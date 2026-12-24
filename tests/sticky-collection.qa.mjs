@@ -50,6 +50,14 @@ try{
  const rootA=await until(()=>document.querySelector('[data-collection="'+a.id+'"]'),'File A'),rootB=await until(()=>document.querySelector('[data-collection="'+b.id+'"]'),'File B')
  await click(rootA,'Add sticky')
  let e=await until(()=>rootA.querySelector('.sticky-collection-editor')?.editor,'TipTap A')
+ // The rich formatting panel can be taller than the narrow screen. Keep the
+ // real form submit/cancel controls outside its scrolling/stacking surface.
+ const form=rootA.querySelector('form.sticky-collection-form'),fields=form.querySelector('.sticky-collection-fields.scroll'),footer=form.querySelector('.sticky-collection-actions')
+ assert.ok(fields&&footer,'Sticky form requires distinct scrolling content and normal-flow action footer')
+ assert.equal(fields.parentElement,form);assert.equal(footer.parentElement,form)
+ assert.ok(fields.contains(rootA.querySelector('.sticky-rich-fieldset')))
+ assert.ok(!fields.contains(footer)&&footer.contains(form.querySelector('button[type=submit]')))
+
  e.commands.setContent('<p>தமிழ் <strong>memory</strong></p><p>Second line</p>')
  await pause(1500)
  assert.equal(s.kids(a.id).length,0);assert.equal(await s.db.entries.count(),2);assert.ok(s.unsaved(),'unsaved marker blocks backup')

@@ -131,12 +131,18 @@ function ThemeGallery(){
   </label>)}</div>
  </fieldset>
 }
+function AppearanceSliders(){
+ const [size,setSize]=useState(prefs.size),[gap,setGap]=useState(prefs.gap),[opacity,setOpacity]=useState(prefs.opacity)
+ return <>
+  <label><span className="appearance-range-head"><span>Icon size</span><output aria-live="off">{size} px</output></span><input type="range" name="size" min="45" max="100" value={size} aria-valuetext={size+' pixels'} onChange={e=>setSize(Number(e.target.value))}/></label>
+  <label><span className="appearance-range-head"><span>Grid spacing</span><output aria-live="off">{gap} px</output></span><input type="range" name="gap" min="4" max="28" value={gap} aria-valuetext={gap+' pixels'} onChange={e=>setGap(Number(e.target.value))}/></label>
+  <label><span className="appearance-range-head"><span>Window opacity</span><output aria-live="off">{opacity}%</output></span><input type="range" name="opacity" min="85" max="100" value={opacity} aria-valuetext={opacity+' percent'} onChange={e=>setOpacity(Number(e.target.value))}/></label>
+ </>
+}
 function preferences(){
  if(wallpaperUploadInProgress){toast('Wait for the current wallpaper to finish saving.');return}
  modal('Appearance',close=><><ThemeGallery/><section className="appearance-wallpapers" aria-label="Wallpapers"><WallpaperGallery/><div className="appearance-wallpaper-buttons"><WallpaperUploadButton close={close}/><SvgWallpaperButton close={close}/></div></section>
- <label>Icon size<input type="range" name="size" min="45" max="100" defaultValue={prefs.size}/></label>
- <label>Grid spacing<input type="range" name="gap" min="4" max="28" defaultValue={prefs.gap}/></label>
- <label>Window opacity<input type="range" name="opacity" min="85" max="100" defaultValue={prefs.opacity}/></label>
+ <AppearanceSliders/>
  <label className="row"><input type="checkbox" name="reduce" defaultChecked={prefs.reduce}/> Reduce motion</label><OfflinePreparationStatus/></>,'Apply',async f=>{if(wallpaperUploadInProgress)throw Error('Wait for the wallpaper to finish saving.');Object.assign(prefs,{theme:field(f,'theme'),wall:field(f,'wall'),size:Number(f.get('size')),gap:Number(f.get('gap')),opacity:Number(f.get('opacity')),reduce:f.has('reduce')});await setPrefs();appearance();changed()},false,'wallpaper-dialog')
 }
 let lastBackup:BackupReceipt|undefined
@@ -233,7 +239,7 @@ function spotlight(open:(id:string)=>void){
   },[query,revision,cursor])
   const shown=result?.query===query&&result.revision===revision&&result.cursor===cursor?result:null
   const render=(x:Entry)=><B key={x.id} cls="match" label={'Open '+displayFileName(x)} on={()=>{if(!get(x.id)||trashed(x.id)){toast('This item is no longer available.');return}close();open(x.id)}}><Icon x={x}/><span><strong>{displayFileName(x)}</strong><small>{displayPath(x.parentId)}</small></span></B>
-  return <><input type="search" autoFocus value={q} placeholder="Search folders and study files" aria-label="Search Study Desktop" onChange={e=>{setQ(e.target.value);setCursor(null)}}/><div id="results" data-search-complete={shown?.done?"true":"false"}>{shown?.pinned.map(render)}{shown?.rows.map(render)}
+  return <><input type="search" autoFocus value={q} placeholder="Search folders and study files" aria-label="Search Study Desktop" onChange={e=>{setQ(e.target.value);setCursor(null)}}/><div id="results" data-search-complete={shown?.done?"true":"false"} data-search-query={shown?.query}>{shown?.pinned.map(render)}{shown?.rows.map(render)}
    {query&&(!shown||!shown.done)&&<p className="muted" role="status">{shown?.pinned.length||shown?.rows.length?'Searching other records…':'Searching…'}</p>}{shown?.error&&<p role="alert">{shown.error} <button type="button" onClick={()=>setRevision(n=>n+1)}>Retry</button></p>}
    {shown?.done&&!shown.error&&!shown.rows.length&&!shown.pinned.length&&<p className="muted">{cursor?'No further matching items.':'No matching items.'}</p>}
    {shown?.done&&shown.next&&<B label="More search results" on={()=>setCursor(shown.next)}>More results</B>}{cursor&&shown?.done&&<B label="First search results" on={()=>setCursor(null)}>First results</B>}
@@ -477,6 +483,7 @@ function App(){
   const target=e.target instanceof Element?e.target:document.activeElement
   if(target?.closest('input,textarea,select,[contenteditable]:not([contenteditable=false]),[role="textbox"]'))return
   if((e.ctrlKey||e.metaKey)&&(e.key.toLowerCase()==='k'||e.code==='Space')){e.preventDefault();search()}
+  else if((e.ctrlKey||e.metaKey)&&e.key===','){e.preventDefault();preferences()}
  };window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key)},[ready,search])
  useEffect(()=>{if(!ready)return;setWins(a=>{const b=a.filter(w=>!w.id||(get(w.id)&&!trashed(w.id)));return a.length===b.length?a:b})},[tick,ready])
  const top=wins.filter(w=>!w.min).sort((a,b)=>b.z-a.z)[0]

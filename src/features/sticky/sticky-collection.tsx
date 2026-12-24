@@ -4,27 +4,60 @@ import {useChunkedCollectionFilter} from '../../shared/use-chunked-collection-fi
 import {saveCollectionItemWithProgress} from '../../shared/manual-save-progress'
 import {CollectionExportButton} from '../../shared/collection-export-button'
 import type {CollectionExportBuilder} from '../../shared/collection-export'
-import React,{useEffect,useMemo,useRef,useState} from 'react'
+import React,{lazy,Suspense,useEffect,useMemo,useRef,useState} from 'react'
 import {Bold,Italic,Underline,Highlighter,Plus,Search,StickyNote,Copy,Trash2,ChevronLeft,ChevronRight,ExternalLink,Link2} from 'lucide-react'
 import {Editor} from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import Highlight from '@tiptap/extension-highlight'
-import {type Entry,clean,get,kids,chain,norm,title,trashed,toast,fresh,transfer,patch,markDraftPending,markDraftSaved,stickyLinkedNoteId,linkedNote,linkedStickyRows} from '../../storage/store'
+import {type Entry,type Asset,db,clean,get,kids,chain,norm,title,trashed,toast,fresh,transfer,patch,markDraftPending,markDraftSaved,stickyLinkedNoteId,linkedNote,linkedStickyRows} from '../../storage/store'
 import {STICKY_LABEL,isSticky} from './sticky'
 import {OptionalStickyNoteLink} from './sticky-linked-picker'
 import {textOf,derivedTitle,showPaperTitle} from './sticky-text'
-import {B,modal} from '../../shared/common'
+import {B,modal,prepareStagedAttachment,rasterMime} from '../../shared/common'
 import {copyText,registerManualPasteTarget,notifyClipboardTarget} from '../../desktop/clipboard'
 import {registerCollectionGuard,registerCollectionDraftActions,notifyCollectionDraftActions,displayFileName,displayPath} from '../../desktop/collection-routing'
+const RichEditor=lazy(()=>import('../../shared/editor/editor'))
 export const colours=['yellow','pink','mint','blue','lavender'] as const
 const colour=(v?:string)=>colours.find(c=>c===v)||'yellow'
 const pageSize=48
 type Props={id:string;childId?:string;onOpenChild:(id?:string)=>void;onOpenFile?:(id:string)=>void;active?:boolean}
 type Form={original?:Entry;entry:Entry}
-function simpleHTML(html:string){
+function hasStickyContent(html:string){
  const t=document.createElement('template');t.innerHTML=html
- return Array.from(t.content.querySelectorAll('*')).every(el=>['P','BR','B','STRONG','I','EM','U','MARK'].includes(el.tagName)&&
-  Array.from(el.attributes).every(a=>el.tagName==='MARK'&&['style','data-color'].includes(a.name)))
+ return !!textOf(html).trim()||!!t.content.querySelector('figure[data-asset],figure[data-src],figure[data-flowchart]')
+}
+// Compact passive preview inside the card button. Do not nest media action
+// buttons or open external sources as part of rendering a paper card.
+function StickyPaperPreview({html}:{html:string}){
+ const host=useRef<HTMLDivElement>(null)
+ useEffect(()=>{
+  const root=host.current;if(!root)return
+  root.innerHTML=clean(html)
+  for(const a of root.querySelectorAll('a'))a.replaceWith(...a.childNodes)
+  for(const input of root.querySelectorAll('input'))input.replaceWith(document.createTextNode(input.type==='checkbox'?(input.checked?'☑ ':'☐ '):''))
+  let live=true,observer:IntersectionObserver|undefined
+  const urls:string[]=[]
+  const populate=()=>{observer?.disconnect()
+   for(const figure of root.querySelectorAll<HTMLElement>('figure[data-asset]')){
+    if(figure.dataset.media!=='image')continue
+    const id=figure.dataset.asset!,caption=figure.dataset.caption||''
+    void db.assets.get(id).then(async asset=>{
+     if(!live)return
+     if(!asset||!/^image\/(webp|png|jpeg|gif|avif|bmp)$/.test(asset.blob.type)||await rasterMime(asset.blob)!==asset.blob.type){if(live)figure.textContent='Image unavailable';return}
+     if(!live)return
+     const url=URL.createObjectURL(asset.blob);urls.push(url);const img=document.createElement('img')
+     img.alt=caption||asset.name;img.loading='lazy';img.decoding='async';img.onerror=()=>{if(live)figure.textContent='Image preview unavailable'};img.src=url
+     if(live)figure.replaceChildren(img)
+    }).catch(()=>{if(live)figure.textContent='Image unavailable'})
+   }
+  }
+  if(root.querySelector('figure[data-asset]')){
+   if(typeof IntersectionObserver==='undefined')populate()
+   else{observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting))populate()},{rootMargin:'200px'});observer.observe(root)}
+  }
+  return ()=>{live=false;observer?.disconnect();urls.forEach(url=>URL.revokeObjectURL(url))}
+ },[html])
+ return <div className="sticky-paper-preview" ref={host}/>
 }
 export function StickyFormat({initial,onChange,disabled,onReadHtml}:{initial:string;onChange:(html:string)=>void;disabled:boolean;onReadHtml?:(read:(()=>string)|undefined)=>void}){
  const host=useRef<HTMLDivElement>(null),editor=useRef<Editor|null>(null),change=useRef(onChange);change.current=onChange
@@ -52,14 +85,17 @@ const matchStickySearch=(x:Entry,q:string)=>norm(x.name+' '+textOf(x.html||'')+'
 const buildStickyExportRow:CollectionExportBuilder=async(row,{signal})=>{signal.throwIfAborted();const note=linkedNote(row),target=note?displayPath(note.id):stickyLinkedNoteId(row)?'Linked note unavailable':'Standalone';const date=new Date(row.updated);return {id:row.id,title:title(row),group:target,fields:[{label:'Linked note',value:target},{label:'Colour',value:row.color||'yellow'},{label:'Updated',value:Number.isFinite(date.getTime())?date.toLocaleString():'Unknown date'}],richHtml:row.html??''}}
 export default function StickyCollection({id,childId,onOpenChild,onOpenFile}:Props){
  const [revision,setRevision]=useState(0),[query,setQuery]=useState(''),[page,setPage]=useState(0),[form,setForm]=useState<Form|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('')
- const running=useRef(false),route=useRef<string|undefined>(undefined),formRef=useRef<Form|null>(null),dirtyRef=useRef(false),saveRef=useRef<()=>Promise<boolean>>(async()=>false)
+ const running=useRef(false),staged=useRef(new Map<string,Asset>()),attachmentBusyRef=useRef(false),readyRef=useRef(false),route=useRef<string|undefined>(undefined),formRef=useRef<Form|null>(null),dirtyRef=useRef(false),saveRef=useRef<()=>Promise<boolean>>(async()=>false)
+ const [editorReady,setEditorReady]=useState(false),[attachmentBusy,setAttachmentBusy]=useState(false)
+ const onEditorReady=(value:boolean)=>{readyRef.current=value;setEditorReady(value)}
+ const onAttachmentBusy=(value:boolean)=>{attachmentBusyRef.current=value;setAttachmentBusy(value)}
  const formRoot=useRef<HTMLFormElement>(null),titleInput=useRef<HTMLInputElement>(null),readHtml=useRef<(()=>string)|undefined>(undefined),normalizedInitial=useRef<string|undefined>(undefined)
  const bindEditorSnapshot=(reader:(()=>string)|undefined)=>{readHtml.current=reader;normalizedInitial.current=reader?.()}
  const recovery=useCollectionRecovery(id),blockedRecovery=!recovery.ready||!!recovery.offer||recovery.busy
  const journal=useRef<ReturnType<typeof createStudyRecoveryJournal>|null>(null),[recoveryStatus,setRecoveryStatus]=useState(''),mounted=useRef(true)
  function beginJournal(restored?:RestoredCollectionDraft){
   const owner=get(id);if(!owner)return false
-  try{journal.current=createStudyRecoveryJournal(id,owner,()=>{const f=formRef.current;return f&&dirtyRef.current?{base:f.original,row:f.entry,html:f.entry.html??'',assets:new Map(),queued:[]}:null},status=>{if(mounted.current)setRecoveryStatus(status)},restored?.revision,restored?.edit.reservation);recovery.editorOpened();return true}
+  try{journal.current=createStudyRecoveryJournal(id,owner,()=>{const f=formRef.current;return f&&dirtyRef.current?{base:f.original,row:f.entry,html:f.entry.html??'',assets:staged.current,queued:[]}:null},status=>{if(mounted.current)setRecoveryStatus(status)},restored?.revision,restored?.edit.reservation);recovery.editorOpened();return true}
   catch{if(restored)releaseRecoveryReservation(restored.edit);setRecoveryStatus('Recovery unavailable. Keep this tab open and Save.');return false}
  }
  async function finishJournal(){const current=journal.current;if(!current)return;if(current.hasAttempted())await current.finish();else current.abandon();if(journal.current===current)journal.current=null}
@@ -73,16 +109,17 @@ export default function StickyCollection({id,childId,onOpenChild,onOpenFile}:Pro
   if(blockedRecovery||route.current===childId)return
   route.current=childId;setError('');setRecoveryStatus('')
   const original=childId?liveChild(childId,id):undefined
-  const next=original?{original,entry:{...original}}:null;formRef.current=next;dirtyRef.current=false;setForm(next);notifyCollectionDraftActions(id);if(next)beginJournal()
+  const next=original?{original,entry:{...original}}:null;staged.current.clear();readyRef.current=false;setEditorReady(false);formRef.current=next;dirtyRef.current=false;setForm(next);notifyCollectionDraftActions(id);if(next)beginJournal()
   if(childId&&!original)setError('This sticky is unavailable. Return to the sticky list.')
  },[childId,id,blockedRecovery])
  const open=(x:Entry)=>{if(!blockedRecovery)onOpenChild(x.id)}
- const add=()=>{if(blockedRecovery||formRef.current)return;setError('');setRecoveryStatus('');const next={entry:{...fresh('note',id,''),label:STICKY_LABEL,html:'<p></p>',color:'yellow'}};formRef.current=next;dirtyRef.current=false;setForm(next);beginJournal();notifyCollectionDraftActions(id)}
+ const add=()=>{if(blockedRecovery||formRef.current)return;staged.current.clear();readyRef.current=false;setEditorReady(false);setError('');setRecoveryStatus('');const next={entry:{...fresh('note',id,''),label:STICKY_LABEL,html:'<p></p>',color:'yellow'}};formRef.current=next;dirtyRef.current=false;setForm(next);beginJournal();notifyCollectionDraftActions(id)}
  const update=(changes:Partial<Entry>)=>{const f=formRef.current;if(f&&Object.keys(changes).some(k=>!Object.is(f.entry[k as keyof Entry],changes[k as keyof Entry]))){markDraftPending(id);dirtyRef.current=true;const next={...f,entry:{...f.entry,...changes}};formRef.current=next;setForm(next);notifyCollectionDraftActions(id);journal.current?.schedule()}}
- const discard=()=>{const f=formRef.current;if(f&&dirtyRef.current)markDraftSaved(id);formRef.current=null;dirtyRef.current=false;setForm(null);setError('');setRecoveryStatus('');recovery.editorClosed();notifyCollectionDraftActions(id)}
+ const discard=()=>{staged.current.clear();readyRef.current=false;setEditorReady(false);const f=formRef.current;if(f&&dirtyRef.current)markDraftSaved(id);formRef.current=null;dirtyRef.current=false;setForm(null);setError('');setRecoveryStatus('');recovery.editorClosed();notifyCollectionDraftActions(id)}
  const finish=()=>{discard();route.current=childId;onOpenChild(undefined)}
  const canDiscard=async()=>{
   if(!formRef.current)return true
+  if(attachmentBusyRef.current){toast('Wait for the attachment to finish before leaving this sticky.');return false}
   if(running.current||dirtyRef.current&&!window.confirm('Discard this sticky draft?'))return false
   running.current=true;setBusy(true)
   try{await finishJournal();return true}catch{setError('Recovery could not be discarded. Keep this tab open and retry.');return false}
@@ -92,7 +129,8 @@ export default function StickyCollection({id,childId,onOpenChild,onOpenFile}:Pro
  useEffect(()=>registerCollectionGuard(id,{canLeave:async()=>{if(!await canDiscard())return false;discard();return true},handleBack:async()=>{if(!formRef.current&&!childId)return false;await cancel();return true}}),[id,childId,onOpenChild])
  function restoreSticky(restored:RestoredCollectionDraft){
   if(formRef.current||running.current){releaseRecoveryReservation(restored.edit);recovery.editorClosed();return}
-  if(!beginJournal(restored)){recovery.editorClosed();setError('Recovery could not be opened. Review it again.');return}
+  staged.current=new Map(restored.edit.assets);readyRef.current=false;setEditorReady(false)
+  if(!beginJournal(restored)){staged.current.clear();recovery.editorClosed();setError('Recovery could not be opened. Review it again.');return}
   route.current=childId;const next={original:restored.edit.base,entry:{...restored.edit.row,html:restored.edit.html}}
   formRef.current=next;dirtyRef.current=true;markDraftPending(id);setForm(next);recovery.acknowledgeRestore();setRecoveryStatus('Recovery restored into an unsaved draft. Save to commit.');notifyCollectionDraftActions(id)
  }
@@ -100,7 +138,7 @@ export default function StickyCollection({id,childId,onOpenChild,onOpenFile}:Pro
  // Form and Island invoke the same explicit atomic Save. No cleanup or
  // minimize path calls this function. Always read the latest in-memory form.
  async function saveSticky():Promise<boolean>{
-  if(running.current||!formRef.current)return false
+  if(running.current||attachmentBusyRef.current||!readyRef.current||!formRef.current){setError('Wait for the editor or attachment to finish before saving.');return false}
   // Resolve the final local rich/field transaction before taking the durable
   // snapshot. Later edits during the transaction are still kept by the guard below.
   running.current=true;setBusy(true);setError('')
@@ -111,14 +149,16 @@ export default function StickyCollection({id,childId,onOpenChild,onOpenFile}:Pro
    if(name!==before.entry.name)fields.name=name;if(liveHtml!==undefined&&liveHtml!==normalizedInitial.current&&liveHtml!==before.entry.html)fields.html=liveHtml
    if(Object.keys(fields).length)update(fields)
    const current=formRef.current;if(!current)return false
-   const html=clean(current.entry.html||'');if(!textOf(html).trim()&&simpleHTML(html)){setError('Enter sticky text.');return false}
+   const html=clean(current.entry.html||'');if(!hasStickyContent(html)){setError('Enter sticky text.');return false}
    const entry={...current.entry,html,name:current.entry.name.trim()||textOf(html).trim().split('\n')[0].slice(0,100)||'Sticky note',updated:Date.now()}
-   const committed=await saveCollectionItemWithProgress(entry,[],current.original)
+   const committed=await saveCollectionItemWithProgress(entry,Array.from(staged.current.values()),current.original)
    let recoveryCleared=true;try{await finishJournal()}catch{journal.current?.abandon();journal.current=null;recoveryCleared=false;toast('Sticky saved. Old recovery cleanup failed; it cannot overwrite saved data.')}
    // If an editor transaction arrives between click and disabled render,
    // preserve that newer draft rather than closing over the saved snapshot.
    const latest=formRef.current
    if(latest&&latest!==current&&latest.entry.id===committed.id){
+    const saved=document.createElement('template');saved.innerHTML=committed.html||''
+    for(const figure of saved.content.querySelectorAll<HTMLElement>('figure[data-asset]'))if(figure.dataset.asset)staged.current.delete(figure.dataset.asset)
     const next={original:committed,entry:latest.entry};formRef.current=next;dirtyRef.current=true;markDraftPending(id);setForm(next);setError('Newer changes are still unsaved. Choose Save again.');if(recoveryCleared){beginJournal();journal.current?.schedule()}else setRecoveryStatus('Recovery paused after saved checkpoint cleanup failed. Save newer changes explicitly.');notifyCollectionDraftActions(id);return false
    }
    finish();toast('Sticky saved.');return true
@@ -126,6 +166,15 @@ export default function StickyCollection({id,childId,onOpenChild,onOpenFile}:Pro
   finally{running.current=false;setBusy(false)}
  }
  saveRef.current=saveSticky
+ const storeAttachment=async(file:File,image:boolean,quality:'compressed'|'hd'='compressed')=>{
+  const owner=formRef.current?.entry.id
+  if(!owner||running.current)throw Error('Sticky editor unavailable. Nothing was saved.')
+  const asset=await prepareStagedAttachment(file,image,quality)
+  if(!mounted.current||formRef.current?.entry.id!==owner)throw Error('Sticky editor closed. Nothing was saved.')
+  staged.current.set(asset.id,asset)
+  return asset.id
+ }
+ const resolveAttachment=async(assetId:string)=>staged.current.get(assetId)
  useEffect(()=>registerCollectionDraftActions(id,{
   getDraft:()=>{const current=formRef.current,owner=get(id);if(!dirtyRef.current||!current||!owner)return undefined
    return {name:displayFileName(owner),childName:current.entry.name.trim()||(current.original?title(current.original):'New sticky'),childId:route.current===current.original?.id?current.original?.id:undefined}},
@@ -142,16 +191,18 @@ export default function StickyCollection({id,childId,onOpenChild,onOpenFile}:Pro
  const trash=(entry:Entry)=>modal('Move sticky to Trash?',<p>“{title(entry)}” will stay in Trash until you restore or permanently delete it.</p>,'Move to Trash',async()=>{const x=liveChild(entry.id,id);if(x!==entry)throw Error('This sticky changed. Reopen it and try again.');await patch(x.id,{trash:Date.now()});toast('Sticky moved to Trash.')},true)
  const duplicate=(entry:Entry)=>modal('Duplicate sticky',<p>Make an independent copy in this sticky file?</p>,'Duplicate',async()=>{const x=liveChild(entry.id,id);if(x!==entry)throw Error('This sticky changed. Reopen it and try again.');await transfer([x.id],id,true);toast('Sticky duplicated.')})
  if(form){
-  const entry=form.entry,simple=simpleHTML(form.original?.html||'')
+  const entry=form.entry
   return <section className="sticky-collection panel" aria-label="Sticky editor"><div className="row sticky-collection-head"><strong>{form.original?'Edit sticky':'Add sticky'}</strong><small className="muted">{dirty?'Unsaved draft':'Saved only when you choose Save'}</small></div>
-  <form ref={formRoot} className="sticky-collection-form scroll" onSubmit={submit}>
-   <label>Title (optional)<input ref={titleInput} aria-label="Sticky title" value={entry.name} onChange={e=>update({name:e.target.value})} maxLength={160} disabled={busy}/></label>
+  <form ref={formRoot} className="sticky-collection-form" onSubmit={submit} onKeyDown={e=>{if((e.metaKey||e.ctrlKey)&&!e.altKey&&e.key.toLowerCase()==='s'){e.preventDefault();e.stopPropagation();if(!busy)void saveSticky()}}}>
+   <div className="sticky-collection-fields scroll"><label>Title (optional)<input ref={titleInput} autoFocus aria-label="Sticky title" value={entry.name} onChange={e=>update({name:e.target.value})} maxLength={160} disabled={busy}/></label>
    <div role="group" aria-label="Sticky colour" className="sticky-collection-colours"><span>Colour</span>{colours.map(c=><button key={c} type="button" data-colour={c} aria-label={c+' sticky colour'} aria-pressed={colour(entry.color)===c} disabled={busy} onClick={()=>update({color:c})}>{colour(entry.color)===c?'✓':''}</button>)}</div>
    <OptionalStickyNoteLink entry={entry} disabled={busy} onChange={trick=>update({trick})}/>
-   {simple?<StickyFormat key={entry.id} initial={entry.html||''} onChange={html=>update({html})} disabled={busy} onReadHtml={bindEditorSnapshot}/>:<><p className="muted">This existing sticky contains content beyond the small sticky editor. Its original text and attachments will be preserved unchanged.</p><div className="sticky-collection-preview" dangerouslySetInnerHTML={{__html:clean(entry.html||'')}}/></>}
+   <div className="sticky-collection-format"><span className="sticky-collection-label">Sticky text</span>
+    <fieldset disabled={busy} className="sticky-rich-fieldset"><Suspense fallback={<p role="status">Opening editor…</p>}><RichEditor key={entry.id} initial={entry.html||''} accessibleLabel="Sticky text" surfaceClassName="sticky-collection-editor" imagesOnly disabled={busy} onChange={html=>update({html})} onReadHtml={bindEditorSnapshot} onReady={onEditorReady} onAttachmentBusy={onAttachmentBusy} storeAttachment={storeAttachment} resolveAttachment={resolveAttachment}/></Suspense></fieldset>
+   </div>
    {error&&<p role="alert" className="delete">{error}</p>}
-   {recoveryStatus&&<small className="muted" role="status">{recoveryStatus}</small>}
-   <div className="row sticky-collection-actions"><B label="Cancel sticky" disabled={busy} on={cancel}>Cancel</B><button type="submit" className="primary" disabled={busy}>{busy?'Saving…':'Save sticky'}</button></div>
+   {recoveryStatus&&<small className="muted" role="status">{recoveryStatus}</small>}</div>
+   <div className="row sticky-collection-actions"><B label="Cancel sticky" disabled={busy||attachmentBusy} on={cancel}>Cancel</B><button type="submit" className="primary" disabled={busy||attachmentBusy||!editorReady}>{busy?'Saving…':attachmentBusy?'Preparing attachment…':'Save sticky'}</button></div>
   </form></section>
  }
  return <section className="sticky-collection panel" aria-label="Sticky Notes"><div className="row sticky-collection-head"><strong>Sticky Notes</strong><CollectionExportButton ownerId={id} buildRow={buildStickyExportRow}/><B cls="primary" label="Add sticky" disabled={blockedRecovery} on={add}><Plus/>Add sticky</B></div>
@@ -159,7 +210,7 @@ export default function StickyCollection({id,childId,onOpenChild,onOpenFile}:Pro
  <div className="row sticky-collection-search"><Search/><input type="search" aria-label="Search sticky notes" placeholder="Search sticky notes…" value={query} onChange={e=>{setQuery(e.target.value);setPage(0)}}/></div>
  <div className="scroll sticky-collection-scroll" aria-busy={searching}>{error&&<p role="alert">{error}<B label="Return to sticky list" on={finish}>Back</B></p>}
  {searching?<p className="muted" role="status">Searching sticky notes…</p>:!filtered.length?<div className="empty"><StickyNote/><p>{query?'No matching sticky notes.':'No sticky notes yet.'}</p></div>:<>{[...groups].map(([key,group])=><section key={key} className="sticky-linked-group"><div className="row sticky-linked-group-heading"><div><strong>{group.note?title(group.note):group.linked?'Linked note unavailable':'Standalone sticky notes'}</strong>{group.note&&<small className="sticky-linked-destination" title={displayPath(group.note.parentId)}><Link2 size={13} aria-hidden="true"/> Linked · {displayPath(group.note.parentId)}</small>}</div>{group.note&&<B label={'Open linked note '+title(group.note)} disabled={!onOpenFile} on={()=>onOpenFile?.(group.note!.id)}><ExternalLink size={14}/>Open note</B>}</div><div className="sticky-collection-grid">{group.entries.map(x=><article key={x.id} data-sticky-id={x.id} className="sticky-collection-paper" data-colour={colour(x.color)}>
-  <button type="button" className="sticky-collection-hit" aria-label={'Edit sticky: '+title(x)} disabled={blockedRecovery} onClick={()=>open(x)}>{showPaperTitle(x)&&<strong>{title(x)}</strong>}<div dangerouslySetInnerHTML={{__html:clean(x.html||'')}}/></button>
+  <button type="button" className="sticky-collection-hit" aria-label={'Edit sticky: '+title(x)} disabled={blockedRecovery} onClick={()=>open(x)}>{showPaperTitle(x)&&<strong>{title(x)}</strong>}<StickyPaperPreview html={x.html||''}/></button>
   <div className="row sticky-collection-card-actions"><B label={'Duplicate '+title(x)} disabled={blockedRecovery||busy} on={()=>duplicate(x)}><Copy/></B><B label={'Move '+title(x)+' to Trash'} disabled={blockedRecovery||busy} on={()=>trash(x)}><Trash2/></B></div></article>)}</div></section>)}</>}
  </div>{last>0&&<div className="row sticky-collection-pages"><B label="Previous sticky page" disabled={p===0} on={()=>setPage(p-1)}><ChevronLeft/></B><span>Page {p+1} of {last+1}</span><B label="Next sticky page" disabled={p===last} on={()=>setPage(p+1)}><ChevronRight/></B></div>}</section>
 }

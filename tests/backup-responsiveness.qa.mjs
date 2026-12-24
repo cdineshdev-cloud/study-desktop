@@ -129,6 +129,29 @@ test('strict readback rejects corruption in a later sub-batch and cleans staging
  assert.ok(!dbs.includes(s.name),'Aborted staging DB was not cleaned')
 })
 
+test('strict record readback accepts property reordering but preserves historical values',async()=>{
+ const entries=makeRows(5)
+ const s=new m.IdbSdeskStage({htmlRefs:m.portableHtmlRefs,enforceQuota:false})
+ await s.begin({schema:'study-desktop-v2',counts:{entries:entries.length,progress:0,history:0,positions:0,preferences:1,assets:0},mediaBytes:0})
+ const origGetAll=fake.IDBObjectStore.prototype.getAll
+ fake.IDBObjectStore.prototype.getAll=function(...args){
+  const req=origGetAll.apply(this,args)
+  if(this.transaction.db.name===s.name&&this.name==='entries'){
+   let storedResult
+   Object.defineProperty(req,'result',{
+    get(){return Array.isArray(storedResult)?storedResult.map(r=>Object.fromEntries(Object.entries(r).reverse())):storedResult},
+    set(v){storedResult=v},configurable:true,
+   })
+  }
+  return req
+ }
+ try{await s.addRecords('entries',entries)}finally{fake.IDBObjectStore.prototype.getAll=origGetAll}
+ try{
+  const restored=[];for await(const row of s.rows('entries'))restored.push(row)
+  assert.deepEqual(restored,entries)
+ }finally{await s.dispose()}
+})
+
 test('portableHtmlRefs fast path preserves exact figure extraction and rejects unsafe markup',()=>{
  assert.deepEqual(m.portableHtmlRefs('<p>Plain <strong>Tamil</strong> தமிழ் text</p>'),[])
  assert.deepEqual(m.portableHtmlRefs('<p>Note</p><figure data-asset="ast_1" data-media="image"></figure>'),['ast_1'])

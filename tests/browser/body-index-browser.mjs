@@ -38,10 +38,15 @@ try{
   }finally{db.close()}
  },n)
  await page.goto(url);await desktop(page).waitFor();const openSearch=async()=>{await desktop(page).focus();await desktop(page).press('Control+k');const d=page.getByRole('dialog',{name:'Spotlight'});await d.waitFor();return d.getByRole('searchbox',{name:'Search Study Desktop'})}
- let input=await openSearch();const complete=async()=>{await page.waitForFunction(()=>document.querySelector('#results')?.dataset.searchComplete==='true');assert.equal(await page.locator('#results [role=alert]').count(),0)}
- const labels=()=>page.locator('#results button.match').evaluateAll(es=>es.map(e=>e.getAttribute('aria-label')))
- const search=async(q,expected)=>{await input.fill(q);await complete();assert.deepEqual(await labels(),expected)}
- const closeSearch=async()=>{const d=page.getByRole('dialog',{name:'Spotlight'});await btn(d,'Close dialog').click();await d.waitFor({state:'hidden'})}
+ let input=await openSearch();
+ // A closed native dialog leaves React's subtree mounted until its asynchronous
+ // close event. Ignore that stale DOM. Return the completed query's labels and
+ // errors together in the same browser turn, before a revision can clear them.
+ const resultSelector='dialog[open][aria-label="Spotlight"] #results'
+ const complete=async(q)=>{const snapshot=await page.waitForFunction(({selector,query})=>{const r=document.querySelector(selector);return r?.dataset.searchComplete==='true'&&r.dataset.searchQuery===query?{labels:[...r.querySelectorAll('button.match')].map(e=>e.getAttribute('aria-label')),alerts:[...r.querySelectorAll('[role=alert]')].map(e=>e.textContent)}:false},{selector:resultSelector,query:q.normalize().trim().toLowerCase()});try{const result=await snapshot.jsonValue();assert.deepEqual(result.alerts,[]);return result.labels}finally{await snapshot.dispose()}}
+ const labels=()=>page.locator(resultSelector+' button.match').evaluateAll(es=>es.map(e=>e.getAttribute('aria-label')))
+ const search=async(q,expected)=>{await input.fill(q);assert.deepEqual(await complete(q),expected)}
+ const closeSearch=async()=>{const d=page.locator('dialog[aria-label="Spotlight"]');await btn(d,'Close dialog').click();await d.waitFor({state:'detached'})}
  const warm=async()=>{await page.waitForFunction(()=>window.__bodyProbe.events.some(e=>e.kind==='reply'&&e.operation==='build'&&e.result?.docs>0),undefined,{timeout:185000});const e=await page.evaluate(()=>window.__bodyProbe.events.find(e=>e.kind==='reply'&&e.operation==='build'&&e.result?.docs>0));assert.ok(e.result.records<=150000&&e.result.retainedBytes<=32*1024*1024);return e.result}
  await search('bodytoken-'+pad(Math.floor(n/2)),['Open '+name(Math.floor(n/2))]);const build=await warm()
  const beginCapture=()=>page.evaluate(()=>Object.assign(window.__bodyProbe,{capture:true,gets:0,scans:0,maxTxGets:0,maxGetAll:0}))
@@ -49,7 +54,7 @@ try{
  await beginCapture();await search('குறிப்பு-'+pad(Math.floor(n/2)+11),['Open '+name(Math.floor(n/2)+11)]);const reads=await endCapture();assert.equal(reads.scans,0,'Warm selective query unexpectedly full-scanned');assert.ok(reads.gets>0&&reads.maxTxGets<=32,'Durable candidate reads not bounded')
  const candidateReply=await page.evaluate(()=>window.__bodyProbe.events.findLast(e=>e.kind==='reply'&&e.operation==='query'&&Array.isArray(e.result)));assert.ok(candidateReply?.result.includes('qa-row-'+pad(Math.floor(n/2)+11)))
  await search('Cafe\u0301 & selective',['Open Mutable QA']);await search('oversized-only',['Open Oversized QA']);await search('hidden-only',[])
- await input.fill('pageprobe');const seen=[];for(let i=0;i<5;i++){await complete();seen.push(...await labels());const more=btn(page,'More search results');if(!await more.count())break;await more.click()}
+ await input.fill('pageprobe');const seen=[];for(let i=0;i<5;i++){seen.push(...await complete('pageprobe'));const more=btn(page,'More search results');if(!await more.count())break;await more.click()}
  assert.deepEqual(seen,Array.from({length:123},(_,i)=>'Open '+name(Math.floor(i*n/123))))
  await page.evaluate(()=>{window.__bodyProbe.delay=500;window.__abortAt=window.__bodyProbe.events.length})
  await input.fill('bodytoken-'+pad(Math.floor(n/2)+22));await page.waitForFunction(()=>window.__bodyProbe.events.slice(window.__abortAt).some(e=>e.kind==='request'&&e.operation==='query'))
@@ -61,7 +66,7 @@ try{
  d=await itemMenu('qa-mutable','Move to…');await d.getByRole('textbox',{name:'Search destination folders'}).fill('Group 0');await d.getByRole('button',{name:/Group 0 Desktop \/ Group 0/}).click();await btn(d,'Move').click();await d.waitFor({state:'hidden'});input=await openSearch();await search('newbodyprobe',['Open Renamed QA']);assert.ok((await page.locator('#results button.match small').innerText()).includes('Group 0'));await closeSearch()
  d=await itemMenu('qa-ancestor','Move to Trash');await btn(d,'Move to Trash').click();await d.waitFor({state:'hidden'});input=await openSearch();await search('ancestryprobe',[]);await closeSearch()
  await btn(desktop(page),'Trash').click();d=page.locator('dialog[open]');await btn(d,'Restore Ancestor QA').click();await btn(d,'Restore Ancestor QA').waitFor({state:'detached'});await page.keyboard.press('Escape');await d.waitFor({state:'hidden'});input=await openSearch();await search('ancestryprobe',['Open Ancestor note']);await closeSearch()
- input=await openSearch();await input.fill('networking');await complete();assert.equal((await labels()).length,100);await input.fill('க');await complete();assert.equal((await labels()).length,100);await closeSearch()
+ input=await openSearch();await input.fill('networking');assert.equal((await complete('networking')).length,100);await input.fill('க');assert.equal((await complete('க')).length,100);await closeSearch()
  const other=await context.newPage();await other.goto(url);await other.getByText('Study Desktop is open in another tab. Close that tab, then reload.',{exact:true}).waitFor();await other.close()
  await page.evaluate(async()=>{await navigator.serviceWorker.ready});await page.reload();await desktop(page).waitFor();await page.waitForFunction(()=>!!navigator.serviceWorker.controller);await context.setOffline(true);await page.reload();await desktop(page).waitFor();input=await openSearch();await search('newbodyprobe',['Open Renamed QA']);const offlineBuild=await warm();assert.equal(offlineBuild.docs,build.docs)
  await search('ancestryprobe',['Open Ancestor note']);const capabilityFixture=await page.evaluate(()=>window.__bodyCapabilityFixture);await closeSearch();await context.addInitScript(()=>{window.__bodyLowMemoryFixture=true;Object.defineProperty(navigator,'deviceMemory',{value:2,configurable:true});Object.defineProperty(navigator,'hardwareConcurrency',{value:8,configurable:true})});await page.reload();await desktop(page).waitFor();input=await openSearch();await search('newbodyprobe',['Open Renamed QA']);await page.waitForTimeout(2000);const lowMemory=await page.evaluate(()=>({memory:navigator.deviceMemory,cores:navigator.hardwareConcurrency,builds:window.__bodyProbe.events.filter(e=>e.kind==='request'&&e.operation==='build').length}));assert.deepEqual(lowMemory,{memory:2,cores:8,builds:0});assert.equal(errors.length,0,JSON.stringify(errors));console.log('BODY_INDEX_NATIVE_PASS '+JSON.stringify({records:n,build,offlineBuild,reads,pagination:seen.length,dirtySave:true,renameMove:true,ancestorTrashRestore:true,abort:true,crossTab:true,offlineWorker:true,capabilityFixture,lowMemoryFallback:true}))

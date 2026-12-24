@@ -60,7 +60,25 @@ try{
   const hit=await handle.boundingBox();assert.ok(hit.height>=44&&hit.width>=44&&hit.x>=0&&hit.y+hit.height<=height+1);assert.equal(await page.locator('.corner-gesture,.corner-switcher,.window-switch-button').count(),0)
   const dash=await handle.locator('.dock-handle-dash').boundingBox();assert.ok(dash.width>=39&&dash.width<=41&&dash.height<=5)
   const geometry=()=>page.locator('.window.active:not([hidden])').evaluate(w=>{const b=w.getBoundingClientRect();return {win:w.dataset.win,entry:w.dataset.entryId,style:w.getAttribute('style'),box:{x:b.x,y:b.y,w:b.width,h:b.height}}})
+  // On ordinary portrait/landscape Finder layouts, keep the path and item
+  // count independent of the app's floating UI, with no reveal-induced jump.
+  // At 220px the existing short-height Finder scrolls instead; its controls
+  // remain tested below without assuming simultaneous visibility.
+  const finderChrome=()=>page.locator('.window.active:not([hidden])').evaluate(w=>{
+   const rect=el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom,cy:r.top+r.height/2}}
+   const shell=document.querySelector('#dock-shell'),nav=shell.querySelector('#dock:not([hidden])'),controls=nav?[shell.querySelector('.dock-shell-actions button'),...nav.querySelectorAll('.dock-window'),shell.querySelector('.dock-dismiss')].filter(Boolean).map(rect):[]
+   return {path:rect(w.querySelector('.finder-path-bar')),footer:rect(w.querySelector('.finder-window>footer')),shell:rect(shell),pill:rect(document.querySelector('.island-pill')),controls,direction:getComputedStyle(shell).flexDirection}
+  })
+  const closedChrome=await finderChrome()
+  if(height>=331){assert.ok(closedChrome.footer.bottom<=closedChrome.shell.y-1,'collapsed Dock intersects Finder count '+JSON.stringify(closedChrome));assert.ok(closedChrome.pill.bottom<=closedChrome.path.y-1,'Island intersects Finder path '+JSON.stringify(closedChrome))}
   const previous=await geometry();await swipe(0,-56);await dock.waitFor({state:'visible'});assert.equal(await handle.count(),0)
+  const openedChrome=await finderChrome()
+  assert.equal(openedChrome.direction,'row')
+  assert.ok(openedChrome.shell.h<=64&&openedChrome.controls.length===7,JSON.stringify(openedChrome))
+  assert.ok(openedChrome.controls.every(c=>c.w>=44&&c.h>=44&&Math.abs(c.cy-openedChrome.controls[0].cy)<=3),'Dock controls must share one 44px row '+JSON.stringify(openedChrome))
+  assert.deepEqual(openedChrome.path,closedChrome.path,'Dock reveal moved Finder path')
+  assert.deepEqual(openedChrome.footer,closedChrome.footer,'Dock reveal moved Finder item count')
+  if(height>=331){assert.ok(openedChrome.footer.bottom<=openedChrome.shell.y-1,'expanded Dock intersects Finder count '+JSON.stringify(openedChrome));assert.ok(openedChrome.pill.bottom<=openedChrome.path.y-1,'expanded Dock moved Island over Finder path '+JSON.stringify(openedChrome))}
   const report=await dock.evaluate(el=>{const b=el.getBoundingClientRect(),items=el.querySelector('.dock-items');return {x:b.x,y:b.y,w:b.width,h:b.height,count:items.querySelectorAll('.dock-window').length,utility:items.querySelectorAll('.dock-desktop').length,scrollWidth:items.scrollWidth,clientWidth:items.clientWidth}})
   assert.equal(report.count,5);assert.equal(report.utility,0);assert.equal(await dock.locator('.dock-items>button').count(),5);const shellBox=await page.locator('#dock-shell').boundingBox();assert.ok(shellBox.x>=-1&&shellBox.y>=-1&&shellBox.x+shellBox.width<=width+1&&shellBox.y+shellBox.height<=height+1,JSON.stringify(shellBox));const utility=btn(page.locator('#dock-shell'),'Show desktop');assert.ok(await utility.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return r.width>=44&&r.height>=44&&!!hit&&el.contains(hit)}));assert.ok(report.x>=-1&&report.y>=-1&&report.x+report.w<=width+1&&report.y+report.h<=height+1);assert.deepEqual(await geometry(),previous,'Dock reveal changed active identity, fitted style or actual fullscreen geometry')
   if(process.env.STUDY_MOBILE_DOCK_SCREENSHOTS){const dir=resolve(process.env.STUDY_MOBILE_DOCK_SCREENSHOTS);await mkdir(dir,{recursive:true});await page.screenshot({path:join(dir,'dock-'+width+'x'+height+'.png')})}

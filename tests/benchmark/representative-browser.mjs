@@ -1,5 +1,7 @@
 import {openDesktopActions} from '../desktop-actions-helper.mjs'
-/** Opt-in realistic synthetic smart-WebP ingestion + practical backup benchmark; never run on a real profile. */
+/** Explicit HD/lossless synthetic study-image ingestion + backup benchmark.
+ * Ordinary compressed-mode acceptance remains mixed-webp-browser.mjs. Never
+ * run either benchmark against a real user profile. */
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {readFile,stat,statfs,mkdtemp,rm,writeFile,readdir} from 'node:fs/promises'
@@ -8,13 +10,14 @@ import {resolve,join,extname} from 'node:path'
 import {createRequire} from 'node:module'
 import {createHash} from 'node:crypto'
 import {createReadStream} from 'node:fs'
+if(process.env.STUDY_BENCH_QUALITY!=='hd')throw Error('This is the explicit HD/lossless representative lane. Set STUDY_BENCH_QUALITY=hd; for ordinary compressed-mode acceptance use mixed-webp-browser.mjs.')
 const require=createRequire(import.meta.url)
 const {chromium}=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
 const count=Number(process.env.STUDY_BENCH_IMAGES||8),perImage=Number(process.env.STUDY_BENCH_CARDS_PER_IMAGE||5)
 assert.ok(Number.isSafeInteger(count)&&count>=1&&count<=1000,'Invalid image count')
 assert.ok(Number.isSafeInteger(perImage)&&perImage>=1&&perImage<=20,'Invalid cards per image')
 if(count>32&&process.env.STUDY_BENCH_ALLOW_LARGE!=='YES')throw Error('Large benchmark explicitly disabled. Set STUDY_BENCH_ALLOW_LARGE=YES only on disposable runner.')
-const dist=resolve(process.argv[2]||'dist'),reportPath=resolve(process.env.STUDY_BENCH_REPORT||'representative-webp-report.json')
+const dist=resolve(process.argv[2]||'dist'),reportPath=resolve(process.env.STUDY_BENCH_REPORT||'representative-hd-webp-report.json')
 const prefix='/study-desktop/',scratch=await mkdtemp(join(tmpdir(),'study-practical-bench-'))
 const pngSizeEstimate=1_050_000,estimatedMedia=count*pngSizeEstimate
 const memory=()=>({processRss:process.memoryUsage().rss,totalRam:totalmem(),freeRam:freemem()})
@@ -22,7 +25,7 @@ const disk=async()=>{const s=await statfs(scratch);return s.bavail*s.bsize}
 const required=estimatedMedia*7+3*1024**3 // source+stage+OPFS+download+temporary copies and 3GiB free reserve.
 const traceEnabled=process.env.STUDY_BENCH_PHASE_TRACE!=='0'
 const restartAfterIngest=process.env.STUDY_BENCH_RESTART_AFTER_INGEST==='YES'
-const report={schemaVersion:3,runMode:restartAfterIngest?'cold-process-restart-after-ingest':'continuous-ingest-and-backup',status:'started',phaseTraceEnabled:traceEnabled,environment:{platform:process.platform,arch:process.arch,node:process.version,cpu:cpus()[0]?.model,logicalCPUs:cpus().length,runner:process.env.RUNNER_OS||'local',memory:memory()},fixture:{requestedImages:count,cardsPerImage:perImage,dataset:'Distinct deterministic structured learning screenshots/diagrams, textured scanned PNG study notes and JPEG whiteboards; original files up to ~1MB, actual pinned browser optimizer worker selects verified smaller output or retains original; synthetic realism not user photography'},requiredFreeDiskBytes:required,availableFreeDiskBytes:await disk(),measurements:{},limitations:['Disposable desktop Chromium profile, not a physical Android/iOS device','Seed bypasses CRUD to isolate bulk backup timing; actual production build UI/worker used for timed backup and restore','Timing excludes separate original generation, actual ingestion optimization and independent verification; stage + activation includes app verification and reload, not human typing delay','Single sample, not p50/p95 or guaranteed 10s/30s performance; only original vs selected stored media bytes, optimized PNG/JPEG no longer have original file hash']}
+const report={schemaVersion:4,benchmarkLane:'explicit-hd-lossless',runMode:restartAfterIngest?'cold-process-restart-after-ingest':'continuous-ingest-and-backup',status:'started',phaseTraceEnabled:traceEnabled,environment:{platform:process.platform,arch:process.arch,node:process.version,cpu:cpus()[0]?.model,logicalCPUs:cpus().length,runner:process.env.RUNNER_OS||'local',memory:memory()},fixture:{requestedImages:count,cardsPerImage:perImage,dataset:'Distinct deterministic structured learning screenshots/diagrams, textured scanned PNG study notes and JPEG whiteboards; standard browser PNG/JPEG encoding, full-resolution HD WebP regardless of whether conversion grows the file; synthetic realism not user photography'},requiredFreeDiskBytes:required,availableFreeDiskBytes:await disk(),measurements:{},limitations:['Disposable desktop Chromium profile, not a physical Android/iOS device','Seed bypasses CRUD to isolate bulk backup timing; actual production build UI/worker used for timed backup and restore','Timing excludes separate original generation, actual ingestion optimization and independent verification; stage + activation includes app verification and reload, not human typing delay','Single sample, not p50/p95 or guaranteed 10s/30s performance; every accepted HD image preserves decoded original RGBA exactly; source file SHA and stored WebP SHA differ by format. This is neither ordinary compressed mode nor a comparable continuation of legacy unfiltered-PNG/smaller-or-keep reports']}
 let server,context,page,cdp,timer,diagnosticPhase='initial',sampling=false,heapTimedOut=false
 const profilePath=join(scratch,'profile'),diagnostics={samples:[],peakChromiumRssBytes:0,peakRendererRssBytes:0,peakV8BackingStorageBytes:0,crashes:[],visiblePhaseEvents:[],notes:'RSS sum can double-count shared pages; cgroup paths may be unavailable. Periodic sampling is diagnostic and included in wall-clock timings.'}
 report.memoryDiagnostics=diagnostics
@@ -91,7 +94,7 @@ try{
  await stat(join(dist,'index.html'));await stat(join(dist,'image-optimizer-worker.js'));
  const appRoot=resolve(dist,'..'),encoderSource=await readFile(join(appRoot,'src/features/media/image-codecs.ts'),'utf8'),packageSource=JSON.parse(await readFile(join(appRoot,'package.json'),'utf8'))
  assert.ok(/lossless\s*:\s*1/.test(encoderSource)&&/exact\s*:\s*1/.test(encoderSource)&&/quality\s*:\s*60/.test(encoderSource)&&/method\s*:\s*1/.test(encoderSource),'Benchmark requires selected pinned lossless method1 quality60 in build source')
- report.environment.imageEncoder={sourceSha256:createHash('sha256').update(encoderSource).digest('hex'),webpDependency:packageSource.dependencies?.['@jsquash/webp'],studyContentRoute:{lossless:true,exact:true,method:1,qualityEffort:60},photoRoute:{quality:84,method:2,maxLongSide:1920,note:'This study-only fixture must never select lossy photo route'}};
+ report.environment.imageEncoder={sourceSha256:createHash('sha256').update(encoderSource).digest('hex'),webpDependency:packageSource.dependencies?.['@jsquash/webp'],studyContentRoute:{lossless:true,exact:true,method:1,qualityEffort:60},quality:'hd',adaptivePaperAndPhotoRoutesDisabled:true};
  await new Promise((r,j)=>server.listen(0,'127.0.0.1',r).once('error',j))
  const url='http://127.0.0.1:'+server.address().port+prefix
  const errors=[],workers=[]
@@ -125,8 +128,6 @@ try{
   const pad=(n,l=4)=>String(n).padStart(l,'0')
   const hex=a=>Array.from(new Uint8Array(a),x=>x.toString(16).padStart(2,'0')).join('')
   const digest=async b=>hex(await crypto.subtle.digest('SHA-256',b))
-  const crcTable=Array.from({length:256},(_,i)=>{let c=i;for(let j=0;j<8;j++)c=(c>>>1)^((c&1)?0xedb88320:0);return c>>>0})
-  const chunk=(type,data)=>{const buffer=new Uint8Array(12+data.length),v=new DataView(buffer.buffer);v.setUint32(0,data.length);buffer.set(new TextEncoder().encode(type),4);buffer.set(data,8);let crc=0xffffffff;for(let i=4;i<buffer.length-4;i++)crc=(crc>>>8)^crcTable[(crc^buffer[i])&255];v.setUint32(buffer.length-4,(crc^0xffffffff)>>>0);return buffer}
   const originalStats=[],decisionGroups={},pixelSamples=[]
   const seedDeadline=performance.now()+15*60_000
   let optimizer=null,serial=0,workerElapsedMs=0,generationElapsedMs=0,sampleVerifyElapsedMs=0
@@ -141,11 +142,11 @@ try{
     worker.onmessage=e=>{if(e.data?.id===id)finish(e.data.result)}
     worker.onerror=()=>finish({kind:'keep',reason:'codec-unavailable'},true)
     worker.onmessageerror=()=>finish({kind:'keep',reason:'codec-unavailable'},true)
-    try{worker.postMessage({id,blob,mime:blob.type})}catch{finish({kind:'keep',reason:'codec-unavailable'},true)}
+    try{worker.postMessage({id,blob,mime:blob.type,quality:'hd'})}catch{finish({kind:'keep',reason:'codec-unavailable'},true)}
    })
   }
-  const nativePixels=async blob=>{
-   const bm=await createImageBitmap(blob,{imageOrientation:'none',premultiplyAlpha:'none',colorSpaceConversion:'none'})
+  const nativePixels=async(blob,colorSpaceConversion='none')=>{
+   const bm=await createImageBitmap(blob,{imageOrientation:'none',premultiplyAlpha:'none',colorSpaceConversion})
    try{
     const canvas=new OffscreenCanvas(bm.width,bm.height),ctx=canvas.getContext('2d',{willReadFrequently:true,colorSpace:'srgb'})
     if(!ctx)throw Error('Canvas unavailable')
@@ -186,17 +187,10 @@ try{
     ctx.putImageData(p,0,0);ctx.strokeStyle='#8c8c86';ctx.strokeRect(24,25,width-48,height-50);text(topic+' · whiteboard '+n,38,74,28,'#263a55',true)
     for(let j=0;j<7;j++){text((j+1)+'. Explain example '+n+'-'+j+' in your own words.',38,142+j*62,19,'#324862');line(38,161+j*62,width-38,161+j*62,'#b8b6af',1)}
    }
-   if(cat==='jpeg-whiteboard'){
-    const blob=await canvas.convertToBlob({type:'image/jpeg',quality:0.87});canvas.width=1;canvas.height=1;return {blob,cat,width,height}
-   }
-   // Standard RGB PNG without incidental canvas metadata (pHYs/etc) so that
-   // actual conservative optimizer policy can decide on pixel/size eligibility.
-   const pixels=ctx.getImageData(0,0,width,height).data,raw=new Uint8Array(height*(1+width*3))
-   for(let y=0;y<height;y++)for(let x=0;x<width;x++){const src=4*(y*width+x),dst=y*(1+width*3)+1+x*3;raw[dst]=pixels[src];raw[dst+1]=pixels[src+1];raw[dst+2]=pixels[src+2]}
-   canvas.width=1;canvas.height=1
-   const hdr=new Uint8Array(13),v=new DataView(hdr.buffer);v.setUint32(0,width);v.setUint32(4,height);hdr[8]=8;hdr[9]=2
-   const packed=new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer())
-   return {blob:new Blob([new Uint8Array([137,80,78,71,13,10,26,10]),chunk('IHDR',hdr),chunk('IDAT',packed),chunk('IEND',new Uint8Array())],{type:'image/png'}),cat,width,height}
+   // Standard browser-encoded source bytes, no deliberately unfiltered PNG
+   // or metadata removal to manipulate the original-size denominator.
+   const blob=await canvas.convertToBlob({type:cat==='jpeg-whiteboard'?'image/jpeg':'image/png',quality:.87})
+   return {blob,cat,width,height}
    }finally{canvas.width=1;canvas.height=1}
   }
   async function chooseImage(n){
@@ -206,26 +200,28 @@ try{
    if(source.size>1050000||source.size<1000)throw Error('Representative source outside documented 1KB–1.05MB range: '+source.size)
    const originalHash=await digest(await source.arrayBuffer())
    t=performance.now();const result=await optimize(source);workerElapsedMs+=performance.now()-t
-   let chosen=source,decision=result.reason||'unknown'
-   if(result.kind==='optimized'){
-    if(result.mode==='photo')throw Error('Study content fixture incorrectly selected lossy photo policy: '+original.cat+' '+n)
-    if(!(result.bytes instanceof ArrayBuffer)||result.bytes.byteLength>=source.size||result.width!==original.width||result.height!==original.height)throw Error('Optimizer returned invalid selected image')
-    const candidate=new Blob([result.bytes],{type:'image/webp'})
-    // Actual client verifies native renderability when worker lacks native
-    // cross-check; Chromium worker normally performs it. Never silently accept
-    // a candidate that cannot be decoded/rendered.
-    if(result.needsRenderCheck){const m=await createImageBitmap(candidate);const ok=m.width===original.width&&m.height===original.height;m.close();if(!ok)throw Error('Optimizer chose non-renderable WebP')}
-    chosen=candidate;decision='optimized'
-   }else if(result.kind!=='keep')throw Error('Invalid optimizer result')
+   // Match actual upload behavior: conversion failure rejects the fixture.
+   // HD deliberately allows larger lossless WebP; never silently seed an
+   // original PNG/JPEG that a new upload would reject.
+   if(result.kind!=='optimized')throw Error('HD conversion rejected source '+n+' ('+original.cat+'): '+result.reason)
+   if(result.mode!==undefined&&result.mode!=='lossless')throw Error('HD fixture unexpectedly selected '+result.mode+' at '+n)
+   if(!(result.bytes instanceof ArrayBuffer)||!result.bytes.byteLength||result.bytes.byteLength>16*1024*1024||result.width!==original.width||result.height!==original.height)throw Error('Invalid HD WebP outcome '+n)
+   const magic=new Uint8Array(result.bytes,0,Math.min(12,result.bytes.byteLength))
+   if(magic.length!==12||String.fromCharCode(...magic.slice(0,4))!=='RIFF'||String.fromCharCode(...magic.slice(8))!=='WEBP')throw Error('HD worker did not return WebP at '+n)
+   const chosen=new Blob([result.bytes],{type:'image/webp'}),decision='lossless'
+   // Every image independently checks both geometry and exact native decoded
+   // pixels, not just a sample or the worker's self-report. Compare both
+   // color conversion modes for JPEG, where ICC can change the native image.
+   t=performance.now();const a=await nativePixels(source),b=await nativePixels(chosen)
+   if(a.w!==original.width||a.h!==original.height||a.w!==b.w||a.h!==b.h||a.rgbaSha!==b.rgbaSha)throw Error('Independent HD RGBA mismatch '+n+' ('+original.cat+')')
+   if(source.type==='image/jpeg'){
+    const aDefault=await nativePixels(source,'default'),bDefault=await nativePixels(chosen,'default')
+    if(aDefault.w!==a.w||aDefault.h!==a.h||bDefault.w!==b.w||bDefault.h!==b.h||aDefault.rgbaSha!==a.rgbaSha||bDefault.rgbaSha!==b.rgbaSha)throw Error('Independent HD JPEG default/no-conversion color mismatch '+n)
+   }
+   sampleVerifyElapsedMs+=performance.now()-t;pixelSamples.push({index:n,category:original.cat,decision,sourceRGBAHash:a.rgbaSha,storedRGBAHash:b.rgbaSha,sourceBytes:source.size,storedBytes:chosen.size})
    const selectedHash=await digest(await chosen.arrayBuffer())
-   const group=decisionGroups[original.cat]??={count:0,originalBytes:0,storedBytes:0,optimized:0,kept:0,keepReasons:{}}
-   group.count++;group.originalBytes+=source.size;group.storedBytes+=chosen.size
-   if(decision==='optimized')group.optimized++;else{group.kept++;group.keepReasons[decision]=(group.keepReasons[decision]||0)+1;if(selectedHash!==originalHash)throw Error('Keep decision modified original bytes')}
-   // Independent rendered pixel SHA cross-check of first 12 fixture images
-   // (at least one from each source category in 1000-image mode). The
-   // production optimizer itself performs raw/native pixel verification
-   // before each optimized outcome.
-   if(n<12){t=performance.now();const a=await nativePixels(source),b=await nativePixels(chosen);if(a.w!==b.w||a.h!==b.h||a.rgbaSha!==b.rgbaSha)throw Error('Independent RGBA sample mismatch '+n);sampleVerifyElapsedMs+=performance.now()-t;pixelSamples.push({index:n,category:original.cat,decision,sourceRGBAHash:a.rgbaSha,storedRGBAHash:b.rgbaSha})}
+   const group=decisionGroups[original.cat]??={count:0,originalBytes:0,storedBytes:0,lossless:0,larger:0}
+   group.count++;group.originalBytes+=source.size;group.storedBytes+=chosen.size;group.lossless++;if(chosen.size>source.size)group.larger++
    const name='qa-image-'+pad(n)+(source.type==='image/jpeg'?'.jpg':'.png')
    originalStats.push({id:'qa-asset-'+pad(n),name,mime:source.type,size:source.size,sha256:originalHash,category:original.cat,decision})
    return {blob:chosen,name,hash:selectedHash}
@@ -265,9 +261,9 @@ try{
    const sample=(await read('assets','get','qa-asset-0000')).blob,bitmap=await createImageBitmap(sample);if(bitmap.width!==1280||bitmap.height!==800)throw Error('Invalid PNG fixture');bitmap.close()
    const sorted=entries.sort((a,b)=>a.id.localeCompare(b.id))
    if(new Set(hashes.map(h=>h.hash)).size!==count||new Set(originalStats.map(h=>h.sha256)).size!==count)throw Error('Duplicate fixture image hash')
-   const totalOptimized=Object.values(decisionGroups).reduce((n,g)=>n+g.optimized,0)
-   if(totalOptimized===0)throw Error('Actual production optimizer did not choose any verified smaller image; cannot claim optimized dataset')
-   return {entries:sorted,assets:hashes,mediaBytes,originalStats,decisionGroups,pixelSamples,ingestion:{actualProductionWorker:true,studyFixturePhotoOptimized:0,workerElapsedMs:Math.round(workerElapsedMs*100)/100,generationElapsedMs:Math.round(generationElapsedMs*100)/100,independentSampleVerifyMs:Math.round(sampleVerifyElapsedMs*100)/100,totalOptimized,totalKept:count-totalOptimized},counts:{entries:sorted.length,assets:hashes.length,cards:sorted.filter(e=>e.type==='card').length,folders:sorted.filter(e=>e.type==='folder').length,concepts:sorted.filter(e=>e.type==='concept').length,flowcharts:sorted.filter(e=>e.type==='flowchart').length,stickyNotes:sorted.filter(e=>e.label==='Study Desktop Sticky Note v1').length}}
+   const totalOptimized=Object.values(decisionGroups).reduce((n,g)=>n+g.lossless,0)
+   if(totalOptimized!==count||pixelSamples.length!==count)throw Error('Not every HD image was converted and independently verified')
+   return {entries:sorted,assets:hashes,mediaBytes,originalStats,decisionGroups,pixelSamples,ingestion:{actualProductionWorker:true,quality:'hd',studyFixturePhotoOptimized:0,paperOptimized:0,allPixelsIndependentlyVerified:true,workerElapsedMs:Math.round(workerElapsedMs*100)/100,generationElapsedMs:Math.round(generationElapsedMs*100)/100,independentSampleVerifyMs:Math.round(sampleVerifyElapsedMs*100)/100,totalOptimized,totalKept:count-totalOptimized},counts:{entries:sorted.length,assets:hashes.length,cards:sorted.filter(e=>e.type==='card').length,folders:sorted.filter(e=>e.type==='folder').length,concepts:sorted.filter(e=>e.type==='concept').length,flowcharts:sorted.filter(e=>e.type==='flowchart').length,stickyNotes:sorted.filter(e=>e.label==='Study Desktop Sticky Note v1').length}}
   }finally{stop();db.close()}
  },{count,perImage})
  report.measurements.seedMs=ms(seedStart);report.fixture={...report.fixture,...expected.counts,mediaBytes:expected.mediaBytes,minImageBytes:Math.min(...expected.assets.map(a=>a.size)),maxImageBytes:Math.max(...expected.assets.map(a=>a.size)),uniqueHashes:expected.assets.length}
@@ -277,7 +273,10 @@ try{
  report.ingestion={...expected.ingestion,originalMediaBytes,storedMediaBytes:expected.mediaBytes,mediaSavingsBytes:originalMediaBytes-expected.mediaBytes,mediaSavingsPercent:Math.round((1-expected.mediaBytes/originalMediaBytes)*1e6)/1e4,originalMinImageBytes:Math.min(...expected.originalStats.map(a=>a.size)),originalMaxImageBytes:Math.max(...expected.originalStats.map(a=>a.size)),categories:expected.decisionGroups, independentRenderedRGBAVerificationSamples:expected.pixelSamples}
  console.log('REPRESENTATIVE_INGESTION '+JSON.stringify(report.ingestion))
 
- if(await disk()<estimatedMedia*5+2*1024**3)throw Error('Disk guard after fixture seed: insufficient capacity for backup and restore')
+ const stagedMediaBudget=Math.max(estimatedMedia,expected.mediaBytes)
+ const postSeedStorage=await snapshotStorage()
+ if(postSeedStorage.estimate.quota-postSeedStorage.estimate.usage<stagedMediaBudget*3+256*1024**2)throw Error('Origin quota guard after HD fixture seed: insufficient capacity for backup and restore')
+ if(await disk()<stagedMediaBudget*5+2*1024**3)throw Error('Disk guard after fixture seed: insufficient capacity for backup and restore')
  await sampleMemory('after-seed-worker-terminated')
  diagnosticPhase='pre-export-reopen'
  if(restartAfterIngest){
@@ -313,10 +312,10 @@ try{
  assert.deepEqual(rawTables.entries,expected.entries,'Seeded record fields changed before export')
  const rawAssetMeta=expected.assets.map(({id,name,mime,size})=>({id,name,mime,size}))
  const structured=Buffer.byteLength(JSON.stringify({schema:'study-desktop-v2',tables:rawTables,assets:rawAssetMeta}),'utf8')
- report.rawBaseline={definition:'Raw selected STORED media bytes (after smart ingestion) plus canonical UTF-8 JSON of record tables and stored asset metadata; logical payload, not IDB disk usage',structuredBytes:structured,mediaBytes:expected.mediaBytes,totalBytes:structured+expected.mediaBytes,tableCounts:Object.fromEntries(Object.entries(rawTables).map(([k,v])=>[k,v.length])),assetMetadataCount:rawAssetMeta.length}
+ report.rawBaseline={definition:'Raw selected STORED media bytes (after explicit HD conversion) plus canonical UTF-8 JSON of record tables and stored asset metadata; logical payload, not IDB disk usage',structuredBytes:structured,mediaBytes:expected.mediaBytes,totalBytes:structured+expected.mediaBytes,tableCounts:Object.fromEntries(Object.entries(rawTables).map(([k,v])=>[k,v.length])),assetMetadataCount:rawAssetMeta.length}
  const originalMeta=expected.originalStats.map(({id,name,mime,size})=>({id,name,mime,size}))
  const originalStructure=Buffer.byteLength(JSON.stringify({schema:'study-desktop-v2',tables:rawTables,assets:originalMeta}),'utf8')
- report.originalInputBaseline={definition:'Original upload source media plus canonical UTF-8 JSON with original asset metadata; before smart ingestion, not original-byte restore target after approved image conversion',mediaBytes:originalMediaBytes,structuredBytes:originalStructure,totalBytes:originalMediaBytes+originalStructure}
+ report.originalInputBaseline={definition:'Original upload source media plus canonical UTF-8 JSON with original asset metadata; before explicit HD conversion, not original-byte restore target after approved image conversion',mediaBytes:originalMediaBytes,structuredBytes:originalStructure,totalBytes:originalMediaBytes+originalStructure}
 
 
  await page.evaluate(({enabled})=>{
@@ -397,11 +396,11 @@ try{
  report.phases.exportMarker={appCreatedAtEpochMs:opfs[0].marker.createdAt,appCreatedAtFromClickMs:opfs[0].marker.createdAt-report.phases.operations.export.clickEpochMs,markerBytes:opfs[0].bytes,postGateReadElapsedMs:opfs[0].observedFromExportClickMs,firstPolledObservation:report.phases.operations.export.events.find(e=>e.event==='opfs-ready-marker-observed')||null,observation:'Marker timestamp is taken before final marker write/close; poll observes complete marker later, not exact application completion; post-gate read is always recorded and may occur after download/checksum verification.'}
  await page.evaluate(()=>window.__studyBenchStopMarker())
  report.storageAfterExport=await snapshotStorage()
- if(await disk()<estimatedMedia*3+2*1024**3)throw Error('Disk guard before import: insufficient capacity for named download copy and staged library')
+ if(await disk()<stagedMediaBudget*3+2*1024**3)throw Error('Disk guard before import: insufficient capacity for named download copy and staged library')
  const namedPath=join(scratch,'benchmark.dc'),copyStart=performance.now()
  await download.saveAs(namedPath);report.measurements.namedDownloadCopyMs=ms(copyStart) // test harness only; not part of export/import timing.
  assert.equal((await stat(namedPath)).size,archive.size)
- if(await disk()<estimatedMedia*2+2*1024**3)throw Error('Disk guard after named download copy')
+ if(await disk()<stagedMediaBudget*2+2*1024**3)throw Error('Disk guard after named download copy')
  // Actual file picker, worker decode, staged verification, explicit user confirmation and activation.
  startSampling('timed-import-verification')
  const importStart=performance.now(),importWorkerStart=workers.length,picker=page.waitForEvent('filechooser').then(chooser=>{report.measurements.importFileChooserEventMs=ms(importStart);return chooser})
@@ -448,8 +447,8 @@ try{
  },{ids:expected.assets.map(a=>a.id)})
  assert.deepEqual(actual.entries,expected.entries);assert.deepEqual(actual.assets,expected.assets);assert.deepEqual(errors,[])
  report.measurements.independentIntegrityMs=ms(integrityStart)
- report.integrity={allRecordFieldsExact:true,allStoredImageHashesExact:true,allImageHashesExact:true,independentOriginalVsStoredDecodedRenderSHAExact:true,allOriginalFileHashesNotClaimed:true,allRelationshipsExact:true,previousLibraryRetained:true,firstRestoredNoteAndImageUsable:true}
- report.budget={export10s:report.measurements.exportMs<=10000,import30s:report.measurements.importVerifyPlusFirstUsableMs<=30000,full1000ImageTarget:count===1000,claim:'Only observed runner and representative stored-image dataset (ingestion separately timed), not phone guarantee'}
+ report.integrity={allRecordFieldsExact:true,allStoredImageHashesExact:true,allImageHashesExact:true,independentOriginalVsStoredDecodedRenderSHAExact:true,independentRGBAExactCount:expected.pixelSamples.length,allOriginalFileHashesNotClaimed:true,allRelationshipsExact:true,previousLibraryRetained:true,firstRestoredNoteAndImageUsable:true}
+ report.budget={export10s:report.measurements.exportMs<=10000,import30s:report.measurements.importVerifyPlusFirstUsableMs<=30000,full1000ImageTarget:count===1000,claim:'Only observed runner and explicit HD/lossless dataset; not ordinary compressed-mode acceptance or a phone guarantee (ingestion separately timed)'}
  report.measurements.exportMBps=Math.round(expected.mediaBytes/(report.measurements.exportMs/1000)/1e6*100)/100
  report.measurements.importMBps=Math.round(expected.mediaBytes/(report.measurements.importVerifyPlusFirstUsableMs/1000)/1e6*100)/100
  report.status='completed';console.log('PRACTICAL_BENCH_RESULT '+JSON.stringify(report))

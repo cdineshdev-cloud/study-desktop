@@ -1,3 +1,4 @@
+import {lookupDictionary,dictionaryStatus,dictionaryFailure,dictionaryDetails,attributedDefinition,DICTIONARY_DISCLOSURE,type DictionaryLookup as Lookup} from '../../shared/dictionary-assist'
 import {createStudyRecoveryJournal,releaseRecoveryReservation} from '../../recovery/notes-recovery'
 import type {RestoredCollectionDraft} from '../../recovery/collection-recovery'
 import {saveCollectionItemWithProgress} from '../../shared/manual-save-progress'
@@ -9,7 +10,6 @@ import {get,fresh,markDraftPending,markDraftSaved,toast,type Entry,type Asset} f
 import {COLLECTION_NEW_ITEM,registerCollectionGuard,registerCollectionDraftActions,notifyCollectionDraftActions,displayFileName} from '../../desktop/collection-routing'
 
 const RichEditor=lazy(()=>import('../../shared/editor/editor'))
-type Lookup={query:string,definition:string,examples:string[],synonyms:string[],antonyms:string[]}
 export function TermEditor({ownerId,childId,onClose,active=true,onMinimize,initialText,recovered,onEditorOpened,onEditorClosed}:{ownerId:string,childId:string,initialText?:string,recovered?:RestoredCollectionDraft,onEditorOpened?:()=>void,onEditorClosed?:()=>void,onClose:()=>void,active?:boolean,onMinimize?:()=>void}){
  const base=useRef<Entry|undefined>(recovered?.edit.base??(childId===COLLECTION_NEW_ITEM?undefined:get(childId))).current
  const draft=useRef(recovered?.edit.row??base??fresh('card',ownerId,initialText??'')).current
@@ -86,15 +86,9 @@ export function TermEditor({ownerId,childId,onClose,active=true,onMinimize,initi
   const current=()=>mounted.current&&lookupAbort.current===controller&&draftName.current.trim()===q
   const timer=window.setTimeout(()=>controller.abort(),8000)
   try{
-   const r=await fetch('https://api.dictionaryapi.dev/api/v2/entries/en/'+encodeURIComponent(q),{signal:controller.signal,credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store'})
-   if(!r.ok)throw Error(r.status===404?'No dictionary result for this text.':'Dictionary is unavailable.')
-   const data=await r.json();if(!Array.isArray(data))throw Error('No result.')
-   const meanings=data.flatMap((x:any)=>Array.isArray(x?.meanings)?x.meanings:[]),definitions=meanings.flatMap((m:any)=>Array.isArray(m?.definitions)?m.definitions:[])
-   const strings=(values:unknown[])=>[...new Set(values.filter((s):s is string=>typeof s==='string'&&s.trim().length>0).map(s=>s.slice(0,500)))].slice(0,5)
-   const value={query:q,definition:strings(definitions.map((d:any)=>d?.definition))[0]??'',examples:strings(definitions.map((d:any)=>d?.example)),synonyms:strings([...meanings,...definitions].flatMap((d:any)=>Array.isArray(d?.synonyms)?d.synonyms:[])),antonyms:strings([...meanings,...definitions].flatMap((d:any)=>Array.isArray(d?.antonyms)?d.antonyms:[]))}
-   if(!value.definition)throw Error('No definition found.')
-   if(current()){setLookup(value);setLookupStatus('Dictionary suggestion (English). Copy what you need into your fields. Nothing is saved yet.')}
-  }catch(e){if(current())setLookupStatus(controller.signal.aborted?'Dictionary request cancelled or timed out.':'Dictionary unavailable offline or for this text. You can keep editing.')}
+   const value=await lookupDictionary(q,controller.signal)
+   if(current()&&!controller.signal.aborted){setLookup(value);setLookupStatus(dictionaryStatus(value))}
+  }catch(e){if(current())setLookupStatus(dictionaryFailure(e,controller.signal.aborted))}
   finally{clearTimeout(timer);if(lookupAbort.current===controller){lookupAbort.current=null;if(mounted.current)setLooking(false)}}
  }
  function changeTermText(value:string){
@@ -118,7 +112,7 @@ export function TermEditor({ownerId,childId,onClose,active=true,onMinimize,initi
  function insertDictionaryDetails(){
   if(!lookup||lookup.query!==draftName.current.trim()||!ready||lookupApplied)return
   const surface=extra.current?.querySelector('.editor-surface');if(!surface)return
-  const rows=[{label:'Definition',text:lookup.definition},{label:'Examples',text:lookup.examples.join('\n')},{label:'Synonyms',text:lookup.synonyms.join(', ')},{label:'Antonyms',text:lookup.antonyms.join(', ')}].filter(row=>row.text)
+  const rows=dictionaryDetails(lookup)
   if(surface.dispatchEvent(new CustomEvent('insert-study-dictionary',{detail:rows,cancelable:true})))return
   setLookupApplied(true)
  }
@@ -128,14 +122,14 @@ export function TermEditor({ownerId,childId,onClose,active=true,onMinimize,initi
   catch{if(mounted.current)setCopyStatus(prompt)}
  }
  return createPortal(<dialog ref={dialog} className="term-editor-dialog" data-operation-dialog="" aria-label={base?'Edit term':'Add term'} onCancel={e=>{e.preventDefault();requestClose()}}>
- <form ref={liveForm} onSubmit={e=>{e.preventDefault();void save()}} className="term-editor-form">
+ <form ref={liveForm} onSubmit={e=>{e.preventDefault();void save()}} onKeyDown={e=>{if((e.metaKey||e.ctrlKey)&&!e.altKey&&e.key.toLowerCase()==='s'){e.preventDefault();e.stopPropagation();if(!discard&&ready&&!saving&&!attachmentBusy)void save()}}} className="term-editor-form">
   <header className="term-editor-header"><h2>{base?'Edit term':'Add term'}</h2><div className="row">{onMinimize&&<button type="button" aria-label="Minimize Terms window" title="Minimize Terms window" onClick={onMinimize} disabled={saving||attachmentBusy}><Minus/></button>}<button type="button" aria-label="Close term editor" onClick={requestClose} disabled={saving||attachmentBusy}><X/></button></div><DialogOperationPill/></header>
   <div className="term-editor-scroll scroll" inert={saving}>
    <label className="term-input-label">Text <span aria-hidden="true">*</span><input ref={input} aria-label="Text" name="termText" required placeholder="Word, concept or phrase" value={text} onChange={e=>changeTermText(e.target.value)}/></label>
-   <div className="term-lookup row"><button type="button" onClick={()=>void lookUp()} disabled={!text.trim()||text.trim().length>80||looking||saving}><BookOpen/> {looking?'Looking up…':'Look up (online)'}</button><button type="button" onClick={()=>void copyPrompt()} disabled={!text.trim()||saving}><Copy/> AI Prompt</button></div>
-   <small className="muted">Look up sends only the Text to the English dictionary service. AI Prompt copies locally.</small>
+   <div className="term-lookup row"><button type="button" onClick={()=>void lookUp()} disabled={!text.trim()||text.trim().length>80||looking||saving}><BookOpen/> {looking?'Looking up…':'Look up (online)'}</button>{looking&&<button type="button" aria-label="Cancel dictionary lookup" onClick={()=>{lookupAbort.current?.abort()}}>Cancel lookup</button>}<button type="button" onClick={()=>void copyPrompt()} disabled={!text.trim()||saving}><Copy/> AI Prompt</button></div>
+   <small className="muted">{DICTIONARY_DISCLOSURE}</small>
    {lookupStatus&&<small role="status">{lookupStatus}</small>}
-   {lookup&&lookup.query===text.trim()&&<div className="term-lookup-result"><strong>{lookup.definition}</strong>{lookup.examples.length>0&&<p>Examples: {lookup.examples.join(' • ')}</p>}{lookup.synonyms.length>0&&<p>Synonyms: {lookup.synonyms.join(', ')}</p>}{lookup.antonyms.length>0&&<p>Antonyms: {lookup.antonyms.join(', ')}</p>}<button type="button" onClick={()=>{if(lookup.query!==draftName.current.trim())return;setMeaning(lookup.definition);touch()}}>Use definition in Meaning</button><button type="button" disabled={!ready||lookupApplied||saving||attachmentBusy} onClick={insertDictionaryDetails}>{lookupApplied?'Details added':'Add dictionary details to Extra'}</button></div>}
+   {lookup&&lookup.query===text.trim()&&<div className="term-lookup-result"><strong>{lookup.definition}</strong>{lookup.source&&<p className="muted"><a href={lookup.source.url} target="_blank" rel="noopener noreferrer">Source: Wiktionary contributors</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>; formatted as plain text.</p>}{lookup.examples.length>0&&<p>Examples: {lookup.examples.join(' • ')}</p>}{lookup.synonyms.length>0&&<p>Synonyms: {lookup.synonyms.join(', ')}</p>}{lookup.antonyms.length>0&&<p>Antonyms: {lookup.antonyms.join(', ')}</p>}<button type="button" onClick={()=>{if(lookup.query!==draftName.current.trim())return;setMeaning(attributedDefinition(lookup));touch()}}>Use definition in Meaning</button><button type="button" disabled={!ready||lookupApplied||saving||attachmentBusy} onClick={insertDictionaryDetails}>{lookupApplied?'Details added':'Add dictionary details to Extra'}</button></div>}
    {copyStatus&&<small role="status" className="term-copy-status">{copyStatus}</small>}
    <label className="term-input-label">Meaning<textarea aria-label="Meaning" name="termMeaning" placeholder="தமிழ் / meaning in your own words" rows={2} value={meaning} onChange={e=>{setMeaning(e.target.value);touch()}}/></label>
    <div className="term-required"><label className="term-input-label">Memory Trick <span aria-hidden="true">*</span><textarea aria-label="Memory Trick" name="termTrick" required rows={3} placeholder="A short memory hook" value={trick} onChange={e=>{trickRef.current=e.target.value;setTrick(e.target.value);touch()}}/></label><small>This is the only answer on the flashcard.</small></div>

@@ -212,6 +212,32 @@ try{
   assert.equal(scoped().getAttribute('aria-label'),'Large folder','explicit action must not open the file')
   assert.deepEqual(module.get('folder-000'),first);assert.deepEqual(module.get('folder-017'),second)
  })
+ await test('Filename suffix presentation preserves exact accessible names, case, rename and window routing',async()=>{
+  const parent={id:'label-proof',parentId:'',type:'folder',name:'Filename proof',order:101,updated:1}
+  const fixtures=[
+   {id:'label-terms',type:'deck',name:'தமிழ் revision cards',expected:'தமிழ் revision cards.terms',suffix:'.terms'},
+   {id:'label-notes',type:'notes',name:'Notes.notes',expected:'Notes.notes',suffix:'.notes'},
+   {id:'label-concepts',type:'concepts',name:'Ideas',expected:'Ideas.concept',suffix:'.concept'},
+   {id:'label-flow',type:'flowcharts',name:'Restored very long.FLOWCHART',expected:'Restored very long.FLOWCHART',suffix:'.FLOWCHART'},
+   {id:'label-sticky',type:'stickies',name:'Reminder',expected:'Reminder.sticky',suffix:'.sticky'},
+   {id:'label-folder',type:'folder',name:'Folder.notes',expected:'Folder.notes',suffix:''},
+  ]
+  await module.put(parent,...fixtures.map(({expected,suffix,...x},i)=>({...x,parentId:parent.id,order:i,updated:1})))
+  await closeActive();await click('Filename proof — Folder');await until(()=>tile('label-terms'),'proof folder')
+  for(const fixture of fixtures){
+   const item=tile(fixture.id),label=item.querySelector('.file-name'),suffix=label.querySelector('.file-name-suffix')
+   assert.equal(label.textContent,fixture.expected);assert.equal(item.title,fixture.expected)
+   assert.ok(item.getAttribute('aria-label').startsWith(fixture.expected+' — '));assert.equal(suffix?.textContent??'',fixture.suffix)
+   assert.equal(!!label.querySelector('.file-name-stem'),!!fixture.suffix)
+  }
+  const flow=tile('label-flow');key(flow,'ContextMenu');await menu('Rename')
+  let d=await until(dialog,'rename');assert.equal(d.querySelector('input[name=name]').value,'Restored very long.FLOWCHART');assert.match(d.textContent,/File extension: \.FLOWCHART/)
+  await submit('Rename');await until(()=>!dialog(),'unchanged rename');assert.equal(module.get('label-flow').name,'Restored very long.FLOWCHART')
+  key(tile('label-flow'),'ContextMenu');await menu('Rename');d=await until(dialog,'rename again');setValue(d.querySelector('input[name=name]'),'தமிழ் revised.flowchart')
+  await submit('Rename');await until(()=>tile('label-flow')?.title==='தமிழ் revised.flowchart','same ID renamed');assert.equal(module.get('label-flow').name,'தமிழ் revised')
+  key(tile('label-flow'),'Enter');await until(()=>active()?.getAttribute('aria-label')==='தமிழ் revised.flowchart','opened exact new filename')
+  await closeActive();await until(()=>tile('label-flow'),'proof folder restored');assert.equal(module.get('label-flow').id,'label-flow')
+ })
 }finally{
  console.log(JSON.stringify({results,passed:results.filter(r=>r.status==='PASS').length,failed:results.filter(r=>r.status==='FAIL').length},null,2))
  dom.window.close();await rm(bundleDir,{recursive:true,force:true});process.exitCode=results.some(r=>r.status==='FAIL')?1:0

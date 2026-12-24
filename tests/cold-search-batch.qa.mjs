@@ -33,7 +33,7 @@ const m=module.exports
 const base={id:'root-main',parentId:'',type:'folder',name:'Search fixture',updated:0,order:0}
 const hidden={...base,id:'root-hidden',name:'Hidden',trash:1}
 const matches=[0,255,256,511,512,517,1021],expected=matches.filter(i=>i!==517).map(i=>'n-'+String(i).padStart(4,'0'))
-const entry=i=>({id:'n-'+String(i).padStart(4,'0'),parentId:i===517?hidden.id:base.id,type:'note',name:'Fixture '+i,updated:i,order:i,html:matches.includes(i)?'<p>boundary needle தமிழ் Café</p>':'<p>ordinary committed text</p>'})
+const entry=i=>({id:'n-'+String(i).padStart(4,'0'),parentId:i===517?hidden.id:base.id,type:'note',name:'Fixture '+i,updated:i,order:i,html:matches.includes(i)?'<p>boundary needle தமிழ் Café</p>':'<p>ordinary committed text networking தமிழ் குறிப்பு</p>'})
 const fixture=[base,hidden,...Array.from({length:1022},(_,i)=>entry(i))]
 await m.db.open();await m.db.entries.bulkPut(fixture);await m.db.preferences.put({...m.prefs});m.db.close();await m.init()
 const proto=IDBObjectStore.prototype,originalKeys=proto.getAllKeys,originalData=proto.getAll
@@ -57,7 +57,15 @@ async function all(query,search=(q,after)=>m.searchCommittedPage(q,after,100,256
 }
 const until=async(fn,label)=>{const end=performance.now()+12000;while(performance.now()<end){const v=fn();if(v)return v;await new Promise(r=>setTimeout(r,10))}throw Error('Timed out: '+label)}
 try{
- startTrack();const exact=await all('boundary needle');const reads=stopTrack()
+ // Count actual durable scope reads through native-like Storage API. All async
+ // transaction and continuation fences remain; no redundant scope read per row.
+ const storageProto=dom.window.Storage.prototype,originalGetItem=storageProto.getItem
+ let scopeReads=0
+ storageProto.getItem=function(key){if(key==='study.desktop.active-library.v1')scopeReads++;return originalGetItem.call(this,key)}
+ let exact,reads
+ try{startTrack();exact=await all('boundary needle');reads=stopTrack()}finally{storageProto.getItem=originalGetItem}
+ assert.ok(scopeReads<=80,'scope checks scale with async boundaries, not row count: '+scopeReads)
+ console.log('PASS cold durable scope checks '+scopeReads+' for 1024 rows and four pages')
  assert.deepEqual(exact,{ids:expected,scanned:1024,pages:4});checkBatches(reads);assert.equal(reads.length,4);assert.ok(reads.every(r=>r.keys===257&&r.data===256))
  console.log('PASS 1024 rows, 4 same-transaction key+value batches, exact boundary ids and no duplicate or hidden result')
  // Direct Search API default/explicit budgets continue to be strict; only
@@ -86,6 +94,10 @@ try{
  startTrack();const abort=new AbortController();onRead=(_row,n)=>{if(n===2)abort.abort()}
  await assert.rejects(m.searchCommittedPage('absent',null,100,256,abort.signal),{name:'AbortError'});const aborted=stopTrack();assert.equal(aborted.length,2);assert.ok(aborted[0].complete)
  startTrack();onRead=(_row,n)=>{if(n===2)m.changed()};await assert.rejects(m.searchCommittedPage('absent',null,100,256),{name:'AbortError'});const revised=stopTrack();assert.equal(revised.length,2)
+ // A selected-library switch between request success and completion still aborts.
+ const pointerKey='study.desktop.active-library.v1',rawPointer=localStorage.getItem(pointerKey)
+ startTrack();onRead=(_row,n)=>{if(n===2)localStorage.setItem(pointerKey,'different-generation')}
+ try{await assert.rejects(m.searchCommittedPage('oversized needle',null,100,256),{name:'AbortError'});const switched=stopTrack();assert.equal(switched.length,2)}finally{rawPointer===null?localStorage.removeItem(pointerKey):localStorage.setItem(pointerKey,rawPointer)}
  const stale=await m.searchCommittedPage('absent',null,100,256);assert.ok(stale.next);await m.patch('n-0100',{name:'Renamed committed'});await assert.rejects(m.searchCommittedPage('absent',stale.next,100,256),/continuation changed/)
  proto.getAllKeys=undefined;try{assert.deepEqual((await all('oversized needle')).ids,['n-0000'])}finally{proto.getAllKeys=originalKeys===undefined?undefined:function(range,count){const req=originalKeys.call(this,range,count);if(tracking&&this.name==='entries')throw Error('Unexpected tracked read after cursor check');return req}}
  console.log('PASS Abort, revision and stale continuation fences; cursor compatibility')
@@ -102,6 +114,16 @@ try{
  await until(()=>document.querySelector('#results')?.dataset.searchComplete==='true'&&document.querySelectorAll('#results button.match').length===expected.length,'complete exact cold UI results')
  const labels=[...document.querySelectorAll('#results button.match')].map(x=>x.getAttribute('aria-label'));assert.equal(new Set(labels).size,expected.length);assert.ok(!labels.includes('Open Fixture 517'))
  console.log('PASS actual Spotlight cold scheduler (0/8/7ms → one yield), progressive exact UI results')
+ // A native dialog close leaves a closed predecessor until close event removal.
+ const staleDialog=document.createElement('dialog');staleDialog.setAttribute('aria-label','Spotlight');staleDialog.innerHTML='<div id="results" data-search-complete="true" data-search-query="obsolete"><button class="match" aria-label="Wrong stale result"></button></div>';document.body.insertBefore(staleDialog,document.body.firstChild)
+ assert.equal(document.querySelector('#results').dataset.searchQuery,'obsolete')
+ for(const query of ['networking','க']){
+  Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype,'value').set.call(input,query);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))
+  const snapshot=await until(()=>{const r=document.querySelector('dialog[open][aria-label="Spotlight"] #results');return r?.dataset.searchComplete==='true'&&r.dataset.searchQuery===query?{labels:[...r.querySelectorAll('button.match')].map(e=>e.getAttribute('aria-label')),alerts:[...r.querySelectorAll('[role=alert]')].map(e=>e.textContent)}:false},query)
+  assert.deepEqual(snapshot.alerts,[]);assert.equal(snapshot.labels.length,100);assert.equal(new Set(snapshot.labels).size,100);assert.ok(!snapshot.labels.includes('Wrong stale result'))
+ }
+ staleDialog.remove();console.log('PASS stale closed dialog excluded and broad networking + short Tamil exact 100 each')
+
 }finally{
  proto.getAllKeys=originalKeys;proto.getAll=originalData;m.db.close();dom.window.close()
 }

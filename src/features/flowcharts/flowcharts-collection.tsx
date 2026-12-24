@@ -42,10 +42,11 @@ function FlowPreview({source,name,active=true,tools=true,compact=false,onValid}:
  const fit=()=>{if(!diagram||!canvas.current)return;setZoom(Math.max(1,Math.min(200,Math.floor((canvas.current.clientWidth-16)/diagram.width*100))));canvas.current.scrollTo({left:0,top:0});position.current={source,left:0,top:0}}
  const png=()=>{if(!diagram||pngBusy)return;const shown=source;setPngBusy(true);void exportDiagramPng(diagram,name,()=>live.current&&latest.current===shown).then(ok=>{if(!ok&&live.current)toast('PNG export cancelled because the diagram changed.')}).catch(e=>toast((e as Error).message)).finally(()=>{if(live.current)setPngBusy(false)})}
  return <section className={'flowchart-preview collection-flow-preview'+(compact?' compact':'')} aria-label="Live diagram preview">
-  <div className="row flowchart-toolbar"><strong>Preview</strong>{diagram&&tools&&<><B label="Zoom out diagram" disabled={zoom<=1} on={()=>setZoom(n=>Math.max(1,n-15))}>−</B><span className="muted">{zoom}%</span><B label="Zoom in diagram" disabled={zoom>=200} on={()=>setZoom(n=>Math.min(200,n+15))}>+</B><B label="Fit diagram to width" on={fit}>Fit</B></>}
+  <div className="row flowchart-toolbar"><strong>Preview</strong>{diagram&&tools&&<><B label="Zoom out diagram" disabled={zoom<=1} on={()=>setZoom(n=>Math.max(1,n-15))}>−</B><B cls="flowchart-zoom-reset" label="Reset diagram zoom to 100%" disabled={zoom===100} on={()=>setZoom(100)}>{zoom}%</B><B label="Zoom in diagram" disabled={zoom>=200} on={()=>setZoom(n=>Math.min(200,n+15))}>+</B><B label="Fit diagram to width" on={fit}>Fit</B></>}
    {(preview.state==='waiting'||preview.state==='rendering')&&<B label="Cancel diagram preview" on={cancel}>Cancel</B>}{(preview.state==='error'||preview.state==='cancelled')&&<B label="Retry diagram preview" on={retry}>Retry</B>}</div>
   {diagram&&tools&&<div className="row flowchart-export-actions"><B label="Export diagram SVG" on={()=>exportDiagramSvg(diagram,name)}>SVG</B><B label="Export diagram PNG" disabled={pngBusy} on={png}>{pngBusy?'Exporting…':'PNG'}</B><span className="muted">Drag or scroll to pan</span></div>}
-  <div ref={canvas} className={'flowchart-canvas'+(diagram&&!compact?' pan-ready':'')} tabIndex={diagram?0:undefined} aria-label="Diagram preview"
+  <div ref={canvas} className={'flowchart-canvas'+(diagram&&!compact?' pan-ready':'')} tabIndex={diagram?0:undefined} aria-label="Diagram preview" aria-keyshortcuts={diagram&&tools&&!compact?'+ - 0 f':undefined}
+   onKeyDown={e=>{if(!diagram||!tools||compact||e.ctrlKey||e.metaKey||e.altKey)return;if(e.key==='+'||e.key==='='){e.preventDefault();setZoom(n=>Math.min(200,n+15))}else if(e.key==='-'){e.preventDefault();setZoom(n=>Math.max(1,n-15))}else if(e.key==='0'){e.preventDefault();setZoom(100)}else if(e.key.toLowerCase()==='f'){e.preventDefault();fit()}}}
    onScroll={()=>{if(active&&diagram&&canvas.current)position.current={source,left:canvas.current.scrollLeft,top:canvas.current.scrollTop}}}
    onPointerDown={e=>{if(compact||e.pointerType!=='mouse'||e.button!==0||!diagram||!canvas.current)return;pan.current={pointer:e.pointerId,x:e.clientX,y:e.clientY,left:canvas.current.scrollLeft,top:canvas.current.scrollTop};e.currentTarget.setPointerCapture?.(e.pointerId)}}
    onPointerMove={e=>{const p=pan.current;if(!p||p.pointer!==e.pointerId||!canvas.current)return;canvas.current.scrollLeft=p.left+ p.x-e.clientX;canvas.current.scrollTop=p.top+p.y-e.clientY}}
@@ -64,9 +65,14 @@ function FlowEditor({owner,child,active,initialSource,back,saved,recovered,onEdi
   return registerManualPasteTarget({element,accepts:['text'],label:()=>element.closest('.window')?.getAttribute('aria-label')||'Flowchart editor',available:()=>activeRef.current&&!draftRef.current.busy&&!element.disabled,insert:async(clip,guard)=>{
    if(clip.kind!=='text')return false;guard();const draft=draftRef.current,current=draft.currentValue().answer??''
    if(element.value!==current)throw Error('The flowchart draft changed. Retry paste.')
-   const position=element.selectionEnd,next=current.slice(0,position)+clip.text+current.slice(position)
+   const start=element.selectionStart,end=element.selectionEnd,next=current.slice(0,start)+clip.text+current.slice(end)
    if(next.length>32000)throw Error('This flowchart would exceed the 32,000-character source limit.')
-   draft.change({answer:next});return draft.currentValue().answer===next
+   draft.change({answer:next});if(draft.currentValue().answer!==next)return false
+   // Match ordinary textarea paste: replace a selection and leave the caret
+   // immediately after the inserted text, without committing the draft.
+   const caret=start+clip.text.length
+   requestAnimationFrame(()=>{if(element.isConnected&&element.value===next&&draftRef.current.currentValue().answer===next)element.setSelectionRange(caret,caret)})
+   return true
   }})
  },[owner,initial.id])
  useEffect(()=>{notifyClipboardTarget()},[active,d.busy,showPreview])
@@ -83,7 +89,7 @@ function FlowEditor({owner,child,active,initialSource,back,saved,recovered,onEdi
  d.saveAction.current=saveDraft
  return <section className="collection-editor scroll study-collection-editor flow-collection-editor">
   <header className="collection-editor-header"><B label="Back to flowcharts" disabled={d.busy} on={d.cancel}><ArrowLeft/></B><h2>{child?'Edit flowchart':'Create flowchart'}</h2><span className="muted" role="status">{d.busy?'Saving…':d.dirty?'Unsaved changes':'Manual save'}</span></header>
-  <form ref={formRoot} className="collection-form" onSubmit={e=>{e.preventDefault();if(!d.busy)void saveDraft()}}>
+  <form ref={formRoot} className="collection-form" onSubmit={e=>{e.preventDefault();if(!d.busy)void saveDraft()}} onKeyDown={e=>{if((e.metaKey||e.ctrlKey)&&!e.altKey&&e.key.toLowerCase()==='s'){e.preventDefault();e.stopPropagation();if(!d.busy)void saveDraft()}}}>
    <label>Title<input ref={titleInput} autoFocus aria-label="Flowchart title" maxLength={180} required value={d.value.name} disabled={d.busy} onChange={e=>d.change({name:e.target.value})}/></label>
    <FlowDocs active={active} useExample={d.busy?undefined:code=>{if(source.trim()&&source!==code&&!window.confirm('Replace the current Mermaid draft with this example?'))return;d.change({answer:code})}}/>
    <div ref={columns} className={'collection-flow-columns'+(showPreview?' showing-preview':'')}>

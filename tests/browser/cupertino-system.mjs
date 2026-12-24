@@ -26,6 +26,9 @@ const rgb=v=>v.slice(0,3)
 try{
  browser=await chromium.launch({headless:true});context=await browser.newContext({viewport:{width:320,height:780},isMobile:true,hasTouch:true,deviceScaleFactor:1,reducedMotion:'reduce'});const page=await context.newPage();page.setDefaultTimeout(45000);await page.goto(url)
  await create(page,'Folder','தமிழ் QA')
+ await create(page,'Terms File (.terms)','Theme QA')
+ const initialTerms=active(page);await initialTerms.waitFor()
+ await initialTerms.locator('header button[aria-label="Close window"]:visible').click();await initialTerms.waitFor({state:'hidden'})
  const results=[]
  for(const [name,width] of [['Dark',320],['Focus',390],['Light',320],['Retro',390],['Sketch',320],['Notebook',390],['Index Cards',320]]){
   await page.setViewportSize({width,height:780});await theme(page,name)
@@ -72,7 +75,35 @@ try{
   await btn(page.locator('#dock-shell'),'Hide open windows').click();await page.emulateMedia({contrast:'no-preference',reducedMotion:'reduce'})
   await win.locator('header button[aria-label="Close window"]:visible').click();await win.waitFor({state:'hidden'})
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
-  results.push({name,width,fieldRatio,buttonRatio,finderChromeHeight:chromeHeight,compactFinder:true,opaqueContrast:true,tamil:true})
+  // Real Terms view: the switch thumb and required-field marker must
+  // remain distinguishable in every chosen material, especially Dark/Focus.
+  await btn(page,'Theme QA.terms — Terms File').tap()
+  const termsWindow=active(page);await termsWindow.waitFor()
+  const mode=termsWindow.getByRole('switch',{name:'Flashcard mode'});await mode.waitFor()
+  async function switchColors(){
+   return mode.evaluate(el=>{
+    const css=getComputedStyle(el),thumb=getComputedStyle(el,'::before'),c=document.createElement('canvas').getContext('2d',{willReadFrequently:true})
+    const rgba=value=>{c.clearRect(0,0,1,1);c.fillStyle=value;c.fillRect(0,0,1,1);return [...c.getImageData(0,0,1,1).data].slice(0,3)}
+    return {track:rgba(css.backgroundColor),border:rgba(css.borderTopColor),thumb:rgba(thumb.backgroundColor)}
+   })
+  }
+  await mode.uncheck();const off=await switchColors()
+  await mode.check();const on=await switchColors()
+  const switchOnRatio=contrast(on.track,on.thumb),switchOffRatio=contrast(off.track,off.thumb),switchBorderRatio=contrast(off.track,off.border)
+  assert.ok(switchOnRatio>=3&&switchOffRatio>=3&&switchBorderRatio>=3,JSON.stringify({name,on,off,switchOnRatio,switchOffRatio,switchBorderRatio}))
+  await btn(termsWindow,'Add term').click()
+  const termDialog=page.getByRole('dialog',{name:'Add term'});await termDialog.waitFor()
+  const markers=termDialog.locator('.term-input-label>span[aria-hidden=true]')
+  assert.equal(await markers.count(),2)
+  const markerA=await probe(markers.nth(0)),markerB=await probe(markers.nth(1)),base=await probe(termDialog),memory=await probe(termDialog.locator('.term-required'))
+  const requiredTextRatio=contrast(rgb(markerA.color),rgb(base.background)),requiredMemoryRatio=contrast(rgb(markerB.color),rgb(memory.background))
+  assert.ok(requiredTextRatio>=4.5&&requiredMemoryRatio>=4.5,JSON.stringify({name,markerA,markerB,base,memory,requiredTextRatio,requiredMemoryRatio}))
+  if(process.env.STUDY_CUPERTINO_SCREENSHOTS&&['Dark','Focus','Retro'].includes(name)){
+   await page.screenshot({path:join(resolve(process.env.STUDY_CUPERTINO_SCREENSHOTS),'terms-required-'+name.toLowerCase()+'-'+width+'.png')})
+  }
+  await btn(termDialog,'Cancel').click();await termDialog.waitFor({state:'hidden'})
+  await termsWindow.locator('header button[aria-label="Close window"]:visible').click();await termsWindow.waitFor({state:'hidden'})
+  results.push({name,width,fieldRatio,buttonRatio,switchOnRatio,switchOffRatio,switchBorderRatio,requiredTextRatio,requiredMemoryRatio,finderChromeHeight:chromeHeight,compactFinder:true,opaqueContrast:true,tamil:true})
  }
  // Index Cards has original paper details and retained manual Terms workflow.
  await create(page,'Terms File (.terms)','Index QA');const terms=active(page);await terms.waitFor()

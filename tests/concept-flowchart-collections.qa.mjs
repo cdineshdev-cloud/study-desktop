@@ -143,15 +143,18 @@ try{
   const ed=await until(editor,'rich concept extra');ed.commands.setContent('<p><strong>தமிழ்</strong> Extra</p>',{emitUpdate:true})
   assert.equal(control('Meaning'),null);assert.equal(control('Tamil Meaning'),null)
   const fetchBefore=globalThis.fetch,calls=[]
-  globalThis.fetch=async(url,opts)=>{calls.push({url:String(url),opts});return {ok:true,json:async()=>[{meanings:[{definitions:[{definition:'Synthetic concept definition',example:'Example concept',synonyms:['idea'],antonyms:['nonexample']}]}]}]}}
+  globalThis.fetch=async(url,opts)=>{calls.push({url:String(url),opts});return Response.json([{meanings:[{definitions:[{definition:'Synthetic concept definition',example:'Example concept',synonyms:['idea'],antonyms:['nonexample']}]}]}])}
   try{
    assert.equal(calls.length,0);await click('AI Prompt',active());assert.match(clipboard,/Concept: தமிழ் concept/);assert.match(clipboard,/Memory Trick:/);assert.match(clipboard,/Extra:/);assert.equal(calls.length,0)
    await click('Look up (online)',active());await until(()=>active().textContent.includes('Synthetic concept definition'),'explicit lookup suggestion')
-   assert.equal(calls.length,1);assert.equal(calls[0].url,'https://api.dictionaryapi.dev/api/v2/entries/en/'+encodeURIComponent('தமிழ் concept'));assert.equal(calls[0].opts.credentials,'omit');assert.equal(calls[0].opts.referrerPolicy,'no-referrer');assert.doesNotMatch(ed.getHTML(),/Synthetic concept definition/)
+   assert.equal(calls.length,1);assert.equal(calls[0].url,'https://api.dictionaryapi.dev/api/v2/entries/en/'+encodeURIComponent('தமிழ் concept'));assert.equal(calls[0].opts.credentials,'omit');assert.equal(calls[0].opts.redirect,'error');assert.equal(calls[0].opts.referrerPolicy,'no-referrer');assert.doesNotMatch(ed.getHTML(),/Synthetic concept definition/)
    await click('Add dictionary details to Extra',active());await until(()=>ed.getHTML().includes('Synthetic concept definition'),'explicit insertion');
    assert.match(ed.getHTML(),/<strong>தமிழ்<\/strong>/);assert.equal(control('Concept memory trick').value,'Memory phrase');assert.equal(await module.db.assets.count(),0);assert.equal(module.kids(c.id).length,0)
    assert.equal(button('Add dictionary details to Extra',active()).disabled,true)
-   await field('Concept text','Different');assert.equal(button('Add dictionary details to Extra',active()),null);await field('Concept text','தமிழ் concept')
+   await field('Concept text','Different');assert.equal(button('Add dictionary details to Extra',active()),null)
+   globalThis.fetch=async(url,opts)=>{calls.push({url:String(url),opts});return Response.json({ta:[{language:'Tamil',definitions:[{definition:'<em>study</em> &amp; education'}]}]})}
+   await field('Concept text','கல்வி');await click('Look up (online)',active());await until(()=>active().textContent.includes('study & education'),'Tamil concept lookup');assert.equal(calls.length,2);assert.equal(calls[1].url,'https://en.wiktionary.org/api/rest_v1/page/definition/'+encodeURIComponent('கல்வி'));assert.equal(calls[1].opts.credentials,'omit');assert.doesNotMatch(ed.getHTML(),/study &amp; education/)
+   await click('Add dictionary details to Extra',active());await until(()=>ed.getHTML().includes('study &amp; education'),'Tamil concept insertion');assert.match(ed.getHTML(),/Wiktionary contributors/);assert.match(ed.getHTML(),/CC BY-SA 4\.0/);assert.equal(control('Concept memory trick').value,'Memory phrase');assert.equal(module.kids(c.id).length,0);await field('Concept text','தமிழ் concept')
   }finally{globalThis.fetch=fetchBefore}
 
   const before=editor().getHTML();await click('Insert image',active());await selectFile(new File(['not raster'],'example.png',{type:'image/png'}));assert.equal(document.querySelector('dialog[aria-label="Insert image"][open]'),null);await until(()=>document.querySelector('#toast')?.textContent.includes('Choose a supported raster image'),'nonraster rejection');assert.equal(editor().getHTML(),before);assert.equal(await module.db.assets.count(),0)

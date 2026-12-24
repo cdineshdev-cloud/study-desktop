@@ -1,5 +1,6 @@
 import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
+import {scanFinderChunk} from './finder-scan'
 import {OfflineUpdateCue} from '../pwa/offline-status'
 import {initialOverlayStyle,placeFixedOverlay} from './safe-area'
 import {desktopSlotPlan,movedDesktopSlots,desktopGridShape,desktopSlotAt,createTrailingClickGate,sparseDesktopTarget} from './desktop-grid'
@@ -9,6 +10,7 @@ import {clipboard as sessionClipboard,copyFiles,pasteFiles} from './clipboard'
 import {flushAll} from '../shared/editor/drafts'
 import StickyBoard,{isSticky} from '../features/sticky/sticky'
 import {displayFileName,displayPath,collectionInputName,displayKindName} from './collection-routing'
+import {fileNameParts,FileNameParts} from './file-name-label'
 import {type Entry,type Kind,type StudyChange,names,isCollection,collectionExtensions,nameTaken,items,prefs,get,kids,chain,path,tree,topIds,trashed,transfer,validParent,fresh,norm,title,uniqueName,put,setPrefs,toast,changed,match} from '../storage/store'
 
 export type FinderProps={id:string,onOpen:(id:string)=>void,onBack?:()=>void,onForward?:()=>void,canBack?:boolean,canForward?:boolean,onNavigate:(id:string)=>void,desktop?:boolean,onTrash?:()=>void,onAppearance?:()=>void,onBackup?:()=>void,onSpotlight?:()=>void}
@@ -40,7 +42,6 @@ function suppressDirectTouchClick(e:React.PointerEvent<HTMLButtonElement>){
 const mime='application/x-study-desktop-entries'
 const FinderIcon=React.memo(Icon)
 const pageSize=144
-const searchBatch=128
 const sameEntries=(a:Entry[],b:Entry[])=>a.length===b.length&&a.every((x,i)=>x===b[i])
 const nameCollator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'})
 const orderNames=['Manual','Name','Kind','Date modified'] as const
@@ -95,7 +96,9 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
  const sort=rawSort&&orderNames.includes(rawSort)?rawSort:'Manual'
  const view=(desktop?'grid':folder?.view??prefs.view)==='list'?'list':'grid'
  const [menu,setMenu]=useState<{x:number,y:number,actions:Action[]}|null>(null)
- const menuRef=useRef<HTMLDivElement>(null),menuReturn=useRef<HTMLElement|null>(null), hold=useRef<{timer:number,x:number,y:number}|null>(null), contextSuppressUntil=useRef(0), container=useRef<HTMLDivElement>(null)
+ const menuGeneration=useRef(0)
+ const actionTouch=useRef<{pointer:number,entry:string,x:number,y:number,moved:boolean}|null>(null)
+ const menuRef=useRef<HTMLDivElement>(null),menuReturn=useRef<HTMLElement|null>(null),menuDismissArmed=useRef(false), hold=useRef<{timer:number,x:number,y:number}|null>(null), contextSuppressUntil=useRef(0), container=useRef<HTMLDivElement>(null)
  const [dropTarget,setDropTarget]=useState<string|null>(null)
  const trailingClick=useMemo(()=>createTrailingClickGate(),[])
  const touchDrag=useRef<{pointer:number;entry:string;x:number;y:number;lastY:number;timer:number;armed:boolean;moving:boolean;scrolling:boolean}|null>(null),ghostRef=useRef<HTMLDivElement>(null)
@@ -124,9 +127,7 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
   let offset=0,timer=0,stopped=false;const matches:Entry[]=[]
   const step=()=>{
    if(stopped)return
-   const end=performance.now()+6,stop=Math.min(offset+searchBatch,candidates.length)
-   do{const entry=candidates[offset++];if(entry&&(match(entry,query)||norm(displayFileName(entry)).includes(query)))matches.push(entry)}
-   while(offset<stop&&performance.now()<end)
+   offset=scanFinderChunk(candidates,offset,matches,entry=>match(entry,query)||norm(displayFileName(entry)).includes(query))
    if(offset>=candidates.length)setResult({source:candidates,query,matches})
    else timer=window.setTimeout(step,0)
   }
@@ -187,7 +188,7 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
   await flush();if(!id||desktop){const old=prefs[key];prefs[key]=value;try{await setPrefs()}catch(e){prefs[key]=old;throw e}changed()}else {const x=get(id);if(!x||trashed(id))throw Error('This folder is no longer available.');await put({...x,[key]:value})}
  }
  function rename(entry:Entry){
-  modal('Rename '+(isSticky(entry)?'Sticky Note':displayKindName(entry.type)),<label>Name<input name="name" required maxLength={160} defaultValue={title(entry)} autoComplete="off"/></label>,'Rename',async f=>{
+  modal('Rename '+(isSticky(entry)?'Sticky Note':displayKindName(entry.type)),<label>Name<input name="name" required maxLength={160} defaultValue={title(entry)} autoComplete="off"/>{isCollection(entry.type)&&<small>File extension: {fileNameParts(displayFileName(entry),entry.type).suffix}</small>}</label>,'Rename',async f=>{
    await flush();const x=get(entry.id);if(!x||trashed(x.id))throw Error('This item no longer exists.')
    const raw=field(f,'name'),name=raw===x.name?raw:collectionInputName(raw,x.type);if(!name)throw Error('Enter a name.')
    if(nameTaken(name,x.parentId,x.id,x.type))throw Error('This name is already used here.')
@@ -196,7 +197,7 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
  }
  function properties(entry:Entry){
   const isFolder=entry.type==='folder'
-  modal('Properties',<><dl className="finder-properties"><dt>Type</dt><dd>{isSticky(entry)?'Sticky Note':displayKindName(entry.type)}</dd><dt>Location</dt><dd>{displayPath(entry.parentId)}</dd><dt>Modified</dt><dd>{Number.isFinite(new Date(entry.updated).getTime())?new Date(entry.updated).toLocaleString():'—'}</dd>{(isFolder||isCollection(entry.type))&&<><dt>Contains</dt><dd>{kids(entry.id).length} items</dd>{isFolder&&<><dt>Descendants</dt><dd>{tree([entry.id]).length-1}</dd></>}</>}</dl><label>Name<input name="name" required maxLength={160} defaultValue={title(entry)}/></label>{isFolder&&<label>Label (optional)<input name="label" defaultValue={entry.label??''} maxLength={80} placeholder="e.g. Subject"/></label>}<label className="row"><input type="checkbox" name="favorite" defaultChecked={entry.star}/>Favourite</label></>,'Apply',async f=>{
+  modal('Properties',<><dl className="finder-properties"><dt>Type</dt><dd>{isSticky(entry)?'Sticky Note':displayKindName(entry.type)}</dd><dt>Location</dt><dd>{displayPath(entry.parentId)}</dd><dt>Modified</dt><dd>{Number.isFinite(new Date(entry.updated).getTime())?new Date(entry.updated).toLocaleString():'—'}</dd>{(isFolder||isCollection(entry.type))&&<><dt>Contains</dt><dd>{kids(entry.id).length} items</dd>{isFolder&&<><dt>Descendants</dt><dd>{tree([entry.id]).length-1}</dd></>}</>}</dl><label>Name<input name="name" required maxLength={160} defaultValue={title(entry)}/>{isCollection(entry.type)&&<small>File extension: {fileNameParts(displayFileName(entry),entry.type).suffix}</small>}</label>{isFolder&&<label>Label (optional)<input name="label" defaultValue={entry.label??''} maxLength={80} placeholder="e.g. Subject"/></label>}<label className="row"><input type="checkbox" name="favorite" defaultChecked={entry.star}/>Favourite</label></>,'Apply',async f=>{
    await flush();const x=get(entry.id);if(!x||trashed(x.id))throw Error('This item no longer exists.')
    const raw=field(f,'name'),name=raw===x.name?raw:collectionInputName(raw,x.type);if(!name)throw Error('Enter a name.')
    if(nameTaken(name,x.parentId,x.id,x.type))throw Error('This name is already used here.')
@@ -305,10 +306,16 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
   ]
  }
  function showMenu(x:number,y:number,actions:Action[]){
+  menuGeneration.current++
   menuReturn.current=document.activeElement instanceof HTMLElement?document.activeElement:null
+  menuDismissArmed.current=false
   setMenu({x,y,actions})
  }
- function closeMenu(restore=true){setMenu(null);if(restore)requestAnimationFrame(()=>menuReturn.current?.focus({preventScroll:true}))}
+ function closeMenu(restore=true){
+  const generation=++menuGeneration.current,target=menuReturn.current
+  setMenu(null)
+  if(restore)requestAnimationFrame(()=>{if(menuGeneration.current===generation&&target?.isConnected)target.focus({preventScroll:true})})
+ }
  useLayoutEffect(()=>{
   if(!menu)return
   const el=menuRef.current;if(!el)return
@@ -324,6 +331,29 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
   const ids=!exactItem&&visibleSelection.has(entry.id)?selected.map(z=>z.id):[entry.id]
   if(exactItem||!visibleSelection.has(entry.id)){setSelection(new Set(ids));anchor.current=entry.id}
   showMenu(x??e?.clientX??40,y??e?.clientY??40,itemActions(entry,ids))
+ }
+ function actionAtButton(button:HTMLButtonElement,entry:Entry){
+  button.focus({preventScroll:true})
+  const r=button.getBoundingClientRect();itemMenu(undefined,entry,r.left,r.bottom,true)
+ }
+ function actionTouchStart(e:React.PointerEvent<HTMLButtonElement>,entry:Entry){
+  if(e.pointerType!=='touch'||e.button!==0||!e.isPrimary)return
+  freshPointer();actionTouch.current={pointer:e.pointerId,entry:entry.id,x:e.clientX,y:e.clientY,moved:false}
+ }
+ function actionTouchMove(e:React.PointerEvent<HTMLButtonElement>){
+  const g=actionTouch.current
+  if(g?.pointer===e.pointerId&&Math.hypot(e.clientX-g.x,e.clientY-g.y)>10)g.moved=true
+ }
+ function actionTouchEnd(e:React.PointerEvent<HTMLButtonElement>,entry:Entry,cancelled=false){
+  const g=actionTouch.current;if(!g||g.pointer!==e.pointerId||g.entry!==entry.id)return
+  actionTouch.current=null
+  if(cancelled)return
+  // A fresh stationary touch activates even when Chromium omits the
+  // compatibility click after dismissing a touch overlay. That trailing
+  // event must not reach the new menu (or another control beneath it).
+  suppressDirectTouchClick(e)
+  const hit=document.elementFromPoint(e.clientX,e.clientY)
+  if(!g.moved&&Math.hypot(e.clientX-g.x,e.clientY-g.y)<=10&&hit&&e.currentTarget.contains(hit))actionAtButton(e.currentTarget,entry)
  }
  function viaButton(e:React.MouseEvent,actions:Action[]){e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();showMenu(r.left,r.bottom+5,actions)}
  function freshPointer(){trailingClick.reset();contextSuppressUntil.current=0}
@@ -495,13 +525,18 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
   else if(meta&&e.shiftKey&&k==='n'){e.preventDefault();e.stopPropagation();newItem('folder')}
  }
  const ids=selected.map(x=>x.id)
- const menuUI=menu&&createPortal(<div ref={menuRef} className="finder-menu" role="menu" aria-label="File actions" style={{...initialOverlayStyle,position:'fixed',zIndex:20000}} onKeyDown={e=>{
+ const selectionUI=(selecting||visibleSelection.size>1||!desktop&&ids.length===1)&&<div className={"finder-selection finder-selection-actions row"+(!selecting&&visibleSelection.size===1?" single-selection":"")}><span>{ids.length} selected</span><B label="Select all" disabled={searching} on={()=>setSelection(new Set(filtered.map(x=>x.id)))}><Check/>All</B><B label="Selected item actions" disabled={!ids.length} on={e=>viaButton(e,itemActions(selected[0],ids))}><MoreHorizontal/>{!desktop&&<>Actions</>}</B><B label="Clear selection" on={()=>{setSelection(new Set());setSelecting(false)}}><X/></B></div>
+ const menuUI=menu&&createPortal(<><div className="finder-menu-dismiss-shield" aria-hidden="true" onPointerDown={e=>{
+  e.stopPropagation();menuDismissArmed.current=true;freshPointer()
+ }} onPointerUp={e=>e.stopPropagation()} onPointerCancel={e=>{e.stopPropagation();if(menuDismissArmed.current)closeMenu(false)}} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{
+  e.preventDefault();e.stopPropagation();if(menuDismissArmed.current){menuDismissArmed.current=false;closeMenu()}
+ }}/><div ref={menuRef} className="finder-menu" role="menu" aria-label="File actions" style={{...initialOverlayStyle,position:'fixed',zIndex:20000}} onPointerDown={()=>freshPointer()} onKeyDown={e=>{
   e.stopPropagation();if(e.key==='Escape'||e.key==='Tab'){e.preventDefault();closeMenu();return}
    if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();const controls=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')),i=controls.indexOf(document.activeElement as HTMLButtonElement),n=controls.length;if(n)controls[e.key==='Home'?0:e.key==='End'?n-1:e.key==='ArrowDown'?(i+1+n)%n:(i+n-1)%n]?.focus()}
  }}>{menu.actions.reduce<{group?:string,actions:Action[]}[]>((runs,action)=>{const last=runs.at(-1);if(last&&last.group===action.group)last.actions.push(action);else runs.push({group:action.group,actions:[action]});return runs},[]).map(({group,actions},i)=>{
-  const controls=actions.map(a=><button key={a.label} type="button" role="menuitem" tabIndex={-1} className={a.danger?'delete':''} disabled={a.disabled} onClick={()=>{closeMenu(false);menuReturn.current?.focus({preventScroll:true});asyncAction(a.run)}}>{a.icon}<span>{a.label}</span></button>)
+  const controls=actions.map(a=><button key={a.label} type="button" role="menuitem" tabIndex={-1} className={a.danger?'delete':''} disabled={a.disabled} onClick={e=>{if(trailingClick.consume(e.detail,performance.now()))return;closeMenu(false);menuReturn.current?.focus({preventScroll:true});asyncAction(a.run)}}>{a.icon}<span>{a.label}</span></button>)
   return group?<div key={i} role="group" aria-label={group} className="finder-menu-group"><div aria-hidden="true" className="finder-menu-heading">{group}</div>{controls}</div>:<React.Fragment key={i}>{controls}</React.Fragment>
- })}</div>,document.body)
+ })}</div></>,document.body)
  return <div ref={container} data-finder-id={id} data-sort={sort} className={'finder '+(desktop?'finder-desktop'+(stickies.length?' has-stickies':''):'finder-window panel')} tabIndex={0} role={desktop?'region':undefined} aria-label={desktop?'Desktop':folder?title(folder):'Desktop'} aria-describedby={desktop?'desktop-creation-help':undefined} aria-keyshortcuts={desktop?'Shift+F10 ContextMenu Control+Shift+N Meta+Shift+N Control+K Meta+K Control+Space Meta+Space':undefined} onKeyDown={keydown}>
   {desktop?<><p id="desktop-creation-help" className={!entries.length&&!stickies.length?'desktop-creation-hint':'sr-only'}>Right-click or touch and hold the desktop to create files or search.<span>Keyboard: Shift+F10 for actions; Ctrl or Command+K to search; Ctrl or Command+Shift+N for a folder.</span></p><div className="desktop-actions">{onAppearance&&<OfflineUpdateCue onOpen={onAppearance}/>}</div></>:<>
    <div className="path finder-breadcrumb finder-history-bar" role="group" aria-label="Folder history">
@@ -515,23 +550,21 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
    </div>
    <div className="finder-search row"><Search/><input aria-label="Search this folder" value={q} onChange={e=>setQ(e.target.value)} placeholder="Search"/>{q&&<B label="Clear search" on={()=>setQ('')}><X/></B>}</div>
   </>}
-  {/* Mobile grid tiles deliberately keep their secondary action off the open hit target.
-      A selected item inside a Finder window therefore needs an independent, visible
-      action button even when just one file is selected. Home stays unchanged. */}
-  {(selecting||visibleSelection.size>1||!desktop&&ids.length===1)&&<div className={"finder-selection row"+(!selecting&&visibleSelection.size===1?" single-selection":"")}><span>{ids.length} selected</span><B label="Select all" disabled={searching} on={()=>setSelection(new Set(filtered.map(x=>x.id)))}><Check/>All</B><B label="Selected item actions" disabled={!ids.length} on={e=>viaButton(e,itemActions(selected[0],ids))}><MoreHorizontal/>{!desktop&&<>Actions</>}</B><B label="Clear selection" on={()=>{setSelection(new Set());setSelecting(false)}}><X/></B></div>}
-  {favorites&&<div className="finder-selection row"><span>Favourites</span><B label="Show all items" on={()=>setFavorites(false)}><X/></B></div>}
+  {desktop&&selectionUI}
+  {favorites&&<div className="finder-selection finder-favourites row"><span>Favourites</span><B label="Show all items" on={()=>setFavorites(false)}><X/></B></div>}
   {desktop&&<StickyBoard entries={stickies} onOpen={onOpen} focusId=""/>}
   <div ref={scrollRef} id={desktop?'files':undefined} aria-busy={searching} className={(desktop?'':'scroll ')+(view==='list'?'finder-list list':'finder-grid grid')+(slotMode?' desktop-slot-grid':'')+(desktopTouchMode?' desktop-touch-grid':'')+(!desktop&&dropTarget==='$background'?' finder-drop-background':'')} onClick={e=>{if(e.target===e.currentTarget){if(trailingClick.consume(e.detail,performance.now()))return;setSelection(new Set())}}} onContextMenu={e=>{e.preventDefault();e.stopPropagation();if(touchDrag.current||performance.now()<contextSuppressUntil.current)return;showMenu(e.clientX,e.clientY,backgroundActions())}} onPointerDown={e=>{if(!(e.target as HTMLElement).closest('.finder-item'))startHold(e)}} onPointerMove={moveHold} onPointerUp={clearHold} onPointerCancel={clearHold} onDragOver={e=>dragOver(e,'$background')} onDragLeave={e=>{if(!(e.relatedTarget instanceof Node)||!e.currentTarget.contains(e.relatedTarget))setDropTarget(null)}} onDrop={e=>asyncAction(()=>drop(e))}>
    {visible.map(entry=><div key={entry.id} data-file-id={entry.id} style={slotMode&&slots.has(entry.id)?{gridColumnStart:slots.get(entry.id)!%columns+1,gridRowStart:Math.floor(slots.get(entry.id)!/columns)+1}:undefined} className={'item finder-item'+(visibleSelection.has(entry.id)?' selected':'')+(cutIds.has(entry.id)?' finder-cut':'')+(dropTarget===entry.id?' finder-drop-target':'')} onContextMenu={e=>{if(touchDrag.current||performance.now()<contextSuppressUntil.current){e.preventDefault();e.stopPropagation()}else itemMenu(e,entry)}} onDragOver={e=>dragOver(e,entry.id)} onDrop={e=>asyncAction(()=>drop(e,entry))}>
-    <button type="button" className="tile file-tile" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} aria-label={displayFileName(entry)+' — '+(isSticky(entry)?'Sticky Note':displayKindName(entry.type))} aria-pressed={visibleSelection.has(entry.id)} draggable onDragStart={e=>dragStart(e,entry)} onDragEnd={()=>{dragged=[];dragCancelled=true;setDropTarget(null)}} onPointerDown={e=>touchStart(e,entry)} onPointerMove={touchMove} onPointerUp={e=>touchEnd(e)} onPointerCancel={e=>touchEnd(e,true)} onLostPointerCapture={e=>{if(touchDrag.current?.pointer===e.pointerId)touchEnd(e,true)}} onClick={e=>{
+    <button type="button" className="tile file-tile" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} aria-label={displayFileName(entry)+' — '+(isSticky(entry)?'Sticky Note':displayKindName(entry.type))} title={displayFileName(entry)} aria-pressed={visibleSelection.has(entry.id)} draggable onDragStart={e=>dragStart(e,entry)} onDragEnd={()=>{dragged=[];dragCancelled=true;setDropTarget(null)}} onPointerDown={e=>touchStart(e,entry)} onPointerMove={touchMove} onPointerUp={e=>touchEnd(e)} onPointerCancel={e=>touchEnd(e,true)} onLostPointerCapture={e=>{if(touchDrag.current?.pointer===e.pointerId)touchEnd(e,true)}} onClick={e=>{
      e.stopPropagation();if(trailingClick.consume(e.detail,performance.now()))return
      activateTile(entry,e,mobile()||e.detail===0)
-    }} onDoubleClick={e=>{e.preventDefault();if(!selecting&&!mobile())open(entry)}}><FinderIcon x={entry}/><span className="file-name">{displayFileName(entry)}</span>{view==='list'&&<small>{isSticky(entry)?'Sticky Note':entry.type==='concept'?names.concept+(entry.label?' · '+entry.label:''):entry.label||displayKindName(entry.type)}</small>}{selecting&&visibleSelection.has(entry.id)&&<span className="finder-check"><Check/></span>}</button>
-    <button type="button" className="more file-actions" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} title={'Actions for '+displayFileName(entry)} aria-label={'Actions for '+displayFileName(entry)} aria-haspopup="menu" onContextMenu={e=>itemMenu(e,entry,undefined,undefined,true)} onClick={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();itemMenu(undefined,entry,r.left,r.bottom,true)}}><MoreHorizontal/></button>
+    }} onDoubleClick={e=>{e.preventDefault();if(!selecting&&!mobile())open(entry)}}><FinderIcon x={entry}/><span className={'file-name'+(isCollection(entry.type)?' file-name-with-extension':'')}>{isCollection(entry.type)?<FileNameParts name={displayFileName(entry)} kind={entry.type}/>:displayFileName(entry)}</span>{view==='list'&&<small>{isSticky(entry)?'Sticky Note':entry.type==='concept'?names.concept+(entry.label?' · '+entry.label:''):entry.label||displayKindName(entry.type)}</small>}{selecting&&visibleSelection.has(entry.id)&&<span className="finder-check"><Check/></span>}</button>
+    <button type="button" className="more file-actions" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} title={'Actions for '+displayFileName(entry)} aria-label={'Actions for '+displayFileName(entry)} aria-haspopup="menu" onPointerDown={e=>actionTouchStart(e,entry)} onPointerMove={actionTouchMove} onPointerUp={e=>actionTouchEnd(e,entry)} onPointerCancel={e=>actionTouchEnd(e,entry,true)} onLostPointerCapture={e=>actionTouchEnd(e,entry,true)} onContextMenu={e=>itemMenu(e,entry,undefined,undefined,true)} onClick={e=>{e.stopPropagation();actionAtButton(e.currentTarget,entry)}}><MoreHorizontal/></button>
    </div>)}
    {searching&&<div className="finder-empty empty finder-searching" role="status"><Search/><b>Searching this folder…</b><p>Results appear when the search is complete.</p></div>}
    {!searching&&!filtered.length&&!desktop&&<div className="finder-empty empty"><Folder/><b>{q?'No matching items':favorites?'No favourites':'This folder is empty'}</b><p>{q?'Try a different search.':favorites?'Star an item from its menu.':'Create a folder or a .terms, .notes, .concept, .flowchart or .sticky file.'}</p>{!q&&!favorites&&<B label="Create an item" cls="finder-empty-create" on={e=>viaButton(e,backgroundActions().filter(a=>a.label.startsWith('New ')))}><Plus aria-hidden="true"/></B>}</div>}
   </div>
+  {!desktop&&selectionUI}
   {lastPage>0&&<div className="finder-pagination row"><B label="Previous page" disabled={pageIndex===0} on={()=>setPage(p=>Math.max(0,p-1))}><ArrowLeft/></B><span role="status">Page {pageIndex+1} of {lastPage+1} <small>({pageIndex*pageSize+1}–{Math.min(filtered.length,(pageIndex+1)*pageSize)} of {filtered.length})</small></span><B label="Next page" disabled={pageIndex===lastPage} on={()=>setPage(p=>Math.min(lastPage,p+1))}><ArrowRight/></B></div>}
   {!desktop&&<>
    <nav className="path finder-path-bar" aria-label="Folder path">{id?<button type="button" onClick={()=>onNavigate('')}>Desktop</button>:<span className="finder-path-current" aria-current="page">Desktop</span>}{chain(id).map(x=><React.Fragment key={x.id}><ChevronRight aria-hidden="true"/>{x.id===id?<span className="finder-path-current" aria-current="page" title={title(x)}>{title(x)}</span>:<button type="button" title={title(x)} onClick={()=>onNavigate(x.id)}>{title(x)}</button>}</React.Fragment>)}</nav>

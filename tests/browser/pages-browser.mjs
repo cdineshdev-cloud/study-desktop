@@ -3,6 +3,7 @@ import {legacyCommitted,saveLegacyDraft} from './manual-legacy-save.mjs'
 import {seedLegacyNote} from './legacy-note-fixture.mjs'
 /** Chromium browser E2E against /study-desktop/ using disposable on-disk profiles. */
 import assert from 'node:assert/strict'
+import {verifyFlashcardMotion} from './flashcard-motion.mjs'
 import {runSdeskGate} from './sdesk-browser.mjs'
 import {runWheelGate} from './wheel-gate.mjs'
 import {createServer} from 'node:http'
@@ -122,6 +123,8 @@ try{
   await click(dw,'Show all details for '+question);const details=page.locator('dialog[open]');assert.ok((await details.innerText()).includes(answer));await click(details,'Close dialog')
   await tapOrClick(btn(dw,'Flip to text for '+question),phone);await dw.locator('.term-paper[data-side=question]').waitFor({state:'visible'})
   if(!phone){const flip=btn(dw,'Tap here to flip '+question);await flip.focus();await flip.press('Space');await dw.locator('.term-paper[data-side=answer]').waitFor({state:'visible'});await btn(dw,'Flip to text for '+question).press('Enter');await dw.locator('.term-paper[data-side=question]').waitFor({state:'visible'})}
+  await page.waitForFunction(()=>document.querySelector('.term-paper')?.getAnimations().length===0)
+  await verifyFlashcardMotion(page,dw,question,answer,phone)
   assert.ok(await page.locator('[data-win]').count()>=3,'Folder, minimized note, and deck should coexist')
   if(phone)await click(page.locator('#dock-shell'),'Show open windows')
   await click(page.locator('#dock'),'Show '+note)
