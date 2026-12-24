@@ -78,6 +78,8 @@ try{
  list[319]={...list[319],type:'note',html:'<p>Other search target</p>'}
  const tile=id=>active()?.querySelector('[data-file-id="'+id+'"] .file-tile')
  const scoped=()=>active()?.querySelector('.finder')
+ const searchInput=async()=>{const trigger=button('Search folder',scoped());if(trigger){await click('Search folder',scoped());await until(()=>document.activeElement?.getAttribute('aria-label')==='Search this folder','search auto-focused')}return until(()=>scoped()?.querySelector('input[aria-label="Search this folder"]'),'search input')}
+
  const count=()=>scoped()?.querySelectorAll('[data-file-id]').length
  const returnToRoot=async()=>{if(scoped()?.getAttribute('aria-label')!=='Large folder'){const back=button('Back',scoped());if(back&&!back.disabled){await click('Back',scoped());await until(()=>scoped()?.getAttribute('aria-label')==='Large folder','large folder restored')}}while(button('Previous page',scoped())&&!button('Previous page',scoped()).disabled){await click('Previous page',scoped());await sleep(30)}}
  const key=(el,key,extra={})=>{el.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...extra}))}
@@ -87,6 +89,7 @@ try{
   await module.put(root)
   for(let i=0;i<list.length;i+=50)await module.put(...list.slice(i,i+50))
   await until(()=>button('Large folder — Folder'),'folder on desktop')
+  const desktopTile=button('Large folder — Folder');desktopTile.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:20,clientY:100}));await menu('Select');await until(()=>desktopTile.getAttribute('role')==='checkbox','desktop item select mode');assert.equal(desktopTile.getAttribute('aria-checked'),'true');assert.ok(desktopTile.querySelector('.finder-check.checked'));assert.equal(document.querySelector('.window.active'),null,'Select must not open the folder');await click('Clear selection',document.querySelector('#desktop .finder-desktop'));await until(()=>desktopTile.getAttribute('role')===null,'desktop selection exit')
   await click('Large folder — Folder')
   await until(()=>tile('folder-000'),'first tile')
   assert.equal(count(),144)
@@ -95,16 +98,35 @@ try{
   assert.equal(button('Next page',scoped()).disabled,true)
   await click('Previous page',scoped());await click('Previous page',scoped());await until(()=>tile('folder-000'),'back to first page')
  })
+ await test('Item Select enters checkbox mode with exact clicked selection, keyboard and bulk actions',async()=>{
+  await returnToRoot();const a=tile('folder-000'),b=tile('folder-001'),before=await module.db.entries.get('folder-000')
+  a.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:20,clientY:100}));await menu('Select')
+  await until(()=>a.getAttribute('role')==='checkbox'&&document.activeElement===a,'clicked checkbox focus')
+  assert.equal(a.getAttribute('aria-checked'),'true');assert.equal(b.getAttribute('aria-checked'),'false')
+  assert.equal(scoped().querySelectorAll('.file-tile[role=checkbox]').length,count());assert.equal(scoped().querySelectorAll('.file-tile .finder-check').length,count());assert.equal(scoped().querySelectorAll('.finder-check.checked').length,1)
+  b.click();await until(()=>b.getAttribute('aria-checked')==='true','tap second checkbox')
+  key(b,'Enter');await until(()=>b.getAttribute('aria-checked')==='false','Enter toggles without opening');assert.equal(scoped().getAttribute('aria-label'),'Large folder')
+  key(b,' ');await until(()=>b.getAttribute('aria-checked')==='true','Space toggles')
+  await click('Selected item actions',scoped());await until(()=>document.querySelector('[role=menu]'),'bulk menu');const labels=[...document.querySelectorAll('[role=menuitem]')].map(x=>x.textContent);for(const label of ['Copy','Cut','Duplicate','Move to…','Move to Trash'])assert.ok(labels.includes(label));assert.ok(!labels.includes('Rename'))
+  key(document.activeElement,'Escape');await click('Clear selection',scoped());await until(()=>a.getAttribute('role')===null&&scoped().querySelectorAll('.finder-check').length===0,'exit selection mode');assert.equal(a.getAttribute('aria-pressed'),'false');assert.deepEqual(await module.db.entries.get('folder-000'),before)
+ })
+ await test('Folder search starts collapsed; open focuses input, empty Escape closes and restores focus',async()=>{
+  assert.equal(scoped().querySelector('input[aria-label="Search this folder"]'),null)
+  assert.equal(button('Search folder',scoped()).getAttribute('aria-expanded'),'false')
+  const input=await searchInput();assert.equal(document.activeElement,input)
+  key(input,'Escape');await until(()=>!scoped().querySelector('input[aria-label="Search this folder"]')&&document.activeElement===button('Search folder',scoped()),'Escape restores search trigger')
+  await searchInput();await click('Close search',scoped());await until(()=>!scoped().querySelector('input[aria-label="Search this folder"]'),'explicit empty Close collapses')
+ })
  await test('Hidden selection is cleared by search and favourites; Delete and Cut cannot target the hidden entry',async()=>{
   await returnToRoot()
   const victim=tile('folder-000');ctrlClick(victim);await until(()=>victim.getAttribute('aria-pressed')==='true','selected victim')
-  const input=scoped().querySelector('input[aria-label="Search this folder"]')
-  setValue(input,'Other search target');await until(()=>count()===1&&tile('folder-319'),'filtered result')
+  const input=await searchInput()
+  setValue(input,'Other search target');await until(()=>count()===1&&tile('folder-319'),'filtered result');key(input,'Escape');assert.equal(input.value,'Other search target','Escape with active query does not silently discard it')
   key(scoped(),'Delete');key(scoped(),'x',{ctrlKey:true});await sleep(60)
   assert.equal(dialog(),null);assert.equal(module.get('folder-000').trash,undefined)
   await click('Folder actions',scoped());assert.equal([...document.querySelectorAll('[role=menuitem]')].find(x=>x.textContent==='Paste').disabled,true)
   key(document.querySelector('[role=menuitem]'),'Escape')
-  await click('Clear search',scoped());await until(()=>tile('folder-000'),'search cleared')
+  await click('Clear search',scoped());await until(()=>tile('folder-000'),'search cleared');assert.equal(scoped().querySelector('input[aria-label="Search this folder"]'),null);assert.equal(document.activeElement,button('Search folder',scoped()))
   assert.equal(tile('folder-000').getAttribute('aria-pressed'),'false')
   ctrlClick(tile('folder-000'));await until(()=>tile('folder-000').getAttribute('aria-pressed')==='true','selected victim again')
   await click('Folder actions',scoped());await menu('Show favourites');await until(()=>count()===0,'empty favourites')
@@ -137,7 +159,7 @@ try{
   // Keep second selected; focused Enter must open the first rather than old selection.
   key(a,'Enter');await until(()=>scoped()?.getAttribute('aria-label')==='Folder 000','focused folder opened')
   await click('Back',scoped());await until(()=>tile('folder-000'),'back to parent')
-  const input=scoped().querySelector('input[aria-label="Search this folder"]')
+  const input=await searchInput()
   input.focus();key(input,'n',{ctrlKey:true,shiftKey:true});key(input,'Delete');key(input,'a',{ctrlKey:true});await sleep(50);assert.equal(dialog(),null)
  })
  await test('Keyboard context keys on per-file overflow target that exact file, not old selection',async()=>{
@@ -173,7 +195,7 @@ try{
  })
  await test('Search is cancellable, canonical Tamil/English rich text, paging reset and list/grid stay bounded',async()=>{
   await returnToRoot();await click('Next page',scoped());await until(()=>tile('folder-144'),'second page')
-  const input=await until(()=>scoped()?.querySelector('input[aria-label="Search this folder"]'),'search input')
+  const input=await searchInput()
   setValue(input,'Other search target');await sleep(15);setValue(input,'CAFÉ'.normalize('NFD'))
   await until(()=>count()===1&&!!tile('folder-017'),'canonical rich search result')
   assert.equal(!!tile('folder-319'),false)

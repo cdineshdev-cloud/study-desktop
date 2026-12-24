@@ -102,7 +102,7 @@ async function keyboardMenu(page,scope){
  await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Create item')
  // Enter menu with keyboard, open native modal, verify keyboard entry/focus
  // stays within dialog and Escape restores focus to originating control.
- await launch.press('Enter');await menu.waitFor({state:'visible'});await page.getByRole('menuitem',{name:'New Notes File (.notes)',exact:true}).press('Enter')
+ await launch.press('Enter');await menu.waitFor({state:'visible'});await page.getByRole('menuitem',{name:'New File',exact:true}).press('Enter');await page.getByRole('menu',{name:'New File',exact:true}).getByRole('menuitem',{name:'Notes .notes',exact:true}).press('Enter')
  const dialog=await wait(page.locator('dialog[open]'));await layout(page,'keyboard-modal')
  await page.waitForFunction(()=>!!document.activeElement?.closest('dialog[open]'))
  await page.keyboard.press('Tab');assert.ok(await page.evaluate(()=>!!document.activeElement?.closest('dialog[open]')),'Tab escaped modal')
@@ -141,7 +141,7 @@ try{
    const folder='தமிழ் QA Folder '+width,note='தமிழ் note '+width,deck='QA deck '+width,question='தமிழ் question '+width,answer='தமிழ் answer '+width
    await create(page,'Folder',folder,true);await openTile(page,folder+' — Folder',tileInput==='tap');let fw=await named(page,folder)
    await layout(page,'finder');await reach(btn(fw,'Create item'),'Finder New')
-   await reach(fw.getByRole('textbox',{name:'Search this folder'}),'Finder search')
+   await reach(btn(fw,'Search folder'),'Finder search toggle');assert.equal(await fw.getByRole('textbox',{name:'Search this folder'}).count(),0);await btn(fw,'Search folder').click();const folderSearch=fw.getByRole('textbox',{name:'Search this folder'});await reach(folderSearch,'Finder search');await folderSearch.press('Escape');await folderSearch.waitFor({state:'detached'})
    phase='keyboard focus and modal';await keyboardMenu(page,fw)
    stages.push('desktop, Finder, keyboard menu and modal focus return')
    phase='editor/formatting';await create(page,'Note',note);let nw=await named(page,note)

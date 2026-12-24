@@ -94,7 +94,7 @@ try{
   await btn(dialog,'Close dialog').click();await dialog.waitFor({state:'hidden'})
   await btn(page,'தமிழ் QA — Folder').tap();const win=active(page);await win.waitFor()
   const header=win.locator(':scope>header'),before=await win.boundingBox()
-  const search=win.locator('.finder-search');await search.waitFor();const wrapped=await probe(search)
+  const search=win.locator('.finder-search');await search.waitFor();const trigger=btn(win,'Search folder');assert.equal(await win.getByRole('textbox',{name:'Search this folder'}).count(),0);const collapsed=await probe(trigger);assert.ok(collapsed.width>=44&&collapsed.height>=44);await trigger.tap();const inputSearch=win.getByRole('textbox',{name:'Search this folder'});await inputSearch.waitFor();assert.ok(await inputSearch.evaluate(el=>document.activeElement===el));const wrapped=await probe(search)
   assert.ok(contrast(rgb(wrapped.border),rgb(wrapped.background))>=3,JSON.stringify({name,wrapped}))
   // The genuine current path sits below content; the top chrome is
   // one title and one command row at ordinary widths (two at 320px).

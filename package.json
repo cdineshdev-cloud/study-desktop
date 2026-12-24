@@ -3,6 +3,9 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@hpcc-js/wasm-zstd": "1.19.1",
+    "@jsquash/png": "3.1.1",
+    "@jsquash/webp": "1.5.0",
     "@tiptap/core": "^3.4.0",
     "@tiptap/extension-code-block-lowlight": "^3.4.0",
     "@tiptap/extension-highlight": "^3.4.0",
@@ -14,17 +17,16 @@
     "dexie": "^4.0.11",
     "dompurify": "^3.2.6",
     "highlight.js": "^11.11.1",
+    "html2canvas": "1.4.1",
     "hyparquet": "1.35.3",
     "hyparquet-writer": "0.18.12",
     "lowlight": "^3.3.0",
     "lucide-react": "^0.544.0",
+    "mermaid": "13.0.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "mermaid": "13.0.0",
-    "@hpcc-js/wasm-zstd": "1.19.1",
-    "@jsquash/webp": "1.5.0",
-    "@jsquash/png": "3.1.1",
-    "wasm-feature-detect": "1.10.1"
+    "wasm-feature-detect": "1.10.1",
+    "pdf-lib": "1.17.1"
   },
   "devDependencies": {
     "@types/react": "^19.1.0",

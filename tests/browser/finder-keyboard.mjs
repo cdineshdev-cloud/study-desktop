@@ -182,6 +182,17 @@ async function keyboardFinderItems(page,scope,phone){
  await child.waitFor({state:'detached'});await parentActive()
  assert.equal(await page.locator('[data-win]').count(),1)
  assert.equal(await scope.getAttribute('data-entry-id'),parentId)
+ // Same actual child can instead become a folder tab of the current window.
+ const betaAction=btn(scope,'Actions for Finder QA Beta')
+ if(phone){await betaAction.focus();await betaAction.tap()}else{await beta.focus();await page.keyboard.press('Shift+F10')}
+ await wait(menu);const newTab=menu.getByRole('menuitem',{name:'Open in New Tab',exact:true});if(phone)await newTab.tap();else await newTab.press('Enter')
+ await wait(activeId(betaId));assert.equal(await activeId(betaId).getAttribute('data-win'),key);assert.equal(await page.locator('[data-win]').count(),1)
+ const tabs=scope.getByRole('tablist',{name:'Open folder tabs'}),parentTab=tabs.getByRole('tab',{name:'Finder keyboard QA',exact:true}),betaTab=tabs.getByRole('tab',{name:'Finder QA Beta',exact:true})
+ await tabs.waitFor();assert.equal(await betaTab.getAttribute('aria-selected'),'true');assert.equal(await tabs.getByRole('tab').count(),2)
+ if(phone){const t=await betaTab.boundingBox(),c=await tabs.getByRole('button',{name:'Close tab Finder QA Beta'}).boundingBox();assert.ok(t&&c&&t.width>=44&&t.height>=44&&c.width>=44&&c.height>=44);await parentTab.tap()}else{await betaTab.focus();await betaTab.press('ArrowLeft')}
+ await parentActive();assert.equal(await parentTab.getAttribute('aria-selected'),'true')
+ const closeTab=tabs.getByRole('button',{name:'Close tab Finder QA Beta'});if(phone)await closeTab.tap();else await closeTab.click();await tabs.waitFor({state:'detached'});assert.equal(await page.locator('[data-win]').count(),1);await parentActive()
+ console.log('PASS native folder tab same-window switch/close and independent window identity')
  assert.deepEqual(await stored(),before,'nested navigation and separate window must not mutate the folder records')
  console.log('PASS native nested folder same-window navigation, separate child window, Dock restoration and exact child close')
  console.log('PASS actual trusted keyboard Finder selection, sparse focus, menu Tab/Shift+Tab escape, Home/End, and exact Properties cancellation')
@@ -212,9 +223,15 @@ async function nativeCompactToolbar(page,scope){
   for(const control of state.controls)assert.ok(control.w>=44&&control.h>=44&&(control.disabled||control.hit),report)
  }
  assert.equal((await btn(scope,'Create item').innerText()).trim(),'')
+ assert.equal(await search.count(),0,'Search collapsed by default')
+ assert.equal(await btn(scope,'Search folder').getAttribute('aria-expanded'),'false')
+ const idle=await measure();check(idle)
+ assert.ok(Math.abs(idle.search.cy-idle.toolbar.cy)<=5,'Collapsed search occupies only the command row')
+ await btn(scope,'Search folder').tap();await search.waitFor();assert.ok(await search.evaluate(el=>document.activeElement===el))
  check(await measure())
- await search.fill('tablet search fixture');await btn(scope,'Clear search').waitFor()
- check(await measure());await btn(scope,'Clear search').tap();assert.equal(await search.inputValue(),'')
+ await search.fill('tablet search fixture');await btn(scope,'Clear search').waitFor();await search.press('Escape');assert.equal(await search.inputValue(),'tablet search fixture')
+ check(await measure());await btn(scope,'Clear search').tap();await search.waitFor({state:'detached'});assert.ok(await btn(scope,'Search folder').evaluate(el=>document.activeElement===el));check(await measure())
+ await btn(scope,'Search folder').tap();assert.equal(await search.inputValue(),'');await search.press('Escape');await search.waitFor({state:'detached'})
  console.log('COARSE_FINDER_TOOLBAR '+JSON.stringify({viewport:page.viewportSize(),minTarget:44}))
 }
 
@@ -340,8 +357,23 @@ async function nativeTrashFocus(page,scope){
  const move=await wait(page.getByRole('dialog',{name:'Move to Trash?',exact:true}))
  await btn(move,'Move to Trash').press('Enter');await move.waitFor({state:'detached'});await tile.waitFor({state:'detached'})
  const desktop=page.locator('#desktop .finder-desktop[role="region"]'),trashButton=await wait(btn(desktop,'Trash'))
+ // Deliberately hold the old deferred window-header focus frame. A slow
+ // browser can commit the new window while that frame remains pending;
+ // focusing the actual Delete control and pressing Enter must remain valid.
+ // All unrelated animation frames and real keyboard events stay untouched.
+ await page.evaluate(()=>{
+  const raf=window.requestAnimationFrame,held=[]
+  window.requestAnimationFrame=function(callback){if(String(callback).includes('.window.active:not([hidden])>header')){held.push(callback);return raf.call(window,()=>{})}return raf.call(window,callback)}
+  window.__releaseTrashHeaderFocusFrame=()=>{window.requestAnimationFrame=raf;delete window.__releaseTrashHeaderFocusFrame;for(const callback of held)callback(performance.now());return held.length}
+ })
  await trashButton.focus();await page.keyboard.press('Enter')
  const trash=await wait(page.getByRole('region',{name:'Trash',exact:true})),opener=await wait(btn(trash,'Permanently delete Trash focus QA')),closeTrash=btn(trash,'Close window')
+ const initialHeaderFocus=await trash.evaluate(el=>document.activeElement===el.querySelector(':scope > header'))
+ await opener.focus()
+ const delayedFrames=await page.evaluate(()=>window.__releaseTrashHeaderFocusFrame())
+ assert.ok(await opener.evaluate(el=>document.activeElement===el),'Deferred system-window header focus must not steal the newly focused Trash Delete control')
+ assert.equal(initialHeaderFocus,true,'System window must initially focus its keyboard header with the open commit')
+ console.log('TRASH_HEADER_FOCUS_FRAME_SCENARIO '+JSON.stringify({delayedFrames,initialHeaderFocus,retained:true}))
  const openConfirm=async()=>{
   await opener.focus();await page.keyboard.press('Enter')
   return wait(page.getByRole('dialog',{name:'Permanently delete?',exact:true}))

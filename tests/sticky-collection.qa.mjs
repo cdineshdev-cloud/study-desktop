@@ -38,6 +38,14 @@ const bundleDir=await mkdtemp(join(tmpdir(),'study-sticky-collection-')),checkou
 const pause=ms=>new Promise(r=>setTimeout(r,ms))
 const until=async(fn,label)=>{let start=Date.now();while(Date.now()-start<30000){const value=fn();if(value)return value;await pause(25)}throw Error('Timeout '+label+' '+document.body.textContent.slice(-600))}
 const click=async(scope,label)=>{const b=await until(()=>scope.querySelector('button[aria-label="'+label+'"]:enabled'),label+' enabled');b.click();await pause(60)}
+// TipTap's editor reference appears during its mount effect; the enclosing
+// React Save control is enabled by the subsequent editorReady commit. A
+// native click on an actually disabled button is a no-op, not a save request.
+const clickSave=async(scope)=>{
+ const button=await until(()=>scope.querySelector('form button[type=submit]:enabled'),'Save sticky enabled')
+ assert.equal(button.textContent,'Save sticky')
+ button.click()
+}
 const setInput=async(input,value)=>{Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));await pause(40)}
 dom.window.confirm=()=>true
 let app
@@ -68,21 +76,21 @@ try{
  e.commands.setContent('<p>தமிழ் <strong>memory</strong> <em>example</em> <u>underline</u> <mark>highlight</mark></p><p>Second line</p>')
  await click(rootA,'pink sticky colour')
  const originalCount=await s.db.entries.count();assert.equal(originalCount,2)
- rootA.querySelector('form button[type=submit]').click()
+ await clickSave(rootA)
  await until(()=>s.kids(a.id).length===1,'save A')
  const first=s.kids(a.id)[0],html=first.html;assert.equal(first.color,'pink');for(const part of ['தமிழ்','<strong>memory</strong>','<em>example</em>','<u>underline</u>','<mark','Second line'])assert.ok(html.includes(part),part)
  assert.equal(s.kids(b.id).length,0);assert.equal(await s.db.entries.count(),3)
  console.log('PASS Save A: exact formatted Tamil and colour retained, B untouched')
  await click(rootB,'Add sticky');e=await until(()=>rootB.querySelector('.sticky-collection-editor')?.editor,'TipTap B')
- e.commands.setContent('<p>Separate collection B</p>');rootB.querySelector('form button[type=submit]').click()
+ e.commands.setContent('<p>Separate collection B</p>');await clickSave(rootB)
  await until(()=>s.kids(b.id).length===1,'save B');assert.equal(s.kids(a.id).length,1)
  await click(rootA,'Edit sticky: '+s.title(first));e=await until(()=>rootA.querySelector('.sticky-collection-editor')?.editor,'Edit sticky A')
  e.commands.setContent('<p>discard this edit</p>');await pause(900);assert.equal(s.get(first.id).html,html)
  await click(rootA,'Cancel sticky');await until(()=>rootA.querySelector('[aria-label="Add sticky"]'),'cancel edit');assert.equal(s.get(first.id).html,html)
  console.log('PASS independent files and edit Cancel preserves original committed HTML')
  await click(rootA,'Edit sticky: '+s.title(first));e=await until(()=>rootA.querySelector('.sticky-collection-editor')?.editor,'Reopen sticky')
- e.commands.setContent('<p>Updated தமிழ்</p><p>Second line</p>');rootA.querySelector('form button[type=submit]').click()
- await until(()=>s.get(first.id)?.html?.includes('Updated தமிழ்'),'save edit');assert.equal(s.get(first.id).parentId,a.id);assert.equal(s.kids(a.id).length,1)
+ e.commands.setContent('<p>Updated தமிழ்</p><p>Second line</p>');await clickSave(rootA)
+ await until(()=>s.get(first.id)?.html?.includes('Updated தமிழ்'),'save edit');assert.equal(s.get(first.id).parentId,a.id);assert.equal(s.kids(a.id).length,1);assert.equal((await s.db.entries.get(first.id)).html,'<p>Updated தமிழ்</p><p>Second line</p>');assert.equal((await s.db.entries.get(s.kids(b.id)[0].id)).html,'<p>Separate collection B</p>')
  console.log('PASS edit Save preserves ID and parent; no duplicate')
  const exportData=await s.makeBackup(),json=typeof exportData==='string'?JSON.parse(exportData):exportData
  const record=json.entries.find(x=>x.id===first.id);assert.equal(record.parentId,a.id);assert.equal(record.html,s.get(first.id).html);assert.equal(record.label,'Study Desktop Sticky Note v1')

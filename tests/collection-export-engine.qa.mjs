@@ -109,6 +109,18 @@ try{
   for(let i=0;i<2;i++){assert.equal(b.readUInt32LE(central),0x02014b50);const nameLen=b.readUInt16LE(central+28),local=b.readUInt32LE(central+42);assert.equal(b.readUInt32LE(local),0x04034b50);assert.equal(b.readUInt16LE(local+6),0x800);const len=b.readUInt32LE(local+18),n=b.readUInt16LE(local+26);assert.equal(len,png.length);assert.deepEqual(b.subarray(local+30+n,local+30+n+len),png);const checksum=b.readUInt32LE(local+14);assert.equal(b.readUInt32LE(central+16),checksum);if(i===0)crc0=checksum;else assert.equal(checksum,crc0);central+=46+nameLen}
   assert.equal(central,end);await assert.rejects(module.zipPngSheets([new Blob(['bad'])],'bad'),/invalid/)
  })
+ await test('Individual Notes PNG names are UTF-8 safe, case/NFC collision-proof and retain explicit page suffixes',async()=>{
+  const names=new Set(),reserve=(title,page=1,total=1)=>module.uniqueNotePngName(title,page,total,names)
+  assert.equal(reserve('தமிழ் Note'),'தமிழ் Note.png');assert.equal(reserve('தமிழ் NOTE'),'தமிழ் NOTE (2).png')
+  assert.equal(reserve('Cafe\u0301'),'Cafe\u0301.png');assert.equal(reserve('Café'),'Café (2).png')
+  assert.equal(reserve('CON'),'_CON.png');assert.equal(reserve('..'),'Note.png')
+  assert.ok(!/[\/\\:*?"<>|]/.test(reserve('../folder\\note:bad?')))
+  const big=reserve('😀தமிழ்'.repeat(80),2,5);assert.ok(big.endsWith(' - Sheet 002 of 005.png'));assert.ok(Buffer.byteLength(big,'utf8')<=240);assert.ok(!big.includes('�'))
+  const owner=module.fresh('notes','','Broken media note collection');await module.put(owner)
+  await module.saveAsset({id:'qa-broken-zip-raster',name:'invalid.png',blob:new Blob(['not a raster'],{type:'image/png'})})
+  await module.put({...module.fresh('note',owner.id,'Note'),html:'<p>saved</p><figure data-asset="qa-broken-zip-raster" data-media="image"></figure>'})
+  const before=await module.db.entries.toArray();await assert.rejects(module.exportNotesPngZip(owner.id),/Image unavailable/);assert.deepEqual(await module.db.entries.toArray(),before);assert.equal(downloaded,undefined)
+ })
  await test('PNG sheet ZIP reserves unique ordered suffixes under UTF-8/title bounds',async()=>{
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aW3sAAAAASUVORK5CYII=','base64')
   const titles=['தமிழ் Study '.repeat(13).slice(0,150),'க'.repeat(150),'x'.repeat(112)+'😀tail','😀'.repeat(78),'prefix\ud800invalid\udc00suffix','Folder/தமிழ்\\path:unsafe?','Short தமிழ்']

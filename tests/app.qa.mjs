@@ -88,6 +88,9 @@ try{
   const assertCreationMenu=async()=>{
    await until(()=>document.querySelector('[role=menu][aria-label="File actions"]'),'desktop context')
    const files=document.querySelector('[role=group][aria-label=Files]'),settings=document.querySelector('[role=group][aria-label=Settings]');assert.ok(files&&settings)
+   const rootMenu=document.querySelector('[role=menu][aria-label="File actions"]'),groups=[...rootMenu.querySelectorAll(':scope > [role=group]')];assert.deepEqual(groups.map(x=>x.getAttribute('aria-label')),['Files','Selection','Search','Settings'])
+   assert.deepEqual([...groups[1].querySelectorAll('[role=menuitem]')].map(x=>x.textContent),['Select multiple','Favourites']);assert.deepEqual([...groups[2].querySelectorAll('[role=menuitem]')].map(x=>x.textContent),['Search all'])
+
    const labels=[...files.querySelectorAll('[role=menuitem]')].map(x=>x.textContent)
    assert.equal(labels[0],'New Folder');assert.ok(labels.includes('New File'));assert.ok(creationKinds.every(n=>!labels.includes(n)))
    assert.ok(['Themes','Wallpapers','Display & Offline','Backup & Restore','Shortcuts','Info'].every(name=>![...settings.querySelectorAll('[role=menuitem]')].some(x=>x.textContent===name)));for(const name of ['Settings','Arrange by','Sort by'])assert.ok([...settings.querySelectorAll('[role=menuitem]')].some(x=>x.textContent===name))
@@ -119,6 +122,14 @@ try{
   tile.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}))
   await until(()=>active()?.getAttribute('aria-label')==='QA Folder','folder window')
   assert.ok(document.querySelector('#dock'))
+  // All folder-background entry points share the same grouping and local actions.
+  const groupLabels=()=>[...document.querySelectorAll('[role=menu][aria-label="File actions"] > [role=group]')].map(x=>x.getAttribute('aria-label'))
+  const actions=()=>[...document.querySelectorAll('[role=menu][aria-label="File actions"] [role=group]')].map(g=>[...g.querySelectorAll('[role=menuitem]')].map(x=>x.textContent))
+  active().querySelector('.finder-grid').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:20,clientY:200}));await until(()=>groupLabels().length===4,'folder context groups')
+  assert.deepEqual(groupLabels(),['Files','Selection','Search','Settings']);assert.deepEqual(actions(),[['New Folder','New File','Paste'],['Select multiple','Show favourites'],['Search all'],['Arrange by','Sort by','Settings','Trash','Properties']])
+  await menu('Show favourites');await until(()=>active().querySelector('.finder-favourites'),'folder-local favourites filter');await click('Show all items',active());await until(()=>!active().querySelector('.finder-favourites'),'clear folder filter')
+  await click('Folder actions',active());await until(()=>groupLabels().length===4,'folder toolbar groups');await menu('Select multiple');await until(()=>active().querySelector('.finder-selection-actions'),'folder-local multi-selection');await click('Clear selection',active())
+  await click('Create item',active());await until(()=>groupLabels().length===1,'compact plus menu');assert.deepEqual(actions(),[['New Folder','New File']]);await menu('New File');const sub=await until(()=>document.querySelector('[role=menu][aria-label="New File"]'),'plus file submenu');assert.deepEqual([...sub.querySelectorAll('[role=menuitem]')].map(x=>x.textContent),['Back','Terms .terms','Notes .notes','Concept .concept','Flowchart .flowchart','Sticky .sticky']);await menu('Notes .notes');const newFileDialog=await until(dialog,'plus actual Notes dialog');assert.equal(newFileDialog.getAttribute('aria-label'),'New Notes File');await click('Close dialog',newFileDialog);await until(()=>!dialog(),'plus cancel')
  })
  await test('Open legacy note within folder and explicit Save persists Tamil rich content',async()=>{
   // Legacy standalone note fixture: menu now creates collection files only.

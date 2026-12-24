@@ -18,7 +18,7 @@ export function openDesktopSpotlightDOM(){
 }
 
 // The context root keeps New Folder distinct and now groups authored file
-// types. The dedicated Finder + still opens all creation choices directly.
+// types. The dedicated Finder + uses the same two-item creation menu.
 const compactFileNames=new Map([['New Terms File (.terms)','Terms .terms'],['New Notes File (.notes)','Notes .notes'],['New Concept File (.concept)','Concept .concept'],['New Flowchart File (.flowchart)','Flowchart .flowchart'],['New Sticky File (.sticky)','Sticky .sticky']])
 export async function openNewFilesDOM(label,until){
  if(!compactFileNames.has(label))return label
