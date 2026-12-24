@@ -156,6 +156,11 @@ export default function AppContextFallback(){
   const trackKeyboard=()=>{touchActivation=undefined}
   const accidentalTouchContext=(e:MouseEvent,target:Element)=>{
    const touch=touchActivation,now=performance.now()
+   // A stationary App Group long-press opens its own modal on pointerup.
+   // Some Chromium builds then deliver the same gesture's contextmenu to
+   // the new dialog (not the original tile). No fresh pointerdown or key
+   // has occurred, so it is still the tile's gesture, not editor actions.
+   if(touch?.end!==undefined&&now-touch.end<800&&touch.control.closest('.app-group-tile')&&document.querySelector('dialog.app-group-popover[open]'))return true
    return !!(e.isTrusted&&touch&&touch.control===target.closest(activationControl)&&((touch.end??now)-touch.start)<350&&now-(touch.end??now)<800)
   }
   const handledMenu=()=>!!document.querySelector(appMenuSelector)

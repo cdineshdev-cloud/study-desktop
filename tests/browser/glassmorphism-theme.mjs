@@ -49,15 +49,46 @@ async function windowGlass(win){
  return win.evaluate(el=>{const a=getComputedStyle(el),p=getComputedStyle(el,'::before'),panel=getComputedStyle(el.querySelector(':scope>.panel'));return {bg:a.backgroundColor,pseudo:p.backgroundColor,blur:p.backdropFilter,op:p.display,content:p.content,panel:panel.backgroundColor,ink:a.color}})
 }
 async function wallpaperBleed(page,win){
- const panel=win.locator('.finder-window>.scroll'),box=await panel.boundingBox()
- const clip={x:Math.round(box.x+24),y:Math.round(box.y+24),width:3,height:3}
+ const panel=win.locator('.finder-window>.scroll')
+ // A single pixel a few px below the toolbar lies inside the blur kernel of
+ // the underlying desktop icon/label and Finder chrome. Their rasterization
+ // varies across Chromium versions and fonts. Verify repeated blank interior
+ // regions instead, using DOM hit testing to exclude controls or text.
+ const {clip,points}=await panel.evaluate(el=>{
+  const box=el.getBoundingClientRect(),left=Math.ceil(Math.max(0,box.left)),top=Math.ceil(Math.max(0,box.top)),right=Math.floor(Math.min(innerWidth,box.right)),bottom=Math.floor(Math.min(innerHeight,box.bottom))
+  const clip={x:left,y:top,width:right-left,height:bottom-top},points=[]
+  for(const fy of [.18,.32,.72,.86])for(const fx of [.2,.5,.8]){
+   const x=Math.round(clip.width*fx),y=Math.round(clip.height*fy)
+   if(x<5||y<5||x>=clip.width-5||y>=clip.height-5)continue
+   const hit=document.elementFromPoint(left+x,top+y)
+   if(!hit||!el.contains(hit)||hit.closest('button,input,textarea,select,svg,h1,h2,h3,p,[role="button"]'))continue
+   points.push({x,y})
+  }
+  return {clip,points}
+ })
+ assert.ok(points.length>=6,'Expected several blank, visible Finder content regions: '+JSON.stringify({clip,points}))
  const original=await page.evaluate(()=>document.body.getAttribute('style'))
  async function sample(color){
   await page.evaluate(async color=>{document.body.style.backgroundImage='none';document.body.style.backgroundColor=color;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))},color)
-  const png=await page.screenshot({clip})
-  return page.evaluate(async b64=>{const bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(b64),c=>c.charCodeAt(0))],{type:'image/png'}));const c=document.createElement('canvas');c.width=bitmap.width;c.height=bitmap.height;const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(bitmap,0,0);bitmap.close();return [...ctx.getImageData(1,1,1,1).data]},png.toString('base64'))
+  const png=await page.screenshot({clip,scale:'css'})
+  return page.evaluate(async({b64,points,clip})=>{
+   const bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(b64),c=>c.charCodeAt(0))],{type:'image/png'}))
+   const c=document.createElement('canvas');c.width=bitmap.width;c.height=bitmap.height
+   const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(bitmap,0,0);bitmap.close()
+   if(c.width!==clip.width||c.height!==clip.height)throw Error('Wallpaper probe screenshot changed CSS dimensions.')
+   // Median of a 9×9 patch avoids rasterization noise/isolated glyph edges.
+   return points.map(({x,y})=>{const d=ctx.getImageData(x-4,y-4,9,9).data;return [0,1,2,3].map(channel=>Array.from({length:81},(_,i)=>d[i*4+channel]).sort((a,b)=>a-b)[40])})
+  },{b64:png.toString('base64'),points,clip})
  }
- try{const red=await sample('#e05a45'),blue=await sample('#3566d8');assert.ok(red[0]>blue[0]&&blue[2]>red[2]&&red.slice(0,3).reduce((sum,v,i)=>sum+Math.abs(v-blue[i]),0)>=12,JSON.stringify({red,blue}));return {red,blue}}
+ try{
+  const redPatches=await sample('#e05a45'),bluePatches=await sample('#3566d8')
+  const regions=points.map((point,i)=>{const red=redPatches[i],blue=bluePatches[i],delta=red.slice(0,3).reduce((sum,v,j)=>sum+Math.abs(v-blue[j]),0);return {...point,red,blue,delta,pass:red[0]>blue[0]&&blue[2]>red[2]&&delta>=12}})
+  const passing=regions.filter(region=>region.pass).length
+  const median=patches=>[0,1,2,3].map(channel=>patches.map(patch=>patch[channel]).sort((a,b)=>a-b)[Math.floor(patches.length/2)])
+  const red=median(redPatches),blue=median(bluePatches),delta=red.slice(0,3).reduce((sum,v,i)=>sum+Math.abs(v-blue[i]),0)
+  assert.ok(passing>=Math.ceil(regions.length*2/3)&&red[0]>blue[0]&&blue[2]>red[2]&&delta>=12,JSON.stringify({red,blue,delta,passing,regions}))
+  return {red,blue,delta,passing,regions}
+ }
  finally{await page.evaluate(s=>s===null?document.body.removeAttribute('style'):document.body.setAttribute('style',s),original)}
 }
 let browser,context
