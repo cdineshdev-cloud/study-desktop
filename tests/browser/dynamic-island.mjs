@@ -44,9 +44,15 @@ async function assertSlimPhoneHome(page,pill){
   const geometry=await pill.evaluate(el=>{
    const r=el.getBoundingClientRect(),p=getComputedStyle(el,'::before'),s=getComputedStyle(el)
    const hit=(x,y)=>el.contains(document.elementFromPoint(x,y))
-   return {x:r.x,y:r.y,width:r.width,height:r.height,paintedHeight:r.height-parseFloat(p.top)-parseFloat(p.bottom),bg:p.backgroundColor,ink:s.color,body:s.backgroundColor,hitTop:hit(r.x+r.width/2,r.y+2),hitBottom:hit(r.x+r.width/2,r.bottom-2)}
+   return {hover:el.matches(':hover'),x:r.x,y:r.y,width:r.width,height:r.height,paintedHeight:r.height-parseFloat(p.top)-parseFloat(p.bottom),bg:p.backgroundColor,ink:s.color,body:s.backgroundColor,hitTop:hit(r.x+r.width/2,r.y+2),hitBottom:hit(r.x+r.width/2,r.bottom-2)}
   })
-  assert.ok(geometry.width>=100&&geometry.width<=116&&geometry.height>=44&&geometry.paintedHeight>=27&&geometry.paintedHeight<=32&&geometry.body==='rgba(0, 0, 0, 0)'&&geometry.bg==='rgb(17, 17, 19)'&&geometry.hitTop&&geometry.hitBottom,JSON.stringify(geometry))
+  assert.ok(geometry.width>=100&&geometry.width<=116&&geometry.height>=44&&geometry.paintedHeight>=27&&geometry.paintedHeight<=32&&geometry.body==='rgba(0, 0, 0, 0)'&&geometry.hitTop&&geometry.hitBottom,JSON.stringify(geometry))
+  // Real touch taps can latch the native browser's :hover until another
+  // gesture. Both intentionally authored states must stay exactly dark,
+  // opaque and readable; the untouched first sample must be resting.
+  if(width===320)assert.equal(geometry.hover,false,'untouched idle pill is not resting')
+  assert.equal(geometry.bg,geometry.hover?'rgb(37, 37, 39)':'rgb(17, 17, 19)',JSON.stringify(geometry))
+  assert.equal(geometry.ink,geometry.hover?'rgb(255, 255, 255)':'rgb(245, 245, 247)',JSON.stringify(geometry))
   assert.ok(Math.abs(geometry.x+geometry.width/2-(width+L-R)/2)<=1&&geometry.y>=T&&geometry.y+geometry.height<=T+55,JSON.stringify(geometry))
   // Actual touch in the transparent upper margin must toggle the same control.
   await page.touchscreen.tap(geometry.x+geometry.width/2,geometry.y+2)
