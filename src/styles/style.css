@@ -1731,7 +1731,8 @@ body:has(#toast:not([hidden])) #root:has(.window.active:not([hidden])) .dynamic-
  .window .finder-window.panel{
   display:grid;grid-template-columns:max-content max-content minmax(0,1fr);
   grid-template-rows:auto auto auto auto minmax(0,1fr) auto auto auto;
-  background:var(--finder-chrome);align-items:stretch
+  background:var(--finder-chrome);align-items:stretch;
+  padding-bottom:calc(52px + var(--safe-bottom))
  }
  .finder-window>.finder-history-bar{
   grid-column:1;grid-row:1;padding:0 3px;min-height:44px;border:0;overflow:hidden
@@ -1764,8 +1765,8 @@ body:has(#toast:not([hidden])) #root:has(.window.active:not([hidden])) .dynamic-
  .finder-window>.finder-selection button{min-width:44px;min-height:44px;padding:4px 7px}
  .finder-window>.scroll{grid-column:1/-1;grid-row:5;min-height:0;min-width:0;padding:8px;background:var(--sheet);border-top:1px solid var(--ui-divider)}
  .finder-window>.finder-pagination{grid-column:1/-1;grid-row:6;padding:3px 8px}
- .finder-window>.finder-path-bar{grid-column:1/-1;grid-row:7;min-height:44px;padding:0 6px;margin-right:54px}
- .finder-window>footer{grid-column:1/-1;grid-row:8;min-height:31px;padding:4px 8px;font-size:.75rem}
+ .finder-window>.finder-path-bar{grid-column:1/-1;grid-row:7;min-height:44px;padding:0 6px;margin-right:0}
+ .finder-window>footer{grid-column:1/-1;grid-row:8;min-height:26px;padding:3px 8px;font-size:.75rem}
  /* The device Home keeps squircle app icons. Inside a Finder folder,
     the same original file artwork looks like actual documents instead. */
  .finder-window>.finder-grid .fileicon[data-icon-kind]{background:none;box-shadow:none;padding:1px;filter:drop-shadow(0 1px 2px #0003)}
@@ -1791,6 +1792,23 @@ body:has(#toast:not([hidden])) #root:has(.window.active:not([hidden])) .dynamic-
  .finder-window>.finder-toolbar button,.finder-window>.finder-selection button,
  .finder-window>.finder-search button{min-width:44px;min-height:44px}
  .finder-window>.finder-search input{min-height:44px;font-size:16px}
+}
+@media(min-width:651px) and (min-height:481px) and (pointer:coarse){
+ .window .finder-window.panel{
+  display:grid;grid-template-columns:minmax(92px,1fr) max-content minmax(140px,240px);
+  grid-template-rows:auto auto auto minmax(0,1fr) auto auto auto;align-items:start
+ }
+ .finder-window>.finder-history-bar{grid-column:1;grid-row:1;align-self:center;border-bottom:0;min-height:48px;padding-inline:8px;background:transparent}
+ .finder-window>.finder-toolbar{grid-column:2;grid-row:1;align-self:center;border-bottom:0;min-height:48px;padding-inline:4px;background:transparent}
+ .finder-window>.finder-toolbar>.grow{display:none}
+ .finder-window>.finder-search.row{grid-column:3;grid-row:1;align-self:center;margin:3px 8px 3px 4px;min-height:44px}
+ .finder-window>.finder-selection{grid-column:1/-1;grid-row:2}
+ .finder-window>.finder-selection+.finder-selection{grid-row:3}
+ .finder-window>.scroll{grid-column:1/-1;grid-row:4;align-self:stretch;border-top:1px solid var(--line);width:100%}
+ .finder-window>.finder-pagination{grid-column:1/-1;grid-row:5}
+ .finder-window>.finder-path-bar{grid-column:1/-1;grid-row:6;min-height:44px}
+ .finder-window>footer{grid-column:1/-1;grid-row:7}
+ .finder-window>.finder-grid .file-actions{min-width:44px;min-height:44px;padding:8px}
 }
 /* In landscape or when browser chrome leaves a very short touch viewport,
    never let the file region collapse to zero height. Scroll the Finder
@@ -1931,15 +1949,53 @@ body:has(#toast:not([hidden])) #root:has(.window.active:not([hidden])) .dynamic-
  display:flex;align-items:center;justify-content:center;gap:6px;
  min-width:44px;min-height:44px;padding:5px 11px;border-radius:13px
 }
-#dock-shell.mobile-dock:has(>#dock:not([hidden])){padding:4px 6px;gap:2px}
-#dock-shell.mobile-dock:has(>#dock:not([hidden]))>.dock-shell-actions{
- width:100%;padding:0 2px;border-bottom:1px solid var(--line);min-height:44px
+#dock-shell.mobile-dock:has(>#dock:not([hidden])){
+ flex-direction:row;flex-wrap:nowrap;align-items:center;gap:4px;
+ padding:4px 5px;border-radius:17px;
+ max-width:calc(100vw - var(--safe-left) - var(--safe-right) - 12px)
 }
-#dock-shell.mobile-dock:has(>#dock:not([hidden]))>#dock{min-width:0}
+#dock-shell.mobile-dock:has(>#dock:not([hidden]))>.dock-shell-actions{
+ flex:0 0 auto;width:auto;min-height:44px;padding:0 4px 0 0;
+ border-bottom:0;border-right:1px solid var(--line);align-self:stretch
+}
+#dock-shell.mobile-dock:has(>#dock:not([hidden]))>#dock{
+ flex:0 1 auto;width:auto;min-width:0;max-width:none;max-height:none;overflow:hidden
+}
+#dock-shell.mobile-dock #dock .dock-items{
+ display:flex;flex-wrap:nowrap;align-items:center;gap:2px;padding:1px 2px 3px;
+ overflow-x:auto;overflow-y:hidden;min-width:0;overscroll-behavior-x:contain;scrollbar-width:none
+}
+#dock-shell.mobile-dock #dock .dock-items>button{
+ flex:0 0 44px;width:44px;min-width:44px;max-width:44px;
+ min-height:44px;height:44px;padding:3px 3px 8px;gap:0;border-radius:8px
+}
+#dock-shell.mobile-dock #dock .dock-items>button :is(.dock-label,.dock-state){display:none}
+#dock-shell.mobile-dock #dock .dock-items>button .fileicon{width:32px;height:32px;padding:2px}
+#dock-shell.mobile-dock #dock .dock-items>button .dock-system-icon{width:32px;height:32px}
+#dock-shell.mobile-dock #dock .dock-window:after{width:4px;height:4px;left:calc(50% - 2px);bottom:3px}
+#dock-shell.mobile-dock #dock .dock-window.current:after{background:var(--ink)}
+#dock-shell.mobile-dock>.dock-dismiss{
+ display:grid;place-items:center;flex:0 0 44px;width:44px;min-width:44px;
+ height:44px;min-height:44px;margin-left:4px;padding:5px;border-radius:8px;color:var(--ink);background:transparent
+}
+#dock-shell.mobile-dock>.dock-dismiss:is(:hover,:focus-visible){background:var(--active)}
+#dock-shell.mobile-dock>.dock-dismiss:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+#dock-shell.mobile-dock>.dock-dismiss svg{width:20px;height:20px}
+@media(max-width:650px),(max-height:480px) and (pointer:coarse){
+ #root:has(.window.active:not([hidden]) .finder-window) .dynamic-island{
+  --island-bottom:calc(128px + var(--safe-bottom))
+ }
+ #root:has(.window.active:not([hidden]) .finder-window):has(#dock:not([hidden])) .dynamic-island{
+  --island-bottom:calc(max(128px,var(--island-dock-height,58px) + 16px) + var(--safe-bottom))
+ }
+}
 @media(prefers-reduced-transparency:reduce),(prefers-contrast:more){
  #dock-shell:has(>#dock:not([hidden])),
  #dock-shell:has(>#dock:not([hidden]))>#dock,
  #dock-shell:has(>#dock:not([hidden]))>.dock-shell-actions{background:var(--sheet)}
+}
+@media(forced-colors:active){
+ #dock-shell.mobile-dock>.dock-dismiss:focus-visible{outline-color:Highlight}
 }
 
 /* Desktop command categories and a system Trash shortcut: no stored fake
@@ -2127,4 +2183,137 @@ dialog.wallpaper-dialog .appearance-wallpapers{border-top:1px solid var(--line);
 @media(forced-colors:active){
  .dynamic-island.expanded{outline:1px solid CanvasText;outline-offset:-1px;box-shadow:none}
  .dynamic-island.expanded .island-panel{border-color:CanvasText}
+}
+
+/* Reading experience refinement: comfortable editorial measure, clear hierarchy,
+   generous Latin + Tamil line-height, and calm surfaces across Notes, Concepts,
+   Flashcards, and Documents while preserving all themes and mobile hit targets. */
+:root{
+ --ui-reading-leading:1.75;
+ --reading-measure:70ch;
+}
+
+/* Notes reader: centered book-like column and sticky action bar */
+.notes-reading{
+ max-width:calc(var(--reading-measure) + 48px);
+ margin-inline:auto;
+ padding:4px clamp(8px,3cqw,24px) 56px;
+}
+.notes-detail-toolbar{
+ position:sticky;top:0;z-index:2;
+ background:var(--sheet);
+ padding:8px 0 10px;
+ margin-bottom:16px;
+ border-bottom:1px solid var(--line);
+}
+.reading-scale-group{
+ display:inline-flex;align-items:center;gap:2px;
+ padding:2px;border-radius:9px;background:var(--soft);border:1px solid var(--line);
+}
+.reading-scale-group button{
+ min-width:30px;min-height:30px;padding:3px 7px;
+ font-size:.78rem;font-weight:650;border-radius:7px;color:var(--sub);
+}
+.reading-scale-group button[aria-pressed=true]{
+ background:var(--base);color:var(--ink);box-shadow:0 1px 3px #0002;
+}
+.notes-reading h1{
+ font-size:clamp(1.45rem,3.2vw,2rem);
+ line-height:1.24;letter-spacing:-.025em;
+ margin:18px 0 8px;color:var(--ink);
+}
+.notes-reader-disclosure>span{
+ opacity:.45;font-size:.7em;transition:opacity .15s;
+}
+.notes-reader-disclosure:is(:hover,:focus-visible)>span{opacity:.95}
+.notes-reading>.notes-meta{
+ font-size:.82rem;color:var(--sub);opacity:1;
+ margin:0 0 22px;padding-bottom:14px;
+ border-bottom:1px solid var(--line);gap:8px 12px;
+}
+.notes-reading>.notes-meta span{
+ padding:2px 9px;border-radius:999px;background:var(--soft);color:var(--ink);font-weight:550;
+}
+.notes-reading .rich{
+ font-size:1.05rem;line-height:1.76;letter-spacing:.003em;
+ margin-top:0;color:var(--ink);
+}
+.notes-reading[data-reading-scale=compact] .rich{font-size:.95rem;line-height:1.66}
+.notes-reading[data-reading-scale=large] .rich{font-size:1.18rem;line-height:1.82}
+
+/* Shared rich prose & editor typography */
+.editor-surface>.tiptap,.editor-surface>.ProseMirror{
+ max-width:calc(var(--reading-measure) + 64px);
+ margin-inline:auto;
+ font-size:1.03rem;line-height:var(--ui-reading-leading);
+}
+.editor p,.rich p{margin:0 0 .9em}
+.editor p:last-child,.rich p:last-child{margin-bottom:0}
+.editor h1,.editor h2,.editor h3,.rich h1,.rich h2,.rich h3{
+ line-height:1.32;letter-spacing:-.018em;margin:1.45em 0 .45em;color:var(--ink);
+}
+.editor h1:first-child,.editor h2:first-child,.editor h3:first-child,
+.rich h1:first-child,.rich h2:first-child,.rich h3:first-child{margin-top:.2em}
+.editor ul,.editor ol,.rich ul,.rich ol{padding-inline-start:1.5em;margin:.8em 0}
+.editor li,.rich li{margin:.38em 0}
+.editor blockquote,.rich blockquote{
+ border-inline-start:3px solid var(--blue);
+ padding:10px 16px;margin:14px 0;
+ color:var(--ink);background:var(--soft);border-radius:0 10px 10px 0;
+}
+.editor pre,.rich pre{
+ font-size:.88em;line-height:1.6;padding:14px 16px;margin:14px 0;border-radius:10px;
+}
+.editor table,.rich table{margin:16px 0;font-size:.94em}
+.editor td,.editor th,.rich td,.rich th{padding:9px 11px;line-height:1.5}
+.editor tr:nth-child(even) td,.rich tr:nth-child(even) td{
+ background:color-mix(in srgb,var(--soft) 45%,transparent);
+}
+
+/* Notes browsing cards: clearer contrast and calmer scanning */
+.notes-card{
+ border:1px solid var(--line);border-radius:12px;
+ background:var(--base);padding:13px 14px;gap:8px;
+ transition:border-color .15s,box-shadow .15s;
+}
+.notes-card:is(:hover,:focus-visible){
+ border-color:color-mix(in srgb,var(--blue) 45%,var(--line));
+ box-shadow:0 4px 14px #00153112;
+}
+.notes-card strong{font-size:.98rem;line-height:1.35;color:var(--ink)}
+.notes-excerpt{
+ font-size:.875rem;line-height:1.52;color:var(--sub);opacity:1;
+}
+.notes-card .notes-meta{color:var(--sub);opacity:.9;margin:2px 0 0}
+
+/* Concepts collection cards: breathing room and section clarity */
+.collection-concept-card{
+ padding:13px 15px;border-radius:12px;line-height:1.6;
+}
+.collection-concept-card h3{
+ font-size:1.06rem;line-height:1.35;letter-spacing:-.01em;margin:6px 0 8px;
+}
+.collection-memory,.collection-extra{
+ margin-top:8px;padding-top:8px;border-top:1px solid var(--line);
+}
+.collection-memory p,.collection-extra p{margin:4px 0;line-height:1.6}
+
+/* Flashcards & saved term preview: calmer study reading */
+.deck-view .deck-card{padding:11px 14px;border-radius:12px}
+.deck-view .deck-card-head h3{font-size:1.05rem;line-height:1.38}
+.deck-view .deck-card-body{padding-top:7px;line-height:1.58;gap:6px}
+.deck-view .deck-text{line-height:1.58}
+.deck-view .deck-paper{padding:15px 18px 18px;gap:10px}
+.deck-view .deck-face h2{font-size:clamp(1.1rem,4vw,1.38rem);line-height:1.35}
+.deck-view .deck-face .deck-field:first-child .deck-text{font-size:1.06rem;line-height:1.6}
+.saved-term-preview{font-size:.9rem;line-height:1.55;padding:11px 14px}
+
+@media(pointer:coarse){
+ .reading-scale-group button{min-width:40px;min-height:40px;font-size:.84rem}
+}
+@media(max-width:650px){
+ .notes-reading{padding:2px 4px 48px}
+ .notes-reading .rich{font-size:1.02rem;line-height:1.72}
+ .notes-reading[data-reading-scale=large] .rich{font-size:1.14rem;line-height:1.78}
+ .notes-detail-toolbar{padding:6px 0 8px;margin-bottom:12px}
 }
