@@ -113,6 +113,35 @@ try{
   assert.equal(active()?.dataset.entryId??null,null,'dismissal tap must not open underlying file')
   ptr('pointerdown',12);ptr('pointerup',12);await until(()=>active()?.dataset.entryId===folder.id,'fresh tap after dismissal',3000);await closeActive()
  })
+ await test('A fresh nested Finder overflow touch after outside dismissal must open without a compatibility click',async()=>{
+  const nested=module.fresh('folder',folder.id,'Nested overflow QA');await module.put(nested)
+  hit=tile;ptr('pointerdown',13);ptr('pointerup',13);await until(()=>active()?.dataset.entryId===folder.id,'folder open')
+  const nestedTile=await until(()=>active()?.querySelector('[data-file-id="'+nested.id+'"] .file-tile'),'nested file tile')
+  const action=nestedTile.parentElement.querySelector('.file-actions')
+  const dispatch=(target,type,id,x=50,y=90)=>{const ev=new MouseEvent(type,{bubbles:true,cancelable:true,clientX:x,clientY:y,button:0,detail:type==='click'?1:0});Object.defineProperties(ev,{pointerType:{value:'touch'},pointerId:{value:id},isPrimary:{value:true}});target.dispatchEvent(ev)}
+  action.click();await until(()=>document.querySelector('.finder-menu'),'first menu')
+  const shield=document.querySelector('.finder-menu-dismiss-shield')
+  dispatch(shield,'pointerdown',14);dispatch(shield,'pointerup',14);dispatch(shield,'click',14)
+  await until(()=>!document.querySelector('.finder-menu'),'outside dismissal')
+  assert.equal(active()?.dataset.entryId,folder.id,'dismissal must not navigate')
+  // Chromium may omit the synthetic compatibility click. A genuinely new
+  // stationary touch is already an activation, independently of that event.
+  hit=action;dispatch(action,'pointerdown',15);dispatch(action,'pointerup',15)
+  await until(()=>document.querySelector('.finder-menu'),'fresh overflow touch without compatibility click',3000)
+  assert.equal(nestedTile.getAttribute('aria-pressed'),'true')
+  assert.equal(active()?.dataset.entryId,folder.id,'overflow must not navigate')
+  document.querySelector('.finder-menu').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await until(()=>!document.querySelector('.finder-menu'),'menu closed')
+  dispatch(action,'pointerdown',16);dispatch(action,'pointermove',16,50,120);dispatch(action,'pointerup',16,50,120)
+  assert.equal(document.querySelector('.finder-menu'),null,'scroll must not activate overflow')
+  dispatch(action,'pointerdown',17);dispatch(action,'pointercancel',17)
+  assert.equal(document.querySelector('.finder-menu'),null,'cancel must not activate overflow')
+  hit=nestedTile;dispatch(action,'pointerdown',18);dispatch(action,'pointerup',18)
+  assert.equal(document.querySelector('.finder-menu'),null,'off-button release must not activate overflow')
+  hit=action;dispatch(action,'pointerdown',19);dispatch(action,'pointerup',19)
+  await until(()=>document.querySelector('.finder-menu'),'fresh touch after rejected gestures')
+  document.querySelector('.finder-menu').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await until(()=>!document.querySelector('.finder-menu'),'menu closed')
+  await closeActive();hit=tile
+ })
  await test('Keyboard compatibility activation continues after most recent touch token',async()=>{
   ptr('pointerdown',6);ptr('pointercancel',6)
   tile.click();await until(()=>active()?.dataset.entryId===folder.id,'keyboard click',3000);await closeActive()

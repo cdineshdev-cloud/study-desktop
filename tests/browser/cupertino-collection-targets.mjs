@@ -249,7 +249,11 @@ try{
  phase='Concept long-text tablet motion, details raster and native keyboard'
  await viewport(viewports[3]);await settleWindow(win,viewports[3]);await win.getByRole('searchbox',{name:'Search concepts'}).fill(longQuestion)
  await btn(win,'Flashcard').click()
- const longConcept=win.locator('.collection-concept-card').filter({has:btn(win,'Edit '+longQuestion)})
+ // Playwright's has locator starts at each candidate card, not the document.
+ // The active-window ancestor is already scoped by win and must not be in has.
+ const longConcept=win.locator('.collection-concept-card').filter({has:btn(page,'Edit '+longQuestion)})
+ await longConcept.waitFor()
+ assert.equal(await longConcept.count(),1,'Exactly one concept card matches the full bilingual question')
  await longConcept.locator('.collection-turn-face[data-side=question]').waitFor()
  await verifyFlashcardMotion(page,win,longQuestion,fullAnswer,false,{card:longConcept,faceSelector:'.collection-turn-face',flipSelector:'.collection-flip',memory:longMemory,detailsLabel:'Concept details: '+longQuestion,concept:true})
  await close(win)

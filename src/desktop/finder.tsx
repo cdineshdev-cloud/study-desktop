@@ -96,6 +96,8 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
  const sort=rawSort&&orderNames.includes(rawSort)?rawSort:'Manual'
  const view=(desktop?'grid':folder?.view??prefs.view)==='list'?'list':'grid'
  const [menu,setMenu]=useState<{x:number,y:number,actions:Action[]}|null>(null)
+ const menuGeneration=useRef(0)
+ const actionTouch=useRef<{pointer:number,entry:string,x:number,y:number,moved:boolean}|null>(null)
  const menuRef=useRef<HTMLDivElement>(null),menuReturn=useRef<HTMLElement|null>(null),menuDismissArmed=useRef(false), hold=useRef<{timer:number,x:number,y:number}|null>(null), contextSuppressUntil=useRef(0), container=useRef<HTMLDivElement>(null)
  const [dropTarget,setDropTarget]=useState<string|null>(null)
  const trailingClick=useMemo(()=>createTrailingClickGate(),[])
@@ -304,11 +306,16 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
   ]
  }
  function showMenu(x:number,y:number,actions:Action[]){
+  menuGeneration.current++
   menuReturn.current=document.activeElement instanceof HTMLElement?document.activeElement:null
   menuDismissArmed.current=false
   setMenu({x,y,actions})
  }
- function closeMenu(restore=true){setMenu(null);if(restore)requestAnimationFrame(()=>menuReturn.current?.focus({preventScroll:true}))}
+ function closeMenu(restore=true){
+  const generation=++menuGeneration.current,target=menuReturn.current
+  setMenu(null)
+  if(restore)requestAnimationFrame(()=>{if(menuGeneration.current===generation&&target?.isConnected)target.focus({preventScroll:true})})
+ }
  useLayoutEffect(()=>{
   if(!menu)return
   const el=menuRef.current;if(!el)return
@@ -324,6 +331,29 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
   const ids=!exactItem&&visibleSelection.has(entry.id)?selected.map(z=>z.id):[entry.id]
   if(exactItem||!visibleSelection.has(entry.id)){setSelection(new Set(ids));anchor.current=entry.id}
   showMenu(x??e?.clientX??40,y??e?.clientY??40,itemActions(entry,ids))
+ }
+ function actionAtButton(button:HTMLButtonElement,entry:Entry){
+  button.focus({preventScroll:true})
+  const r=button.getBoundingClientRect();itemMenu(undefined,entry,r.left,r.bottom,true)
+ }
+ function actionTouchStart(e:React.PointerEvent<HTMLButtonElement>,entry:Entry){
+  if(e.pointerType!=='touch'||e.button!==0||!e.isPrimary)return
+  freshPointer();actionTouch.current={pointer:e.pointerId,entry:entry.id,x:e.clientX,y:e.clientY,moved:false}
+ }
+ function actionTouchMove(e:React.PointerEvent<HTMLButtonElement>){
+  const g=actionTouch.current
+  if(g?.pointer===e.pointerId&&Math.hypot(e.clientX-g.x,e.clientY-g.y)>10)g.moved=true
+ }
+ function actionTouchEnd(e:React.PointerEvent<HTMLButtonElement>,entry:Entry,cancelled=false){
+  const g=actionTouch.current;if(!g||g.pointer!==e.pointerId||g.entry!==entry.id)return
+  actionTouch.current=null
+  if(cancelled)return
+  // A fresh stationary touch activates even when Chromium omits the
+  // compatibility click after dismissing a touch overlay. That trailing
+  // event must not reach the new menu (or another control beneath it).
+  suppressDirectTouchClick(e)
+  const hit=document.elementFromPoint(e.clientX,e.clientY)
+  if(!g.moved&&Math.hypot(e.clientX-g.x,e.clientY-g.y)<=10&&hit&&e.currentTarget.contains(hit))actionAtButton(e.currentTarget,entry)
  }
  function viaButton(e:React.MouseEvent,actions:Action[]){e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();showMenu(r.left,r.bottom+5,actions)}
  function freshPointer(){trailingClick.reset();contextSuppressUntil.current=0}
@@ -531,7 +561,7 @@ function Finder({id,onOpen,onBack,onForward,canBack,canForward,onNavigate,deskto
      e.stopPropagation();if(trailingClick.consume(e.detail,performance.now()))return
      activateTile(entry,e,mobile()||e.detail===0)
     }} onDoubleClick={e=>{e.preventDefault();if(!selecting&&!mobile())open(entry)}}><FinderIcon x={entry}/><span className={'file-name'+(isCollection(entry.type)?' file-name-with-extension':'')}>{isCollection(entry.type)?<FileNameParts name={displayFileName(entry)} kind={entry.type}/>:displayFileName(entry)}</span>{view==='list'&&<small>{isSticky(entry)?'Sticky Note':entry.type==='concept'?names.concept+(entry.label?' · '+entry.label:''):entry.label||displayKindName(entry.type)}</small>}{selecting&&visibleSelection.has(entry.id)&&<span className="finder-check"><Check/></span>}</button>
-    <button type="button" className="more file-actions" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} title={'Actions for '+displayFileName(entry)} aria-label={'Actions for '+displayFileName(entry)} aria-haspopup="menu" onContextMenu={e=>itemMenu(e,entry,undefined,undefined,true)} onClick={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();itemMenu(undefined,entry,r.left,r.bottom,true)}}><MoreHorizontal/></button>
+    <button type="button" className="more file-actions" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} title={'Actions for '+displayFileName(entry)} aria-label={'Actions for '+displayFileName(entry)} aria-haspopup="menu" onPointerDown={e=>actionTouchStart(e,entry)} onPointerMove={actionTouchMove} onPointerUp={e=>actionTouchEnd(e,entry)} onPointerCancel={e=>actionTouchEnd(e,entry,true)} onLostPointerCapture={e=>actionTouchEnd(e,entry,true)} onContextMenu={e=>itemMenu(e,entry,undefined,undefined,true)} onClick={e=>{e.stopPropagation();actionAtButton(e.currentTarget,entry)}}><MoreHorizontal/></button>
    </div>)}
    {searching&&<div className="finder-empty empty finder-searching" role="status"><Search/><b>Searching this folder…</b><p>Results appear when the search is complete.</p></div>}
    {!searching&&!filtered.length&&!desktop&&<div className="finder-empty empty"><Folder/><b>{q?'No matching items':favorites?'No favourites':'This folder is empty'}</b><p>{q?'Try a different search.':favorites?'Star an item from its menu.':'Create a folder or a .terms, .notes, .concept, .flowchart or .sticky file.'}</p>{!q&&!favorites&&<B label="Create an item" cls="finder-empty-create" on={e=>viaButton(e,backgroundActions().filter(a=>a.label.startsWith('New ')))}><Plus aria-hidden="true"/></B>}</div>}

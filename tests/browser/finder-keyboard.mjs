@@ -229,6 +229,7 @@ async function nativeGridActionHitTest(page,scope,touch,phone){
   await tapAt(outside.x,outside.y);await menu.waitFor({state:'hidden'})
   assert.equal(await scope.getAttribute('data-entry-id'),parentId,'dismissal must not open the underlying sibling')
   assert.equal(await alpha.getAttribute('aria-pressed'),'false','dismissal must not select the underlying sibling')
+  assert.ok(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest('.file-actions')?.getAttribute('aria-label')==='Actions for Finder QA Beta',edge),'dismissal must preserve the same live grid overflow hit target')
   await tapAt(edge.x,edge.y);await menu.waitFor({state:'visible'})
  }
  const properties=menu.getByRole('menuitem',{name:'Properties',exact:true});if(touch)await properties.tap();else await properties.click()
