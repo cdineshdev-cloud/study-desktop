@@ -141,12 +141,29 @@ export default function AppContextFallback(){
   return false
  }
  useEffect(()=>{
+  // Chromium can synthesize a mouse contextmenu during a rapid ordinary
+  // touch tap (e.g. selection of a dialog button's text). Its pointerType
+  // may be "mouse" even though no mouse press occurred. Opening a menu
+  // then steals focus and retargets the pending activation click.
+  const activationControl='button,a[href],[role=button],input[type=button],input[type=submit],input[type=reset]'
+  let touchActivation:{id:number;control:Element;start:number;end?:number}|undefined
+  const trackPointer=(e:PointerEvent)=>{
+   if(!e.isTrusted)return
+   const control=e.pointerType==='touch'&&e.isPrimary!==false&&e.button===0&&e.target instanceof Element?e.target.closest(activationControl):null
+   touchActivation=control?{id:e.pointerId,control,start:performance.now()}:undefined
+  }
+  const trackEnd=(e:PointerEvent)=>{if(touchActivation?.id===e.pointerId)touchActivation.end=performance.now()}
+  const trackKeyboard=()=>{touchActivation=undefined}
+  const accidentalTouchContext=(e:MouseEvent,target:Element)=>{
+   const touch=touchActivation,now=performance.now()
+   return !!(e.isTrusted&&touch&&touch.control===target.closest(activationControl)&&((touch.end??now)-touch.start)<350&&now-(touch.end??now)<800)
+  }
   const handledMenu=()=>!!document.querySelector(appMenuSelector)
   const route=(target:HTMLElement,x:number,y:number,touch=false)=>{if(current.current)close(false);if(handledMenu())return;if(desktopContext(target,x,y))return;const next=selectRequest(target,x,y,touch);if(next)show(next)}
   const context=(e:MouseEvent)=>{
    if(e.defaultPrevented||!(e.target instanceof HTMLElement||e.target instanceof SVGElement)||!ownSurface(e.target))return
    const target=e.target instanceof HTMLElement?e.target:e.target.closest<HTMLElement>('button,[role=button]')??e.target.parentElement;if(!target)return
-   e.preventDefault();clearHold();if(performance.now()<trailing.current||handledMenu())return
+   e.preventDefault();clearHold();if(accidentalTouchContext(e,target)||performance.now()<trailing.current||handledMenu())return
    route(target,e.clientX,e.clientY,(e as PointerEvent).pointerType==='touch')
   }
   const keys=(e:KeyboardEvent)=>{if(current.current&&e.key==='Escape'&&!e.defaultPrevented){e.preventDefault();e.stopPropagation();close(true);return}if(e.defaultPrevented||e.key!=='ContextMenu'&&!(e.shiftKey&&e.key==='F10')||!(e.target instanceof HTMLElement)||!ownSurface(e.target)||handledMenu())return
@@ -163,8 +180,9 @@ export default function AppContextFallback(){
   }
   const move=(e:PointerEvent)=>{const h=hold.current;if(h?.id===e.pointerId&&Math.hypot(e.clientX-h.x,e.clientY-h.y)>10)clearHold()}
   const click=(e:MouseEvent)=>{if(e.detail!==0&&performance.now()<trailing.current){e.preventDefault();e.stopImmediatePropagation();trailing.current=0}}
+  document.addEventListener('pointerdown',trackPointer,true);document.addEventListener('pointerup',trackEnd,true);document.addEventListener('pointercancel',trackEnd,true);document.addEventListener('keydown',trackKeyboard,true)
   document.addEventListener('contextmenu',context);document.addEventListener('keydown',keys);document.addEventListener('pointerdown',down);document.addEventListener('pointermove',move);document.addEventListener('pointerup',clearHold);document.addEventListener('pointercancel',clearHold);document.addEventListener('click',click,true)
-  return()=>{clearHold();document.removeEventListener('contextmenu',context);document.removeEventListener('keydown',keys);document.removeEventListener('pointerdown',down);document.removeEventListener('pointermove',move);document.removeEventListener('pointerup',clearHold);document.removeEventListener('pointercancel',clearHold);document.removeEventListener('click',click,true)}
+  return()=>{clearHold();document.removeEventListener('pointerdown',trackPointer,true);document.removeEventListener('pointerup',trackEnd,true);document.removeEventListener('pointercancel',trackEnd,true);document.removeEventListener('keydown',trackKeyboard,true);document.removeEventListener('contextmenu',context);document.removeEventListener('keydown',keys);document.removeEventListener('pointerdown',down);document.removeEventListener('pointermove',move);document.removeEventListener('pointerup',clearHold);document.removeEventListener('pointercancel',clearHold);document.removeEventListener('click',click,true)}
  },[])
  useLayoutEffect(()=>{if(!request||!menu.current)return;placeFixedOverlay(menu.current,(r,b)=>({x:request.x,y:request.y+r.height>b.bottom?request.y-r.height:request.y}));menu.current.querySelector<HTMLElement>('button')?.focus({preventScroll:true})},[request])
  useEffect(()=>{if(!request)return;const outside=(e:PointerEvent)=>{if(e.target instanceof Node&&!menu.current?.contains(e.target)&&!shield.current?.contains(e.target))close(false)};const resize=()=>close(true)
