@@ -106,6 +106,20 @@ async function keyboardFinderItems(page,scope,phone){
  await page.waitForFunction(id=>document.activeElement?.closest('[data-file-id]')?.dataset.fileId===id&&document.activeElement?.classList.contains('file-tile'),lastId)
  assert.ok(await focused(last),'dialog cancellation returns to selected origin')
  assert.equal(await tiles.count(),2);assert.deepEqual(await stored(),before,'Keyboard context inspection must not write either record')
+ // The per-row overflow has its own exact-item context semantics even
+ // when a different file remains selected. Real Shift+F10 must match a
+ // click on the overflow, including returning focus after modal cancel.
+ await first.focus();await page.keyboard.press('Escape');await selection(false,false)
+ await page.keyboard.press('Space');await selection(true,false)
+ await last.focus();await itemActions.focus();assert.ok(await focused(itemActions))
+ await page.keyboard.press('Shift+F10');await wait(menu);await selection(false,true)
+ await properties.press('Enter');await wait(info)
+ assert.equal(await info.locator('input[name=name]').inputValue(),expectedName,'keyboard overflow opened wrong Properties')
+ await page.keyboard.press('Escape');await info.waitFor({state:'hidden'})
+ await page.waitForFunction(id=>document.activeElement?.classList.contains('file-actions')&&document.activeElement?.closest('[data-file-id]')?.dataset.fileId===id,lastId)
+ assert.ok(await focused(itemActions),'keyboard overflow Properties returns exact opener')
+ assert.deepEqual(await stored(),before,'keyboard overflow inspection must not write any record')
+ console.log('PASS trusted per-item overflow Shift+F10 with stale selection')
  // Native nested navigation and independent child-window identity. Preserve
  // both synthetic records and the already-verified keyboard assertions.
  const key=await scope.getAttribute('data-win'),parentId=await scope.getAttribute('data-entry-id')
@@ -149,6 +163,21 @@ async function keyboardFinderItems(page,scope,phone){
  await showWindow('Finder QA Beta');await wait(activeId(betaId))
  assert.equal(await activeId(betaId).getAttribute('data-win'),childKey)
  const closeChild=btn(child.locator(':scope > header'),'Close window')
+ if(phone){
+  // A real touch outside the open Dock context menu (over the active
+  // window Close button) dismisses only. Hit-test the transparent
+  // coarse-pointer shield, then use a fresh deliberate Close below.
+  const dock=page.locator('#dock');if(!await dock.isVisible())await btn(page,'Show open windows').tap()
+  const dockParent=btn(dock,'Show Finder keyboard QA');await dockParent.focus();await page.keyboard.press('Shift+F10')
+  const dockContext=await wait(page.getByRole('menu',{name:'Window actions for Finder keyboard QA'}))
+  const closeBox=await closeChild.boundingBox();assert.ok(closeBox)
+  const target={x:closeBox.x+closeBox.width/2,y:closeBox.y+closeBox.height/2}
+  assert.ok(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.classList.contains('dock-menu-dismiss-shield'),target),'coarse dismissal surface must cover underlying Close')
+  await page.touchscreen.tap(target.x,target.y);await dockContext.waitFor({state:'hidden'})
+  await dock.waitFor({state:'hidden'});assert.equal(await page.locator('[data-win]').count(),2,'dismissal must preserve both logical windows')
+  assert.equal(await activeId(betaId).getAttribute('data-win'),childKey,'dismissal must preserve active child')
+  console.log('PASS native Dock menu outside touch consumes underlying Close')
+ }
  if(phone)await closeChild.tap();else await closeChild.click()
  await child.waitFor({state:'detached'});await parentActive()
  assert.equal(await page.locator('[data-win]').count(),1)

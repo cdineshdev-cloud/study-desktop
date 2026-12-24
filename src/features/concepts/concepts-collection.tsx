@@ -28,7 +28,7 @@ function ConceptCard({entry,flash,onEdit,editDisabled=false}:{entry:Entry;flash:
   </div></div>
   {!flash?<h3><B label={'Open concept: '+title(entry)} cls="concept-title-edit" disabled={editDisabled} on={onEdit}>{title(entry)}</B></h3>:<div ref={turn.face} className="flashcard-motion-face collection-turn-face" data-side={turned?'answer':'question'}>{!turned?<h3>{title(entry)}</h3>:<div className="collection-answer">{memory}</div>}</div>}
   {!flash&&details}
-  {flash&&<button type="button" className="collection-flip" aria-pressed={turned} aria-label={(turned?'Flip to concept: ':'Flip to details: ')+title(entry)} onClick={()=>setTurned(v=>!v)}><RotateCw size={16}/> Tap here to flip</button>}
+  {flash&&<button type="button" className="collection-flip" aria-pressed={turned} aria-label={'Tap here to flip — '+(turned?'to concept: ':'to details: ')+title(entry)} onClick={()=>setTurned(v=>!v)}><RotateCw size={16}/> Tap here to flip</button>}
  </article>
 }
 function ConceptEditor({owner,child,initialTopic,back,saved,recovered,onEditorOpened,onEditorClosed}:{owner:string;child:Entry|undefined;initialTopic:string;back:()=>void;saved:(entry:Entry)=>void;recovered?:RestoredCollectionDraft;onEditorOpened?:()=>void;onEditorClosed?:()=>void}){

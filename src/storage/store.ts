@@ -29,12 +29,23 @@ const titleExact=new Map<string,Set<string>>(),titleIndexed=new Map<string,strin
 const titleTokenExact=new Map<string,Set<string>>(),titleTokenIndexed=new Map<string,string[]>()
 let titleUnits=0,titleTokenUnits=0
 const titleRows=100000,titleUnitLimit=2*1024*1024,tokenUnitLimit=1024*1024
-const titleKeys=(x:Entry)=>x.name.length>4096?[]:[...new Set([norm(x.name),norm(collectionFilename(x.name,x.type))])].filter(Boolean)
-const titleTokenKeys=(x:Entry)=>{const whole=titleKeys(x),full=new Set(whole);return [...new Set(whole.flatMap(k=>k.split(/\s+/u)))].filter(k=>k.length>=3&&k.length<=128&&!full.has(k))}
+const titleKeys=(x:Entry)=>{
+ if(x.name.length>4096)return []
+ const plain=norm(x.name),filename=collectionFilename(x.name,x.type)
+ // Most entries do not add an extension. Avoid normalizing identical text twice.
+ if(filename===x.name)return plain?[plain]:[]
+ return [...new Set([plain,norm(filename)])].filter(Boolean)
+}
+const titleTokenKeys=(x:Entry,whole=titleKeys(x))=>{const full=new Set(whole);return [...new Set(whole.flatMap(k=>k.split(/\s+/u)))].filter(k=>k.length>=3&&k.length<=128&&!full.has(k))}
 function removeFromIndex(id:string,byId:Map<string,string[]>,byKey:Map<string,Set<string>>){const old=byId.get(id);if(!old)return 0;let removed=0;for(const k of old){removed+=k.length;const ids=byKey.get(k)!;ids.delete(id);if(!ids.size)byKey.delete(k)}byId.delete(id);return removed}
 function appendToIndex(id:string,keys:string[],byId:Map<string,string[]>,byKey:Map<string,Set<string>>,used:number,max:number){const n=keys.reduce((a,k)=>a+k.length,0);if(!keys.length||byId.size>=titleRows||used+n>max)return 0;byId.set(id,keys);for(const k of keys){const ids=byKey.get(k)??new Set<string>();ids.add(id);byKey.set(k,ids)}return n}
 function removeTitle(id:string){titleUnits-=removeFromIndex(id,titleIndexed,titleExact);titleTokenUnits-=removeFromIndex(id,titleTokenIndexed,titleTokenExact)}
-function addTitle(x:Entry){removeTitle(x.id);titleUnits+=appendToIndex(x.id,titleKeys(x),titleIndexed,titleExact,titleUnits,titleUnitLimit);titleTokenUnits+=appendToIndex(x.id,titleTokenKeys(x),titleTokenIndexed,titleTokenExact,titleTokenUnits,tokenUnitLimit)}
+function addTitle(x:Entry){
+ removeTitle(x.id)
+ const whole=titleKeys(x)
+ titleUnits+=appendToIndex(x.id,whole,titleIndexed,titleExact,titleUnits,titleUnitLimit)
+ titleTokenUnits+=appendToIndex(x.id,titleTokenKeys(x,whole),titleTokenIndexed,titleTokenExact,titleTokenUnits,tokenUnitLimit)
+}
 function clearTitles(){titleExact.clear();titleIndexed.clear();titleTokenExact.clear();titleTokenIndexed.clear();titleUnits=0;titleTokenUnits=0}
 /** Optional relation metadata uses an existing string field on sticky notes
  * only. Unknown legacy trick text is not interpreted or silently rewritten. */

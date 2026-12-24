@@ -150,7 +150,7 @@ try{
   const dest=module.fresh('stickies','','Open nested destination');await module.put(dest)
   const existing=module.kids(owner.id).length
   await mount(owner);await click('New note');await until(ed,'note editor');setValue(document.querySelector('[aria-label="Note title"]'),'Nested parent தமிழ்');ed().commands.setContent('<p>Parent draft</p>')
-  await click('Add queued linked sticky')
+  await click('Add sticky (queued linked draft)')
   const select=await until(()=>{const s=document.querySelector('select[aria-label="Sticky file"]');return s&&[...s.options].some(o=>o.value===dest.id)&&s},'destination options')
   select.value=dest.id;select.dispatchEvent(new Event('change',{bubbles:true}));await sleep(50)
   setValue(document.querySelector('[aria-label="Queued sticky title"]'),'Nested title தமிழ்')
@@ -184,7 +184,7 @@ try{
   const original=await module.db.entries.get(source.id)
   const modal=()=>document.querySelector('dialog[open][aria-label="Add linked sticky"]')
   const body=()=>modal()?.querySelector('.sticky-collection-editor')?.editor
-  async function open(){await mount(owner);await click('Open note Direct linked saved note');await click('Add linked sticky');await until(modal,'linked modal');const choice=await until(()=>{const s=modal()?.querySelector('select[aria-label="Sticky file"]');return s&&[...s.options].some(o=>o.value===dest.id)&&s},'linked destination')
+  async function open(){await mount(owner);await click('Open note Direct linked saved note');await click('Add sticky (linked to this note)');await until(modal,'linked modal');const choice=await until(()=>{const s=modal()?.querySelector('select[aria-label="Sticky file"]');return s&&[...s.options].some(o=>o.value===dest.id)&&s},'linked destination')
    choice.value=dest.id;choice.dispatchEvent(new Event('change',{bubbles:true}));await sleep(50);setValue(modal().querySelector('[aria-label="Linked sticky title"]'),'Direct linked தமிழ்');await until(body,'linked body');body().commands.setContent('<p><strong>Direct recovered தமிழ்</strong></p>');await checkpoint()}
   await open();const item=await waitOffer(owner);assert.equal(item.restorable,true);await assert.rejects(()=>module.discardNotesRecovery(item.summary),/open in an editor/)
   assert.equal(module.kids(dest.id).length,0);assert.deepEqual(await module.db.entries.get(source.id),original);await simulateClose()

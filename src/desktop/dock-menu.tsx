@@ -54,23 +54,32 @@ export function DockWindowButton({windowKey,label,active,minimized,expanded,mobi
  onPointerUp={e=>{if(held.current)suppression.current=performance.now()+1000;clear()}}
  onPointerCancel={()=>{clear();held.current=false;suppression.current=performance.now()+250}} onPointerLeave={()=>{clear();onPointerLeave()}}>{children}{tooltip}</button>
 }
-export function DockContextMenu({request,label,actions,onClose}:{request:DockMenuRequest;label:string;actions:DockAction[];onClose:(restoreFocus:boolean)=>void}){
- const ref=useRef<HTMLDivElement>(null),close=useRef(onClose);close.current=onClose
+export function DockContextMenu({request,label,actions,onClose,onDismissTouch}:{request:DockMenuRequest;label:string;actions:DockAction[];onClose:(restoreFocus:boolean)=>void;onDismissTouch:()=>void}){
+ const ref=useRef<HTMLDivElement>(null),shield=useRef<HTMLDivElement>(null),armed=useRef(false),close=useRef(onClose);close.current=onClose
  useLayoutEffect(()=>{
-  const menu=ref.current!,anchor=request.anchor.getBoundingClientRect()
+  armed.current=false;const menu=ref.current!,anchor=request.anchor.getBoundingClientRect()
   placeFixedOverlay(menu,(rect,bounds)=>({x:request.x,y:request.y+rect.height>bounds.bottom?Math.min(request.y-rect.height,anchor.top-rect.height-4):request.y}))
   menu.querySelector<HTMLButtonElement>('button')?.focus({preventScroll:true})
  },[request])
  useEffect(()=>{
-  const outside=(e:PointerEvent)=>{if(e.target instanceof Node&&!ref.current?.contains(e.target))close.current(false)}
+  const outside=(e:PointerEvent)=>{if(e.target instanceof Node&&!ref.current?.contains(e.target)&&!shield.current?.contains(e.target))close.current(false)}
   const resize=()=>close.current(true)
   document.addEventListener('pointerdown',outside,true);window.addEventListener('resize',resize)
   return()=>{document.removeEventListener('pointerdown',outside,true);window.removeEventListener('resize',resize)}
  },[])
- return createPortal(<div ref={ref} className="finder-menu dock-context-menu" style={initialOverlayStyle} role="menu" aria-label={'Window actions for '+label} tabIndex={-1} onKeyDown={e=>{
+ // Keep the full outside touch gesture on a coarse-pointer dismissal
+ // surface, as Finder does. Removing it on pointerdown would route the
+ // trailing click to an underlying button (including Close window).
+ return createPortal(<><div ref={shield} className="dock-menu-dismiss-shield" aria-hidden="true"
+ onPointerDown={e=>{e.stopPropagation();armed.current=true}}
+ onPointerUp={e=>e.stopPropagation()}
+ onPointerCancel={e=>{e.stopPropagation();if(armed.current){armed.current=false;onDismissTouch()}}}
+ onContextMenu={e=>{e.preventDefault();e.stopPropagation()}}
+ onClick={e=>{e.preventDefault();e.stopPropagation();if(armed.current){armed.current=false;onDismissTouch()}}}/>
+ <div ref={ref} className="finder-menu dock-context-menu" style={initialOverlayStyle} role="menu" aria-label={'Window actions for '+label} tabIndex={-1} onKeyDown={e=>{
   if(e.key==='Escape'||e.key==='Tab'){e.preventDefault();e.stopPropagation();onClose(true);return}
   if(!['ArrowUp','ArrowDown','Home','End'].includes(e.key))return
   e.preventDefault();const buttons=[...e.currentTarget.querySelectorAll<HTMLButtonElement>('button')],idx=buttons.indexOf(document.activeElement as HTMLButtonElement),n=buttons.length
   if(n)buttons[e.key==='Home'?0:e.key==='End'?n-1:e.key==='ArrowDown'?(idx+1+n)%n:(idx+n-1)%n]?.focus()
- }}>{actions.map((action,i)=><button type="button" key={i} role="menuitem" onClick={()=>{onClose(false);action.run()}}>{action.icon}<span>{action.label}</span></button>)}</div>,document.body)
+ }}>{actions.map((action,i)=><button type="button" key={i} role="menuitem" onClick={()=>{onClose(false);action.run()}}>{action.icon}<span>{action.label}</span></button>)}</div></>,document.body)
 }

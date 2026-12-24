@@ -19,6 +19,30 @@ async function closeWindow(win){await win.locator('button[aria-label="Close wind
 async function screenshot(page,name,locator){if(!process.env.STUDY_DESKTOP_POLISH_SCREENSHOTS)return;const dir=resolve(process.env.STUDY_DESKTOP_POLISH_SCREENSHOTS);await mkdir(dir,{recursive:true});const file=join(dir,name+'.png');if(locator)await locator.screenshot({path:file});else await page.screenshot({path:file});console.log('DESKTOP_SCREENSHOT '+file)}
 const bounds=async l=>{const r=await l.boundingBox();assert.ok(r,'missing '+l);return r}
 async function reachable(locator){await locator.scrollIntoViewIfNeeded();assert.ok(await locator.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return r.width>=24&&r.height>=24&&!!hit&&(hit===el||el.contains(hit))}),'unreachable control '+locator)}
+async function systemShortcuts(page,touch=false){
+ const workspace=page.locator('#desktop .finder-desktop[role="region"]'),settings=btn(workspace,'Settings'),trash=btn(workspace,'Trash')
+ await reachable(settings);await reachable(trash)
+ const a=await bounds(settings),b=await bounds(trash),viewport=page.viewportSize()
+ assert.ok(a.width>=44&&a.height>=44&&b.width>=44&&b.height>=44,JSON.stringify({a,b}))
+ assert.ok(a.x>=b.x+b.width&&a.y>=0&&a.x+a.width<=viewport.width&&a.y+a.height<=viewport.height,JSON.stringify({a,b,viewport}))
+ assert.equal(await settings.evaluate(el=>!!el.closest('[data-file-id]')),false)
+ const settingsMenu=page.getByRole('menu',{name:'Settings',exact:true})
+ if(touch)await settings.tap();else{await settings.focus();await settings.press('Shift+F10')}
+ await settingsMenu.waitFor();assert.equal(await settings.getAttribute('aria-expanded'),'true')
+ assert.deepEqual((await settingsMenu.getByRole('menuitem').allTextContents()).map(s=>s.trim()),['Appearance','Shortcuts','Backup & Restore'])
+ await screenshot(page,'desktop-settings-'+viewport.width)
+ await page.keyboard.press('Escape');await settingsMenu.waitFor({state:'hidden'});await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Settings')
+ if(touch)await settings.tap();else await settings.click()
+ await settingsMenu.getByRole('menuitem',{name:'Shortcuts',exact:true}).click()
+ const shortcuts=page.getByRole('dialog',{name:'Shortcuts',exact:true});await shortcuts.waitFor();assert.ok((await shortcuts.innerText()).includes('Switch windows'))
+ await btn(shortcuts,'Close dialog').click();await shortcuts.waitFor({state:'hidden'})
+ if(touch)await settings.tap();else await settings.click()
+ await settingsMenu.getByRole('menuitem',{name:'Appearance',exact:true}).click()
+ const appearance=page.locator('dialog[open].wallpaper-dialog');await appearance.waitFor();assert.ok(await appearance.locator('input[name=theme]').count()>0)
+ await btn(appearance,'Close dialog').click();await appearance.waitFor({state:'hidden'})
+ assert.equal(await workspace.locator('.file-tile').count(),0)
+ console.log('DESKTOP_SYSTEM_SHORTCUTS '+JSON.stringify({viewport,a,b,touch,settingsActions:true}))
+}
 // The utility remains separate from the open-window navigation semantically,
 // but the rendered capsule is one horizontal surface in every desktop mode.
 async function unifiedDock(page,count){
@@ -42,6 +66,7 @@ try{
  browser=await chromium.launch({headless:true});context=await browser.newContext({viewport:{width:1280,height:800},reducedMotion:'reduce',serviceWorkers:'allow'});const page=await context.newPage();page.setDefaultTimeout(30000);page.on('pageerror',e=>errors.push(e.message));assert.equal((await page.goto(url,{waitUntil:'domcontentloaded'}))?.status(),200);await page.locator('#desktop .finder-desktop[role="region"]').waitFor();assert.ok(await page.evaluate(()=>matchMedia('(pointer:fine)').matches))
  assert.equal(await page.locator('.desktop-actions').isVisible(),false,'No permanent desktop strip');assert.equal(await page.locator('.desktop-actions button').count(),0);assert.equal(await page.getByRole('button',{name:'Spotlight search',exact:true}).count(),0);assert.equal(await page.getByRole('main').count(),1);assert.equal(await page.getByRole('heading',{name:'Study Desktop',level:1,exact:true}).count(),1);await openDesktopActions(page);await page.getByRole('menuitem',{name:'New Folder',exact:true}).waitFor();await page.getByRole('menuitem',{name:'Search all',exact:true}).click();await page.getByRole('dialog',{name:'Spotlight'}).waitFor();await page.keyboard.press('Escape');await page.getByRole('dialog',{name:'Spotlight'}).waitFor({state:'hidden'});const desktop=page.locator('#desktop .finder-desktop[role="region"]');await desktop.focus();await desktop.press('Control+k');await page.getByRole('dialog',{name:'Spotlight'}).waitFor();await page.keyboard.press('Escape');await page.getByRole('dialog',{name:'Spotlight'}).waitFor({state:'hidden'});await page.locator('#desktop .finder-desktop[role="region"]').focus();assert.equal(await page.locator('#dock').count(),0)
  await openDesktopActions(page);const categorized=page.getByRole('menu',{name:'File actions'});await categorized.getByRole('group',{name:'Files'}).getByRole('menuitem',{name:'New Folder'}).waitFor();assert.equal(await categorized.getByRole('group',{name:'Settings'}).getByRole('menuitem',{name:'Backup & Restore'}).count(),1);await page.keyboard.press('Escape');await categorized.waitFor({state:'hidden'});const trash=btn(desktop,'Trash');await reachable(trash);assert.equal(await trash.evaluate(el=>!!el.closest('[data-file-id]')),false);await trash.click();const trashDialog=page.getByRole('dialog',{name:'Trash'});await trashDialog.waitFor();await btn(trashDialog,'Close dialog').click();await trashDialog.waitFor({state:'hidden'})
+ await systemShortcuts(page)
  await create(page,page,'Folder','Learning workspace');await screenshot(page,'01-desktop');await openDesktopActions(page);await page.getByRole('menuitem',{name:'Search all',exact:true}).click();const spotlight=page.getByRole('dialog',{name:'Spotlight'});await spotlight.waitFor();const spotlightInput=spotlight.getByRole('searchbox',{name:'Search Study Desktop',exact:true});await spotlightInput.fill('Learning workspace');const result=spotlight.getByRole('button',{name:'Open Learning workspace',exact:true});await result.waitFor();await spotlightInput.press('Control+k');assert.equal(await page.getByRole('dialog',{name:'Spotlight'}).count(),1);assert.equal(await spotlightInput.inputValue(),'Learning workspace');await result.click();const fromSpotlight=await activeNamed(page,'Learning workspace');await closeWindow(fromSpotlight);await btn(page,'Learning workspace — Folder').dblclick();const finder=await activeNamed(page,'Learning workspace')
  await create(page,finder,'Folder','Chapter 01','Chapter')
  const types=[['Notes File (.notes)','Notes','note','.notes','Notes File'],['Terms File (.terms)','Revision cards','deck','.terms','Terms File'],['Concept File (.concept)','Idea map','concept','.concept','Concept File'],['Flowchart File (.flowchart)','Network flow','flowchart','.flowchart','Flowchart File']]
@@ -70,6 +95,7 @@ try{
  const touchPage=await context.newPage();touchPage.setDefaultTimeout(30000);touchPage.on('pageerror',e=>errors.push(e.message))
  await touchPage.goto(url);await touchPage.locator('#desktop .finder-desktop[role="region"]').waitFor()
  assert.ok(await touchPage.evaluate(()=>matchMedia('(pointer:coarse)').matches&&innerWidth===980&&innerHeight===1900))
+ await systemShortcuts(touchPage,true)
  await create(touchPage,touchPage,'Folder','Touch One');await create(touchPage,touchPage,'Folder','Touch Two')
  await btn(touchPage,'Touch One — Folder').tap();const touchOne=await activeNamed(touchPage,'Touch One')
  assert.equal(await touchPage.locator('#dock-shell.mobile-dock').count(),0)
@@ -89,6 +115,10 @@ try{
  await screenshot(touchPage,'dock-desktop-touch-980-maximized')
  await btn(touchPage.locator('#dock'),'Show Touch One').tap();await activeNamed(touchPage,'Touch One')
  await unifiedDock(touchPage,2);assert.equal(await touchPage.locator('section[data-win]').count(),2)
+ assert.equal(errors.length,0,JSON.stringify(errors))
+ await context.close();context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,reducedMotion:'reduce'})
+ const phone=await context.newPage();phone.on('pageerror',e=>errors.push(e.message));await phone.goto(url)
+ await phone.locator('#desktop .finder-desktop[role="region"]').waitFor();await systemShortcuts(phone,true)
  assert.equal(errors.length,0,JSON.stringify(errors))
  
 }finally{await context?.close();await browser?.close();await new Promise(ok=>server.close(ok))}
