@@ -31,17 +31,30 @@ export class SessionBodyIndex {
  finish(){this.flush();this.ready=true;return {docs:this.docs,records:this.records,retainedBytes:this.retainedBytes,uncovered:this.uncovered.length}}
  candidates(query,dirty=[]){
   if(!this.ready||dirty.length>MAX_DIRTY)return null;
-  const q=norm(query);if([...q].length<3||q.length>MAX_CHARS||/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(q))return null;
+  // The caller passes the exact normalized durable query. Falling back is
+  // safer than renormalizing a non-idempotent Unicode string or matching a
+  // newline/NUL against the worker's deliberately conservative HTML projection.
+  const q=norm(query);if(q!==query||/[\r\n\0]/.test(q)||[...q].length<3||q.length>MAX_CHARS||/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(q))return null;
   const gs=grams(q,new Uint32Array(B),1);if(!gs.length)return null;
-  const bucket=gs.reduce((a,b)=>this.counts[a]<=this.counts[b]?a:b);
-  if(this.counts[bucket]+this.uncovered.length+dirty.length>MAX_CANDIDATES)return null;
-  const out=new Set([...this.uncovered,...dirty]);let count=0;
-  for(const {ids,buckets,offsets,payload} of this.shards){
-   let lo=0,hi=buckets.length;
-   while(lo<hi){const mid=(lo+hi)>>>1;if(buckets[mid]<bucket)lo=mid+1;else hi=mid}
-   if(buckets[lo]!==bucket)continue;
-   try{for(const n of unpack(payload.subarray(offsets[lo],offsets[lo+1]))){if(n>=ids.length||++count>MAX_CANDIDATES)return null;out.add(ids[n])}}catch{return null}
+  const rare=gs.sort((a,b)=>this.counts[a]-this.counts[b]).slice(0,3);
+  if(this.counts[rare[0]]+this.uncovered.length+dirty.length>MAX_CANDIDATES)return null;
+  // Every exact substring contains every one of its distinct hashed trigrams.
+  // Intersect at most three bounded snapshot postings; collisions only widen
+  // matches. Never intersect the uncovered rows or the post-build dirty overlay.
+  let covered;
+  for(const bucket of rare){
+   if(this.counts[bucket]>MAX_CANDIDATES)break;
+   const found=new Set();let count=0;
+   for(const {ids,buckets,offsets,payload} of this.shards){
+    let lo=0,hi=buckets.length;
+    while(lo<hi){const mid=(lo+hi)>>>1;if(buckets[mid]<bucket)lo=mid+1;else hi=mid}
+    if(buckets[lo]!==bucket)continue;
+    try{for(const n of unpack(payload.subarray(offsets[lo],offsets[lo+1]))){if(n>=ids.length||++count>MAX_CANDIDATES)return null;found.add(ids[n])}}catch{return null}
+   }
+   if(count!==this.counts[bucket]||found.size!==count)return null;
+   covered=covered===undefined?found:new Set([...covered].filter(id=>found.has(id)));
   }
-  return count===this.counts[bucket]&&out.size<=MAX_CANDIDATES?[...out].sort():null
+  const out=new Set([...this.uncovered,...dirty,...covered]);
+  return out.size<=MAX_CANDIDATES?[...out].sort():null
  }
 }

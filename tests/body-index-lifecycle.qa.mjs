@@ -58,6 +58,7 @@ try{
  m=await import(pathToFileURL(target).href)
  const seed=(id,fields={})=>({id,parentId:'',name:'Fixture '+id,type:'note',order:0,updated:42,...fields})
  const parent=seed('parent',{type:'folder'}),rows=[parent,...Array.from({length:5000},(_,i)=>seed('r'+String(i).padStart(5,'0'),{html:i===100?'rare needle ORIGINAL தமிழ்':i===250?'rare needle SECOND தமிழ்':i>=500&&i<700?'paged selective marker தமிழ்':'ordinary body',parentId:i===250?parent.id:''}))]
+ rows.push(seed('newline-fixture',{html:'<p>alpha\r\nbridge\nbeta</p>'}),seed('control-fixture',{answer:'exact\ranswer\0value'}),seed('normalization-fixture',{html:'<p>X J\u030c Y</p>'}))
  await m.db.open();await m.db.entries.bulkPut(rows);await m.db.preferences.put({...m.prefs});m.db.close();await m.init()
  const all=async(fn,q,after=null,limit=100,budget=96)=>{let a=[],count=0;do{const p=await fn(q,after,limit,budget);a.push(...p.rows.map(x=>x.id));after=p.next;count+=p.scanned}while(after);return {ids:a,scanned:count}}
  // Cold/unknown path must honor the fallback gate; no durable cursor until
@@ -70,6 +71,16 @@ try{
  await sleep(0)
  let prev=queries;r=await all(m.searchSelectiveCommittedPage,'rare needle');assert.ok(queries>prev);assert.deepEqual(r.ids,['r00100','r00250']);assert.ok(r.scanned<5000)
  console.log('PASS initial fallback and warm index actual IDs',r)
+ // Store API can submit values the single-line search input normally cannot.
+ // Check the actual durable pager rather than comparing two worker projections.
+ for(const [q,expected] of [['alpha\nbridge',['newline-fixture']],['alpha\r\nbridge',[]],['exact\ranswer',['control-fixture']],['answer\0value',['control-fixture']],['X J\u030c Y',['normalization-fixture']]]){
+  let calls=0,scan=0,after=null,ids=[]
+  do{const page=await m.searchSelectiveCommittedPage(q,after,100,256,undefined,async()=>{calls++});ids.push(...page.rows.map(x=>x.id));scan+=page.scanned;after=page.next}while(after)
+  const durable=await all(m.searchCommittedPage,q,null,100,256)
+  assert.deepEqual(ids,expected);assert.deepEqual(ids,durable.ids);assert.equal(scan,durable.scanned);assert.ok(calls>0,'Ambiguous query must take fallback')
+ }
+ console.log('PASS actual store exact multiline, CRLF, NUL and non-idempotent Unicode fallback')
+
  // A selective continuation can span many bounded pages with an identical
  // worker candidate set. Read it once per uninterrupted generation; every
  // page still performs durable content/visibility checks and exact ordering.
