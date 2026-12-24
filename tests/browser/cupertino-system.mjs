@@ -22,6 +22,19 @@ async function probe(locator){return locator.evaluate(el=>{
  return {color:rgba(css.color),background:rgba(css.backgroundColor),border:rgba(css.borderTopColor),font:css.fontFamily,outline:css.outlineStyle,outlineWidth:css.outlineWidth,backdrop:css.backdropFilter||'none',width:r.width,height:r.height,rect:{x:r.x,y:r.y,width:r.width,height:r.height},minHeight:css.minHeight,minWidth:css.minWidth,padding:css.padding,boxSizing:css.boxSizing,viewport:{width:innerWidth,height:innerHeight,coarse:matchMedia('(pointer:coarse)').matches}}
 })}
 const rgb=v=>v.slice(0,3)
+async function destructiveMenuContrast(page,name){
+ const tile=btn(page,'தமிழ் QA — Folder'),menu=page.getByRole('menu',{name:'File actions',exact:true})
+ await tile.press('Shift+F10');await menu.waitFor()
+ await page.keyboard.press('End')
+ const danger=menu.getByRole('menuitem',{name:'Move to Trash',exact:true})
+ await danger.waitFor()
+ assert.ok(await danger.evaluate(e=>document.activeElement===e&&e.matches(':focus-visible')),'Keyboard navigation should visibly focus Move to Trash')
+ const focused=await probe(danger),ratio=contrast(rgb(focused.color),rgb(focused.background))
+ assert.ok(focused.background[3]===255&&ratio>=4.5,JSON.stringify({name,focused,ratio}))
+ await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'})
+ return ratio
+}
+
 
 try{
  browser=await chromium.launch({headless:true});context=await browser.newContext({viewport:{width:320,height:780},isMobile:true,hasTouch:true,deviceScaleFactor:1,reducedMotion:'reduce'});const page=await context.newPage();page.setDefaultTimeout(45000);await page.goto(url)
@@ -29,6 +42,9 @@ try{
  await create(page,'Terms File (.terms)','Theme QA')
  const initialTerms=active(page);await initialTerms.waitFor()
  await initialTerms.locator('header button[aria-label="Close window"]:visible').click();await initialTerms.waitFor({state:'hidden'})
+ await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});await theme(page,'System');await page.waitForFunction(()=>document.documentElement.classList.contains('dark'))
+ const systemDarkDangerRatio=await destructiveMenuContrast(page,'System (dark)')
+ await page.emulateMedia({colorScheme:'light',reducedMotion:'reduce'})
  const results=[]
  for(const [name,width] of [['Dark',320],['Focus',390],['Light',320],['Retro',390],['Sketch',320],['Notebook',390],['Index Cards',320]]){
   await page.setViewportSize({width,height:780});await theme(page,name)
@@ -75,6 +91,7 @@ try{
   await btn(page.locator('#dock-shell'),'Hide open windows').click();await page.emulateMedia({contrast:'no-preference',reducedMotion:'reduce'})
   await win.locator('header button[aria-label="Close window"]:visible').click();await win.waitFor({state:'hidden'})
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
+  const destructiveRatio=await destructiveMenuContrast(page,name)
   // Real Terms view: the switch thumb and required-field marker must
   // remain distinguishable in every chosen material, especially Dark/Focus.
   await btn(page,'Theme QA.terms — Terms File').tap()
@@ -103,7 +120,7 @@ try{
   }
   await btn(termDialog,'Cancel').click();await termDialog.waitFor({state:'hidden'})
   await termsWindow.locator('header button[aria-label="Close window"]:visible').click();await termsWindow.waitFor({state:'hidden'})
-  results.push({name,width,fieldRatio,buttonRatio,switchOnRatio,switchOffRatio,switchBorderRatio,requiredTextRatio,requiredMemoryRatio,finderChromeHeight:chromeHeight,compactFinder:true,opaqueContrast:true,tamil:true})
+  results.push({name,width,fieldRatio,buttonRatio,switchOnRatio,switchOffRatio,switchBorderRatio,requiredTextRatio,requiredMemoryRatio,destructiveRatio,systemDarkDangerRatio,finderChromeHeight:chromeHeight,compactFinder:true,opaqueContrast:true,tamil:true})
  }
  // Index Cards has original paper details and retained manual Terms workflow.
  await create(page,'Terms File (.terms)','Index QA');const terms=active(page);await terms.waitFor()

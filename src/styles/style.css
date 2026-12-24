@@ -419,6 +419,9 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 }
 .finder-menu button{width:100%;justify-content:flex-start;text-align:left;min-height:38px;padding:8px 11px}
 .finder-menu button:hover,.finder-menu button:focus-visible{background:var(--active)}
+/* Retain the destructive hint with readable contrast on dark active rows. */
+:root[data-theme="Dark" i] .finder-menu button.delete:is(:hover,:focus-visible),
+:root.dark[data-theme="System" i] .finder-menu button.delete:is(:hover,:focus-visible){color:#ffb4b4}
 .finder-dropped,.finder-drop-target{background:var(--active)!important;outline:2px dashed var(--blue);outline-offset:-3px}
 /* A background drop never tints the desktop wallpaper or Finder pane. */
 .finder-drop-background{outline:1px solid var(--blue);outline-offset:-1px}
