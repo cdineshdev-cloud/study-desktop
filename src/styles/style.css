@@ -517,6 +517,9 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .system-trash{flex:1;min-height:0;min-width:0;padding:16px;overflow:auto;overscroll-behavior:contain}
 .system-trash-description{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:.875rem;font-weight:650;padding:4px 0 10px;border-bottom:1px solid var(--line)}
 .system-trash-description span:last-child{white-space:nowrap;font-weight:400}
+.trash-summary-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.trash-summary-actions button{font-size:.8125rem;white-space:nowrap}
+@media(pointer:coarse){.trash-summary-actions button{min-height:44px;min-width:44px}}
 .system-trash>.muted{margin:12px 0;font-size:.8125rem;line-height:1.45}
 .system-trash-empty{text-align:center;padding:50px 12px;color:var(--muted)}
 .system-trash-empty>svg{width:42px;height:42px;stroke-width:1.4;opacity:.6}
@@ -818,11 +821,7 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .sticky-board-label svg{width:16px;height:16px}
 .sticky-board-label small{color:inherit;font-size:.75rem}
 .sticky-canvas{position:relative;min-width:0}
-.sticky-card{position:absolute;display:flex;flex-direction:column;width:min(208px,100%);height:168px;border:1px solid #68532330;border-radius:8px;background:#fff3aa;color:#302e20;color-scheme:light;box-shadow:0 5px 14px #14284b35;overflow:hidden;z-index:1}
-.sticky-card[data-colour=pink]{background:#ffd6e5}
-.sticky-card[data-colour=mint]{background:#d0f0d5}
-.sticky-card[data-colour=blue]{background:#d5e9ff}
-.sticky-card[data-colour=lavender]{background:#eadcff}
+.sticky-card{position:absolute;display:flex;flex-direction:column;width:min(208px,100%);height:168px;border:1px solid #68532330;border-radius:8px;background:var(--sticky-paper,#fff3aa);color:#302e20;color-scheme:light;box-shadow:0 5px 14px #14284b35;overflow:hidden;z-index:1}
 .sticky-card:focus-within,.sticky-card.sticky-dragging{z-index:2;box-shadow:0 7px 17px #16284056}
 .sticky-head{display:flex;align-items:center;gap:1px;background:#56451f0b;border-bottom:1px solid #57472122;min-height:35px;padding:2px 3px;flex-shrink:0}
 .sticky-head .sticky-name{flex:1;min-width:0;width:0;background:transparent;border:0;border-radius:3px;padding:5px 2px;box-shadow:none;font-size:.8rem;font-weight:650;color:#302e20}
@@ -1205,11 +1204,7 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .sticky-collection-search input{border:0;background:transparent;padding:6px 4px;min-height:36px;box-shadow:none}
 .sticky-collection-scroll{padding:10px 12px}
 .sticky-collection-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(175px,100%),1fr));gap:9px;align-items:start}
-.sticky-collection-paper,.sticky-collection-colours button{--paper:#fff3aa;color:#302e20;background:var(--paper)}
-.sticky-collection [data-colour=pink]{--paper:#ffd6e5}
-.sticky-collection [data-colour=mint]{--paper:#d0f0d5}
-.sticky-collection [data-colour=blue]{--paper:#d5e9ff}
-.sticky-collection [data-colour=lavender]{--paper:#eadcff}
+.sticky-collection-paper,.sticky-collection-colours button{color:#302e20;background:var(--sticky-paper,#fff3aa)}
 .sticky-collection-paper{overflow:hidden;min-width:0;border:1px solid #68532340;border-radius:8px;box-shadow:0 2px 7px #07163719}
 .sticky-collection-hit{width:100%;display:flex;flex-direction:column;align-items:flex-start;text-align:left;justify-content:flex-start;min-height:90px;max-height:190px;overflow:hidden;padding:10px 11px;gap:5px;color:inherit;border-radius:0;background:transparent;font-size:.9rem;font-weight:400;overflow-wrap:anywhere}
 .sticky-collection-hit:not(:disabled):hover{background:#ffffff30}
@@ -1229,8 +1224,11 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .sticky-collection-fields>*{flex:none}
 .sticky-collection-form label input{margin-top:4px}
 .sticky-collection-colours{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:.875rem}
-.sticky-collection-colours button{width:30px;min-width:30px;min-height:30px;height:30px;padding:0;border:1px solid #68532363;border-radius:50%;background:var(--paper)}
-.sticky-collection-colours button[aria-pressed=true]{outline:2px solid var(--blue);outline-offset:2px}
+.sticky-collection-colours .sticky-colour-label{flex-basis:100%;font-weight:600}
+.sticky-collection-colours button{width:34px;min-width:34px;min-height:34px;height:34px;padding:0;flex:none;border:1px solid #6853238a;border-radius:50%;background:var(--sticky-paper,#fff3aa);color:#302e20;font-weight:750;font-size:1rem}
+.sticky-collection-colours button:not(:disabled):hover{box-shadow:0 0 0 2px var(--line);background:var(--sticky-paper,#fff3aa)}
+.sticky-collection-colours button[aria-pressed=true]{outline:2px solid var(--ink);outline-offset:2px}
+.sticky-collection-colours button:focus-visible{outline:2px solid var(--ink);outline-offset:3px;box-shadow:0 0 0 2px var(--base)}
 .sticky-collection-label{font-size:.875rem;font-weight:600}
 .sticky-collection-format{border:1px solid var(--line);border-radius:10px;background:var(--base);padding:8px 10px}
 .sticky-collection-toolbar{display:flex;gap:3px;border-bottom:1px solid var(--line);padding:3px 0}
@@ -1242,7 +1240,7 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .sticky-rich-fieldset{border:0;min-width:0;margin:0;padding:0}.sticky-rich-fieldset .editor{min-height:115px}
 .sticky-paper-preview figure{margin:4px 0;max-width:100%}.sticky-paper-preview img{display:block;max-width:100%;max-height:130px;object-fit:contain}
 .sticky-collection-pages{justify-content:center;flex:none;padding:3px 6px;border-top:1px solid var(--line)}
-@media(max-width:650px),(pointer:coarse){.sticky-collection button{min-height:44px}.sticky-collection-colours button{min-width:44px;height:44px}.sticky-collection-card-actions button{min-width:44px}.sticky-collection-search input{font-size:16px;min-height:44px}.sticky-collection-form input{font-size:16px}}
+@media(max-width:650px),(pointer:coarse){.sticky-collection button{min-height:44px}.sticky-collection-colours button{width:44px;min-width:44px;min-height:44px;height:44px}.sticky-collection-card-actions button{min-width:44px}.sticky-collection-search input{font-size:16px;min-height:44px}.sticky-collection-form input{font-size:16px}}
 
 
 /* Mobile floating Dock gesture handle: no reserved workspace or corner controls. */
@@ -1375,9 +1373,19 @@ dialog.wallpaper-dialog>form>label{margin:8px 0 5px}
 .island-unsaved,.island-operation+.island-timer{border-top:1px solid #ffffff22;padding-top:8px}
 .island-operation .row{justify-content:space-between}
 .island-operation progress{display:block;width:100%;height:6px;margin-top:6px;accent-color:#7cb8ff}
-.island-select-label{font-size:.72rem;color:#c8d4de;margin-top:6px}
-.island-panel select{min-height:34px;margin-top:3px;background-color:#273b4a;color:#fff;border:1px solid #ffffff30;padding:5px 24px 5px 7px;font-size:.75rem}
-.island-save-row{justify-content:flex-end;margin-top:5px}
+/* Exact unsaved owners are directly actionable, without a chooser or
+   duplicate control row. The list has its own bounded scroll extent so
+   timers and real progress remain part of the same compact Island. */
+.island-unsaved-list{list-style:none;margin:4px 0 0;padding:1px 3px 1px 1px;max-height:min(168px,40dvh);overflow:auto;overscroll-behavior:contain;display:grid;gap:0;min-width:0}
+.island-unsaved-row{display:flex;flex-wrap:wrap;align-items:center;gap:5px;min-width:0;padding:4px 0;border-bottom:1px solid color-mix(in srgb,var(--island-edge,#ffffff30) 35%,transparent)}
+.island-unsaved-row:last-child{border-bottom:0}
+.island-unsaved-name{display:grid;gap:1px;flex:1 1 108px;min-width:0;overflow-wrap:anywhere;line-height:1.2}
+.island-unsaved-name strong{font-size:.78rem}
+.island-unsaved-name span,.island-unsaved-name small{color:var(--island-muted,#c8d4de);font-size:.7rem}
+.island-unsaved-actions{display:flex;gap:3px;flex:none;margin-left:auto}
+.island-panel .island-unsaved-actions button{padding:3px 5px;white-space:nowrap}
+.island-panel .island-unsaved-actions button svg{width:13px;height:13px;flex:none}
+@media(pointer:coarse),(max-width:650px){.island-panel .island-unsaved-actions button{min-height:44px;min-width:44px}}
 @media(max-width:650px),(max-height:480px) and (pointer:coarse){
  .dynamic-island{top:calc(3px + var(--safe-top));left:calc(50% + (var(--safe-left) - var(--safe-right)) / 2 - 17px)}
  .dynamic-island.expanded{left:calc(50% + (var(--safe-left) - var(--safe-right)) / 2)}
@@ -1554,8 +1562,8 @@ dialog[data-operation-dialog] .operation-dialog-header:has(.dialog-operation-isl
 .notes-linked-heading{justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap}
 .notes-linked-heading h2{font-size:1rem;margin:0;font-weight:650}
 .notes-linked-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(170px,100%),1fr));gap:8px;margin-top:7px}
-.notes-linked-paper{min-width:0;background:#fff3aa;border:1px solid #68532340;color:#302e20;border-radius:8px;padding:9px;overflow-wrap:anywhere}
-.notes-linked-paper[data-colour=pink]{background:#ffd6e5}.notes-linked-paper[data-colour=mint]{background:#d0f0d5}.notes-linked-paper[data-colour=blue]{background:#d5e9ff}.notes-linked-paper[data-colour=lavender]{background:#eadcff}
+.notes-linked-paper{min-width:0;background:var(--sticky-paper,#fff3aa);border:1px solid #68532340;color:#302e20;border-radius:8px;padding:9px;overflow-wrap:anywhere}
+
 .notes-linked-paper>strong{font-size:.88rem}.notes-linked-paper>div{white-space:pre-wrap;font-size:.9rem;line-height:1.45}.notes-linked-paper p{margin:4px 0}
 .notes-linked-paper>button{color:#493d28;min-height:32px;margin-top:6px}
 @media(max-width:650px),(pointer:coarse){.sticky-linked-note-badge button,.notes-linked-paper>button{min-height:44px}.sticky-link-picker input,.sticky-link-picker select{font-size:16px;min-height:44px}}
@@ -3001,3 +3009,104 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
 }
 
 .linked-sticky-dialog .linked-sticky-close{min-width:44px;min-height:44px;padding:10px;display:grid;place-items:center;flex-shrink:0}
+
+/* Paper retains legible dark text and links in both light and dark application themes. */
+:is(.sticky-card,.sticky-collection-paper,.notes-linked-paper){--ink:#302e20;--sub:#574522;--blue:#245888;--soft:#ffffff70;color-scheme:light}
+/* One paper palette for modern collection swatches/cards, linked notes and legacy boards. */
+:where(.sticky-card,.sticky-collection-paper,.sticky-collection-colours button,.notes-linked-paper)[data-colour=yellow]{--sticky-paper:#fff3aa}
+:where(.sticky-card,.sticky-collection-paper,.sticky-collection-colours button,.notes-linked-paper)[data-colour=pink]{--sticky-paper:#ffd6e5}
+:where(.sticky-card,.sticky-collection-paper,.sticky-collection-colours button,.notes-linked-paper)[data-colour=mint]{--sticky-paper:#d0f0d5}
+:where(.sticky-card,.sticky-collection-paper,.sticky-collection-colours button,.notes-linked-paper)[data-colour=blue]{--sticky-paper:#d5e9ff}
+:where(.sticky-card,.sticky-collection-paper,.sticky-collection-colours button,.notes-linked-paper)[data-colour=lavender]{--sticky-paper:#eadcff}
+:where(.sticky-card,.sticky-collection-paper,.sticky-collection-colours button,.notes-linked-paper)[data-colour=peach]{--sticky-paper:#ffe0c2}
+:where(.sticky-card,.sticky-collection-paper,.sticky-collection-colours button,.notes-linked-paper)[data-colour=coral]{--sticky-paper:#ffd1c8}
+:where(.sticky-card,.sticky-collection-paper,.sticky-collection-colours button,.notes-linked-paper)[data-colour=rose]{--sticky-paper:#f5c5d7}
+:where(.sticky-card,.sticky-collection-paper,.sticky-collection-colours button,.notes-linked-paper)[data-colour=lilac]{--sticky-paper:#e5c9f5}
+:where(.sticky-card,.sticky-collection-paper,.sticky-collection-colours button,.notes-linked-paper)[data-colour=periwinkle]{--sticky-paper:#ccd5fa}
+:where(.sticky-card,.sticky-collection-paper,.sticky-collection-colours button,.notes-linked-paper)[data-colour=sky]{--sticky-paper:#cceff9}
+:where(.sticky-card,.sticky-collection-paper,.sticky-collection-colours button,.notes-linked-paper)[data-colour=aqua]{--sticky-paper:#c3eae7}
+:where(.sticky-card,.sticky-collection-paper,.sticky-collection-colours button,.notes-linked-paper)[data-colour=sage]{--sticky-paper:#dfe7c4}
+:where(.sticky-card,.sticky-collection-paper,.sticky-collection-colours button,.notes-linked-paper)[data-colour=lime]{--sticky-paper:#edf4bc}
+:where(.sticky-card,.sticky-collection-paper,.sticky-collection-colours button,.notes-linked-paper)[data-colour=cream]{--sticky-paper:#f9e9d4}
+
+
+/* Standalone Sticky optional note link: compact keyboard/touch file tree. */
+.saved-note-picker{display:grid;gap:6px;min-width:0;padding-block:5px}
+.saved-note-picker p{margin:0;font-size:.8rem;color:var(--sub)}
+.saved-note-search{display:flex!important;align-items:center;gap:6px;border:1px solid var(--line);border-radius:8px;padding:0 6px;background:var(--base);min-width:0}
+.saved-note-search>svg{width:16px;height:16px;flex:none;color:var(--sub)}
+.saved-note-search input{flex:1;min-width:0;width:0;border:0;background:transparent;box-shadow:none;font:inherit}
+.saved-note-search input::-webkit-search-cancel-button{display:none}
+.saved-note-search>button{border:0;background:transparent;padding:0;min-width:32px;min-height:32px;box-shadow:none}
+.saved-note-none{display:flex;align-items:center;justify-content:flex-start;gap:6px;min-height:32px;text-align:start}
+.saved-note-none.selected{background:var(--active);border-color:var(--blue)}
+.saved-note-tree,.saved-note-tree-children{list-style:none;padding:0;margin:0;min-width:0}
+.saved-note-tree{max-height:min(280px,40dvh);overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:8px;background:var(--base);padding:4px}
+.saved-note-tree-children{margin-inline-start:12px;padding-inline-start:4px;border-inline-start:1px solid var(--line)}
+.saved-note-tree [role=treeitem]{outline:none;min-width:0}
+.saved-note-tree-row{min-height:32px;display:flex;align-items:center;gap:5px;padding:3px 4px;border-radius:5px;cursor:pointer;min-width:0}
+.saved-note-tree-row>svg,.saved-note-tree-chevron{width:16px;height:16px;flex:none;color:var(--sub)}
+.saved-note-tree-chevron>svg{width:16px;height:16px}
+.saved-note-tree-name{min-width:0;overflow-wrap:anywhere;flex:1;text-align:start}
+.saved-note-tree-row.selected{background:var(--active);color:var(--ink)}
+.saved-note-tree-row.selected>.saved-note-tree-selected{color:var(--blue)}
+.saved-note-tree [role=treeitem]:focus-visible>.saved-note-tree-row{outline:2px solid var(--blue);outline-offset:-2px}
+.saved-note-tree-row:hover{background:var(--soft)}
+.saved-note-tree-status{font-size:.75rem;color:var(--sub);padding:5px 4px}
+.saved-note-tree-pages{display:flex;gap:4px;flex-wrap:wrap}
+.saved-note-tree-pages>button{min-height:32px;font-size:.75rem}
+@media(pointer:coarse),(max-width:650px){.saved-note-tree-row,.saved-note-tree-pages>button,.saved-note-none,.saved-note-search>button{min-height:44px}.saved-note-search>button{min-width:44px}.saved-note-search input{min-height:44px;font-size:16px}}
+
+
+/* Generic Study Desktop context fallback; the existing Finder menu material
+   and coarse dismissal shield are shared with the explicit item menus. */
+.app-context-menu{z-index:30001}
+.app-context-shield{z-index:30000}
+@media(pointer:coarse),(max-width:650px){.app-context-menu button{min-height:44px}}
+
+/* Compact desktop Home follows the bottom shortcuts' ten-pixel inset.
+   An actual collision with the top controls alone retains the safe strip. */
+@media(min-width:651px) and (pointer:fine){
+ #desktop{padding-left:calc(10px + var(--safe-left));padding-right:calc(10px + var(--safe-right))}
+ #desktop[data-compact-home-top=compact]{padding-top:calc(10px + var(--safe-top))}
+ #desktop .finder-desktop:not(.has-stickies) #files.finder-grid,
+ #desktop .finder-desktop:not(.has-stickies) #files.finder-grid.desktop-slot-grid{justify-content:start}
+}
+
+/* One focus indicator per field. Composite search draws its ring on the
+   complete search control, including the icon; the text input has no second
+   inset ring. Individual buttons retain their own keyboard focus outline. */
+:is(input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file],[type=hidden]),textarea,select):focus-visible{box-shadow:none;outline-offset:0}
+:is(.finder-search:not(.finder-search-collapsed),.deck-search,.term-search,.sticky-collection-search,.study-collection-search.expanded,.saved-note-search):has(input:focus){outline:2px solid var(--blue);outline-offset:0;border-color:var(--blue);box-shadow:none}
+:is(.finder-search:not(.finder-search-collapsed),.deck-search,.term-search,.sticky-collection-search,.study-collection-search.expanded,.saved-note-search):has(input:focus)>input:focus{outline:none;box-shadow:none;border-color:transparent}
+:is(.finder-search:not(.finder-search-collapsed),.deck-search,.study-collection-search.expanded):focus-within:not(:has(input:focus)){box-shadow:none;border-color:var(--line)}
+@media(forced-colors:active){
+ :is(.finder-search:not(.finder-search-collapsed),.deck-search,.term-search,.sticky-collection-search,.study-collection-search.expanded,.saved-note-search):has(input:focus){outline-color:Highlight}
+}
+
+
+/* Explicit restart and per-file review, separate from appearance settings. */
+.restart-review-dialog{width:min(440px,calc(100vw - 24px))}
+.restart-review-prompt,.restart-review-list{display:grid;gap:12px}
+.restart-review-actions{flex-wrap:wrap}
+.restart-review-list>ul{padding:0;margin:0;list-style:none;display:grid;gap:8px;max-height:min(54vh,430px);overflow:auto}
+.restart-review-list li{padding:12px;background:var(--base);border:1px solid var(--line);border-radius:11px;display:grid;gap:6px;overflow-wrap:anywhere;min-width:0}
+.restart-review-list li>small{font-size:.85rem;color:var(--sub)}
+.restart-review-actions button{min-height:44px;min-width:44px}
+
+/* One compact search control, including Finder, favourites and modal pickers.
+   Width is bounded to the available container, with three deliberate sizes. */
+.study-collection-search{align-self:start;justify-self:start;width:max-content;max-width:100%;min-width:0}
+.study-collection-search.expanded{width:min(var(--search-width,260px),100%);max-width:100%;min-width:0;flex:0 1 var(--search-width,260px);background:var(--ui-field,var(--base));border-color:var(--ui-field-border,var(--line))}
+.study-collection-search.search-size-small{--search-width:196px}
+.study-collection-search.search-size-medium{--search-width:260px}
+.study-collection-search.search-size-large{--search-width:340px}
+.study-collection-search.expanded>input:is([type=search],[type=text]){flex:1 1 0;width:0;min-width:0;max-width:none;background:transparent;border:0;box-shadow:none;outline:none;padding:6px 0;font:inherit;min-height:36px}
+.study-collection-search.expanded:has(input:focus){outline:2px solid var(--blue);outline-offset:0;box-shadow:none;border-color:var(--blue)}
+.study-collection-search.expanded>input:is([type=search],[type=text]):focus{outline:none;box-shadow:none;border-color:transparent}
+.system-favourites>.study-collection-search{margin:12px 0}
+.window .finder-window>.study-collection-search.finder-search.expanded{width:auto;max-width:var(--search-width);justify-self:stretch;align-self:center}
+@media(pointer:coarse),(max-width:650px){
+ .study-collection-search.expanded>input:is([type=search],[type=text]){min-height:44px;font-size:16px}
+}
+@media(forced-colors:active){.study-collection-search.expanded:has(input:focus){outline-color:Highlight}}

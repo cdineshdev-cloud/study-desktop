@@ -103,7 +103,7 @@ export function prepareOffline(){
  }
  const reloadSafely=async(guard:UpdateGuard)=>{
   const isOnline=()=>navigator.onLine!==false
-  const stop=()=>!guard.isCurrent()?'The Software Update panel is no longer open.':guard.blocked()
+  const stop=()=>!guard.isCurrent()?'The restart prompt is no longer open.':guard.blocked()
   const before=stop();if(before)return before
   if(disposed||!registration||!isOnline()||document.visibilityState!=='visible')return 'Open Study Desktop online to review a safe reload.'
   const recovery=await guard.recovery();if(recovery)return recovery

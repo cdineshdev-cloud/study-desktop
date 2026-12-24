@@ -1,3 +1,4 @@
+import CollectionSearch from '../shared/collection-search'
 /** Read-only source selection; no clipboard, network or durable writes. */
 import React,{useEffect,useRef,useState} from 'react'
 import {get,items,trashed,norm} from '../storage/store'
@@ -33,7 +34,7 @@ function Destinations({folder,text}:{folder:string;text:string}){
  const all=Array.from(items.values()).filter(x=>x.type==='deck'&&!trashed(x.id))
  const rows=all.filter(x=>!query.trim()||norm(displayPath(x.id)).includes(norm(query))).sort((a,b)=>Number(b.parentId===folder)-Number(a.parentId===folder)||displayPath(a.id).localeCompare(displayPath(b.id)))
  return <div className="selection-terms-destinations"><p className="muted">Selected Text</p><p className="selection-terms-text">{text}</p>
-  <label>Find a Terms file<input type="search" aria-label="Find a Terms file" value={query} onChange={e=>{setQuery(e.target.value);setChosen('')}}/></label>
+  <CollectionSearch size="small" label="Find a Terms file" value={query} onChange={value=>{setQuery(value);setChosen('')}}/>
   <label>Destination<select name="destination" required value={chosen} onChange={e=>setChosen(e.target.value)}><option value="">Choose an existing Terms file</option>{rows.slice(0,150).map(x=><option key={x.id} value={x.id}>{displayPath(x.id)}{x.parentId===folder?' (current folder)':''}</option>)}</select></label>
   {!rows.length&&<p>No matching Terms files. Create one in Finder first.</p>}{rows.length>150&&<p>Search to narrow the list.</p>}
  </div>

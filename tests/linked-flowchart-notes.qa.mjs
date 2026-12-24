@@ -77,6 +77,7 @@ try{
   await click('Link diagram (flowchart)');const d=await until(dialog,'picker')
   const localOption=await until(()=>[...d.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')?.startsWith('Link Local diagram')),'local-first option')
   const options=[...d.querySelectorAll('button')].filter(b=>b.getAttribute('aria-label')?.startsWith('Link '));assert.equal(options[0],localOption)
+  await click('Open search saved flowcharts',d);await until(()=>d.querySelector('input[aria-label="Search saved flowcharts"]'),'expanded diagram search')
   fill('Search saved flowcharts',name,d)
   const target=await until(()=>[...d.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')?.startsWith('Link '+name+' —')),'exact saved flowchart')
   target.click();await until(()=>!dialog(),'picker closed')

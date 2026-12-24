@@ -2,7 +2,7 @@ import {currentSafeInsets} from './safe-area'
 import React,{memo,useEffect,useLayoutEffect,useId,useRef,useState,useSyncExternalStore} from 'react'
 import {Clock,Pause,Play,RotateCcw,Save,Download,Upload,Image,ChevronRight} from 'lucide-react'
 import {subscribeOperationProgress,getOperationProgress,getServerOperationProgress,getOperationTasks,getServerOperationTasks} from '../shared/operation-progress'
-import {subscribeCollectionDraftActions,getCollectionDraftActionsSnapshot,saveCollectionDraft} from './collection-routing'
+import {subscribeCollectionDraftActions,getCollectionDraftActionsSnapshot,saveCollectionDraft,displayPath} from './collection-routing'
 import {draft,draftStatus,saveDraft} from '../shared/editor/drafts'
 import {get,title,trashed} from '../storage/store'
 import {FOCUS_TIMER_KEY,duration,normalizeTimer,resetTimer,startTimer,pauseTimer,remainingTimer,timerLabel,type FocusTimer,type TimerMode} from '../features/focus/focus-timer'
@@ -20,13 +20,20 @@ function subscribeLegacy(notify:()=>void){window.addEventListener('study-draft-c
 function loadTimer():FocusTimer{try{return normalizeTimer(JSON.parse(localStorage.getItem(FOCUS_TIMER_KEY)||'null'))}catch{return resetTimer()}}
 const focusOwner=(ownerId:string)=>window.dispatchEvent(new CustomEvent('study-focus-collection-draft',{detail:{ownerId}}))
 type Row={key:string,ownerId:string,name:string,childName?:string,saving:boolean,manual:boolean}
+const rowPath=(row:Row)=>{const entry=get(row.ownerId);return entry?.parentId?displayPath(entry.parentId):''}
+const rowLabel=(row:Row)=>[row.name+(row.childName&&row.childName!==row.name?' · '+row.childName:''),rowPath(row)].filter(Boolean).join(' — ')
+// Folder renames/moves can change the disambiguating path without changing
+// a document's draft registration. Only these few dirty owners are scanned.
+const subscribePaths=(notify:()=>void)=>{window.addEventListener('study-change',notify);return()=>window.removeEventListener('study-change',notify)}
+const getPathSnapshot=()=>JSON.stringify([...getCollectionDraftActionsSnapshot().map(row=>row.ownerId),...getLegacy().map(row=>row.id)].map(id=>{const entry=get(id);return [id,entry?.parentId?displayPath(entry.parentId):'']}))
 export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boolean}={}){
  const progress=useSyncExternalStore(subscribeOperationProgress,getOperationProgress,getServerOperationProgress)
  const tasks=useSyncExternalStore(subscribeOperationProgress,getOperationTasks,getServerOperationTasks)
  const manual=useSyncExternalStore(subscribeCollectionDraftActions,getCollectionDraftActionsSnapshot,getCollectionDraftActionsSnapshot)
  const legacy=useSyncExternalStore(subscribeLegacy,getLegacy,()=>EMPTY_LEGACY)
- const [timer,setTimer]=useState(loadTimer),[now,setNow]=useState(Date.now),[expanded,setExpanded]=useState(false),[selected,setSelected]=useState(''),[saving,setSaving]=useState(false),[feedback,setFeedback]=useState('')
- const saveLock=useRef(false),live=useRef(true),host=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null),panelId=useId()
+ useSyncExternalStore(subscribePaths,getPathSnapshot,()=> '[]')
+ const [timer,setTimer]=useState(loadTimer),[now,setNow]=useState(Date.now),[expanded,setExpanded]=useState(false),[savingKey,setSavingKey]=useState(''),[feedback,setFeedback]=useState('')
+ const saveLock=useRef(false),live=useRef(true),host=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null),savedFocus=useRef<string|null>(null),panelId=useId()
  useEffect(()=>{live.current=true;return()=>{live.current=false}},[])
  const toastMeasureRef=useRef<(dockRect?:DOMRect)=>void>(()=>{})
  // Measure just the visible Dock's real height, before paint and on its
@@ -102,23 +109,33 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
   window.addEventListener('pointerdown',pointer);window.addEventListener('keydown',key,true);return()=>{window.removeEventListener('pointerdown',pointer);window.removeEventListener('keydown',key,true)}
  },[expanded])
  const rows:Row[]=[...manual.map(r=>({key:'manual:'+r.ownerId,ownerId:r.ownerId,name:r.name,childName:r.childName,saving:r.saving,manual:true})),...legacy.filter(r=>!manual.some(m=>m.ownerId===r.id)).map(r=>({key:'legacy:'+r.id,ownerId:r.id,name:r.name,saving:r.saving,manual:false}))]
- const current=rows.find(r=>r.key===selected)??rows[0]
+ // A successful save removes only its own row. Restore keyboard focus
+ // if that disappearing row owned it, but never steal newer deliberate focus.
+ useLayoutEffect(()=>{
+  const previous=savedFocus.current
+  if(!previous||rows.some(row=>row.key===previous))return
+  savedFocus.current=null
+  if(!expanded||document.activeElement!==document.body)return
+  const first=host.current?.querySelector<HTMLButtonElement>('.island-unsaved-actions button:not(:disabled)')
+  ;(first??trigger.current)?.focus({preventScroll:true})
+ },[rows,expanded])
  const timerActive=running||complete||timer.remainingMs<duration(timer.mode)
  const timerAction=running?'Pause':timerActive&&!complete?'Resume':'Start'
  function toggleTimer(){const current=Date.now();setNow(current);setTimer(t=>t.deadline!==null?pauseTimer(t,current):startTimer(t,current))}
  function switchMode(mode:TimerMode){setNow(Date.now());setTimer(resetTimer(mode))}
- async function saveSelected(row:Row){
+ async function saveRow(row:Row,button:HTMLButtonElement){
   if(saveLock.current||row.saving)return
-  saveLock.current=true;setSaving(true);setFeedback('')
+  saveLock.current=true;setSavingKey(row.key);setFeedback('');if(document.activeElement===button)savedFocus.current=row.key
   try{
    // Raise the owning file WITHOUT altering its child route. Modal editor
    // may mount/reopen in the next animation frame before explicit Save.
    focusOwner(row.ownerId)
    await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()))
    const ok=row.manual?await saveCollectionDraft(row.ownerId):(await saveDraft(row.ownerId),draftStatus(row.ownerId)==='saved')
+   if(!ok)savedFocus.current=null
    if(live.current)setFeedback(ok?'Saved locally.':'Not saved. Open the file to resolve validation or attachment status, then retry.')
-  }catch(error){if(live.current)setFeedback(error instanceof Error?error.message:'Could not save. Your changes are still pending.')}
-  finally{saveLock.current=false;if(live.current)setSaving(false)}
+  }catch(error){savedFocus.current=null;if(live.current)setFeedback(error instanceof Error?error.message:'Could not save. Your changes are still pending.')}
+  finally{saveLock.current=false;if(live.current)setSavingKey('')}
  }
  const operationLabel=progress?progress.kind==='import'?'Import':progress.kind==='export'?'Export':progress.kind==='save'?'Saving':progress.kind==='prepare'?'Preparing':'Compressing':null
  const measurableLabel=progress?.phase==='Exporting media'?'Media':progress?.phase==='Preparing backup records'?'Records':progress?.phase==='Reading and staging backup file'?'Reading':operationLabel
@@ -141,8 +158,12 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
     {complete&&<p role="status">{timer.mode==='focus'?'Focus session finished.':'Break finished.'}</p>}
    </div>
    <section className="island-unsaved" aria-label="Unsaved files"><div className="row island-section-heading"><strong>Unsaved files</strong><span className="island-count">{rows.length}</span></div>
-    {current?<><label className="island-select-label">Choose file<select value={current.key} aria-label="Choose file (unsaved)" onChange={e=>{setSelected(e.target.value);setFeedback('')}}>{rows.map(row=><option key={row.key} value={row.key}>{row.name}{row.childName?' · '+row.childName:''}{row.saving?' · Saving…':''}</option>)}</select></label>
-     <div className="row island-save-row"><button type="button" aria-label="Open selected unsaved file" onClick={()=>{focusOwner(current.ownerId);setExpanded(false)}}><ChevronRight/>Open</button><button type="button" className="primary island-action" disabled={saving||current.saving} aria-label="Save selected file" onClick={()=>void saveSelected(current)}><Save/>{saving||current.saving?'Saving…':'Save'}</button></div></>:<p>No unsaved files.</p>}
+    {rows.length?<ul className="island-unsaved-list" role="list" aria-label="Unsaved draft list">{rows.map(row=>{
+     const label=rowLabel(row),path=rowPath(row),busy=row.saving||savingKey===row.key
+     return <li key={row.key} className="island-unsaved-row"><div className="island-unsaved-name" title={label}><strong>{row.name}</strong>{row.childName&&row.childName!==row.name&&<span>{row.childName}</span>}{path&&<small>{path}</small>}</div>
+      <div className="island-unsaved-actions"><button type="button" aria-label={'Open '+label} onClick={()=>{focusOwner(row.ownerId);setExpanded(false)}}><ChevronRight aria-hidden="true"/>Open</button><button type="button" className="primary island-action" disabled={!!savingKey||row.saving} aria-label={(busy?'Saving ':'Save ')+label} onClick={e=>void saveRow(row,e.currentTarget)}><Save aria-hidden="true"/>{busy?'Saving…':'Save'}</button></div>
+     </li>
+    })}</ul>:<p>No unsaved files.</p>}
     {feedback&&<p role="status">{feedback}</p>}
    </section>
   </section>}

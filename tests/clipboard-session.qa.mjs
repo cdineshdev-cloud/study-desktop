@@ -98,7 +98,7 @@ try{
   for(let i=0;i<20;i++)c.copyText('x'.repeat(8192));assert.equal(c.snapshot().filter(x=>x.kind==='text').reduce((n,x)=>n+x.text.length*2,0)<=65536,true)
   assert.ok(c.copyFiles(Array.from({length:128},(_,i)=>String(i))));assert.ok(c.copyFiles(['another']));assert.ok(c.snapshot().filter(x=>x.kind==='files').reduce((n,x)=>n+x.ids.length,0)<=128)
   assert.ok(c.copyImage('asset','name'));assert.deepEqual(Object.keys(c.snapshot()[0]).sort(),['assetId','id','key','kind','name']);key='two';c.resetIfLibraryChanged();assert.equal(c.snapshot().length,0)
-  module.copyText('temporary');await until(toggle,'icon shown');assert.equal(toggle().getAttribute('aria-expanded'),'false');window.dispatchEvent(new Event('pagehide'));await until(()=>!toggle(),'pagehide cleared');assert.equal(module.clipboard.snapshot().length,0)
+  module.copyText('CLIPBOARD_ONLY_NOT_IN_BACKUP_தமிழ்');await until(toggle,'icon shown');assert.equal(toggle().getAttribute('aria-expanded'),'false');const archive=await module.makeBackup();assert.ok(!JSON.stringify(archive).includes('CLIPBOARD_ONLY_NOT_IN_BACKUP_தமிழ்'),'temporary clipboard text must not be exported');window.dispatchEvent(new Event('pagehide'));await until(()=>!toggle(),'pagehide cleared');assert.equal(module.clipboard.snapshot().length,0)
  })
  await test('Actual Finder copy history and tray paste; native context Cut is one-shot; dirty flush refuses without autosave',async()=>{
   const initial=await module.db.entries.count(),stored=localStorage.length

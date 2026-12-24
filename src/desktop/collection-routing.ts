@@ -51,7 +51,7 @@ export function resolveWindowTarget(id:string):{ownerId:string,childId?:string}|
  * Readers get stable snapshots; editors publish only changes of name/status. */
 export type CollectionDraftDetails={name:string,childId?:string,childName?:string}
 export type CollectionDraftAction=CollectionDraftDetails&{ownerId:string,saving:boolean}
-type DraftActions={getDraft:()=>CollectionDraftDetails|undefined,save:()=>Promise<boolean>}
+type DraftActions={getDraft:()=>CollectionDraftDetails|undefined,save:()=>Promise<boolean>,discard?:()=>Promise<boolean>}
 const draftActions=new Map<string,DraftActions>(),draftRows=new Map<string,CollectionDraftAction>(),draftSaving=new Map<string,Promise<boolean>>(),draftListeners=new Set<()=>void>()
 let draftSnapshot:readonly CollectionDraftAction[]=[]
 export function subscribeCollectionDraftActions(listener:()=>void){draftListeners.add(listener);return()=>{draftListeners.delete(listener)}}
@@ -65,13 +65,31 @@ export function notifyCollectionDraftActions(ownerId:string){
  draftRows.set(ownerId,next);publishDraftRows()
 }
 export function registerCollectionDraftActions(ownerId:string,actions:DraftActions){
+ // A replacement editor registration must invalidate a previously displayed
+ // exact-row action, even if its filename and child label happen to match.
+ if(draftActions.has(ownerId)&&draftActions.get(ownerId)!==actions&&draftRows.delete(ownerId))publishDraftRows()
  draftActions.set(ownerId,actions);notifyCollectionDraftActions(ownerId)
  return()=>{if(draftActions.get(ownerId)!==actions)return;draftActions.delete(ownerId);notifyCollectionDraftActions(ownerId)}
 }
-export function saveCollectionDraft(ownerId:string):Promise<boolean>{
+export function saveCollectionDraft(ownerId:string,expected?:CollectionDraftAction):Promise<boolean>{
+ if(expected&&draftRows.get(ownerId)!==expected)return Promise.resolve(false)
  const pending=draftSaving.get(ownerId);if(pending)return pending
  const action=draftActions.get(ownerId);if(!action?.getDraft())return Promise.resolve(false)
  // Re-check registration at invocation: another route may have replaced it.
- const result=Promise.resolve().then(async()=>draftActions.get(ownerId)===action&&!!action.getDraft()?await action.save():false).catch(()=>false).finally(()=>{if(draftSaving.get(ownerId)===result){draftSaving.delete(ownerId);notifyCollectionDraftActions(ownerId)}})
+ const result=Promise.resolve().then(async()=>draftActions.get(ownerId)===action&&!!action.getDraft()&&(!expected||sameDraftIdentity(expected,action.getDraft()))?await action.save():false).catch(()=>false).finally(()=>{if(draftSaving.get(ownerId)===result){draftSaving.delete(ownerId);notifyCollectionDraftActions(ownerId)}})
+ draftSaving.set(ownerId,result);notifyCollectionDraftActions(ownerId);return result
+}
+
+// Review uses the current registry row object, never a filename lookup.
+// Only an owning editor's registered discard callback can remove its draft.
+const sameDraftIdentity=(row:CollectionDraftAction,value:CollectionDraftDetails|undefined)=>!!value&&row.name===value.name&&row.childId===value.childId&&row.childName===value.childName
+export function canDiscardCollectionDraft(row:CollectionDraftAction){return draftRows.get(row.ownerId)===row&&!!draftActions.get(row.ownerId)?.discard&&!draftSaving.has(row.ownerId)}
+export function discardCollectionDraft(row:CollectionDraftAction):Promise<boolean>{
+ const ownerId=row.ownerId,action=draftActions.get(ownerId)
+ if(!action?.discard||!canDiscardCollectionDraft(row)||!sameDraftIdentity(row,action.getDraft()))return Promise.resolve(false)
+ const result=Promise.resolve().then(async()=>{
+  if(draftActions.get(ownerId)!==action||!sameDraftIdentity(row,action.getDraft()))return false
+  return await action.discard!()
+ }).catch(()=>false).finally(()=>{if(draftSaving.get(ownerId)===result){draftSaving.delete(ownerId);notifyCollectionDraftActions(ownerId)}})
  draftSaving.set(ownerId,result);notifyCollectionDraftActions(ownerId);return result
 }

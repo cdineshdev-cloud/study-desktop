@@ -25,10 +25,10 @@ export function useLegacyManual(id:string,rich:boolean){
   if(checking.current||offerRef.current||Object.entries(fields).every(([k,v])=>Object.is(draft.current[k as keyof Fields],v)))return
   revision.current++;draft.current={...draft.current,...fields};setValue(draft.current);if(!pending.current){pending.current=true;setDirty(true);markManualDraftPending(id);beginJournal()}journal.current?.schedule();notifyCollectionDraftActions(id)
  }
- async function canDiscard(){
+ async function canDiscard(confirmDiscard=true){
   if(busy.current||attBusy.current||recoveryBusy){toast('Wait for the current operation to finish.');return false}
   if(!pending.current)return true
-  if(!window.confirm('Discard unsaved changes to this file?'))return false
+  if(confirmDiscard&&!window.confirm('Discard unsaved changes to this file?'))return false
   busy.current=true;setRecoveryBusy(true)
   try{await finishJournal();clean(get(id)??base.current,true);return true}catch(e){setError('Recovery could not be discarded. Retry or Save; your draft is still here.');return false}
   finally{busy.current=false;setRecoveryBusy(false)}
@@ -36,8 +36,8 @@ export function useLegacyManual(id:string,rich:boolean){
  function cancel(){void canDiscard()}
  useEffect(()=>{mounted.current=true;refreshRecovery();return()=>{mounted.current=false;journal.current?.abandon();journal.current=null;if(!pending.current)assets.current.clear()}},[id])
  useEffect(()=>{if(current&&current!==base.current&&!pending.current&&!busy.current){clean(current,current.html!==base.current.html)}},[current])
- useEffect(()=>registerCollectionGuard(id,{canLeave:canDiscard,handleBack:()=>false}),[id])
- useEffect(()=>registerCollectionDraftActions(id,{getDraft:()=>pending.current?{name:displayFileName({...base.current,name:draft.current.name})}:undefined,save:()=>saveRef.current()}),[id])
+ useEffect(()=>registerCollectionGuard(id,{canLeave:()=>canDiscard(),handleBack:()=>false}),[id])
+ useEffect(()=>registerCollectionDraftActions(id,{getDraft:()=>pending.current?{name:displayFileName({...base.current,name:draft.current.name})}:undefined,save:()=>saveRef.current(),discard:()=>canDiscard(false)}),[id])
  async function save():Promise<boolean>{
   if(!pending.current)return true
   if(busy.current||attBusy.current||!readyRef.current){setError('Wait for the editor or attachment to finish before saving.');return false}

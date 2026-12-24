@@ -1,12 +1,13 @@
 import CollectionSearch from '../../shared/collection-search'
 import {useCollectionRecovery,CollectionRecoveryBanner,type RestoredCollectionDraft} from '../../recovery/collection-recovery'
 import {releaseRecoveryReservation} from '../../recovery/notes-recovery'
+import {useCollectionCardMenu} from '../../shared/collection-card-menu'
 import {CollectionExportButton} from '../../shared/collection-export-button'
 import {buildFlowExportRow} from './flowchart-collection-export'
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {ArrowLeft,BookOpen,ChevronLeft,ChevronRight,Copy,Edit3,GitBranch,Plus,Search,Trash2} from 'lucide-react'
-import {B} from '../../shared/common'
-import {fresh,get,put,title,toast,type Entry} from '../../storage/store'
+import {ArrowLeft,BookOpen,ChevronLeft,ChevronRight,Copy,Edit3,GitBranch,Plus,Trash2,Download,Eye} from 'lucide-react'
+import {B,modal} from '../../shared/common'
+import {fresh,get,put,patch,transfer,trashed,unsaved,title,toast,type Entry} from '../../storage/store'
 import {copyText,registerManualPasteTarget,notifyClipboardTarget} from '../../desktop/clipboard'
 import {COLLECTION_NEW_ITEM,registerCollectionGuard} from '../../desktop/collection-routing'
 import {DEFAULT_FLOW} from './flowchart'
@@ -39,11 +40,11 @@ export function FlowchartDocumentation({onUseExample,active=true}:{onUseExample?
  return <section className="collection-workspace scroll flowchart-documentation collection-flow-docs" aria-label="Diagram examples" style={{padding:16}}>
   <header className="collection-list-header"><div><h2><BookOpen size={18} aria-hidden="true"/> Flowchart Documentation</h2><small className="muted">30 local Mermaid diagram examples</small></div></header>
   <p>Start with a diagram keyword, use descriptive identifiers, and preview before saving. Examples are bundled offline. External images, scripts, links and configuration directives are disabled.</p>
-  <label className="collection-search"><Search/><input type="search" aria-label="Search flowchart documentation" placeholder="Search diagram types and syntax" value={query} onChange={e=>{setQuery(e.target.value);setPreviewName('')}}/></label>
+  <CollectionSearch label="Search flowchart documentation" placeholder="Search diagram types and syntax" size="large" value={query} onChange={value=>{setQuery(value);setPreviewName('')}}/>
   <small role="status" className="muted">{filtered.length} diagram types</small>
   {!filtered.length&&<p>No matching diagram types.</p>}
   <div className="collection-groups">{filtered.map(example=><section className="collection-group" key={example.name}><h3>{example.name}</h3><p>{example.description}</p><pre className="collection-code">{example.source}</pre><div className="row flex-wrap">
-   <B label={'Copy example: '+example.name} on={e=>void copySource(example.source,e.nativeEvent.isTrusted)}><Copy/> Copy</B>
+   <B label={'Copy example: '+example.name} on={()=>void copySource(example.source,true)}><Copy/> Copy</B>
    {onUseExample&&<B label={'Use example: '+example.name} on={()=>{onUseExample(example.source);setPreviewName('')}}>Use example</B>}
    <button type="button" aria-label={(previewName===example.name?'Hide preview example: ':'Preview example: ')+example.name} aria-expanded={previewName===example.name} onClick={()=>setPreviewName(old=>old===example.name?'':example.name)}>{previewName===example.name?'Hide preview':'Preview'}</button>
    </div>{previewName===example.name&&<FlowPreview source={example.source} name={example.name} compact tools={false} active={active}/>}</section>)}</div>
@@ -118,7 +119,7 @@ function FlowEditor({owner,child,active,initialSource,back,saved,recovered,onEdi
    <label>Title<input ref={titleInput} autoFocus aria-label="Flowchart title" maxLength={180} required value={d.value.name} disabled={d.busy} onChange={e=>d.change({name:e.target.value})}/></label>
    <DocumentationButton open={openDocumentation} disabled={d.busy}/>
    <div ref={columns} className={'collection-flow-columns'+(showPreview?' showing-preview':'')}>
-    <section className="collection-flow-code"><label>Mermaid code<textarea ref={sourceInput} className="flowchart-source" aria-label="Flowchart code" spellCheck={false} autoCapitalize="off" rows={9} maxLength={32000} disabled={d.busy} value={source} onChange={e=>d.change({answer:e.target.value})}/></label><B label="Copy Mermaid code" on={e=>void copySource(source,e.nativeEvent.isTrusted)}><Copy/> Copy code</B></section>
+    <section className="collection-flow-code"><label>Mermaid code<textarea ref={sourceInput} className="flowchart-source" aria-label="Flowchart code" spellCheck={false} autoCapitalize="off" rows={9} maxLength={32000} disabled={d.busy} value={source} onChange={e=>d.change({answer:e.target.value})}/></label><B label="Copy Mermaid code" on={()=>void copySource(source,true)}><Copy/> Copy code</B></section>
     <FlowPreview source={source} name={d.value.name||'flowchart'} active={active} onValid={setValidSource}/>
    </div>
    <button type="button" className="collection-mobile-preview" aria-pressed={showPreview} onClick={()=>{const next=!showPreview;setShowPreview(next);requestAnimationFrame(()=>columns.current?.querySelector(next?'.collection-flow-preview':'.collection-flow-code')?.scrollIntoView({block:'nearest'}))}}>{showPreview?'Back to code':'Preview'}</button>
@@ -132,7 +133,7 @@ function FlowDetail({owner,entry,active,back,edit,openDocumentation}:{owner:stri
  const [busy,setBusy]=useState(false),pending=useRef(false),backRef=useRef(back);backRef.current=back
  useEffect(()=>registerCollectionGuard(owner,{canLeave:()=>!pending.current,handleBack:()=>{if(!pending.current)backRef.current();return true}}),[owner])
  const del=async()=>{if(pending.current||!window.confirm('Move this flowchart to Trash?'))return;pending.current=true;setBusy(true);try{if(get(entry.id)!==entry)throw Error('This flowchart changed. Reopen it before deleting.');await put({...entry,trash:Date.now()});pending.current=false;back()}catch(e){toast((e as Error).message)}finally{pending.current=false;setBusy(false)}}
- return <article className="collection-workspace scroll flow-collection-detail"><header className="collection-list-header"><B label="All flowcharts" disabled={busy} on={back}><ArrowLeft/> All flowcharts</B><div><h2>{title(entry)}</h2><small className="muted">{Number.isFinite(new Date(entry.updated).getTime())?new Date(entry.updated).toLocaleDateString():""}</small></div><CollectionExportButton ownerId={owner} buildRow={buildFlowExportRow}/></header><FlowPreview source={entry.answer||''} name={title(entry)} active={active}/><div className="collection-list-controls"><B label="Edit flowchart" cls="primary" disabled={busy} on={edit}><Edit3/> Edit</B><B label="Copy Mermaid code" on={e=>void copySource(entry.answer||'',e.nativeEvent.isTrusted)}><Copy/> Code</B><B label="Delete flowchart" cls="delete" disabled={busy} on={()=>void del()}><Trash2/> Delete</B></div><details><summary>Original Mermaid code</summary><pre className="collection-code">{entry.answer||''}</pre></details><DocumentationButton open={openDocumentation} disabled={busy}/></article>
+ return <article className="collection-workspace scroll flow-collection-detail"><header className="collection-list-header"><B label="All flowcharts" disabled={busy} on={back}><ArrowLeft/> All flowcharts</B><div><h2>{title(entry)}</h2><small className="muted">{Number.isFinite(new Date(entry.updated).getTime())?new Date(entry.updated).toLocaleDateString():""}</small></div><CollectionExportButton ownerId={owner} buildRow={buildFlowExportRow}/></header><FlowPreview source={entry.answer||''} name={title(entry)} active={active}/><div className="collection-list-controls"><B label="Edit flowchart" cls="primary" disabled={busy} on={edit}><Edit3/> Edit</B><B label="Copy Mermaid code" on={()=>void copySource(entry.answer||'',true)}><Copy/> Code</B><B label="Delete flowchart" cls="delete" disabled={busy} on={()=>void del()}><Trash2/> Delete</B></div><details><summary>Original Mermaid code</summary><pre className="collection-code">{entry.answer||''}</pre></details><DocumentationButton open={openDocumentation} disabled={busy}/></article>
 }
 export function FlowchartsCollection({id,childId,onOpenChild,active=true}:StudyCollectionProps){
  const newSource=useRef<string|undefined>(undefined)
@@ -150,6 +151,24 @@ export function FlowchartsCollection({id,childId,onOpenChild,active=true}:StudyC
  const shownPreviewId=previewId===undefined?pager.visible[0]?.id:previewId
  const showingEditor=!!childId&&(childId===COLLECTION_NEW_ITEM||editingId===childId||restoredRoute===childId&&!!restored)
  const openDocumentation=useFlowDocumentation(id,childId,'collection',blockedRecovery||showingEditor?undefined:createExample)
+ const cardsBlocked=useRef(false);cardsBlocked.current=blockedRecovery||!!childId
+ const requireSaved=(entry:Entry,checkPending=true)=>{
+  if(cardsBlocked.current||checkPending&&unsaved())throw Error('Save or cancel open work before changing or exporting a flowchart.')
+  const row=get(entry.id);if(row!==entry||row.parentId!==id||row.type!=='flowchart'||trashed(row.id))throw Error('This flowchart changed. Reopen it and try again.');return row
+ }
+ const duplicate=(entry:Entry)=>modal('Duplicate flowchart',<p>Make an independent copy of the saved source and formatting in this file?</p>,'Duplicate',async()=>{const row=requireSaved(entry);await transfer([row.id],id,true,()=>{requireSaved(row,false)});toast('Flowchart duplicated.')})
+ const trash=(entry:Entry)=>modal('Move flowchart to Trash?',<p>“{title(entry)}” will stay in Trash until you restore or permanently delete it.</p>,'Move to Trash',async()=>{const row=requireSaved(entry,false);await patch(row.id,{trash:Date.now()});toast('Flowchart moved to Trash.')},true)
+ const exportCard=async(entry:Entry,format:'pdf'|'png')=>{const row=requireSaved(entry),{exportSavedStudyCard}=await import('../../shared/individual-study-card-export');requireSaved(row);await exportSavedStudyCard(id,row,format,buildFlowExportRow)}
+ const context=useCollectionCardMenu<Entry>(title,entry=>[
+  {label:'Open details',icon:<Edit3/>,disabled:cardsBlocked.current,run:()=>{requireSaved(entry,false);onOpenChild(entry.id)}},
+  {label:shownPreviewId===entry.id?'Hide preview':'Preview',icon:<Eye/>,disabled:cardsBlocked.current,run:()=>{requireSaved(entry,false);setPreviewId(shownPreviewId===entry.id?null:entry.id)}},
+  {label:'Copy Mermaid code',icon:<Copy/>,disabled:cardsBlocked.current,run:()=>copySource(requireSaved(entry,false).answer||'',true)},
+  {label:'Duplicate',icon:<Copy/>,disabled:cardsBlocked.current,run:()=>{requireSaved(entry);duplicate(entry)}},
+  {label:'Save PDF',icon:<Download/>,disabled:cardsBlocked.current,run:()=>exportCard(entry,'pdf')},
+  {label:'Save PNG',icon:<Download/>,disabled:cardsBlocked.current,run:()=>exportCard(entry,'png')},
+  {label:'Delete',icon:<Trash2/>,danger:true,disabled:cardsBlocked.current,run:()=>{requireSaved(entry,false);trash(entry)}}
+ ],active&&(!childId||blockedRecovery))
+
  if(childId&&!blockedRecovery){
   const item=childId===COLLECTION_NEW_ITEM?undefined:get(childId)
   if(childId!==COLLECTION_NEW_ITEM&&(!item||item.parentId!==id||item.type!=='flowchart'||item.trash))return <div className="empty"><b>Flowchart unavailable</b><B label="All flowcharts" on={()=>onOpenChild(undefined)}>Back</B></div>
@@ -160,8 +179,8 @@ export function FlowchartsCollection({id,childId,onOpenChild,active=true}:StudyC
   <CollectionRecoveryBanner recovery={recovery} onRestore={restoreFlow}/>
   {pendingRestore&&<B label="Cancel recovery opening" on={()=>{closeRecovery();onOpenChild(undefined)}}>Cancel recovery opening</B>}
   <div className="collection-list-controls"><CollectionSearch label="Search flowcharts" value={query} onChange={value=>{setQuery(value);setPreviewId(undefined)}}/><DocumentationButton open={openDocumentation} disabled={blockedRecovery}/></div>
-  {searching?<p role="status">Searching flowcharts…</p>:!rows.length?<div className="empty"><GitBranch/><b>{query.trim()?'No matching flowcharts':'Create your first flowchart'}</b><p>Paste Mermaid code to create a diagram, locally.</p></div>:<div className="collection-card-grid">{pager.visible.map(item=><article className="collection-flow-card" key={item.id}><h3>{title(item)}</h3><small className="muted">{Number.isFinite(new Date(item.updated).getTime())?new Date(item.updated).toLocaleDateString():''}</small>{shownPreviewId===item.id?<FlowPreview source={item.answer||''} name={title(item)} active={active} compact tools={false}/>:<pre className="collection-source-excerpt">{item.answer||'No source'}</pre>}<div className="row"><button type="button" aria-pressed={shownPreviewId===item.id} aria-label={(shownPreviewId===item.id?'Hide preview ':'Preview ')+title(item)} onClick={()=>setPreviewId(shownPreviewId===item.id?null:item.id)}>{shownPreviewId===item.id?'Hide preview':'Preview'}</button><B label={'Open '+title(item)} cls="primary" disabled={blockedRecovery} on={()=>onOpenChild(item.id)}>Open</B></div></article>)}</div>}
-  {!searching&&pager.last>0&&<footer className="collection-pagination"><B label="Previous flowchart page" disabled={!pager.page} on={()=>{setPreviewId(undefined);pager.previous()}}><ChevronLeft/></B><span>Page {pager.page+1} of {pager.last+1}</span><B label="Next flowchart page" disabled={pager.page===pager.last} on={()=>{setPreviewId(undefined);pager.next()}}><ChevronRight/></B></footer>}
+  {searching?<p role="status">Searching flowcharts…</p>:!rows.length?<div className="empty"><GitBranch/><b>{query.trim()?'No matching flowcharts':'Create your first flowchart'}</b><p>Paste Mermaid code to create a diagram, locally.</p></div>:<div className="collection-card-grid">{pager.visible.map(item=><article className="collection-flow-card" key={item.id} tabIndex={0} aria-label={title(item)} {...context.cardProps(item)}><h3>{title(item)}</h3><small className="muted">{Number.isFinite(new Date(item.updated).getTime())?new Date(item.updated).toLocaleDateString():''}</small>{shownPreviewId===item.id?<FlowPreview source={item.answer||''} name={title(item)} active={active} compact tools={false}/>:<pre className="collection-source-excerpt">{item.answer||'No source'}</pre>}<div className="row"><button type="button" aria-pressed={shownPreviewId===item.id} aria-label={(shownPreviewId===item.id?'Hide preview ':'Preview ')+title(item)} onClick={()=>setPreviewId(shownPreviewId===item.id?null:item.id)}>{shownPreviewId===item.id?'Hide preview':'Preview'}</button><B label={'Open '+title(item)} cls="primary" disabled={blockedRecovery} on={()=>onOpenChild(item.id)}>Open</B></div></article>)}</div>}
+  {!searching&&pager.last>0&&<footer className="collection-pagination"><B label="Previous flowchart page" disabled={!pager.page} on={()=>{setPreviewId(undefined);pager.previous()}}><ChevronLeft/></B><span>Page {pager.page+1} of {pager.last+1}</span><B label="Next flowchart page" disabled={pager.page===pager.last} on={()=>{setPreviewId(undefined);pager.next()}}><ChevronRight/></B></footer>}{context.menu}
  </section>
 }
 export default FlowchartsCollection

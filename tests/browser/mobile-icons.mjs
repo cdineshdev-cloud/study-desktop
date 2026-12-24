@@ -148,6 +148,19 @@ try{
   await actions.tap();await menu(page,'Rename').tap()
   const rename=page.getByRole('dialog',{name:'Rename Terms File',exact:true});await rename.waitFor();assert.equal(await rename.locator('input[name=name]').inputValue(),'Terms')
   await btn(rename,'Cancel').tap();await rename.waitFor({state:'detached'})
+  assert.equal(await page.locator('.app-context-menu').count(),0,'ordinary native touch Cancel must not open fallback context')
+  assert.ok(await terms.isVisible(),'Cancel must retain exact original file')
+  if(width===320){
+   // Exercise the other real submit control through the same rapid menu /
+   // native touch flow, then return the synthetic fixture to its original name.
+   const originalId=await terms.evaluate(el=>el.closest('[data-file-id]').dataset.fileId)
+   for(const name of ['Terms renamed','Terms']){
+    await actions.tap();await menu(page,'Rename').tap();await rename.waitFor()
+    await rename.locator('input[name=name]').fill(name);await btn(rename,'Rename').tap();await rename.waitFor({state:'detached'})
+    const renamed=btn(finder,name+'.terms — Terms File');await renamed.waitFor();assert.equal(await renamed.evaluate(el=>el.closest('[data-file-id]').dataset.fileId),originalId)
+    assert.equal(await page.locator('.app-context-menu').count(),0,'ordinary native touch Rename must not open fallback context')
+   }
+  }
   await actions.tap();await menu(page,'Move to Trash').tap()
   const trash=page.getByRole('dialog',{name:'Move to Trash?',exact:true});await trash.waitFor();await btn(trash,'Cancel').tap();await trash.waitFor({state:'detached'})
   assert.ok(await terms.isVisible())

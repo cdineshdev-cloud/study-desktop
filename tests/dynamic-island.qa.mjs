@@ -166,9 +166,9 @@ try{
   await click('New note',await until(active,'notes owner'))
   const ed=await until(editor,'editor');ed.commands.setContent('<p>தமிழ் unsaved</p>',{emitUpdate:true})
   await until(()=>pill().textContent.includes('1 unsaved'),'draft count');assert.equal(module.kids(owner.id).length,0)
-  pill().click();await until(()=>icon('Save selected file'),'island Save')
-  const choice=document.querySelector('.island-select-label'),choiceEvidence={caption:choice.firstChild.textContent.trim(),name:choice.querySelector('select').getAttribute('aria-label')}
-  await click('Save selected file');await until(()=>document.querySelector('.island-unsaved')?.textContent.includes('Not saved'),'invalid save refused')
+  pill().click();await until(()=>document.querySelector('.island-unsaved-actions button.primary'),'island Save')
+  const list=document.querySelector('.island-unsaved-list'),row=list.querySelector('li');assert.equal(list.querySelectorAll('li').length,1);assert.match(row.textContent,/QA Island.notes/);assert.equal(document.querySelector('.island-unsaved select'),null);const firstSave=()=>row.querySelector('button.primary');const choiceEvidence={open:row.querySelector('button').getAttribute('aria-label'),save:firstSave().getAttribute('aria-label')}
+  firstSave().click();await until(()=>document.querySelector('.island-unsaved')?.textContent.includes('Not saved'),'invalid save refused')
   assert.equal(module.kids(owner.id).length,0);assert.equal(module.getCollectionDraftActionsSnapshot().length,1)
   setValue(active().querySelector('[aria-label="Note title"]'),'QA Tamil')
   await until(()=>module.getCollectionDraftActionsSnapshot()[0]?.childName==='QA Tamil','draft renamed')
@@ -179,7 +179,7 @@ try{
   module.db.entries.add=function(...args){entered=true;return module.holdTransaction(gate).then(()=>add.apply(this,args))}
   let second
   try{
-   await click('Save selected file');await until(()=>entered,'actual held IDB Save')
+   await click('Save QA Island.notes · QA Tamil');await until(()=>entered,'actual held IDB Save')
    assert.equal(module.kids(owner.id).length,0)
    await until(()=>module.getOperationProgress()?.savingFiles?.includes('QA Island.notes'),'delayed actual filename')
    assert.match(pill().getAttribute('aria-label'),/Saving · QA Island.notes/)
@@ -202,7 +202,7 @@ try{
   await until(()=>module.getCollectionDraftActionsSnapshot().length===0,'draft cleared')
   assert.match((await module.db.entries.get(module.kids(owner.id)[0].id)).html,/தமிழ் unsaved/)
   assert.equal(module.unsaved(),false)
-  assert.deepEqual(choiceEvidence,{caption:'Choose file',name:'Choose file (unsaved)'},'label in name for the unsaved-file chooser')
+  assert.deepEqual(choiceEvidence,{open:'Open QA Island.notes · Untitled note',save:'Save QA Island.notes · Untitled note'},'direct row accessible names identify the file and child')
  })
  await test('Actual delayed failure clears filename and preserves no-write error; quick operation never flashes',async()=>{
   const before=module.kids(owner.id).length,add=module.db.entries.add

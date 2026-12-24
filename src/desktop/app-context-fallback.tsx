@@ -1,0 +1,199 @@
+/** Last-resort app context menu. Specialized Finder, Dock, card and
+ * selection handlers always have first refusal on the bubbling event. */
+import React,{useEffect,useLayoutEffect,useRef,useState} from 'react'
+import {createPortal} from 'react-dom'
+import type {Editor} from '@tiptap/core'
+import {Clipboard,Copy,Scissors,Check,RotateCcw,Search,Plus,Download,Minus,Maximize2,X,ArrowLeft,Folder,Settings} from 'lucide-react'
+import {clipboard,copyText} from './clipboard'
+import {initialOverlayStyle,placeFixedOverlay} from './safe-area'
+import {toast} from '../storage/store'
+
+type Action={label:string;icon?:React.ReactNode;run:()=>unknown}
+type Request={x:number;y:number;label:string;actions:Action[];anchor:HTMLElement;portal:HTMLElement;restore?:()=>boolean;touch?:boolean}
+const appMenuSelector='.finder-menu[role=menu],.dock-context-menu,[role=menu].collection-card-context-menu,.selection-terms-action'
+const textFieldSelector='textarea,input:not([type]),input[type=text],input[type=search],input[type=url],input[type=tel]'
+const editableSelector='input,textarea,select,[contenteditable=true],[role=textbox]'
+const ownSurface=(target:Element)=>!!target.closest('#root,dialog[open]')||target===document.body||target===document.documentElement
+const enabled=(el:HTMLElement)=>el.isConnected&&!el.closest('[hidden],[inert],fieldset[disabled]')&&!(el instanceof HTMLButtonElement&&el.disabled)&&getComputedStyle(el).display!=='none'&&getComputedStyle(el).visibility!=='hidden'&&el.getClientRects().length>0
+const safeError=(error:unknown)=>toast(error instanceof Error?error.message:'Unable to complete that action.')
+const pasteGuidance='Clipboard access unavailable. Use Ctrl+V or Command+V to paste.'
+async function copySelected(text:string){
+ if(!text)return false
+ const inApp=copyText(text)
+ try{if(!navigator.clipboard?.writeText)throw Error('Clipboard unavailable');await navigator.clipboard.writeText(text);toast('Copied');return true}catch{if(inApp){toast('Copied to temporary Study Clipboard');return true}toast('Clipboard unavailable. Select text and use Ctrl+C or Command+C.');return false}
+}
+async function pasteText(){
+ // Only the explicitly clicked Paste command may read the OS clipboard.
+ // Existing explicit Study Clipboard text is a safe fallback on denial.
+ try{if(navigator.clipboard?.readText){const text=await navigator.clipboard.readText();if(text)return text}}catch{/* browser permission denied */}
+ clipboard.resetIfLibraryChanged()
+ const old=clipboard.snapshot().find(c=>c.kind==='text')
+ if(old?.kind==='text'){toast('Pasting from Study Clipboard. Use Ctrl+V or Command+V for the system clipboard.');return old.text}
+ toast(pasteGuidance);return undefined
+}
+const guardPaste=(text:string)=>{if(text.length>65536){toast('Clipboard text is large. Use Ctrl+V or Command+V for this paste.');return false}return true}
+
+function fieldActions(field:HTMLInputElement|HTMLTextAreaElement):{actions:Action[],restore:()=>boolean}|undefined{
+ if(field.disabled||field.closest('fieldset[disabled],[inert],[hidden]')||field.selectionStart===null||field.selectionEnd===null)return undefined
+ const value=field.value,start=field.selectionStart,end=field.selectionEnd,direction=field.selectionDirection
+ const selected=value.slice(start,end)
+ const restore=()=>{if(!field.isConnected||field.disabled||field.value!==value||field.closest('[hidden],[inert]'))return false;field.focus({preventScroll:true});field.setSelectionRange(start,end,direction??'none');return true}
+ const replace=(text:string)=>{
+  if(field.readOnly||!restore())throw Error('The field changed. Select the text again.')
+  const next=value.slice(0,start)+text+value.slice(end)
+  if(field.maxLength>=0&&next.length>field.maxLength)throw Error('The pasted text exceeds this field’s length limit.')
+  const proto=field instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype
+  Object.getOwnPropertyDescriptor(proto,'value')?.set?.call(field,next)
+  field.setSelectionRange(start+text.length,start+text.length)
+  // Notify React controlled fields instead of changing only the DOM.
+  field.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:text?'insertFromPaste':'deleteByCut',data:text||null}))
+ }
+ const actions:Action[]=[]
+ if(selected){actions.push({label:'Copy',icon:<Copy/>,run:()=>{if(restore())return copySelected(selected)}})
+  if(!field.readOnly)actions.push({label:'Cut',icon:<Scissors/>,run:async()=>{if(restore()&&await copySelected(selected))replace('')}})}
+ if(!field.readOnly)actions.push({label:'Paste',icon:<Clipboard/>,run:async()=>{if(!restore())return;const text=await pasteText();if(text!==undefined&&guardPaste(text))replace(text)}})
+ actions.push({label:'Select All',icon:<Check/>,run:()=>{if(field.isConnected){field.focus({preventScroll:true});field.select()}}})
+ return {actions,restore}
+}
+function richActions(element:HTMLElement):{actions:Action[],restore:()=>boolean}|undefined{
+ const editor=(element as HTMLElement&{editor?:Editor}).editor
+ if(!editor||editor.isDestroyed||!editor.isEditable||element.closest('[inert],[hidden],fieldset[disabled],[contenteditable=false]'))return undefined
+ const doc=editor.state.doc,selection=editor.state.selection,from=selection.from,to=selection.to
+ const node=(selection as unknown as {node?:unknown}).node
+ const selected=node?'':doc.textBetween(from,to,'\n')
+ const live=()=>element.isConnected&&!editor.isDestroyed&&editor.isEditable&&!element.closest('[hidden],[inert],fieldset[disabled]')&&editor.state.doc===doc
+ const restore=()=>{if(!live())return false;editor.view.focus();if(!node)editor.commands.setTextSelection({from,to});return true}
+ const actions:Action[]=[]
+ if(selected)actions.push({label:'Copy',icon:<Copy/>,run:()=>{if(restore())return copySelected(selected)}},{label:'Cut',icon:<Scissors/>,run:async()=>{if(restore()&&await copySelected(selected)&&restore())editor.commands.deleteSelection()}})
+ if(!node)actions.push({label:'Paste',icon:<Clipboard/>,run:async()=>{if(!restore())return;const text=await pasteText();if(text===undefined||!guardPaste(text))return;if(!restore())throw Error('The editor changed. Paste again.');const lines=text.split(/\r\n?|\n/);const content=lines.length===1?{type:'text',text}:lines.map(line=>({type:'paragraph',content:line?[{type:'text',text:line}]:[]}));if(!editor.commands.insertContentAt({from,to},content))throw Error('Could not paste text into this editor.')}})
+ actions.push({label:'Select All',icon:<Check/>,run:()=>{if(live()){editor.view.focus();editor.commands.selectAll()}}})
+ if(editor.can().undo())actions.push({label:'Undo',icon:<RotateCcw/>,run:()=>{if(restore())editor.commands.undo()}})
+ return {actions,restore}
+}
+function readingSelection(scope:HTMLElement){
+ const s=window.getSelection()
+ if(!s||s.isCollapsed||!s.rangeCount||!scope.contains(s.anchorNode)||!scope.contains(s.focusNode))return null
+ const text=s.toString(),range=s.getRangeAt(0).cloneRange()
+ if(!text)return null
+ const restore=()=>{if(!range.startContainer.isConnected||!range.endContainer.isConnected)return false;const selected=window.getSelection();selected?.removeAllRanges();selected?.addRange(range);return true}
+ return {restore,action:{label:'Copy',icon:<Copy/>,run:()=>{if(restore())return copySelected(text)}}}
+}
+function command(scope:HTMLElement,labels:string[],icon?:React.ReactNode,label?:string):Action|undefined{
+ const list=Array.from(scope.querySelectorAll<HTMLButtonElement>('button'))
+ for(const name of labels){const button=list.find(b=>(b.getAttribute('aria-label')||b.textContent?.trim())===name&&enabled(b));if(button)return {label:label??name,icon,run:()=>{if(enabled(button)){button.focus({preventScroll:true});button.click()}else toast('This action is no longer available.')}}}
+ return undefined
+}
+function relevantActions(scope:HTMLElement,target:HTMLElement):Action[]{
+ const result:Action[]=[]
+ const add=(a?:Action)=>{if(a&&!result.some(x=>x.label===a.label))result.push(a)}
+ const win=scope.matches('.window')?scope:undefined,header=win&&Array.from(win.children).find(el=>el.tagName==='HEADER') as HTMLElement|undefined
+ if(header&&(header.contains(target)||target===win)){
+  add(command(header,['Back'],<ArrowLeft/>));add(command(header,['Minimize window'],<Minus/>));add(command(header,['Maximize / restore window'],<Maximize2/>));add(command(header,['Close window'],<X/>));return result
+ }
+ // Select actual visible controls from the originating collection/window.
+ const actualButton=target.closest<HTMLButtonElement>('button')
+ if(actualButton&&scope.contains(actualButton)&&enabled(actualButton)){
+  const name=actualButton.getAttribute('aria-label')||actualButton.textContent?.trim();if(name)add({label:name,run:()=>{if(enabled(actualButton)){actualButton.focus({preventScroll:true});actualButton.click()}}})
+ }
+ if(win){
+  const search=Array.from(win.querySelectorAll<HTMLInputElement>('.study-collection-search>input')).find(enabled)
+  if(search)add({label:search.getAttribute('aria-label')||'Search',icon:<Search/>,run:()=>{if(enabled(search))search.focus({preventScroll:true})}})
+  else {const trigger=Array.from(win.querySelectorAll<HTMLButtonElement>('.study-collection-search>button[aria-expanded=false]')).find(enabled);if(trigger)add({label:'Search',icon:<Search/>,run:()=>{if(enabled(trigger)){trigger.focus({preventScroll:true});trigger.click()}}})}
+  add(command(win,['Add term','New note','Add concept','Create flowchart','Add sticky','Create item','Create an item'],<Plus/>))
+  add(command(win,['Folder actions'],<Folder/>))
+  add(command(win,['Export collection','Export PDF','Export PNG'],<Download/>))
+  add(command(win,['Flowchart Documentation']))
+  if(header)add(command(header,['Minimize window'],<Minus/>))
+ }else if(scope.matches('dialog[open]')){
+  add(command(scope,['Close dialog','Close term editor'],<X/>));add(command(scope,['Cancel','Cancel sticky','Cancel flowchart edit']))
+ }else{
+  add(command(scope,['Settings'],<Settings/>));add(command(scope,['Show open windows'],<Folder/>));add(command(scope,['Show desktop'],<Folder/>))
+ }
+ return result.slice(0,7)
+}
+function selectRequest(target:HTMLElement,x:number,y:number,touch=false):Request|undefined{
+ const dialog=target.closest<HTMLDialogElement>('dialog[open]'),win=target.closest<HTMLElement>('.window:not([hidden])')
+ const scope=dialog??win??document.getElementById('root')??document.body
+ if(!scope||target.closest('[hidden],[inert],[data-private],[data-sensitive],[data-clipboard-private],input[autocomplete*="password" i],input[autocomplete*="one-time-code" i],input[autocomplete*="cc-number" i],input[autocomplete*="cc-csc" i],input[autocomplete*="cc-exp" i]'))return undefined
+ const base={x,y,anchor:target,portal:dialog??document.body,touch}
+ const field=target.closest<HTMLInputElement|HTMLTextAreaElement>(textFieldSelector)
+ if(field){const text=fieldActions(field);if(text)return {...base,anchor:field,label:'Text actions',...text}}
+ const rich=target.closest<HTMLElement>('.tiptap[contenteditable=true]')
+ if(rich){const text=richActions(rich);if(text)return {...base,anchor:rich,label:'Editor actions',...text}}
+ // Never expose password values or arbitrary native control contents.
+ if(target.closest('input[type=password],input[type=file],input[type=number],select'))return undefined
+ const selected=readingSelection(scope),actions=relevantActions(scope,target)
+ if(selected)actions.unshift(selected.action)
+ if(!actions.length)return undefined
+ return {...base,label:scope.matches('.window')?'Window actions':'Study Desktop actions',actions,restore:selected?.restore}
+}
+
+export default function AppContextFallback(){
+ const [request,setRequest]=useState<Request|null>(null),current=useRef<Request|null>(null),menu=useRef<HTMLDivElement>(null),shield=useRef<HTMLDivElement>(null),dismissArmed=useRef(false)
+ const hold=useRef<{id:number,x:number,y:number,timer:number}|null>(null),trailing=useRef(0)
+ const clearHold=()=>{if(hold.current){window.clearTimeout(hold.current.timer);hold.current=null}}
+ const close=(restore:boolean)=>{const old=current.current;current.current=null;setRequest(null);if(restore&&old)requestAnimationFrame(()=>{if(old.restore?.())return;if(old.anchor.isConnected&&!old.anchor.closest('[hidden],[inert]')){const target=old.anchor.closest<HTMLElement>('button,input,textarea,select,[tabindex],[contenteditable=true]')??old.anchor.closest('.window')?.querySelector<HTMLElement>(':scope > header')??old.anchor;target.focus({preventScroll:true})}})}
+ const show=(next:Request)=>{dismissArmed.current=false;current.current=next;setRequest(next)}
+ const desktopContext=(target:HTMLElement,x:number,y:number)=>{
+  if(target.closest('#desktop')&&!target.closest('button,input,textarea,select')&&(!target.closest('#files')||target===document.getElementById('files'))){
+   const files=document.getElementById('files');if(files){files.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:x,clientY:y}));return true}
+  }
+  return false
+ }
+ useEffect(()=>{
+  // Chromium can synthesize a mouse contextmenu during a rapid ordinary
+  // touch tap (e.g. selection of a dialog button's text). Its pointerType
+  // may be "mouse" even though no mouse press occurred. Opening a menu
+  // then steals focus and retargets the pending activation click.
+  const activationControl='button,a[href],[role=button],input[type=button],input[type=submit],input[type=reset]'
+  let touchActivation:{id:number;control:Element;start:number;end?:number}|undefined
+  const trackPointer=(e:PointerEvent)=>{
+   if(!e.isTrusted)return
+   const control=e.pointerType==='touch'&&e.isPrimary!==false&&e.button===0&&e.target instanceof Element?e.target.closest(activationControl):null
+   touchActivation=control?{id:e.pointerId,control,start:performance.now()}:undefined
+  }
+  const trackEnd=(e:PointerEvent)=>{if(touchActivation?.id===e.pointerId)touchActivation.end=performance.now()}
+  const trackKeyboard=()=>{touchActivation=undefined}
+  const accidentalTouchContext=(e:MouseEvent,target:Element)=>{
+   const touch=touchActivation,now=performance.now()
+   return !!(e.isTrusted&&touch&&touch.control===target.closest(activationControl)&&((touch.end??now)-touch.start)<350&&now-(touch.end??now)<800)
+  }
+  const handledMenu=()=>!!document.querySelector(appMenuSelector)
+  const route=(target:HTMLElement,x:number,y:number,touch=false)=>{if(current.current)close(false);if(handledMenu())return;if(desktopContext(target,x,y))return;const next=selectRequest(target,x,y,touch);if(next)show(next)}
+  const context=(e:MouseEvent)=>{
+   if(e.defaultPrevented||!(e.target instanceof HTMLElement||e.target instanceof SVGElement)||!ownSurface(e.target))return
+   const target=e.target instanceof HTMLElement?e.target:e.target.closest<HTMLElement>('button,[role=button]')??e.target.parentElement;if(!target)return
+   e.preventDefault();clearHold();if(accidentalTouchContext(e,target)||performance.now()<trailing.current||handledMenu())return
+   route(target,e.clientX,e.clientY,(e as PointerEvent).pointerType==='touch')
+  }
+  const keys=(e:KeyboardEvent)=>{if(current.current&&e.key==='Escape'&&!e.defaultPrevented){e.preventDefault();e.stopPropagation();close(true);return}if(e.defaultPrevented||e.key!=='ContextMenu'&&!(e.shiftKey&&e.key==='F10')||!(e.target instanceof HTMLElement)||!ownSurface(e.target)||handledMenu())return
+   e.preventDefault();const r=e.target.getBoundingClientRect();route(e.target,r.left,r.bottom)
+  }
+  const down=(e:PointerEvent)=>{
+   trailing.current=0;clearHold()
+   if(e.pointerType!=='touch'||e.button!==0||e.isPrimary===false||!(e.target instanceof HTMLElement)||!ownSurface(e.target)||handledMenu())return
+   // Existing app-specific long-press handlers own their surfaces. Editable
+   // areas keep browser touch selection/caret gestures (no synthetic timer).
+   if(e.target.closest(editableSelector+',a,button,[role=button],#files,.finder-item,.finder-grid,.finder-list,.dock-window,.notes-card,.term-card,.collection-concept-card,.collection-flow-card,.sticky-collection-paper,.selection-terms-action'))return
+   const target=e.target,x=e.clientX,y=e.clientY,id=e.pointerId
+   hold.current={id,x,y,timer:window.setTimeout(()=>{if(hold.current?.id!==id||!target.isConnected||handledMenu())return;hold.current=null;trailing.current=performance.now()+1000;route(target,x,y,true)},550)}
+  }
+  const move=(e:PointerEvent)=>{const h=hold.current;if(h?.id===e.pointerId&&Math.hypot(e.clientX-h.x,e.clientY-h.y)>10)clearHold()}
+  const click=(e:MouseEvent)=>{if(e.detail!==0&&performance.now()<trailing.current){e.preventDefault();e.stopImmediatePropagation();trailing.current=0}}
+  document.addEventListener('pointerdown',trackPointer,true);document.addEventListener('pointerup',trackEnd,true);document.addEventListener('pointercancel',trackEnd,true);document.addEventListener('keydown',trackKeyboard,true)
+  document.addEventListener('contextmenu',context);document.addEventListener('keydown',keys);document.addEventListener('pointerdown',down);document.addEventListener('pointermove',move);document.addEventListener('pointerup',clearHold);document.addEventListener('pointercancel',clearHold);document.addEventListener('click',click,true)
+  return()=>{clearHold();document.removeEventListener('pointerdown',trackPointer,true);document.removeEventListener('pointerup',trackEnd,true);document.removeEventListener('pointercancel',trackEnd,true);document.removeEventListener('keydown',trackKeyboard,true);document.removeEventListener('contextmenu',context);document.removeEventListener('keydown',keys);document.removeEventListener('pointerdown',down);document.removeEventListener('pointermove',move);document.removeEventListener('pointerup',clearHold);document.removeEventListener('pointercancel',clearHold);document.removeEventListener('click',click,true)}
+ },[])
+ useLayoutEffect(()=>{if(!request||!menu.current)return;placeFixedOverlay(menu.current,(r,b)=>({x:request.x,y:request.y+r.height>b.bottom?request.y-r.height:request.y}));menu.current.querySelector<HTMLElement>('button')?.focus({preventScroll:true})},[request])
+ useEffect(()=>{if(!request)return;const outside=(e:PointerEvent)=>{if(e.target instanceof Node&&!menu.current?.contains(e.target)&&!shield.current?.contains(e.target))close(false)};const resize=()=>close(true)
+  const removed=new MutationObserver(()=>{if(!request.anchor.isConnected||request.anchor.closest('[hidden],[inert]')||request.portal instanceof HTMLDialogElement&&!request.portal.open)close(false)})
+  removed.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','inert','open']})
+  document.addEventListener('pointerdown',outside,true);window.addEventListener('resize',resize);return()=>{removed.disconnect();document.removeEventListener('pointerdown',outside,true);window.removeEventListener('resize',resize)}
+ },[request])
+ if(!request||!request.portal.isConnected)return null
+ return createPortal(<><div ref={shield} className="finder-menu-dismiss-shield app-context-shield" aria-hidden="true" onPointerDown={e=>{e.stopPropagation();dismissArmed.current=true;trailing.current=0}} onPointerUp={e=>e.stopPropagation()} onPointerCancel={e=>{e.stopPropagation();if(dismissArmed.current)close(false)}} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();e.preventDefault();if(dismissArmed.current)close(true)}}/>
+ <div ref={menu} className="finder-menu app-context-menu" style={initialOverlayStyle} role="menu" aria-label={request.label} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onKeyDown={e=>{
+  e.stopPropagation();if(e.key==='Escape'||e.key==='Tab'){e.preventDefault();close(true);return}
+  if(!['ArrowUp','ArrowDown','Home','End'].includes(e.key))return;e.preventDefault();const buttons=Array.from(e.currentTarget.querySelectorAll('button')),i=buttons.indexOf(document.activeElement as HTMLButtonElement),n=buttons.length;if(n)buttons[e.key==='Home'?0:e.key==='End'?n-1:e.key==='ArrowDown'?(i+1+n)%n:(i-1+n)%n]?.focus()
+ }}>{request.actions.map(action=><button key={action.label} type="button" role="menuitem" tabIndex={-1} onClick={e=>{e.stopPropagation();if(e.detail!==0&&performance.now()<trailing.current)return;close(false);try{Promise.resolve(action.run()).catch(safeError)}catch(error){safeError(error)}}}>{action.icon}<span>{action.label}</span></button>)}</div></>,request.portal)
+}

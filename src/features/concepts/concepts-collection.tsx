@@ -4,23 +4,26 @@ import {releaseRecoveryReservation} from '../../recovery/notes-recovery'
 import {CollectionExportButton} from '../../shared/collection-export-button'
 import {buildConceptExportRow} from './concept-collection-export'
 import React,{lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState} from 'react'
-import {ArrowLeft,ChevronDown,ChevronRight,Layers,Plus,RotateCw,Edit3,Trash2,Info,Volume2} from 'lucide-react'
+import {ArrowLeft,ChevronDown,ChevronRight,Layers,Plus,RotateCw,Edit3,Trash2,Info,Volume2,Copy,Download,Eye} from 'lucide-react'
 import {B,Rich,modal,prepareStagedAttachment} from '../../shared/common'
-import {fresh,get,kids,norm,title,toast,type Entry} from '../../storage/store'
+import {fresh,get,kids,norm,title,toast,put,transfer,unsaved,type Entry} from '../../storage/store'
 import {COLLECTION_NEW_ITEM} from '../../desktop/collection-routing'
 import {useStudyCollectionRows,useCollectionPager,useManualStudyDraft,type StudyCollectionProps} from '../../shared/collection-study-shared'
 import {pronounceConcept} from '../../shared/concept-assist'
 import {useFlashcardTurn} from '../../shared/flashcard-turn'
+import {useCollectionCardMenu,type CollectionCardAction} from '../../shared/collection-card-menu'
+import {assertSavedStudyCard,exportSavedStudyCard} from '../../shared/individual-study-card-export'
+import {flushAll} from '../../shared/editor/drafts'
 import LazyOutletBoundary from '../../shared/lazy-outlet-boundary'
 const Editor=lazy(()=>import('../../shared/editor/editor'))
 const topicKey=(x:Entry)=>norm(x.label||'')
-function ConceptCard({entry,flash,onEdit,editDisabled=false}:{entry:Entry;flash:boolean;onEdit:()=>void;editDisabled?:boolean}){
+function ConceptCard({entry,flash,onEdit,cardMenu,editDisabled=false}:{entry:Entry;flash:boolean;onEdit:()=>void;editDisabled?:boolean;cardMenu:React.HTMLAttributes<HTMLElement>}){
  const [requested,setTurned]=useState(false)
  const turn=useFlashcardTurn(requested,flash),turned=turn.shown
  useEffect(()=>setTurned(false),[flash,entry.id])
  const memory=<div className="collection-memory"><strong>Memory trick</strong><p>{entry.trick||'No memory trick yet.'}</p></div>
  const details=<>{memory}{entry.answer&&<div><strong>Explanation</strong><p className="collection-prewrap">{entry.answer}</p></div>}{entry.html&&<div className="collection-extra"><strong>Extra details</strong><Rich html={entry.html}/></div>}</>
- return <article className={'collection-concept-card'+(flash?' collection-flash':'')}>
+ return <article data-card-id={entry.id} className={'collection-concept-card'+(flash?' collection-flash':'')} {...cardMenu} tabIndex={0} aria-label={title(entry)+' concept'}>
   <div className="row collection-card-top"><small className="muted">{flash?(turned?'Answer':'Concept'):'Concept'}</small><div className="row">
    {flash&&turned&&(entry.html||entry.answer)&&<B label={'Concept details: '+title(entry)} on={()=>modal('Concept details',<section aria-label="Extra details"><h3>{title(entry)}</h3>{entry.answer&&<p className="collection-prewrap">{entry.answer}</p>}{entry.html&&<Rich html={entry.html}/>}</section>)}><Info/></B>}
    <B label={'Pronounce '+title(entry)} disabled={!entry.name.trim()} on={e=>pronounceConcept(entry.name,e.currentTarget)}><Volume2/></B>
@@ -90,6 +93,27 @@ export function ConceptsCollection({id,childId,onOpenChild,active=true}:StudyCol
  for(const item of pager.visible){const key=topicKey(item),g=groups.get(key);if(g)g.items.push(item);else groups.set(key,{name:item.label?.trim()||'No topic',items:[item]})}
  const add=(name='')=>{if(blockedRecovery)return;topic.current=name;onOpenChild(COLLECTION_NEW_ITEM)}
  const saved=(entry:Entry)=>{closeRecovery();setQuery('');setCollapsed(s=>{const next=new Set(s);next.delete(topicKey(entry));return next});onOpenChild(undefined)}
+ const [actionBusy,setActionBusy]=useState(false),actionRunning=useRef(false),exportAbort=useRef<AbortController|undefined>(undefined)
+ useEffect(()=>()=>exportAbort.current?.abort(),[id,active])
+ const act=async(f:()=>Promise<unknown>)=>{if(actionRunning.current)return;actionRunning.current=true;setActionBusy(true);try{await f()}finally{actionRunning.current=false;setActionBusy(false)}}
+ const assertReady=async(row:Entry)=>{assertSavedStudyCard(id,row);await flushAll();assertSavedStudyCard(id,row);if(unsaved())throw Error('Save or cancel pending changes first.')}
+ const duplicate=(row:Entry)=>act(async()=>{await assertReady(row);await transfer([row.id],id,true,()=>assertSavedStudyCard(id,row));toast('Concept duplicated.')})
+ const trash=(row:Entry)=>{assertSavedStudyCard(id,row);modal('Move concept to Trash?',<p>{title(row)} can be restored from Trash.</p>,'Move to Trash',async()=>{await assertReady(row);await put({...assertSavedStudyCard(id,row),trash:Date.now(),updated:Date.now()});toast('Concept moved to Trash.')},true)}
+ const exportConcept=(row:Entry,format:'pdf'|'png')=>act(async()=>{const controller=new AbortController();exportAbort.current=controller;try{await exportSavedStudyCard(id,row,format,buildConceptExportRow,controller.signal)}finally{if(exportAbort.current===controller)exportAbort.current=undefined}})
+ const actions=(row:Entry):CollectionCardAction[]=>{
+  const disabled=blockedRecovery||actionBusy||!!childId
+  return [
+   {label:'Open details',icon:<Eye/>,disabled,run:()=>{const current=assertSavedStudyCard(id,row);modal('Concept details',<section aria-label="Saved concept details"><h3>{title(current)}</h3>{current.label&&<p><strong>Topic: </strong>{current.label}</p>}<p><strong>Memory Trick: </strong>{current.trick||''}</p>{current.answer&&<p className="collection-prewrap">{current.answer}</p>}{current.html&&<Rich html={current.html}/>}</section>)}},
+   {label:'Edit concept',icon:<Edit3/>,disabled,run:()=>{assertSavedStudyCard(id,row);onOpenChild(row.id)}},
+   {label:'Pronounce',icon:<Volume2/>,disabled:disabled||!row.name.trim(),run:()=>{const current=assertSavedStudyCard(id,row),trigger=document.querySelector<HTMLButtonElement>('[data-card-id="'+CSS.escape(row.id)+'"] button[aria-label^="Pronounce "]');pronounceConcept(current.name,trigger??undefined)}},
+   {label:'Duplicate concept',icon:<Copy/>,disabled,run:()=>duplicate(row)},
+   {label:'Save as PDF',icon:<Download/>,disabled,run:()=>exportConcept(row,'pdf')},
+   {label:'Save as PNG',icon:<Download/>,disabled,run:()=>exportConcept(row,'png')},
+   {label:'Move concept to Trash',icon:<Trash2/>,danger:true,disabled,run:()=>trash(row)}
+  ]
+ }
+ const context=useCollectionCardMenu((row:Entry)=>title(row),actions,active&&!childId)
+
  if(childId&&!blockedRecovery){const child=childId===COLLECTION_NEW_ITEM?undefined:get(childId);if(childId!==COLLECTION_NEW_ITEM&&(!child||child.parentId!==id||child.type!=='concept'||child.trash))return <div className="empty"><b>Concept unavailable</b><B label="Back to concepts" on={()=>onOpenChild(undefined)}>Back</B></div>
   return <ConceptEditor key={id+':'+childId} owner={id} child={child} initialTopic={topic.current} recovered={restoredRoute===childId?restored:undefined} onEditorOpened={recovery.editorOpened} onEditorClosed={closeRecovery} back={()=>{closeRecovery();onOpenChild(undefined)}} saved={saved}/>
  }
@@ -98,7 +122,8 @@ export function ConceptsCollection({id,childId,onOpenChild,active=true}:StudyCol
   <CollectionRecoveryBanner recovery={recovery} onRestore={restoreConcept}/>
   {pendingRestore&&<B label="Cancel recovery opening" on={()=>{closeRecovery();onOpenChild(undefined)}}>Cancel recovery opening</B>}
   <div className="collection-list-controls"><CollectionSearch label="Search concepts" value={query} onChange={setQuery}/><button type="button" aria-label="Flashcard" aria-pressed={flash} className={flash?'pressed':''} onClick={()=>setFlash(f=>!f)}><RotateCw size={16}/> Flashcard {flash?'On':'Off'}</button></div>
-  {searching?<p role="status" className="muted">Searching concepts…</p>:!rows.length?<div className="empty"><Layers/><b>{query.trim()?'No matching concepts':'Save your first concept'}</b><p>{query.trim()?'Try another topic or keyword.':'Use a topic to group related cards, or leave it blank.'}</p></div>:<div className="collection-groups">{[...groups].map(([key,g])=>{const hidden=collapsed.has(key)&&!query.trim();return <section key={key} className="collection-group"><div className="collection-group-header"><button type="button" aria-expanded={!hidden} aria-label={'Toggle topic '+g.name} onClick={()=>setCollapsed(s=>{const n=new Set(s);n.has(key)?n.delete(key):n.add(key);return n})}>{hidden?<ChevronRight size={17}/>:<ChevronDown size={17}/>} <strong>{g.name}</strong><small>{counts.get(key)}</small></button><B label={'Add concept in '+g.name} disabled={blockedRecovery} on={()=>add(key?g.name:'')}><Plus/></B></div>{!hidden&&<div className="collection-card-grid">{g.items.map(entry=><ConceptCard key={entry.id} entry={entry} flash={flash} editDisabled={blockedRecovery} onEdit={()=>{if(!blockedRecovery)onOpenChild(entry.id)}}/>)}</div>}</section>})}</div>}
+  {searching?<p role="status" className="muted">Searching concepts…</p>:!rows.length?<div className="empty"><Layers/><b>{query.trim()?'No matching concepts':'Save your first concept'}</b><p>{query.trim()?'Try another topic or keyword.':'Use a topic to group related cards, or leave it blank.'}</p></div>:<div className="collection-groups">{[...groups].map(([key,g])=>{const hidden=collapsed.has(key)&&!query.trim();return <section key={key} className="collection-group"><div className="collection-group-header"><button type="button" aria-expanded={!hidden} aria-label={'Toggle topic '+g.name} onClick={()=>setCollapsed(s=>{const n=new Set(s);n.has(key)?n.delete(key):n.add(key);return n})}>{hidden?<ChevronRight size={17}/>:<ChevronDown size={17}/>} <strong>{g.name}</strong><small>{counts.get(key)}</small></button><B label={'Add concept in '+g.name} disabled={blockedRecovery} on={()=>add(key?g.name:'')}><Plus/></B></div>{!hidden&&<div className="collection-card-grid">{g.items.map(entry=><ConceptCard key={entry.id} entry={entry} flash={flash} editDisabled={blockedRecovery||actionBusy} cardMenu={context.cardProps(entry)} onEdit={()=>{if(!blockedRecovery)onOpenChild(entry.id)}}/>)}</div>}</section>})}</div>}
+  {context.menu}
   {!searching&&pager.last>0&&<footer className="collection-pagination"><B label="Previous concept page" disabled={!pager.page} on={pager.previous}><ArrowLeft/></B><span>Page {pager.page+1} of {pager.last+1}</span><B label="Next concept page" disabled={pager.page===pager.last} on={pager.next}><ChevronRight/></B></footer>}
  </section>
 }

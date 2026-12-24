@@ -6,7 +6,19 @@ import assert from 'node:assert/strict'
 export async function verifyFlashcardMotion(page,deck,question,answer,phone,options={}){
  const {card=deck.locator('.term-flash'),faceSelector='.term-paper',flipSelector='.term-flip-button',memory='Memory தமிழ்',detailsLabel,concept=false}=options
  const face=card.locator(faceSelector),button=card.locator(flipSelector)
- const settle=async side=>{await card.locator(faceSelector+'[data-side='+side+']').waitFor();await face.evaluate(async el=>{await Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{})))})}
+ // WAAPI completion and the React edge-on side swap can cross different frame
+ // boundaries. Require the requested face, no running animation and a flat
+ // computed transform on two consecutive frames; never merely wait a fixed
+ // duration or inspect only one snapshot of getAnimations().
+ const settle=async side=>{await card.locator(faceSelector+'[data-side='+side+']').waitFor();await face.evaluate(async(el,side)=>{
+  const deadline=performance.now()+3000;let stable=0
+  while(performance.now()<deadline){
+   await new Promise(r=>requestAnimationFrame(r))
+   stable=el.dataset.side===side&&el.getAnimations().length===0&&getComputedStyle(el).transform==='none'?stable+1:0
+   if(stable>=2)return
+  }
+  throw Error('Flashcard did not settle: '+JSON.stringify({side:el.dataset.side,target:side,transform:getComputedStyle(el).transform,animations:el.getAnimations().map(a=>a.playState)}))
+ },side)}
  const rootMotion=await page.evaluate(()=>({setting:document.documentElement.classList.contains('reduce-motion'),data:document.documentElement.dataset.reduceMotion}))
  const osMotion=await page.evaluate(()=>matchMedia('(prefers-reduced-motion: reduce)').matches)
  await page.evaluate(()=>{document.documentElement.classList.remove('reduce-motion');delete document.documentElement.dataset.reduceMotion})
@@ -19,14 +31,22 @@ export async function verifyFlashcardMotion(page,deck,question,answer,phone,opti
   const face=el.querySelector(faceSelector),button=el.querySelector(flipSelector),root=document.documentElement
   if(mode==='setting')root.classList.add('reduce-motion')
   const samples=[],frame=()=>new Promise(r=>requestAnimationFrame(r))
-  const start=performance.now()
+  const start=performance.now(),expected=kind==='rapid'?'question':'answer';let stable=0
   const sample=()=>{
    const style=getComputedStyle(face),matrix=new DOMMatrixReadOnly(style.transform==='none'?undefined:style.transform)
    samples.push({side:face.dataset.side,text:face.textContent,rotated:Math.abs(matrix.m13)>0.03||Math.abs(matrix.m31)>0.03,count:el.querySelectorAll(faceSelector).length,pressed:button.getAttribute('aria-pressed'),width:face.offsetWidth,height:face.offsetHeight,clipped:face.scrollWidth>face.clientWidth+1||face.scrollHeight>face.clientHeight+1,images:el.querySelectorAll('img,figure[data-asset]').length})
   }
   button.click()
   if(kind==='rapid'){await frame();await frame();button.click()}
-  while(performance.now()-start<650){await frame();sample();if(samples.length>2&&performance.now()-start>50&&face.getAnimations().length===0&&((kind==='rapid'&&face.dataset.side==='question')||(kind!=='rapid'&&face.dataset.side==='answer')))break}
+  // The animation's own duration is 320 ms; scheduling between its two
+  // halves can be delayed by a busy renderer/test host. Observe real
+  // completion, with a finite watchdog rather than a fixed 650 ms cutoff.
+  while(performance.now()-start<3000){
+   await frame();sample()
+   stable=face.dataset.side===expected&&face.getAnimations().length===0&&getComputedStyle(face).transform==='none'?stable+1:0
+   if(samples.length>2&&performance.now()-start>50&&stable>=2)break
+  }
+  if(stable<2)throw Error('Flashcard animation did not finish: '+JSON.stringify({expected,side:face.dataset.side,elapsed:performance.now()-start,transform:getComputedStyle(face).transform,animations:face.getAnimations().map(a=>a.playState)}))
   const final={side:face.dataset.side,transform:getComputedStyle(face).transform,focused:document.activeElement===button,pressed:button.getAttribute('aria-pressed')}
   if(mode==='setting')root.classList.remove('reduce-motion')
   return {samples,final}
