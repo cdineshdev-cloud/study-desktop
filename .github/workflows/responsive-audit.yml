@@ -8,11 +8,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - widths: "320,360,375,390"
-          - widths: "414,430,600,768"
-          - widths: "820,1024,1280"
-          - widths: "1440,1920,2560"
+        browser: [chromium, firefox, webkit]
+        widths: ["320,360,375,390", "414,430,600,768", "820,1024,1280", "1440,1920,2560"]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -25,9 +22,10 @@ jobs:
       - run: npm ci
       - run: npm ci --prefix qa/browser
       - run: npm run build
-      - run: qa/browser/node_modules/.bin/playwright install --with-deps chromium
-      - name: Synthetic responsive smoke (actual Chromium)
+      - run: qa/browser/node_modules/.bin/playwright install --with-deps "${{ matrix.browser }}"
+      - name: Synthetic responsive smoke (actual ${{ matrix.browser }})
         env:
           STUDY_PLAYWRIGHT_MODULE: ${{ github.workspace }}/qa/browser/node_modules/playwright
+          STUDY_RESPONSIVE_ENGINE: ${{ matrix.browser }}
           STUDY_RESPONSIVE_WIDTHS: ${{ matrix.widths }}
         run: node tests/browser/responsive-audit.mjs dist

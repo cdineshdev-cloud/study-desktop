@@ -7,6 +7,7 @@ on:
       - 'src/**'
       - 'public/**'
       - 'tests/browser/browser-matrix-smoke.mjs'
+      - 'tests/browser/desktop-touch-activation.mjs'
       - 'qa/browser/**'
       - 'package*.json'
       - 'build.mjs'
@@ -37,3 +38,10 @@ jobs:
           STUDY_PLAYWRIGHT_MODULE: ${{ github.workspace }}/qa/browser/node_modules/playwright
           STUDY_BROWSER_ENGINES: ${{ matrix.browser }}
         run: node tests/browser/browser-matrix-smoke.mjs dist
+      - name: Native trusted tablet touch activation and fresh gestures
+        if: ${{ !cancelled() && (matrix.browser == 'chromium' || matrix.browser == 'webkit') }}
+        timeout-minutes: 3
+        env:
+          STUDY_PLAYWRIGHT_MODULE: ${{ github.workspace }}/qa/browser/node_modules/playwright
+          STUDY_TOUCH_ENGINE: ${{ matrix.browser }}
+        run: node tests/browser/desktop-touch-activation.mjs dist
