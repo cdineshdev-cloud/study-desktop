@@ -3906,7 +3906,7 @@ dialog.app-group-popover{width:min(430px,calc(100vw - 24px - var(--safe-left) - 
 .island-idle-toggle[aria-checked=true] .island-idle-switch{background:var(--island-accent)}
 .island-idle-toggle[aria-checked=true] .island-idle-switch::before{left:16px;background:var(--island-on-accent)}
 @media(forced-colors:active){
- .dynamic-island.idle:not(.expanded) .island-pill>.island-idle-cat{color:Canvas;--island-cat-pupil:CanvasText}
+ .dynamic-island.idle:not(.expanded) .island-pill>.island-idle-cat{color:CanvasText;--island-cat-pupil:Canvas}
  .island-idle-toggle-state{color:ButtonText}.island-idle-switch{border-color:ButtonText;background:ButtonFace}
  .island-idle-switch::before{background:ButtonText}.island-idle-toggle[aria-checked=true] .island-idle-switch{background:Highlight}.island-idle-toggle[aria-checked=true] .island-idle-switch::before{background:HighlightText}
 }

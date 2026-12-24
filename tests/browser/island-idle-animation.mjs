@@ -76,6 +76,17 @@ try{
  await page.emulateMedia({reducedMotion:'reduce'})
  await page.waitForFunction(()=>document.querySelector('.island-idle-cat')?.dataset.motion==='paused')
  await page.waitForTimeout(4500);assert.equal(await face.getAttribute('data-expression'),'calm');assert.equal(await face.evaluate(e=>e.getAnimations({subtree:true}).length),0)
+ // Respect the OS forced palette, keeping the *filled* cat silhouette,
+ // its eyes/nose and inner/outer whisker details visible in both polarities.
+ const catPaint=()=>face.evaluate(c=>{const style=e=>getComputedStyle(e),p=c.closest('button'),outer=c.querySelector('path'),eye=c.querySelector('.island-cat-pupil path'),nose=c.querySelector('path[d^="M21.8 21.5"]'),whiskers=[...c.querySelectorAll(':scope>path[d^="M2.5 22"]')],actual=style(p),pseudo=getComputedStyle(p,'::before');return {head:style(outer).fill,eyes:style(eye).fill,nose:style(nose).fill,outerWhisker:style(whiskers[0]).stroke,innerWhisker:style(whiskers[1]).stroke,pill:pseudo.content==='none'||pseudo.content==='normal'?actual.backgroundColor:pseudo.backgroundColor,forcedAdjust:style(c).forcedColorAdjust}})
+ const luminance=v=>{const rgb=v.startsWith('color(srgb')?v.match(/(?:\d*\.)?\d+/g).slice(-3).map(Number):v.match(/\d+/g).slice(0,3).map(n=>Number(n)/255);return rgb.map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0)}
+ const ratio=(a,b)=>{const x=luminance(a),y=luminance(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05)}
+ const ordinary=await catPaint()
+ for(const colorScheme of ['dark','light']){
+  await page.emulateMedia({forcedColors:'active',colorScheme,reducedMotion:'reduce'});await page.waitForFunction(()=>matchMedia('(forced-colors:active)').matches&&document.querySelector('.island-idle-cat')?.dataset.motion==='paused')
+  const paint=await catPaint(),ratios=[ratio(paint.head,paint.pill),ratio(paint.eyes,paint.head),ratio(paint.nose,paint.head),ratio(paint.outerWhisker,paint.pill),ratio(paint.innerWhisker,paint.head)];assert.ok(Math.min(...ratios)>=3&&paint.forcedAdjust!=='none','Forced-color cat paint '+JSON.stringify({colorScheme,paint,ratios}));assert.equal(await face.evaluate(e=>e.getAnimations({subtree:true}).length),0);await snap(page,'idle-forced-'+colorScheme);console.log('IDLE_FORCED_COLOR '+JSON.stringify({colorScheme,paint,ratios}))
+ }
+ await page.emulateMedia({forcedColors:'none',colorScheme:'light',reducedMotion:'reduce'});assert.deepEqual(await catPaint(),ordinary,'Normal palette must remain unchanged')
  await page.emulateMedia({reducedMotion:'no-preference'})
  // Headless pages may never actually background; explicitly simulate only
  // the browser visibility signal, not application mood/timer state.
