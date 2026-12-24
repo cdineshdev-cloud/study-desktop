@@ -76,14 +76,15 @@ try{
   const readerFont=await win.locator('.notes-reader-body .rich').evaluate(el=>parseFloat(getComputedStyle(el).fontSize))
   assert.equal(readerFont,geo.body.font)
   const readerGeo=await win.evaluate(w=>{
-   const box=s=>{const el=w.querySelector(s),r=el.getBoundingClientRect(),style=getComputedStyle(el);return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,font:parseFloat(style.fontSize),align:style.textAlign,text:el.textContent}}
-   return {heading:box('.notes-reader-heading'),title:box('.notes-reader-heading>h1'),meta:box('.notes-reader-heading>.notes-meta'),disclosure:box('.notes-reader-disclosure'),body:box('.notes-reader-body>.rich'),actions:box('.notes-detail-toolbar')}
+   const box=s=>{const el=w.querySelector(s),r=el.getBoundingClientRect(),style=getComputedStyle(el);return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,font:parseFloat(style.fontSize),align:style.textAlign,justify:style.justifyContent,text:el.textContent}}
+   return {heading:box('.notes-reader-heading'),title:box('.notes-reader-heading>h1'),meta:box('.notes-reader-heading>.notes-meta'),body:box('.notes-reader-body>.rich'),actions:box('.notes-detail-toolbar')}
   })
-  assert.ok(readerGeo.title.font<=18&&readerGeo.title.align==='start'&&readerGeo.title.text==='QA note',JSON.stringify(readerGeo))
-  assert.ok(Math.abs(readerGeo.title.left-readerGeo.heading.left)<=1&&readerGeo.title.right<=readerGeo.disclosure.left&&readerGeo.meta.top>=readerGeo.title.bottom-1&&readerGeo.heading.height<=64,JSON.stringify(readerGeo))
-  assert.ok(readerGeo.heading.top-readerGeo.actions.bottom<=8&&readerGeo.body.top-readerGeo.heading.bottom<=3&&readerGeo.disclosure.width>=43.9&&readerGeo.disclosure.height>=43.9,JSON.stringify(readerGeo))
-  const collapse=btn(win,'Hide note content');await collapse.focus();await collapse.press('Enter');await win.locator('.notes-reader-body').waitFor({state:'hidden'});assert.equal(await win.locator('.notes-reader-heading h1').innerText(),'QA note')
-  await btn(win,'Show note content').press('Space');await win.locator('.notes-reader-body .rich').waitFor()
+  assert.ok(readerGeo.title.font<=18&&readerGeo.title.align==='center'&&readerGeo.meta.justify==='center'&&readerGeo.title.text==='QA note',JSON.stringify(readerGeo))
+  assert.ok(Math.abs(readerGeo.title.left-readerGeo.heading.left)<=1&&Math.abs(readerGeo.title.right-readerGeo.heading.right)<=1&&readerGeo.meta.top>=readerGeo.title.bottom-1&&readerGeo.heading.height<=64,JSON.stringify(readerGeo))
+  assert.ok(readerGeo.heading.top-readerGeo.actions.bottom<=8&&readerGeo.body.top-readerGeo.heading.bottom<=3,JSON.stringify(readerGeo))
+  assert.equal(await win.locator('.notes-reader-heading button').count(),0);assert.equal(await win.locator('.notes-reader-disclosure').count(),0)
+  await win.locator('.notes-reader-heading h1').click();assert.equal(await win.locator('.notes-reader-heading h1').innerText(),'QA note')
+  await win.locator('.notes-reader-body .rich').waitFor();assert.ok(await win.locator('.notes-reader-body').isVisible())
   assert.ok(await btn(win,'Print / Save as PDF').isEnabled()&&await btn(win,'Save note as PNG').isEnabled());assert.ok(await win.getByRole('region',{name:'Linked sticky notes'}).isVisible())
   console.log('PASS_NOTES_COMPACT_READER '+JSON.stringify({viewport:v,readerGeo}))
   await page.screenshot({path:join(dir,'notes-reader-'+v.width+'.png')})

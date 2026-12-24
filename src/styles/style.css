@@ -1560,7 +1560,6 @@ dialog[data-operation-dialog] .operation-dialog-header:has(.dialog-operation-isl
 .editor-tools .editor-hd-choice small{font-size:.7rem;font-weight:700;color:inherit}
 .editor-tools .editor-hd-choice:disabled{color:var(--sub);cursor:not-allowed}
 
-.notes-reader-disclosure{display:flex;align-items:baseline;gap:8px;width:100%;text-align:start;color:inherit;font:inherit;border:0;background:transparent;padding:0;overflow-wrap:anywhere}.notes-reader-disclosure>span{flex:none;font-size:.8em}.notes-reader-disclosure:focus-visible{outline:2px solid currentColor;outline-offset:3px}
 
 .sticky-destination-suggestion{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.sticky-destination-suggestion small{overflow-wrap:anywhere;flex:1;min-width:120px}.sticky-destination-suggestion button{min-height:32px}.notes-linked-destination,.sticky-linked-destination{display:flex;align-items:center;gap:4px;font-size:.75rem;overflow-wrap:anywhere;margin-top:5px}.notes-linked-destination{color:#574522}.sticky-linked-destination{color:var(--sub)}.notes-linked-destination svg,.sticky-linked-destination svg{flex:none}@media(max-width:650px),(pointer:coarse){.sticky-destination-suggestion button{min-height:44px}}
 
@@ -2273,10 +2272,6 @@ dialog.wallpaper-dialog .appearance-wallpapers{border-top:1px solid var(--line);
  line-height:1.24;letter-spacing:-.025em;
  margin:18px 0 8px;color:var(--ink);
 }
-.notes-reader-disclosure>span{
- opacity:.45;font-size:.7em;transition:opacity .15s;
-}
-.notes-reader-disclosure:is(:hover,:focus-visible)>span{opacity:.95}
 .notes-reading>.notes-meta{
  font-size:.82rem;color:var(--sub);opacity:1;
  margin:0 0 22px;padding-bottom:14px;
@@ -2946,30 +2941,19 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
 @media(pointer:coarse),(max-width:650px){.finder-tab>button{min-height:44px}.finder-tab>.finder-tab-close{min-width:44px}.finder-tab>button[role=tab]{min-width:44px}}
 
 
-/* Saved note reading chrome stays quiet: a compact, left-aligned document
-   identity and a separate optional body visibility control. Authored headings,
-   reading scale, NoteCard list, and manual writing canvas remain unchanged. */
+/* Saved note title is compact and centered, not an interactive collapse
+   control. Authored headings, reading scale, list and writing canvas stay intact. */
 .notes-collection .notes-reading>.notes-detail-toolbar{margin-bottom:5px;padding-block-end:6px}
 .notes-collection .notes-reading>.notes-reader-heading{
- display:grid;grid-template-columns:minmax(0,1fr) auto;
- grid-template-rows:auto auto;column-gap:8px;row-gap:2px;
- padding-block:4px 5px;min-width:0;align-items:center
+ display:flex;flex-direction:column;align-items:center;gap:3px;
+ padding-block:4px 5px;min-width:0
 }
 .notes-collection .notes-reading>.notes-reader-heading>h1{
- grid-column:1;grid-row:1;margin:0;min-width:0;overflow-wrap:anywhere;
- font-size:1.06rem;line-height:1.35;font-weight:650;letter-spacing:0;text-align:start
+ width:100%;margin:0;min-width:0;overflow-wrap:anywhere;
+ font-size:1.06rem;line-height:1.35;font-weight:650;letter-spacing:0;text-align:center
 }
 .notes-collection .notes-reading>.notes-reader-heading>.notes-meta{
- grid-column:1;grid-row:2;margin:0;min-width:0;gap:4px 9px;
+ margin:0;min-width:0;gap:4px 9px;justify-content:center;text-align:center;
  font-size:.76rem;line-height:1.35;color:var(--sub);opacity:1
 }
-.notes-collection .notes-reading>.notes-reader-heading>.notes-reader-disclosure{
- grid-column:2;grid-row:1 / span 2;display:grid;place-items:center;align-self:center;
- width:32px;height:32px;min-width:32px;min-height:32px;padding:6px;
- color:var(--sub);border-radius:8px;background:transparent
-}
-.notes-collection .notes-reading>.notes-reader-heading>.notes-reader-disclosure:hover{background:var(--soft);color:var(--ink)}
 .notes-collection .notes-reading>.notes-reader-body>.rich{padding-block-start:4px}
-@media(max-width:650px),(pointer:coarse){
- .notes-collection .notes-reading>.notes-reader-heading>.notes-reader-disclosure{width:44px;height:44px;min-width:44px;min-height:44px}
-}

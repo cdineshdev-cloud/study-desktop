@@ -4,7 +4,7 @@ import {saveCollectionItemWithProgress} from '../../shared/manual-save-progress'
 import {CollectionExportButton} from '../../shared/collection-export-button'
 import type {CollectionExportBuilder} from '../../shared/collection-export'
 import React,{lazy,Suspense,useCallback,useEffect,useId,useMemo,useRef,useState} from 'react'
-import {ArrowLeft,Download,FileText,Paperclip,Pencil,Plus,Search,Trash2,StickyNote as StickyIcon,ExternalLink,Link2,Eye,EyeOff} from 'lucide-react'
+import {ArrowLeft,Download,FileText,Paperclip,Pencil,Plus,Search,Trash2,StickyNote as StickyIcon,ExternalLink,Link2} from 'lucide-react'
 import {B,Rich,prepareStagedAttachment,rasterMime} from '../../shared/common'
 import {type Asset,type Entry,db,fresh,get,kids,chain,linkedStickyRows,clean,stickyNoteMarker,STICKY_LABEL,markDraftPending,markDraftSaved,match,norm,patch,title,toast,trashed,type StudyChange} from '../../storage/store'
 import LazyOutletBoundary from '../../shared/lazy-outlet-boundary'
@@ -100,15 +100,15 @@ export default function NotesCollection({id,childId,onOpenChild,onOpenFile,activ
  const bindEditorSnapshot=(read:(()=>string)|undefined)=>{readHtml.current=read;if(read&&normalizedInitial.current===undefined)normalizedInitial.current=read()}
 
  const editorReady=(value:boolean)=>{readyRef.current=value;setReady(value)}
- const [exportStatus,setExportStatus]=useState(''),[exportBusy,setExportBusy]=useState(false),[linkedLimit,setLinkedLimit]=useState(24),[linkDialogBusy,setLinkDialogBusy]=useState(false),[expanded,setExpanded]=useState(true)
+ const [exportStatus,setExportStatus]=useState(''),[exportBusy,setExportBusy]=useState(false),[linkedLimit,setLinkedLimit]=useState(24),[linkDialogBusy,setLinkDialogBusy]=useState(false)
  const [readingScale,setReadingScale]=useState<'compact'|'comfortable'|'large'>(()=>{try{const v=localStorage.getItem('study-reading-scale');return v==='compact'||v==='large'?v:'comfortable'}catch{return 'comfortable'}})
  const changeReadingScale=(next:'compact'|'comfortable'|'large')=>{setReadingScale(next);try{localStorage.setItem('study-reading-scale',next)}catch{}}
  const exporting=useRef(false),live=useRef(true),selectedRef=useRef(childId);selectedRef.current=childId
  useEffect(()=>{live.current=true;return()=>{live.current=false}},[])
- useEffect(()=>{setExportStatus('');setLinkedLimit(24);setExpanded(true)},[childId])
+ useEffect(()=>{setExportStatus('');setLinkedLimit(24)},[childId])
  async function exportNote(row:Entry,kind:'pdf'|'png'){
   if(exporting.current)return
-  exporting.current=true;setExpanded(true);setExportBusy(true);setExportStatus('')
+  exporting.current=true;setExportBusy(true);setExportStatus('')
   const linked=linkedStickyRows(row.id)
   const current=()=>{const actual=linkedStickyRows(row.id);return live.current&&selectedRef.current===row.id&&get(row.id)===row&&!trashed(row.id)&&actual.length===linked.length&&actual.every((x,i)=>x===linked[i])}
   try{const mod=await import('./note-export');if(!current())return
@@ -273,8 +273,8 @@ export default function NotesCollection({id,childId,onOpenChild,onOpenFile,activ
    <p className="notes-meta" role="status">{attachmentBusy?'Preparing attachment locally…':saving?'Saving locally…':'Changes are kept only when you select Save.'}</p>
   </div>:selected?<article className="notes-reading" data-reading-scale={readingScale}>
    <header className="notes-detail-toolbar"><B label="All notes" on={()=>{setError('');onOpenChild(undefined)}}><ArrowLeft size={16}/> All notes</B><div className="row"><div className="reading-scale-group" role="group" aria-label="Reading text size"><button type="button" aria-label="Compact reading text" aria-pressed={readingScale==='compact'} onClick={()=>changeReadingScale('compact')}>A−</button><button type="button" aria-label="Standard reading text" aria-pressed={readingScale==='comfortable'} onClick={()=>changeReadingScale('comfortable')}>A</button><button type="button" aria-label="Large reading text" aria-pressed={readingScale==='large'} onClick={()=>changeReadingScale('large')}>A+</button></div><CollectionExportButton ownerId={id} buildRow={buildNotesExportRow} individualNotes/><B label="Print / Save as PDF" disabled={exportBusy} on={()=>void exportNote(selected,'pdf')}><Download size={15}/> PDF</B><B label="Save note as PNG" disabled={exportBusy} on={()=>void exportNote(selected,'png')}><Download size={15}/> PNG</B><B label="Edit note" disabled={!recoveryReady||!!offer||recoveryBusy} on={()=>start(selected)}><Pencil size={15}/> Edit</B><B label="Move note to Trash" disabled={saving} on={()=>void remove(selected)}><Trash2 size={15}/></B></div></header>
-   <div className="notes-page-heading notes-reader-heading"><h1>{title(selected)}</h1><div className="notes-meta"><NoteDate updated={selected.updated}/>{selected.label&&<span>{selected.label}</span>}</div><button type="button" className="notes-reader-disclosure" aria-expanded={expanded} aria-controls={listId+'-body'} aria-label={expanded?'Hide note content':'Show note content'} title={expanded?'Hide note content':'Show note content'} onClick={()=>setExpanded(v=>!v)}>{expanded?<EyeOff size={16} aria-hidden="true"/>:<Eye size={16} aria-hidden="true"/>}</button></div>
-   {exportBusy||exportStatus?<p className="notes-meta" role="status">{exportBusy?'Preparing local export…':exportStatus}</p>:null}<div className="notes-reader-body" id={listId+'-body'} hidden={!expanded}>{active&&expanded&&<Rich html={selected.html??''}/>}</div>
+   <div className="notes-page-heading notes-reader-heading"><h1>{title(selected)}</h1><div className="notes-meta"><NoteDate updated={selected.updated}/>{selected.label&&<span>{selected.label}</span>}</div></div>
+   {exportBusy||exportStatus?<p className="notes-meta" role="status">{exportBusy?'Preparing local export…':exportStatus}</p>:null}<div className="notes-reader-body" id={listId+'-body'}>{active&&<Rich html={selected.html??''}/>}</div>
    {active&&<section className="notes-linked-stickies" aria-label="Linked sticky notes"><div className="row notes-linked-heading"><h2>Linked Sticky Notes ({linked.length})</h2><B label="Add sticky (linked to this note)" disabled={linkDialogBusy||!recoveryReady||!!offer||recoveryBusy||!!editing} on={()=>addLinked(selected)}><StickyIcon size={15}/>Add sticky</B></div>
     {linked.length>0&&<div className="notes-linked-grid">{linked.slice(0,linkedLimit).map(x=><article className="notes-linked-paper" data-colour={x.color||'yellow'} key={x.id}>{showPaperTitle(x)&&<strong>{title(x)}</strong>}<Rich html={x.html||''}/><small className="notes-linked-destination" title={displayPath(x.parentId)}><Link2 size={13} aria-hidden="true"/> Linked · {displayPath(x.parentId)}</small><B label={'Open linked sticky '+title(x)} disabled={!onOpenFile} on={()=>onOpenFile?.(x.id)}><ExternalLink size={14}/>Open sticky</B></article>)}</div>}
     {linked.length>linkedLimit&&<B label="Show more linked stickies" on={()=>setLinkedLimit(n=>n+24)}>Show more</B>}
