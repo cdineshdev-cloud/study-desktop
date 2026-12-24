@@ -120,6 +120,9 @@ try{
   const action=nestedTile.parentElement.querySelector('.file-actions')
   const dispatch=(target,type,id,x=50,y=90)=>{const ev=new MouseEvent(type,{bubbles:true,cancelable:true,clientX:x,clientY:y,button:0,detail:type==='click'?1:0});Object.defineProperties(ev,{pointerType:{value:'touch'},pointerId:{value:id},isPrimary:{value:true}});target.dispatchEvent(ev)}
   action.click();await until(()=>document.querySelector('.finder-menu'),'first menu')
+  const grid=nestedTile.closest('.finder-grid'),commands=await until(()=>active()?.querySelector('.finder-selection'),'selected commands')
+  assert.ok(grid.compareDocumentPosition(commands)&Node.DOCUMENT_POSITION_FOLLOWING,'Nested selected actions must follow the file viewport in DOM order, not shift its start')
+  assert.equal(commands.querySelector('[aria-label="Selected item actions"]').textContent,'Actions')
   const shield=document.querySelector('.finder-menu-dismiss-shield')
   dispatch(shield,'pointerdown',14);dispatch(shield,'pointerup',14);dispatch(shield,'click',14)
   await until(()=>!document.querySelector('.finder-menu'),'outside dismissal')

@@ -264,7 +264,7 @@ try{
  await measure(btn(win,'Cancel flowchart edit'),'Flowchart Cancel before pointer interaction');await btn(win,'Cancel flowchart edit').click();await btn(win,'Edit flowchart').waitFor();await close(win)
 
  win=await open('stickies','QA Stickies.sticky','Sticky File');await btn(win,'Edit sticky: QA sticky').click()
- await checks('Sticky editor',[['Sticky title',win.getByRole('textbox',{name:'Sticky title'}),{font:true}],['Sticky Bold',btn(win,'Bold')],['Sticky Underline',btn(win,'Underline')],['Sticky yellow',btn(win,'yellow sticky colour')],['Save sticky',btn(win,'Save sticky')],['Cancel sticky',btn(win,'Cancel sticky')]],{win})
+ await checks('Sticky editor',[['Sticky title',win.getByRole('textbox',{name:'Sticky title'}),{font:true}],['Sticky Bold',btn(win,'Bold')],['Sticky Underline',btn(win,'Underline')],['Sticky yellow',btn(win,'yellow sticky colour')],['Save sticky',btn(win,'Save sticky')],['Cancel sticky',btn(win,'Cancel sticky')],...await richControls(win)],{win})
  await btn(win,'Cancel sticky').click();await close(win)
 
  assert.deepEqual(errors,[]);assert.deepEqual(offsite,[]);assert.equal(results.length,20)

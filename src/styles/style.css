@@ -2639,6 +2639,38 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
  .finder-window>footer{grid-column:1/-1;grid-row:8}
 }
 
+/* Selecting a nested file must not move its hit target. The selection
+   commands follow the file viewport in DOM and visual order; the viewport
+   may become shorter, but its top and file geometry remain stable. Keep
+   desktop Home and the intentionally separate favourites filter unchanged. */
+.finder-window>.scroll{scrollbar-gutter:stable}
+@media(min-width:651px) and (pointer:fine){
+ .window .finder-window.panel{grid-template-rows:auto auto minmax(0,1fr) auto auto auto auto}
+ .finder-window>.finder-favourites{grid-row:2}
+ .finder-window>.scroll{grid-row:3}
+ .finder-window>.finder-selection-actions{grid-row:4}
+}
+@media(max-width:650px),(max-height:480px) and (pointer:coarse),(min-width:651px) and (min-height:481px) and (pointer:coarse){
+ .window .finder-window.panel{grid-template-rows:auto auto auto minmax(0,1fr) auto auto auto auto}
+ .finder-window>.finder-favourites{grid-row:3}
+ .finder-window>.scroll{grid-row:4}
+ .finder-window>.finder-selection-actions{grid-row:5}
+ .finder-window>.finder-selection-actions{border-top:1px solid var(--line);border-bottom:0}
+}
+@media(max-height:330px) and (pointer:coarse){
+ .window .finder-window.panel{grid-template-rows:auto auto auto minmax(88px,1fr) auto auto auto auto}
+}
+@media(max-width:650px) and (min-height:331px),(min-height:331px) and (max-height:480px) and (pointer:coarse){
+ /* A newly visible selection command row needs its own clearance; do not
+    place the floating activity capsule over its real action controls. */
+ #root:has(.window.active:not([hidden]) .finder-window>.finder-selection-actions) .dynamic-island{
+  --island-bottom:calc(208px + var(--safe-bottom))
+ }
+ #root:has(.window.active:not([hidden]) .finder-window>.finder-selection-actions):has(#dock:not([hidden])) .dynamic-island{
+  --island-bottom:calc(max(208px,var(--island-dock-height,58px) + 16px) + var(--safe-bottom))
+ }
+}
+
 /* A meaningful collection suffix stays indivisible; truncation affects
    only the stem. Home's fixed slots and the list remain one line. */
 #desktop #files .file-tile>.file-name-with-extension,

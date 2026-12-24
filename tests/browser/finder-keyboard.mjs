@@ -208,11 +208,22 @@ async function nativeGridActionHitTest(page,scope,touch,phone){
  assert.ok(bounds.tileBottom<=bounds.top+1,'grid overflow must not cover the file open button')
  assert.equal(bounds.opacity,1,'grid action is visibly available without focusing');assert.notEqual(bounds.pointerEvents,'none')
  const edge={x:bounds.right-2,y:bounds.bottom-2}
+ const snapshot=()=>scope.locator('.finder-grid').evaluate((grid,point)=>{
+  const rect=el=>{if(!el)return null;const r=el.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}}
+  const pane=grid.parentElement,act=pane.querySelector('[aria-label="Actions for Finder QA Beta"]'),selection=pane.querySelector('.finder-selection-actions'),hit=document.elementFromPoint(point.x,point.y)
+  return {action:rect(act),tiles:[...grid.querySelectorAll('.file-tile')].map(rect),grid:rect(grid),selection:rect(selection),selectionAfterGrid:!!selection&&!!(grid.compareDocumentPosition(selection)&Node.DOCUMENT_POSITION_FOLLOWING),scroll:{top:grid.scrollTop,left:grid.scrollLeft,clientWidth:grid.clientWidth,clientHeight:grid.clientHeight,scrollWidth:grid.scrollWidth,scrollHeight:grid.scrollHeight},pane:{top:pane.scrollTop,left:pane.scrollLeft},viewport:{x:window.scrollX,y:window.scrollY,width:innerWidth,height:innerHeight},active:document.activeElement?.getAttribute('aria-label')||document.activeElement?.textContent?.slice(0,40),hit:{tag:hit?.tagName,cls:typeof hit?.className==='string'?hit.className:hit?.getAttribute('class'),button:hit?.closest('button')?.getAttribute('aria-label')},shield:!!document.querySelector('.finder-menu-dismiss-shield')}
+ },edge)
+ const absoluteBefore=await snapshot()
  assert.ok(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest('.file-actions')?.getAttribute('aria-label')==='Actions for Finder QA Beta',edge),'grid action edge must hit the overflow button')
  await tapAt(edge.x,edge.y)
  const menu=await wait(page.getByRole('menu',{name:'File actions'}))
  assert.equal(await scope.getAttribute('data-entry-id'),parentId,'grid overflow must never navigate to the folder')
  assert.deepEqual(await relativeGeometry(),before,'selection cannot change relative file tile positions/sizes')
+ const openLayout=await snapshot()
+ console.log('FINDER_MENU_GEOMETRY_OPEN '+JSON.stringify({viewport:page.viewportSize(),before:absoluteBefore,open:openLayout}))
+ assert.deepEqual(openLayout.action,absoluteBefore.action,'menu selection must preserve absolute grid overflow bounds')
+ assert.deepEqual(openLayout.tiles,absoluteBefore.tiles,'menu selection must preserve absolute file tile bounds')
+ if(touch)assert.ok(openLayout.selection?.h>=44&&openLayout.selectionAfterGrid,'Selection commands retain 44px height after the file viewport')
  for(const name of ['Rename','Copy','Cut','Duplicate','Move to Trash'])assert.ok(await menu.getByRole('menuitem',{name,exact:true}).isVisible(),name+' missing from grid item menu')
  assert.equal(await alpha.getAttribute('aria-pressed'),'false');assert.equal(await beta.getAttribute('aria-pressed'),'true')
  if(touch){
@@ -229,6 +240,12 @@ async function nativeGridActionHitTest(page,scope,touch,phone){
   await tapAt(outside.x,outside.y);await menu.waitFor({state:'hidden'})
   assert.equal(await scope.getAttribute('data-entry-id'),parentId,'dismissal must not open the underlying sibling')
   assert.equal(await alpha.getAttribute('aria-pressed'),'false','dismissal must not select the underlying sibling')
+  const dismissedLayout=await snapshot()
+  console.log('FINDER_MENU_GEOMETRY_DISMISSED '+JSON.stringify({viewport:page.viewportSize(),before:absoluteBefore,open:openLayout,dismissed:dismissedLayout}))
+  assert.deepEqual(dismissedLayout.action,absoluteBefore.action,'dismissal must preserve absolute overflow bounds')
+  assert.deepEqual(dismissedLayout.tiles,absoluteBefore.tiles,'dismissal must preserve absolute file tile bounds')
+  assert.equal(dismissedLayout.scroll.top,absoluteBefore.scroll.top,'dismissal must not scroll the file viewport')
+  assert.equal(dismissedLayout.pane.top,absoluteBefore.pane.top,'dismissal must not scroll the Finder pane')
   assert.ok(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest('.file-actions')?.getAttribute('aria-label')==='Actions for Finder QA Beta',edge),'dismissal must preserve the same live grid overflow hit target')
   await tapAt(edge.x,edge.y);await menu.waitFor({state:'visible'})
  }
