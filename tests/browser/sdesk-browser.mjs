@@ -1,4 +1,4 @@
-import {openDesktopActions} from '../desktop-actions-helper.mjs'
+import {closeSettingsWindow,openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 import {legacyCommitted,saveLegacyDraft} from './manual-legacy-save.mjs'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
@@ -183,11 +183,11 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  assert.ok(before.entries.some(e=>e.name===note&&e.html.includes(noteText)));assert.ok(before.entries.some(e=>e.type==='card'&&e.name===question&&e.answer===answer))
  assert.ok(before.entries.some(e=>e.name===name&&e.html.includes(original.id)));const smartStored=before.assets.find(a=>a.name===smartName);assert.ok(smartStored&&smartStored.mime==='image/webp'&&smartStored.size===proof.bytes);assert.ok(before.entries.some(e=>e.name===name&&e.html.includes(smartStored.id)))
  const openBackup=async()=>{
-  await openDesktopActions(page);await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click()
+  await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
   const dlg=page.locator('dialog[open]').last()
   await wait(dlg.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}));return dlg
  }
- const closeBackup=async dlg=>{await click(dlg,'Close dialog');await dlg.waitFor({state:'hidden'})}
+ const closeBackup=async dlg=>{await click(dlg,'Close dialog');await dlg.waitFor({state:'hidden'});await closeSettingsWindow(page)}
  // Disable ONLY native save picker in this isolated page. Never disable workers or integrity checks.
  await page.evaluate(()=>Object.defineProperty(window,'showSaveFilePicker',{value:undefined,configurable:true}))
  const workerURLs=[],observe=w=>workerURLs.push(w.url())

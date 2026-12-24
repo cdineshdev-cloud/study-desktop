@@ -1,4 +1,4 @@
-import {openDesktopActions} from '../desktop-actions-helper.mjs'
+import {openNewFiles,openDesktopActions} from '../desktop-actions-helper.mjs'
 /** Actual desktop Chromium visual geometry & interaction gate. Optional PNGs
  * are synthetic UI screenshots, never user content. No proprietary artwork. */
 import assert from 'node:assert/strict'
@@ -14,32 +14,37 @@ await new Promise((ok,bad)=>server.listen(0,'127.0.0.1',ok).once('error',bad));c
 const errors=[];let browser,context
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true}),active=p=>p.locator('.window.active:not([hidden])')
 async function activeNamed(page,name){await page.waitForFunction(n=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')===n,name);const key=await active(page).getAttribute('data-win');return page.locator('[data-win='+JSON.stringify(key)+']')}
-async function create(page,scope,type,name,label){if(scope===page)await openDesktopActions(page);else await btn(scope,'Create item').click();await page.getByRole('menuitem',{name:'New '+type,exact:true}).click();const d=page.locator('dialog[open]');await d.locator('input[name=name]').fill(name);if(label)await d.locator('select[name=label]').selectOption(label);await d.getByRole('button',{name:'Create',exact:true}).click();await d.waitFor({state:'hidden'})}
+async function create(page,scope,type,name){if(scope===page)await openDesktopActions(page);else await btn(scope,'Create item').click();await page.getByRole('menuitem',{name:await openNewFiles(page,'New '+type),exact:true}).click();const d=page.locator('dialog[open]');await d.locator('input[name=name]').fill(name);if(type==='Folder')assert.equal(await d.locator('[name=label]').count(),0);await d.getByRole('button',{name:'Create',exact:true}).click();await d.waitFor({state:'hidden'})}
 async function closeWindow(win){await win.locator('button[aria-label="Close window"]:visible').click();await win.waitFor({state:'detached'})}
 async function screenshot(page,name,locator){if(!process.env.STUDY_DESKTOP_POLISH_SCREENSHOTS)return;const dir=resolve(process.env.STUDY_DESKTOP_POLISH_SCREENSHOTS);await mkdir(dir,{recursive:true});const file=join(dir,name+'.png');if(locator)await locator.screenshot({path:file});else await page.screenshot({path:file});console.log('DESKTOP_SCREENSHOT '+file)}
 const bounds=async l=>{const r=await l.boundingBox();assert.ok(r,'missing '+l);return r}
 async function reachable(locator){await locator.scrollIntoViewIfNeeded();assert.ok(await locator.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return r.width>=24&&r.height>=24&&!!hit&&(hit===el||el.contains(hit))}),'unreachable control '+locator)}
 async function systemShortcuts(page,touch=false){
  const workspace=page.locator('#desktop .finder-desktop[role="region"]'),settings=btn(workspace,'Settings'),trash=btn(workspace,'Trash')
- await reachable(settings);await reachable(trash)
+ const shortcutsIcon=btn(workspace,'Shortcuts'),documentationIcon=btn(workspace,'Flowchart Documentation'),favouritesIcon=btn(workspace,'Favourites')
+ for(const icon of [settings,trash,shortcutsIcon,documentationIcon,favouritesIcon])await reachable(icon)
+ const iconRects=await Promise.all([trash,settings,shortcutsIcon,documentationIcon,favouritesIcon].map(bounds));assert.ok(iconRects.every(r=>r.width>=44&&r.height>=44));for(let i=0;i<iconRects.length;i++)for(let j=i+1;j<iconRects.length;j++){const a=iconRects[i],b=iconRects[j];assert.ok(a.x+a.width<=b.x||b.x+b.width<=a.x||a.y+a.height<=b.y||b.y+b.height<=a.y,'System shortcuts overlap: '+JSON.stringify({a,b}))}
  const a=await bounds(settings),b=await bounds(trash),viewport=page.viewportSize()
  assert.ok(a.width>=44&&a.height>=44&&b.width>=44&&b.height>=44,JSON.stringify({a,b}))
  assert.ok(a.x>=b.x+b.width&&a.y>=0&&a.x+a.width<=viewport.width&&a.y+a.height<=viewport.height,JSON.stringify({a,b,viewport}))
  assert.equal(await settings.evaluate(el=>!!el.closest('[data-file-id]')),false)
- const settingsMenu=page.getByRole('menu',{name:'Settings',exact:true})
- if(touch)await settings.tap();else{await settings.focus();await settings.press('Shift+F10')}
- await settingsMenu.waitFor();assert.equal(await settings.getAttribute('aria-expanded'),'true')
- assert.deepEqual((await settingsMenu.getByRole('menuitem').allTextContents()).map(s=>s.trim()),['Appearance','Shortcuts','Backup & Restore'])
+ const settingsWindow=page.getByRole('region',{name:'Settings',exact:true})
+ if(touch)await settings.tap();else{await settings.focus();await settings.press('Enter')}
+ await settingsWindow.waitFor();assert.equal(await settingsWindow.evaluate(el=>!!el.closest('dialog')),false)
+ assert.deepEqual((await settingsWindow.locator('.system-settings-tile').allTextContents()).map(s=>s.trim()),['Themes','Wallpapers','Backup & Restore','Info','Shortcuts','Display & Offline'])
  await screenshot(page,'desktop-settings-'+viewport.width)
- await page.keyboard.press('Escape');await settingsMenu.waitFor({state:'hidden'});await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Settings')
- if(touch)await settings.tap();else await settings.click()
- await settingsMenu.getByRole('menuitem',{name:'Shortcuts',exact:true}).click()
- const shortcuts=page.getByRole('dialog',{name:'Shortcuts',exact:true});await shortcuts.waitFor();assert.ok((await shortcuts.innerText()).includes('Switch windows'))
- await btn(shortcuts,'Close dialog').click();await shortcuts.waitFor({state:'hidden'})
- if(touch)await settings.tap();else await settings.click()
- await settingsMenu.getByRole('menuitem',{name:'Appearance',exact:true}).click()
- const appearance=page.locator('dialog[open].wallpaper-dialog');await appearance.waitFor();assert.ok(await appearance.locator('input[name=theme]').count()>0)
- await btn(appearance,'Close dialog').click();await appearance.waitFor({state:'hidden'})
+ await settingsWindow.getByRole('button',{name:'Shortcuts',exact:true}).click()
+ const shortcuts=page.getByRole('region',{name:'Shortcuts',exact:true});await shortcuts.waitFor();assert.ok((await shortcuts.innerText()).includes('Switch windows'))
+ await btn(shortcuts,'Close window').click();await shortcuts.waitFor({state:'hidden'})
+ for(const [label,field] of [['Themes','theme'],['Wallpapers','wall'],['Display & Offline','size']]){
+  await settingsWindow.getByRole('button',{name:label,exact:true}).click()
+  const panel=page.getByRole('dialog',{name:label,exact:true});await panel.waitFor();assert.ok(await panel.locator('input[name='+field+']').count()>0)
+  for(const other of ['theme','wall','size'].filter(k=>k!==field))assert.equal(await panel.locator('input[name='+other+']').count(),0)
+  await btn(panel,'Close dialog').click();await panel.waitFor({state:'hidden'})
+ }
+ await btn(settingsWindow,'Close window').click();await settingsWindow.waitFor({state:'detached'})
+ await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Settings')
+ for(const [icon,label] of [[shortcutsIcon,'Shortcuts'],[documentationIcon,'Flowchart Documentation'],[favouritesIcon,'Favourites']]){if(touch)await icon.tap();else{await icon.focus();await icon.press('Enter')}const system=page.getByRole('region',{name:label,exact:true});await system.waitFor();assert.equal(await system.evaluate(el=>!!el.closest('dialog')),false);await btn(system,'Close window').click();await system.waitFor({state:'detached'})}
  assert.equal(await workspace.locator('.file-tile').count(),0)
  console.log('DESKTOP_SYSTEM_SHORTCUTS '+JSON.stringify({viewport,a,b,touch,settingsActions:true}))
 }
@@ -65,10 +70,22 @@ async function unifiedDock(page,count){
 try{
  browser=await chromium.launch({headless:true});context=await browser.newContext({viewport:{width:1280,height:800},reducedMotion:'reduce',serviceWorkers:'allow'});const page=await context.newPage();page.setDefaultTimeout(30000);page.on('pageerror',e=>errors.push(e.message));assert.equal((await page.goto(url,{waitUntil:'domcontentloaded'}))?.status(),200);await page.locator('#desktop .finder-desktop[role="region"]').waitFor();assert.ok(await page.evaluate(()=>matchMedia('(pointer:fine)').matches))
  assert.equal(await page.locator('.desktop-actions').isVisible(),false,'No permanent desktop strip');assert.equal(await page.locator('.desktop-actions button').count(),0);assert.equal(await page.getByRole('button',{name:'Spotlight search',exact:true}).count(),0);assert.equal(await page.getByRole('main').count(),1);assert.equal(await page.getByRole('heading',{name:'Study Desktop',level:1,exact:true}).count(),1);await openDesktopActions(page);await page.getByRole('menuitem',{name:'New Folder',exact:true}).waitFor();await page.getByRole('menuitem',{name:'Search all',exact:true}).click();await page.getByRole('dialog',{name:'Spotlight'}).waitFor();await page.keyboard.press('Escape');await page.getByRole('dialog',{name:'Spotlight'}).waitFor({state:'hidden'});const desktop=page.locator('#desktop .finder-desktop[role="region"]');await desktop.focus();await desktop.press('Control+k');await page.getByRole('dialog',{name:'Spotlight'}).waitFor();await page.keyboard.press('Escape');await page.getByRole('dialog',{name:'Spotlight'}).waitFor({state:'hidden'});await page.locator('#desktop .finder-desktop[role="region"]').focus();assert.equal(await page.locator('#dock').count(),0)
- await openDesktopActions(page);const categorized=page.getByRole('menu',{name:'File actions'});await categorized.getByRole('group',{name:'Files'}).getByRole('menuitem',{name:'New Folder'}).waitFor();assert.equal(await categorized.getByRole('group',{name:'Settings'}).getByRole('menuitem',{name:'Backup & Restore'}).count(),1);await page.keyboard.press('Escape');await categorized.waitFor({state:'hidden'});const trash=btn(desktop,'Trash');await reachable(trash);assert.equal(await trash.evaluate(el=>!!el.closest('[data-file-id]')),false);await trash.click();const trashDialog=page.getByRole('dialog',{name:'Trash'});await trashDialog.waitFor();await btn(trashDialog,'Close dialog').click();await trashDialog.waitFor({state:'hidden'})
+ await openDesktopActions(page);const categorized=page.getByRole('menu',{name:'File actions'});await categorized.getByRole('group',{name:'Files'}).getByRole('menuitem',{name:'New Folder'}).waitFor();for(const label of ['Settings','Sort by','Arrange by'])assert.equal(await categorized.getByRole('group',{name:'Settings'}).getByRole('menuitem',{name:label,exact:true}).count(),1);assert.equal(await categorized.getByRole('group',{name:'Settings'}).getByRole('menuitem',{name:'Backup & Restore',exact:true}).count(),0);await page.keyboard.press('Escape');await categorized.waitFor({state:'hidden'});const trash=btn(desktop,'Trash');await reachable(trash);assert.equal(await trash.evaluate(el=>!!el.closest('[data-file-id]')),false);await trash.click();const trashDialog=page.getByRole('region',{name:'Trash',exact:true});await trashDialog.waitFor();await btn(trashDialog,'Close window').click();await trashDialog.waitFor({state:'hidden'})
+ // A real right-click offers just New Folder and the accessible New File submenu.
+ await page.locator('#files').click({button:'right',position:{x:18,y:100}})
+ const creationRoot=page.getByRole('menu',{name:'File actions',exact:true}),newFiles=creationRoot.getByRole('menuitem',{name:'New File',exact:true})
+ await creationRoot.waitFor();await creationRoot.getByRole('menuitem',{name:'New Folder',exact:true}).waitFor()
+ const kinds=['Terms .terms','Notes .notes','Concept .concept','Flowchart .flowchart','Sticky .sticky']
+ for(const n of kinds)assert.equal(await creationRoot.getByRole('menuitem',{name:n,exact:true}).count(),0)
+ assert.equal(await newFiles.getAttribute('aria-haspopup'),'menu');await newFiles.focus();await page.keyboard.press('ArrowRight')
+ const submenu=page.getByRole('menu',{name:'New File',exact:true});await submenu.waitFor();assert.deepEqual(await submenu.getByRole('menuitem').allTextContents(),kinds);assert.ok(await creationRoot.isVisible());const parentBox=await bounds(creationRoot),childBox=await bounds(submenu);assert.ok(childBox.x>=parentBox.x+parentBox.width||childBox.x+childBox.width<=parentBox.x,'side submenu must not overlap parent');assert.equal(await creationRoot.evaluate(el=>el.scrollHeight>el.clientHeight+1),false)
+ await page.waitForFunction(n=>document.activeElement?.textContent===n,kinds[0]);await page.keyboard.press('Escape');await creationRoot.waitFor()
+ await page.waitForFunction(()=>document.activeElement?.textContent==='New File');await page.keyboard.press('Enter');await submenu.waitFor()
+ await page.keyboard.press('ArrowLeft');await submenu.waitFor({state:'hidden'});await creationRoot.waitFor();await page.keyboard.press('Escape');await creationRoot.waitFor({state:'hidden'})
+ console.log('NEW_FILES_DESKTOP right-click keyboard submenu/back verified')
  await systemShortcuts(page)
  await create(page,page,'Folder','Learning workspace');await screenshot(page,'01-desktop');await openDesktopActions(page);await page.getByRole('menuitem',{name:'Search all',exact:true}).click();const spotlight=page.getByRole('dialog',{name:'Spotlight'});await spotlight.waitFor();const spotlightInput=spotlight.getByRole('searchbox',{name:'Search Study Desktop',exact:true});await spotlightInput.fill('Learning workspace');const result=spotlight.getByRole('button',{name:'Open Learning workspace',exact:true});await result.waitFor();await spotlightInput.press('Control+k');assert.equal(await page.getByRole('dialog',{name:'Spotlight'}).count(),1);assert.equal(await spotlightInput.inputValue(),'Learning workspace');await result.click();const fromSpotlight=await activeNamed(page,'Learning workspace');await closeWindow(fromSpotlight);await btn(page,'Learning workspace — Folder').dblclick();const finder=await activeNamed(page,'Learning workspace')
- await create(page,finder,'Folder','Chapter 01','Chapter')
+ await create(page,finder,'Folder','Chapter 01')
  const types=[['Notes File (.notes)','Notes','note','.notes','Notes File'],['Terms File (.terms)','Revision cards','deck','.terms','Terms File'],['Concept File (.concept)','Idea map','concept','.concept','Concept File'],['Flowchart File (.flowchart)','Network flow','flowchart','.flowchart','Flowchart File']]
  for(const [type,name,,extension] of types){await create(page,finder,type,name);await closeWindow(await activeNamed(page,name+extension));await activeNamed(page,'Learning workspace')}
  await create(page,finder,'Sticky File (.sticky)','Reminder');await closeWindow(await activeNamed(page,'Reminder.sticky'));await activeNamed(page,'Learning workspace')

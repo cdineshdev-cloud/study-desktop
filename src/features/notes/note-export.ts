@@ -3,6 +3,7 @@
 import {type Entry,clean,db,link,title} from '../../storage/store'
 import {rasterMime} from '../../shared/common'
 import {tamilExportFontCss} from '../../shared/tamil-font'
+import {PNG_MARKER_SIZE,visiblePngMarker,visiblePngInk} from './png-render-validation'
 import {LINKED_FLOWCHART_SELECTOR,savedFlowchart,renderLinkedFlowchart} from '../flowcharts/linked-flowchart'
 const WIDTH=800,MAX_HEIGHT=12000,MAX_PIXELS=12_000_000,MAX_HTML=1_000_000,MAX_IMAGES=80,MAX_IMAGE_BYTES=12*1024*1024
 export const VISUAL_EXPORT_STYLE=`
@@ -110,37 +111,57 @@ export async function printNotePdf(entry:Entry,stillCurrent=()=>true,linked:read
 }
 export async function encodePreparedPng(preparedArticle:HTMLElement,stillCurrent=()=>true):Promise<Blob|null>{
  const {frame,style:css}=await mountFrame(preparedArticle)
+ let canvas:HTMLCanvasElement|undefined,cropped:HTMLCanvasElement|undefined
  try{
   const article=frame.contentDocument?.querySelector('article');if(!article)throw Error('Export content is unavailable.')
   const height=Math.ceil(article.getBoundingClientRect().height)+2
   if(height<1||height>MAX_HEIGHT||height*WIDTH>MAX_PIXELS)throw Error('This note is too long for a single PNG. Use Print / Save as PDF instead.')
   if(!stillCurrent())return null
-  // Self-contained XHTML, same CSS layout and local raster sources. A tiny
-  // sentinel outside the captured document detects engines that silently skip
-  // foreignObject rendering; it is cropped out before download.
+  // Self-contained XHTML with exactly the measured CSS, font and local assets.
+  // The sizable marker tolerates benign low-order readback noise but is fully
+  // cropped away. A separate heading ink gate rejects blank or marker-only output.
   const root=document.createElement('div');root.setAttribute('xmlns','http://www.w3.org/1999/xhtml');root.style.cssText='width:'+WIDTH+'px;background:#fff;'
   const style=document.createElement('style');style.textContent=css
-  const marker=document.createElement('div');marker.style.cssText='height:2px;width:2px;background:rgb(17,137,211)'
+  const marker=document.createElement('div');marker.style.cssText='display:block;height:'+PNG_MARKER_SIZE+'px;width:'+PNG_MARKER_SIZE+'px;background:rgb(17,137,211)'
   root.append(style,marker,preparedArticle.cloneNode(true))
-  const serialized=new XMLSerializer().serializeToString(root)
-  const svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+WIDTH+'" height="'+(height+2)+'" viewBox="0 0 '+WIDTH+' '+(height+2)+'"><foreignObject width="100%" height="100%">'+serialized+'</foreignObject></svg>'
-  const image=new Image()
-  await bounded(new Promise<void>((resolve,reject)=>{image.onload=()=>resolve();image.onerror=()=>reject(Error('This browser cannot render a rich note as PNG. Use Print / Save as PDF instead.'));image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg)}),'PNG rendering timed out.')
-  if(!stillCurrent())return null
-  const canvas=document.createElement('canvas');canvas.width=WIDTH;canvas.height=height+2;const ctx=canvas.getContext('2d');if(!ctx)throw Error('PNG export is unavailable in this browser.')
-  ctx.drawImage(image,0,0)
-  const pixel=ctx.getImageData(0,0,1,1).data;if(pixel[0]!==17||pixel[1]!==137||pixel[2]!==211||pixel[3]!==255)throw Error('This browser cannot render a rich note as PNG. Use Print / Save as PDF instead.')
-  const cropped=document.createElement('canvas');cropped.width=WIDTH;cropped.height=height;const target=cropped.getContext('2d');if(!target)throw Error('PNG export is unavailable in this browser.')
-  // Preserve the export's white paper background even in transparent edge rows.
+  const serialized=new XMLSerializer().serializeToString(root),renderHeight=height+PNG_MARKER_SIZE
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+WIDTH+'" height="'+renderHeight+'" viewBox="0 0 '+WIDTH+' '+renderHeight+'"><foreignObject width="100%" height="100%">'+serialized+'</foreignObject></svg>'
+  canvas=document.createElement('canvas');canvas.width=WIDTH;canvas.height=renderHeight;const ctx=canvas.getContext('2d');if(!ctx)throw Error('PNG export is unavailable in this browser.')
+  const load=async(src:string)=>{
+   const image=new Image()
+   await bounded(new Promise<void>((resolve,reject)=>{image.onload=()=>resolve();image.onerror=()=>reject(Error('Unable to decode the self-contained rich PNG source.'));image.src=src}),'PNG rendering timed out.')
+   return image
+  }
+  const render=async(src:string)=>{
+   const image=await load(src);if(!stillCurrent())return false
+   ctx.clearRect(0,0,WIDTH,renderHeight);ctx.drawImage(image,0,0)
+   if(!visiblePngMarker(ctx.getImageData(0,0,PNG_MARKER_SIZE,PNG_MARKER_SIZE).data)||!visiblePngInk(ctx.getImageData(0,PNG_MARKER_SIZE,WIDTH,Math.min(height,220)).data))throw Error('Rich document rendering could not be verified.')
+   return true
+  }
+  try{
+   if(!await render('data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg)))return null
+  }catch(firstError){
+   if(!stillCurrent())return null
+   if(firstError instanceof DOMException&&firstError.name==='SecurityError')throw firstError
+   // Retry the same complete UTF-8 SVG with base64 to avoid percent-encoded
+   // URL decoding/length issues; no remote resources, reduced content or
+   // bypass of browser security. Both paths must pass the same pixel gates.
+   const alternate=await dataUrl(new Blob([svg],{type:'image/svg+xml'}))
+   if(!stillCurrent())return null
+   try{if(!await render(alternate))return null}catch(error){
+    if(error instanceof DOMException&&error.name==='SecurityError')throw error
+    throw Error('This browser could not render and verify the complete rich PNG. No image was downloaded. Use Print / Save as PDF instead.')
+   }
+  }
+  cropped=document.createElement('canvas');cropped.width=WIDTH;cropped.height=height;const target=cropped.getContext('2d');if(!target)throw Error('PNG export is unavailable in this browser.')
   target.fillStyle='#fff';target.fillRect(0,0,WIDTH,height)
-  target.drawImage(canvas,0,2,WIDTH,height,0,0,WIDTH,height)
+  target.drawImage(canvas,0,PNG_MARKER_SIZE,WIDTH,height,0,0,WIDTH,height)
   canvas.width=canvas.height=0
-  const blob=await bounded(new Promise<Blob>((resolve,reject)=>cropped.toBlob(value=>value?resolve(value):reject(Error('Unable to create PNG.')),'image/png')),'PNG encoding timed out.')
-  cropped.width=cropped.height=0
+  const blob=await bounded(new Promise<Blob>((resolve,reject)=>cropped!.toBlob(value=>value?resolve(value):reject(Error('Unable to create PNG.')),'image/png')),'PNG encoding timed out.')
   if(!stillCurrent())return null
   return blob
- }catch(error){if(error instanceof DOMException&&error.name==='SecurityError')throw Error('This browser cannot safely export rich PNG. Use Print / Save as PDF instead.');throw error}
- finally{frame.remove()}
+ }catch(error){if(error instanceof DOMException&&error.name==='SecurityError')throw Error('This browser cannot safely export rich PNG. No image was downloaded. Use Print / Save as PDF instead.');throw error}
+ finally{if(canvas)canvas.width=canvas.height=0;if(cropped)cropped.width=cropped.height=0;frame.remove()}
 }
 
 export async function downloadNotePng(entry:Entry,stillCurrent=()=>true,linked:readonly Entry[]=[]){

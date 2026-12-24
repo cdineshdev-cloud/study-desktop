@@ -55,12 +55,12 @@ try{
  await m.patch(source.id,{trash:Date.now()});assert.equal((await m.studyRecoveryOffer(owner.id)).restorable,true)
  // Actual desktop context menu and permanent delete confirmation: visible
  // failure must preserve recovery and original trashed file, not close silently.
- await click('Trash',desktop);const trashPanel=await until(dialog,'Trash dialog');await click('Permanently delete Source picture',trashPanel)
+ await click('Trash',desktop);const trashPanel=await until(()=>document.querySelector('.window[data-system-window="Trash"]'),'Trash window');await click('Permanently delete Source picture',trashPanel)
  const confirm=await until(()=>document.querySelector('dialog[aria-label="Permanently delete?"][open]'),'delete confirmation');
  (await until(()=>[...confirm.querySelectorAll('button')].find(x=>x.textContent==='Delete permanently'&&!x.disabled),'permanent confirmation enabled')).click()
  await until(()=>confirm.querySelector('[role=alert]')?.textContent.includes('Restore or explicitly discard Recovery drafts'),'visible fail-closed error')
  assert.equal(confirm.open,true);assert.ok(await m.db.entries.get(source.id));assert.ok(await m.db.assets.get(asset.id))
- await click('Close dialog',confirm);await click('Close dialog',trashPanel)
+ await click('Close dialog',confirm);await click('Close window',trashPanel)
  console.log('PASS actual React permanent delete dialog shows refusal; source, bytes and draft intact')
  await assert.rejects(m.purge(source.id),/Restore or explicitly discard Recovery drafts.*No files or attachments were deleted/)
  const after=await m.studyRecoveryOffer(owner.id);assert.equal(after.restorable,true);assert.ok(m.get(source.id));assert.ok(await m.db.entries.get(source.id));assert.deepEqual(Buffer.from(await (await m.db.assets.get(asset.id)).blob.arrayBuffer()),validWebp);assert.equal(m.get(saved.id).html,saved.html)

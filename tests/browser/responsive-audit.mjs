@@ -1,4 +1,4 @@
-import {openDesktopActions} from '../desktop-actions-helper.mjs'
+import {openNewFiles,openDesktopActions} from '../desktop-actions-helper.mjs'
 import {legacyCommitted,saveLegacyDraft} from './manual-legacy-save.mjs'
 import {seedLegacyNote} from './legacy-note-fixture.mjs'
 import {selectAllRichText} from './native-editor-selection.mjs'
@@ -76,7 +76,7 @@ async function create(page,kind,name,root=false){
  }
  if(kind==='Flashcard File')kind='Terms File (.terms)'
  if(root)await openDesktopActions(page);else{const launch=btn(active(page),'Create item');await reach(launch,'create control');await launch.click()}
- const item=page.getByRole('menuitem',{name:'New '+kind,exact:true})
+ const item=page.getByRole('menuitem',{name:await openNewFiles(page,'New '+kind),exact:true})
  await reach(item,'New '+kind);await item.click()
  const dialog=page.locator('dialog[open]')
  await wait(dialog);await layout(page,'create-'+kind+'-dialog')

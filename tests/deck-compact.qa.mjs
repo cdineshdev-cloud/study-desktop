@@ -1,4 +1,4 @@
-import {openDesktopActionsDOM} from './desktop-actions-helper.mjs'
+import {openNewFilesDOM,openDesktopActionsDOM,openSettingsTileDOM} from './desktop-actions-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
@@ -47,7 +47,7 @@ const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+l
 const active=()=>document.querySelector('.window.active:not([hidden])')
 const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
 async function click(label,scope=document){if(label==='Desktop actions'){openDesktopActionsDOM();await new Promise(r=>setTimeout(r,50));return}const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
-async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
+async function menu(label){label=await openNewFilesDOM(label,until);const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
 const dialog=()=>document.querySelector('dialog[open]')
 function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))}
 async function submit(text){const d=await until(dialog,'dialog');const b=await until(()=>[...d.querySelectorAll('button')].find(x=>x.textContent===text&&!x.disabled),text);b.click();await sleep(60)}
@@ -65,7 +65,7 @@ async function selectFile(file){
  pick.dispatchEvent(new Event('change',{bubbles:true}));await sleep(60)
 }
 async function closeActive(){const a=await until(active,'active window');const close=[...a.querySelectorAll('button[aria-label="Close window"]')].find(x=>width<=650?x.classList.contains('phone'):!x.classList.contains('phone'));close.click();await until(()=>!a.isConnected,'window closed')}
-async function backupPanel(){await click('Desktop actions');await menu('Backup & Restore');await until(dialog,'backup panel')}
+async function backupPanel(){await click('Desktop actions');await openSettingsTileDOM('Backup & Restore',until);await until(dialog,'backup panel')}
 try{
  console.log('Bundling actual React application and store')
  await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
@@ -97,7 +97,21 @@ try{
   setValue(form.querySelector('[aria-label="Text"]'),'QA Question')
   setValue(form.querySelector('[aria-label="Meaning"]'),'QA Answer')
   setValue(form.querySelector('[aria-label="Memory Trick"]'),'QA Trick')
-  const ed=await until(()=>form.querySelector('.editor.tiptap')?.editor,'rich Extra');ed.commands.setContent('<p><strong>Extra தமிழ்</strong></p>',{emitUpdate:true})
+  const ed=await until(()=>form.querySelector('.editor.tiptap')?.editor,'rich Extra')
+  const chip=name=>[...form.querySelectorAll('.term-extra-chips button')].find(b=>b.textContent===name).click()
+  // Actual UI action in an empty rich field, not a mock template helper.
+  chip('Meaning');assert.equal(ed.state.doc.childCount,1)
+  assert.equal(ed.getText(),'Meaning: ')
+  assert.equal(ed.state.selection.head,ed.state.doc.content.size-1)
+  ed.commands.insertContent('தமிழ் definition')
+  assert.equal(ed.getHTML(),'<p><strong>Meaning:</strong> தமிழ் definition</p>')
+  chip('Examples');chip('Synonyms');chip('Antonyms');chip('Examples')
+  assert.equal(ed.state.doc.childCount,4,'Repeated chip must focus the existing label without duplicate/blank paragraphs')
+  assert.deepEqual([...ed.view.dom.children].map(p=>p.textContent?.trim()),['Meaning: தமிழ் definition','Examples:','Synonyms:','Antonyms:'])
+  assert.equal(ed.state.selection.$head.parent.textContent,'Examples: ')
+  ed.commands.insertContent('A sample')
+  assert.match(ed.getHTML(),/<p><strong>Examples:<\/strong> A sample<\/p>/)
+  ed.commands.insertContentAt(ed.state.doc.content.size,[{type:'paragraph',content:[{type:'text',text:'Extra தமிழ்',marks:[{type:'bold'}]}]}])
   assert.equal(module.kids(deck.id).length,before)
   await assert.rejects(module.freezePortableSnapshot(),/unsaved/i)
   const windows=document.querySelectorAll('[data-win]').length
@@ -114,7 +128,7 @@ try{
   assert.equal(restored.querySelector('[aria-label="Memory Trick"]').value,'QA Trick')
   await submit('Save');await until(()=>!document.querySelector('dialog.term-editor-dialog[open]'),'explicit save')
   card=await until(()=>module.kids(deck.id).find(c=>c.name==='QA Question'),'saved term')
-  assert.equal(card.answer,'QA Answer');assert.equal(card.trick,'QA Trick');assert.match(card.html,/Extra தமிழ்/)
+  assert.equal(card.answer,'QA Answer');assert.equal(card.trick,'QA Trick');assert.match(card.html,/Extra தமிழ்/);assert.match(card.html,/<strong>Meaning:<\/strong> தமிழ் definition/);assert.match(card.html,/<strong>Examples:<\/strong> A sample/)
   assert.equal((await module.db.entries.get(card.id)).parentId,deck.id)
   assert.equal(document.querySelectorAll('[data-win]').length,windows)
   const f=await module.freezePortableSnapshot();f.release()

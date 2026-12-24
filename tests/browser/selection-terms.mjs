@@ -1,4 +1,4 @@
-import {openDesktopActions} from '../desktop-actions-helper.mjs'
+import {openNewFiles,openDesktopActions} from '../desktop-actions-helper.mjs'
 /** Native reader selection, manual Terms and read-time term matches. Synthetic only. */
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
@@ -13,7 +13,7 @@ await new Promise((ok,bad)=>server.listen(0,'127.0.0.1',ok).once('error',bad));c
 let browser;const contexts=[]
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const win=page=>page.locator('.window.active:not([hidden])')
-async function create(page,type,name){await openDesktopActions(page);await page.getByRole('menuitem',{name:'New '+type,exact:true}).click();const d=page.locator('dialog[open]');await d.locator('input[name=name]').fill(name);await btn(d,'Create').click();await d.waitFor({state:'hidden'})}
+async function create(page,type,name){await openDesktopActions(page);await page.getByRole('menuitem',{name:await openNewFiles(page,'New '+type),exact:true}).click();const d=page.locator('dialog[open]');await d.locator('input[name=name]').fill(name);await btn(d,'Create').click();await d.waitFor({state:'hidden'})}
 async function close(page,current,next){
  const active=win(page);await active.waitFor();assert.equal(await active.getAttribute('aria-label'),current)
  const key=await active.getAttribute('data-win');assert.ok(key,'active window has stable identity')

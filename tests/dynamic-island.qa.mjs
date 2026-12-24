@@ -1,4 +1,4 @@
-import {openDesktopActionsDOM} from './desktop-actions-helper.mjs'
+import {closeSettingsWindowDOM,openNewFilesDOM,openDesktopActionsDOM,openSettingsTileDOM} from './desktop-actions-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
@@ -47,7 +47,7 @@ const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+l
 const active=()=>document.querySelector('.window.active:not([hidden])')
 const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
 async function click(label,scope=document){if(label==='Desktop actions'){openDesktopActionsDOM();await new Promise(r=>setTimeout(r,50));return}const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
-async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
+async function menu(label){label=await openNewFilesDOM(label,until);const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
 const dialog=()=>document.querySelector('dialog[open]')
 function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))}
 async function submit(text){const d=await until(dialog,'dialog');const b=await until(()=>[...d.querySelectorAll('button')].find(x=>x.textContent===text&&!x.disabled),text);b.click();await sleep(60)}
@@ -65,7 +65,7 @@ async function selectFile(file){
  pick.dispatchEvent(new Event('change',{bubbles:true}));await sleep(60)
 }
 async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
-async function backupPanel(){await click('Desktop actions');await menu('Backup & Restore');await until(dialog,'backup panel')}
+async function backupPanel(){await click('Desktop actions');await openSettingsTileDOM('Backup & Restore',until);await until(dialog,'backup panel')}
 try{
  await build({stdin:{contents:"import './src/app/main';import Dexie from 'dexie';export const holdTransaction=promise=>Dexie.waitFor(promise);export * from './src/shared/manual-save-progress';export * from './src/storage/store';export * from './src/shared/editor/drafts';export * from './src/shared/operation-progress';export * from './src/desktop/collection-routing';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-island-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href)
@@ -126,7 +126,7 @@ try{
   await until(()=>!module.getOperationTasks().length,'all finished')
  })
  await test('Native backup dialog receives same measured and indeterminate operation snapshot',async()=>{
-  await click('Desktop actions');await menu('Backup & Restore')
+  await click('Desktop actions');await openSettingsTileDOM('Backup & Restore',until)
   const d=await until(()=>dialog()?.getAttribute('aria-label')==='Backups & storage'&&dialog(),'backup dialog')
   assert.ok(d.hasAttribute('data-operation-dialog'))
   const op=module.beginOperationProgress('import','Reading and staging backup file')
@@ -138,7 +138,7 @@ try{
    await until(()=>badge.querySelectorAll('progress').length===1,'native independent done')
    op.update('Verifying manifest');await until(()=>!badge.querySelector('progress').hasAttribute('value'),'dialog no invented percentage')
   }finally{op.end()}
-  await until(()=>!d.querySelector('.dialog-operation-island'),'dialog progress cleanup');await click('Close dialog',d);await until(()=>!d.isConnected,'backup dialog closed')
+  await until(()=>!d.querySelector('.dialog-operation-island'),'dialog progress cleanup');await click('Close dialog',d);await until(()=>!d.isConnected,'backup dialog closed');await closeSettingsWindowDOM(until)
  })
  await test('Pomodoro timer Start/Pause, offline session persistence, mode and Reset',async()=>{
   pill().click();await until(()=>icon('Start timer'),'timer control')
@@ -150,9 +150,14 @@ try{
   finally{alongside.end()}
   await until(()=>!pill().querySelector('.island-task-count'),'timer alone no count')
   await click('Pause timer');await until(()=>JSON.parse(localStorage.getItem(key)).deadline===null,'pause stored')
+  const resume=await until(()=>document.querySelector('.island-timer-row button.island-action'),'paused timer control')
+  const resumeEvidence={caption:resume.textContent.trim(),name:resume.getAttribute('aria-label')}
+  resume.click();await until(()=>icon('Pause timer'),'resumed timer')
+  await click('Pause timer');await until(()=>JSON.parse(localStorage.getItem(key)).deadline===null,'pause again')
   const mode=[...document.querySelectorAll('.island-modes button')].find(b=>b.textContent==='Break 5m');mode.click();await until(()=>document.querySelector('.island-time').textContent==='05:00','break mode')
   await click('Start timer');await click('Reset timer');await until(()=>document.querySelector('.island-time').textContent==='05:00'&&JSON.parse(localStorage.getItem(key)).deadline===null,'reset')
   pill().click()
+  assert.deepEqual(resumeEvidence,{caption:'Resume',name:'Resume timer'},'accessible name must match the visible Resume action')
  })
  await test('Actual manual Notes draft appears and invalid Save retains it; selected Save commits exactly without auto-save',async()=>{
   await click('Desktop actions');await menu('New Notes File (.notes)')
@@ -162,6 +167,7 @@ try{
   const ed=await until(editor,'editor');ed.commands.setContent('<p>தமிழ் unsaved</p>',{emitUpdate:true})
   await until(()=>pill().textContent.includes('1 unsaved'),'draft count');assert.equal(module.kids(owner.id).length,0)
   pill().click();await until(()=>icon('Save selected file'),'island Save')
+  const choice=document.querySelector('.island-select-label'),choiceEvidence={caption:choice.firstChild.textContent.trim(),name:choice.querySelector('select').getAttribute('aria-label')}
   await click('Save selected file');await until(()=>document.querySelector('.island-unsaved')?.textContent.includes('Not saved'),'invalid save refused')
   assert.equal(module.kids(owner.id).length,0);assert.equal(module.getCollectionDraftActionsSnapshot().length,1)
   setValue(active().querySelector('[aria-label="Note title"]'),'QA Tamil')
@@ -196,6 +202,7 @@ try{
   await until(()=>module.getCollectionDraftActionsSnapshot().length===0,'draft cleared')
   assert.match((await module.db.entries.get(module.kids(owner.id)[0].id)).html,/தமிழ் unsaved/)
   assert.equal(module.unsaved(),false)
+  assert.deepEqual(choiceEvidence,{caption:'Choose file',name:'Choose file (unsaved)'},'label in name for the unsaved-file chooser')
  })
  await test('Actual delayed failure clears filename and preserves no-write error; quick operation never flashes',async()=>{
   const before=module.kids(owner.id).length,add=module.db.entries.add

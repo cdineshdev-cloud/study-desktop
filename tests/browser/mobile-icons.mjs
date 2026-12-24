@@ -1,4 +1,4 @@
-import {openDesktopActions} from '../desktop-actions-helper.mjs'
+import {openNewFiles,openDesktopActions,openSettingsTile,closeSettingsWindow} from '../desktop-actions-helper.mjs'
 /** Actual Chromium geometry for compact original mobile icons and Search-only workspace. */
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
@@ -17,7 +17,7 @@ const menu=(page,text)=>page.getByRole('menuitem',{name:text,exact:true})
 async function create(page,type,name,withinFinder=false){
  if(withinFinder)await btn(active(page),'Create item').click()
  else{await openDesktopActions(page)}
- await menu(page,'New '+type).click()
+ await menu(page,await openNewFiles(page,'New '+type)).click()
  const d=page.locator('dialog[open]');await d.locator('input[name=name]').fill(name);await d.getByRole('button',{name:'Create',exact:true}).click();await d.waitFor({state:'hidden'})
  if(type!=='Folder'){const close=active(page).locator('button[aria-label="Close window"]:visible');await close.waitFor();await close.click();await active(page).waitFor({state:withinFinder?'visible':'hidden'})}
 }
@@ -66,9 +66,16 @@ try{
  // Existing long-press menu must still create from a visually empty Home.
  const grid=page.locator('#files');const point=await grid.evaluate(el=>{const r=el.getBoundingClientRect(),x=r.left+20,y=Math.min(r.bottom-20,r.top+120),hit=document.elementFromPoint(x,y);return{x,y,ok:!!hit&&el.contains(hit)&&!hit.closest('[data-file-id]')}});assert.ok(point.ok,JSON.stringify(point))
  const cdp=await page.context().newCDPSession(page);try{await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:point.x,y:point.y}]});await menu(page,'New Folder').waitFor();await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})}finally{await cdp.detach()}
- const grouped=page.getByRole('menu',{name:'File actions'});await grouped.getByRole('group',{name:'Files'}).getByRole('menuitem',{name:'New Folder'}).waitFor();assert.equal(await grouped.getByRole('group',{name:'Settings'}).getByRole('menuitem',{name:'Change Wallpaper / Appearance'}).count(),1);assert.equal(await grouped.getByRole('menuitem',{name:'Trash',exact:true}).count(),0)
- await grouped.getByRole('menuitem',{name:'Shortcuts',exact:true}).tap();const shortcuts=page.getByRole('dialog',{name:'Shortcuts'});await shortcuts.waitFor();assert.ok((await shortcuts.innerText()).includes('Switch windows'));await shortcuts.getByRole('button',{name:'Close dialog'}).tap();await shortcuts.waitFor({state:'hidden'})
- const trash=desktop.getByRole('button',{name:'Trash',exact:true});await trash.waitFor();assert.ok(await trash.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return r.width>=44&&r.height>=44&&!el.closest('[data-file-id]')&&el.contains(hit)}));await trash.tap();const trashDialog=page.getByRole('dialog',{name:'Trash'});await trashDialog.waitFor();await trashDialog.getByRole('button',{name:'Close dialog'}).tap();await trashDialog.waitFor({state:'hidden'})
+ const grouped=page.getByRole('menu',{name:'File actions'});await grouped.getByRole('group',{name:'Files'}).getByRole('menuitem',{name:'New Folder'}).waitFor();for(const label of ['Settings','Sort by','Arrange by'])assert.equal(await grouped.getByRole('group',{name:'Settings'}).getByRole('menuitem',{name:label,exact:true}).count(),1);for(const name of ['Themes','Wallpapers','Display & Offline','Shortcuts','Backup & Restore','Info'])assert.equal(await grouped.getByRole('group',{name:'Settings'}).getByRole('menuitem',{name,exact:true}).count(),0);assert.equal(await grouped.getByRole('menuitem',{name:'Trash',exact:true}).count(),0)
+ const kinds=['Terms .terms','Notes .notes','Concept .concept','Flowchart .flowchart','Sticky .sticky']
+ for(const n of kinds)assert.equal(await grouped.getByRole('menuitem',{name:n,exact:true}).count(),0)
+ const newFiles=grouped.getByRole('menuitem',{name:'New File',exact:true});assert.equal(await newFiles.getAttribute('aria-haspopup'),'menu');await newFiles.tap()
+ const submenu=page.getByRole('menu',{name:'New File',exact:true});await submenu.waitFor();assert.deepEqual(await submenu.getByRole('menuitem').allTextContents(),['Back',...kinds])
+ for(const item of await submenu.getByRole('menuitem').all()){const box=await item.boundingBox();assert.ok(box&&box.height>=44)}
+ await submenu.getByRole('menuitem',{name:'Back',exact:true}).tap();await grouped.waitFor()
+ console.log('NEW_FILES_MOBILE desktop long press submenu/back verified')
+ await openSettingsTile(page,'Shortcuts');const shortcuts=page.getByRole('region',{name:'Shortcuts',exact:true});await shortcuts.waitFor();assert.ok((await shortcuts.innerText()).includes('Switch windows'));await shortcuts.getByRole('button',{name:'Close window'}).tap();await shortcuts.waitFor({state:'hidden'});await closeSettingsWindow(page)
+ const trash=desktop.getByRole('button',{name:'Trash',exact:true});await trash.waitFor();assert.ok(await trash.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return r.width>=44&&r.height>=44&&!el.closest('[data-file-id]')&&el.contains(hit)}));await trash.tap();const trashDialog=page.getByRole('region',{name:'Trash',exact:true});await trashDialog.waitFor();await trashDialog.getByRole('button',{name:'Close window'}).tap();await trashDialog.waitFor({state:'hidden'})
  await openDesktopActions(page);await menu(page,'Search all').waitFor();await menu(page,'Search all').tap()
  await page.getByRole('dialog',{name:'Spotlight'}).waitFor();await page.keyboard.press('Escape');await page.getByRole('dialog',{name:'Spotlight'}).waitFor({state:'hidden'})
  const hold=await page.context().newCDPSession(page);try{await hold.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:point.x,y:point.y}]});await menu(page,'New Folder').waitFor();await hold.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})}finally{await hold.detach()}
@@ -79,6 +86,17 @@ try{
  await page.setViewportSize({width:320,height:844});await page.waitForFunction(()=>innerWidth===320)
  await create(page,'Folder','Tap fixture');const selected=btn(page,'Tap fixture — Folder');await selectedHit(selected);await selected.tap()
  await page.waitForFunction(()=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')==='Tap fixture')
+ // Long press an empty folder background: creation submenu must appear,
+ // and a choice launches the actual existing creation dialog in that folder.
+ const folderGrid=active(page).locator('.finder-grid')
+ const p2=await folderGrid.evaluate(el=>{const r=el.getBoundingClientRect();for(const dy of [16,32,48,64]){const x=r.left+16,y=r.top+dy,hit=document.elementFromPoint(x,y);if(el.contains(hit)&&!hit.closest('button,[data-file-id]'))return{x,y}}return null})
+ assert.ok(p2,'empty folder background hit target')
+ const folderHold=await page.context().newCDPSession(page)
+ try{await folderHold.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[p2]});await page.getByRole('menuitem',{name:'New File',exact:true}).waitFor();await folderHold.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})}finally{await folderHold.detach()}
+ await page.getByRole('menuitem',{name:'New File',exact:true}).tap();await submenu.waitFor()
+ await submenu.getByRole('menuitem',{name:'Notes .notes',exact:true}).tap()
+ const creation=page.getByRole('dialog',{name:'New Notes File',exact:true});await creation.waitFor();await creation.getByRole('button',{name:'Close dialog',exact:true}).tap();await creation.waitFor({state:'hidden'})
+ console.log('NEW_FILES_MOBILE folder long press and cancellation verified')
  await active(page).locator('header button[aria-label="Close window"]:visible').click();await active(page).waitFor({state:'hidden'})
  await holdFile(page,selected)
  

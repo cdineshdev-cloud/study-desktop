@@ -130,6 +130,23 @@ export default function RichEditor({initial,accessibleLabel,surfaceClassName,ima
    if(rect.height>nextHeight){
     const caret=ed.view.coordsAtPos(ed.state.selection.head)
     if(caret.top>=top&&caret.bottom<=bottom)return
+    // Nearest alignment of an oversized editor that spans its scrollport
+    // may scroll nothing. Reveal the caret itself within each scrollable
+    // ancestor's intersection with the shrunken visual viewport.
+    let caretTop=caret.top,caretBottom=caret.bottom,moved=false
+    for(let parent=ed.view.dom.parentElement;parent&&parent!==document.body&&parent!==document.documentElement;parent=parent.parentElement){
+     if(!/^(auto|scroll|overlay)$/.test(getComputedStyle(parent).overflowY)||parent.scrollHeight<=parent.clientHeight)continue
+     const box=parent.getBoundingClientRect(),edge=box.top+parent.clientTop
+     const visibleTop=Math.max(top,edge),visibleBottom=Math.min(bottom,edge+parent.clientHeight)
+     if(visibleBottom<=visibleTop)continue
+     const delta=caretTop<visibleTop?caretTop-visibleTop:caretBottom>visibleBottom?caretBottom-visibleBottom:0
+     if(!delta)continue
+     const before=parent.scrollTop
+     parent.scrollTop=Math.max(0,Math.min(parent.scrollHeight-parent.clientHeight,before+delta))
+     const actual=parent.scrollTop-before
+     caretTop-=actual;caretBottom-=actual;moved ||= actual!==0
+    }
+    if(moved)return
    }
    ed.view.dom.scrollIntoView({block:'nearest',inline:'nearest'})
   }
@@ -144,12 +161,22 @@ export default function RichEditor({initial,accessibleLabel,surfaceClassName,ima
    let position:number|undefined
    ed.state.doc.descendants((node,pos)=>{if(position!==undefined||!node.isTextblock)return;const text=node.textContent.trim(),name=text.replace(/:.*$/,'').trim().toLowerCase();if(aliases.includes(name)&&(text.toLowerCase()===name||text.includes(':')))position=pos+node.nodeSize-1})
    if(position!==undefined){ed.chain().focus().setTextSelection(position).run();return}
-   ed.commands.insertContentAt(ed.state.doc.content.size,[{type:'paragraph',content:[{type:'text',text:heading,marks:[{type:'bold'}]}]},{type:'paragraph'}]);ed.commands.focus('end')
+   // Insert one editable paragraph; never append an empty second paragraph
+   // merely to place the caret. Replace the lone initial empty paragraph.
+   const doc=ed.state.doc,last=doc.lastChild,end=doc.content.size
+   const at=doc.childCount===1&&last?.type.name==='paragraph'&&!last.content.size?{from:0,to:end}:end
+   const block={type:'paragraph',content:[{type:'text',text:heading.trim()+':',marks:[{type:'bold'}]},{type:'text',text:' '}]}
+   if(ed.commands.insertContentAt(at,block))ed.chain().focus('end').unsetMark('bold').run()
   }
   const dictionary=(e:Event)=>{
    const rows=(e as CustomEvent).detail;if(!Array.isArray(rows)||!rows.length)return
-   const blocks=rows.filter(r=>r&&typeof r.label==='string'&&typeof r.text==='string'&&['Definition','Examples','Synonyms','Antonyms'].includes(r.label)).flatMap(r=>[{type:'paragraph',content:[{type:'text',text:r.label,marks:[{type:'bold'}]}]},...r.text.split('\n').filter(Boolean).map((line:string)=>({type:'paragraph',content:[{type:'text',text:line}]}))])
-   if(blocks.length&&ed.commands.insertContentAt(ed.state.doc.content.size,blocks)){e.preventDefault();ed.commands.focus('end')}
+   const blocks=rows.filter(r=>r&&typeof r.label==='string'&&typeof r.text==='string'&&['Definition','Examples','Synonyms','Antonyms'].includes(r.label)).map(r=>({
+    type:'paragraph',content:[{type:'text',text:r.label+':',marks:[{type:'bold'}]},
+     ...r.text.split('\n').flatMap((line:string,index:number)=>[...(index?[{type:'hardBreak'}]:[]),...(line||!index?[{type:'text',text:(index?'':' ')+line}]:[])])]
+   }))
+   const doc=ed.state.doc,end=doc.content.size
+   const at=doc.childCount===1&&doc.firstChild?.type.name==='paragraph'&&!doc.firstChild.content.size?{from:0,to:end}:end
+   if(blocks.length&&ed.commands.insertContentAt(at,blocks)){e.preventDefault();ed.chain().focus('end').unsetMark('bold').run()}
   }
   surface.addEventListener('insert-study-file',evt);surface.addEventListener('choose-study-image',chooseEvt);surface.addEventListener('insert-study-snippet',snippet);surface.addEventListener('insert-study-dictionary',dictionary)
   return ()=>{alive=false;if(keepFrame)cancelAnimationFrame(keepFrame);window.removeEventListener('resize',scheduleKeepVisible);vv?.removeEventListener('resize',scheduleKeepVisible);lifetime.abort();unregisterPaste();onReadHtml?.(undefined);surface.removeEventListener('insert-study-file',evt);surface.removeEventListener('choose-study-image',chooseEvt);surface.removeEventListener('insert-study-snippet',snippet);surface.removeEventListener('insert-study-dictionary',dictionary);ed.destroy();editor.current=null}

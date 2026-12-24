@@ -1,4 +1,4 @@
-import {openDesktopActionsDOM} from './desktop-actions-helper.mjs'
+import {openNewFilesDOM,openDesktopActionsDOM,openSettingsTileDOM} from './desktop-actions-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
@@ -47,7 +47,7 @@ const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+l
 const active=()=>document.querySelector('.window.active:not([hidden])')
 const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
 async function click(label,scope=document){if(label==='Desktop actions'){openDesktopActionsDOM();await new Promise(r=>setTimeout(r,50));return}const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
-async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
+async function menu(label){label=await openNewFilesDOM(label,until);const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
 const dialog=()=>document.querySelector('dialog[open]')
 function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))}
 async function submit(text){const d=await until(dialog,'dialog');const b=await until(()=>[...d.querySelectorAll('button')].find(x=>x.textContent===text&&!x.disabled),text);b.click();await sleep(60)}
@@ -56,7 +56,7 @@ async function create(kind,name,root=false){
  const parent=root?document:await until(active,'active folder')
  await click(root?'Desktop actions':'Create item',parent)
  await menu('New '+kind)
- const input=await until(()=>dialog()?.querySelector('input[name=name]'),'name input')
+ const input=await until(()=>dialog()?.querySelector('input[name=name]'),'name input');if(kind==='Folder')assert.equal(dialog().querySelector('[name=label]'),null)
  setValue(input,name);await submit('Create');await until(()=>!dialog(),'dialog saved')
 }
 async function selectFile(file){
@@ -65,7 +65,7 @@ async function selectFile(file){
  pick.dispatchEvent(new Event('change',{bubbles:true}));await sleep(60)
 }
 async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
-async function backupPanel(){await click('Desktop actions');await menu('Backup & Restore');await until(dialog,'backup panel')}
+async function backupPanel(){await click('Desktop actions');await openSettingsTileDOM('Backup & Restore',until);await until(dialog,'backup panel')}
 try{
  console.log('Bundling actual React application and store')
  if(!process.env.QA_BUNDLE)await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';export {Icon} from './src/shared/common';export {createRoot} from 'react-dom/client';export {createElement} from 'react';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
@@ -76,31 +76,51 @@ try{
   const setting=button('Settings',desktop),trash=button('Trash',desktop)
   assert.ok(setting&&trash,'missing desktop system shortcut')
   for(const b of [setting,trash])assert.equal(b.closest('[data-file-id]'),null)
-  assert.equal(setting.textContent.trim(),'Settings'); assert.equal(setting.getAttribute('aria-haspopup'),'menu')
+  assert.equal(setting.textContent.trim(),'Settings')
   setting.focus();setting.click()
-  const settings=await until(()=>document.querySelector('[role="menu"][aria-label="Settings"]'),'Settings menu')
-  assert.equal(setting.getAttribute('aria-expanded'),'true')
-  assert.deepEqual([...settings.querySelectorAll('[role=menuitem]')].map(b=>b.textContent.trim()),['Appearance','Shortcuts','Backup & Restore'])
-  await menu('Shortcuts');const shortcuts=await until(()=>document.querySelector('dialog[open][aria-label="Shortcuts"]'),'real shortcuts dialog')
+  const settings=await until(()=>document.querySelector('.window[data-system-window="Settings"]'),'Settings window')
+  assert.equal(settings.closest('dialog'),null);assert.ok(settings.classList.contains('active'));assert.ok(settings.querySelector('header .lights'))
+  assert.deepEqual([...settings.querySelectorAll('.system-settings-tile')].map(b=>b.textContent.trim()),['Themes','Wallpapers','Backup & Restore','Info','Shortcuts','Display & Offline'])
+  const openTile=label=>{const tile=[...settings.querySelectorAll('.system-settings-tile')].find(b=>b.textContent===label);assert.ok(tile);tile.click()}
+  openTile('Shortcuts');const shortcuts=await until(()=>document.querySelector('.window[data-system-window="Shortcuts"]'),'real Shortcuts window')
   assert.ok(shortcuts.textContent.includes('Shift')&&shortcuts.textContent.includes('Switch windows'))
-  await click('Close dialog',shortcuts);await until(()=>!dialog(),'closed Shortcuts dialog')
-  await click('Settings',desktop);await menu('Appearance');const appearance=await until(()=>document.querySelector('dialog[open].wallpaper-dialog'),'real Appearance')
-  assert.ok(appearance.querySelector('input[name=theme]'))
-  await click('Close dialog',appearance);await until(()=>!dialog(),'closed Appearance')
-  setting.focus();setting.click();const reopened=await until(()=>document.querySelector('[role="menu"][aria-label="Settings"]'),'reopened Settings')
-  reopened.firstElementChild.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await until(()=>!document.querySelector('[role="menu"][aria-label="Settings"]'),'dismissed Settings')
+  await click('Close window',shortcuts);await until(()=>!shortcuts.isConnected,'closed Shortcuts window')
+  for(const [label,field] of [['Themes','theme'],['Wallpapers','wall'],['Display & Offline','size']]){
+   openTile(label);const panel=await until(()=>document.querySelector('dialog[open].wallpaper-dialog'),'real '+label)
+   assert.equal(panel.getAttribute('aria-label'),label);assert.ok(panel.querySelector('input[name='+field+']'))
+   for(const other of ['theme','wall','size'].filter(k=>k!==field))assert.equal(panel.querySelector('input[name='+other+']'),null)
+   await click('Close dialog',panel);await until(()=>!dialog(),'closed '+label)
+  }
+  await click('Minimize window',settings);await until(()=>settings.hidden,'minimized Settings')
+  await click('Settings',desktop);await until(()=>!settings.hidden&&settings.classList.contains('active'),'reopened Settings')
+  assert.equal(document.querySelectorAll('.window[data-system-window="Settings"]').length,1)
+  await click('Trash',desktop);const trashWindow=await until(()=>document.querySelector('.window[data-system-window="Trash"]'),'Trash window')
+  assert.equal(trashWindow.closest('dialog'),null);assert.ok(trashWindow.textContent.includes('No items in Trash.'))
+  assert.equal(document.querySelectorAll('.dock-window').length,2)
+  await click('Close window',trashWindow);await until(()=>!trashWindow.isConnected,'Trash closed')
+  await click('Close window',settings);await until(()=>!settings.isConnected,'Settings closed')
   await until(()=>document.activeElement===setting,'restored Settings focus')
   assert.equal(await module.db.entries.count(),before,'system actions must not create persistent files')
  })
  await test('All original file artworks are recognizable vector types with accessible Finder and Dock names',async()=>{
   await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'desktop ready');await create('Folder','Study workspace',true);const root=await until(()=>[...module.items.values()].find(x=>x.name==='Study workspace'),'folder');const tile=await until(()=>button('Study workspace — Folder'),'created workspace tile');tile.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}));await until(()=>active()?.getAttribute('aria-label')==='Study workspace','Finder opened')
-  const chapter={...module.fresh('folder',root.id,'Chapter 1'),label:'Chapter',symbol:'1',color:'10'},note=module.fresh('note',root.id,'Notes'),deck=module.fresh('deck',root.id,'Revision cards'),concept=module.fresh('concept',root.id,'Concept'),flow=module.fresh('flowchart',root.id,'Flowchart'),sticky={...module.fresh('note',root.id,'Reminder'),label:'Study Desktop Sticky Note v1'},card=module.fresh('card',deck.id,'Single card');const collections=[module.fresh('notes',root.id,'Notes collection'),module.fresh('concepts',root.id,'Concept collection'),module.fresh('flowcharts',root.id,'Flow collection'),module.fresh('stickies',root.id,'Sticky collection')];await module.put(chapter,note,deck,concept,flow,sticky,card,...collections)
+  const chapter={...module.fresh('folder',root.id,'Chapter 1'),label:'Legacy folder metadata hidden QA',symbol:'1',color:'10'},note=module.fresh('note',root.id,'Notes'),deck=module.fresh('deck',root.id,'Revision cards'),concept=module.fresh('concept',root.id,'Concept'),flow=module.fresh('flowchart',root.id,'Flowchart'),sticky={...module.fresh('note',root.id,'Reminder'),label:'Study Desktop Sticky Note v1'},card=module.fresh('card',deck.id,'Single card');const collections=[module.fresh('notes',root.id,'Notes collection'),module.fresh('concepts',root.id,'Concept collection'),module.fresh('flowcharts',root.id,'Flow collection'),module.fresh('stickies',root.id,'Sticky collection')];await module.put(chapter,note,deck,concept,flow,sticky,card,...collections)
   const items=[['Chapter 1 — Folder','folder'],['Notes — Note','note'],['Revision cards.terms — Terms File','deck'],['Concept — Concept','concept'],['Flowchart — Flowchart','flowchart'],['Reminder — Sticky Note','sticky'],['Notes collection.notes — Notes File','note'],['Concept collection.concept — Concept File','concept'],['Flow collection.flowchart — Flowchart File','flowchart'],['Sticky collection.sticky — Sticky File','sticky']]
   for(const [label,kind] of items){const b=await until(()=>button(label,active()),label),art=b.querySelector('.fileicon');assert.equal(art.getAttribute('aria-hidden'),'true');assert.equal(art.dataset.iconKind,kind);assert.equal(art.querySelector('svg').getAttribute('viewBox'),'0 0 96 82');assert.equal(art.querySelector('svg').getAttribute('focusable'),'false');assert.equal(b.getAttribute('aria-label'),label);assert.equal(art.querySelectorAll('image,use').length,0)}
   assert.equal(button('Revision cards.terms — Terms File',active()).querySelectorAll('.fileicon-art rect').length,3,'physical stacked index cards');assert.ok(button('Chapter 1 — Folder',active()).querySelector('.fileicon-art').style.filter.includes('hue-rotate(10deg)'))
   // Card/file icon render only; do not change or enter Flashcard study layout.
   const host=document.createElement('div');document.body.append(host);const rootView=module.createRoot(host);rootView.render(module.createElement(module.Icon,{x:card}));await until(()=>host.querySelector('[data-icon-kind=card]'),'single index card');assert.equal(host.querySelectorAll('.fileicon-art rect').length,1);rootView.unmount();host.remove()
   const gradients=[...document.querySelectorAll('.fileicon-art linearGradient[id]')].map(g=>g.id);assert.equal(new Set(gradients).size,gradients.length,'no duplicate SVG gradient identifiers')
+  assert.equal(module.match(chapter,'Legacy folder metadata hidden QA'),false,'legacy folder label is not a search field')
+  const conceptWithTopic={...concept,label:'Topic retained QA'};await module.put(conceptWithTopic);assert.equal(module.match(conceptWithTopic,'Topic retained QA'),true,'concept topics remain searchable')
+  await click('Switch to list view',active());await until(()=>active()?.querySelector('.finder-list'),'list view')
+  assert.equal(button('Chapter 1 — Folder',active()).querySelector('small').textContent,'Folder')
+  const oldFolder=button('Chapter 1 — Folder',active());oldFolder.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:20,clientY:100}));await menu('Properties');const properties=await until(dialog,'folder properties')
+  assert.equal(properties.querySelector('[name=label]'),null);assert.ok(properties.querySelector('[name=name]').compareDocumentPosition(properties.querySelector('.finder-properties'))&Node.DOCUMENT_POSITION_FOLLOWING,'Name sits above metadata')
+  setValue(properties.querySelector('[name=name]'),'Chapter 1 renamed');const favorite=properties.querySelector('[name=favorite]');favorite.click();await submit('Apply');await until(()=>!dialog(),'folder properties saved')
+  const persisted=await module.db.entries.get(chapter.id);assert.equal(persisted.label,chapter.label);assert.equal(persisted.name,'Chapter 1 renamed');assert.equal(persisted.star,true)
+  const edited=button('Chapter 1 renamed — Folder',active());edited.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:20,clientY:100}));await menu('Properties');const restore=await until(dialog,'rename back properties');setValue(restore.querySelector('[name=name]'),'Chapter 1');await submit('Apply');await until(()=>!dialog(),'folder restored name')
+  await click('Switch to grid view',active());await until(()=>active()?.querySelector('.finder-grid'),'grid restored')
   const parent=active();button('Chapter 1 — Folder',parent).dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}));await until(()=>active()?.getAttribute('aria-label')==='Chapter 1','nested Finder');const dock=document.querySelector('#dock'),icon=await until(()=>button('Show Chapter 1',dock),'nested Finder Dock icon');assert.ok(icon?.querySelector('[data-icon-kind=folder]'));assert.equal(icon.getAttribute('aria-haspopup'),'menu');assert.ok(await module.db.entries.get(deck.id));assert.equal((await module.db.entries.get(chapter.id)).type,'folder')
  })
 

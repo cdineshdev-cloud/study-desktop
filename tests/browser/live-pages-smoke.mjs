@@ -1,4 +1,4 @@
-import {openDesktopActions} from '../desktop-actions-helper.mjs'
+import {openNewFiles,openDesktopActions} from '../desktop-actions-helper.mjs'
 /** Post-deployment, read-only public static-host verification.
  * Exact checked-out commit + all deployed asset bytes, then a disposable
  * Chromium local-only synthetic library and two actual offline cold restarts.
@@ -198,7 +198,7 @@ try{
  assert.equal(await page.locator('#files .finder-item').count(),0,'Disposable browser profile unexpectedly has existing user records')
  const owner='Synthetic QA '+head.slice(0,12),name='Synthetic deployment note',text='தமிழ் deployment test · '+head.slice(0,8),edit=' · offline edit'
  phase='synthetic local Notes File and manual Note Save'
- await openDesktopActions(page);await page.getByRole('menuitem',{name:'New Notes File (.notes)',exact:true}).click()
+ await openDesktopActions(page);await page.getByRole('menuitem',{name:await openNewFiles(page,'New Notes File (.notes)'),exact:true}).click()
  const dialog=page.locator('dialog[open]');await dialog.locator('input[name=name]').fill(owner);await click(dialog,'Create');await dialog.waitFor({state:'hidden'})
  let win=await named(page,owner+'.notes');await click(win,'New note')
  await win.getByRole('textbox',{name:'Note title',exact:true}).fill(name)

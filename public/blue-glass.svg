@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+ <defs>
+  <linearGradient id="atmosphere" x1="0" y1="0" x2="1" y2="1">
+   <stop stop-color="#294e81"/><stop offset=".34" stop-color="#78b6d2"/><stop offset=".7" stop-color="#dae8df"/><stop offset="1" stop-color="#76aeda"/>
+  </linearGradient>
+  <linearGradient id="deep" x1=".06" y1=".15" x2=".91" y2=".83">
+   <stop stop-color="#1284bb"/><stop offset=".35" stop-color="#144dbe"/><stop offset=".64" stop-color="#193897"/><stop offset="1" stop-color="#132859"/>
+  </linearGradient>
+  <linearGradient id="crest" x1=".15" y1="0" x2=".9" y2="1">
+   <stop stop-color="#083b87"/><stop offset=".38" stop-color="#2178d4"/><stop offset=".7" stop-color="#55d0e2"/><stop offset="1" stop-color="#c1eadb"/>
+  </linearGradient>
+  <linearGradient id="front" x1=".06" y1=".12" x2=".84" y2="1">
+   <stop stop-color="#62c7d2"/><stop offset=".32" stop-color="#296ed7"/><stop offset=".67" stop-color="#2444ab"/><stop offset="1" stop-color="#132449"/>
+  </linearGradient>
+  <linearGradient id="silk" x1=".07" y1=".3" x2=".94" y2=".7">
+   <stop stop-color="#c1e8e5" stop-opacity=".55"/><stop offset=".35" stop-color="#6fddf0" stop-opacity=".8"/><stop offset=".75" stop-color="#8ab2f3" stop-opacity=".24"/><stop offset="1" stop-color="#d9eddc" stop-opacity=".5"/>
+  </linearGradient>
+  <radialGradient id="light" cx=".72" cy=".08" r=".8">
+   <stop stop-color="#f8eee0" stop-opacity=".7"/><stop offset=".8" stop-color="#d9f6ee" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1">
+   <stop stop-color="#102b5c" stop-opacity="0"/><stop offset=".74" stop-color="#0d234a" stop-opacity=".03"/><stop offset="1" stop-color="#071c40" stop-opacity=".32"/>
+  </linearGradient>
+ </defs>
+ <path fill="url(#atmosphere)" d="M0 0h1600v1000H0z"/>
+ <path fill="url(#light)" d="M0 0h1600v600H0z"/>
+ <path fill="url(#deep)" d="M-80 468C190 374 405 370 650 420s464 108 1000-190V1040H-80Z"/>
+ <path fill="url(#crest)" d="M-80 420C254 298 470 332 692 420s492 125 980-174v168c-410 226-702 248-1016 129S200 420-80 601Z"/>
+ <path fill="url(#silk)" d="M-90 443C239 317 475 345 697 434s489 108 978-173l-2 16C1220 567 948 544 690 457S225 350-90 476Z"/>
+ <path fill="url(#front)" d="M-90 760C171 565 390 517 670 637c294 126 527 133 1005-107v510H-90Z"/>
+ <path fill="url(#silk)" opacity=".46" d="M-90 758C171 565 390 517 670 637c294 126 527 133 1005-107v18c-470 242-704 239-1015 111C395 550 187 595-90 791Z"/>
+ <path fill="url(#shade)" d="M0 0h1600v1000H0z"/>
+</svg>

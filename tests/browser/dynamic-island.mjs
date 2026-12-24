@@ -1,4 +1,4 @@
-import {openDesktopActions} from '../desktop-actions-helper.mjs'
+import {openNewFiles,openDesktopActions,openSettingsTile,closeSettingsWindow} from '../desktop-actions-helper.mjs'
 /** Actual Chromium safe-area overlay and manual-save gate, synthetic data only. */
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
@@ -71,10 +71,10 @@ async function assertIslandThemes(page,pill){
  const ratio=(a,b)=>{const x=lum(rgb(a)),y=lum(rgb(b));return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)}
  const panel=page.getByRole('region',{name:'Activity and focus timer'})
  async function selectTheme(name){
-  await openDesktopActions(page);await page.getByRole('menuitem',{name:'Change Wallpaper / Appearance',exact:true}).click()
+  await openDesktopActions(page);await openSettingsTile(page,'Themes')
   const dialog=page.locator('dialog[open]'),radio=dialog.locator('input[name=theme][value='+JSON.stringify(name)+']')
   if(await radio.count())await radio.check();else await dialog.locator('select[name=theme]').selectOption(name)
-  await btn(dialog,'Apply').click();await dialog.waitFor({state:'hidden'});await page.waitForFunction(v=>document.documentElement.dataset.theme===v,name)
+  await btn(dialog,'Apply').click();await dialog.waitFor({state:'hidden'});await closeSettingsWindow(page);await page.waitForFunction(v=>document.documentElement.dataset.theme===v,name)
  }
  await page.setViewportSize({width:390,height:844})
  for(const [name,scheme,surface,material,accent] of themes){
@@ -141,7 +141,7 @@ try{
  context=await browser.newContext({viewport:{width:320,height:780},isMobile:true,hasTouch:true,deviceScaleFactor:1,reducedMotion:'reduce',acceptDownloads:true})
  await context.addInitScript(()=>Object.defineProperty(window,'showSaveFilePicker',{value:undefined,configurable:true}));const page=await context.newPage();page.setDefaultTimeout(45000);await page.goto(url)
  const pill=page.locator('.island-pill');await pill.waitFor();const homePill=await bounds(pill);assert.ok(homePill.height>=44);assert.ok(Math.abs(homePill.x+homePill.width/2-160)<=1,'mobile Home pill not centered');assert.ok(homePill.y<16);await assertCapsule(pill,'mobile Home idle');assert.equal(await pill.locator('.island-task-count').count(),0);await islandScreenshot(page,'320-home-idle');await assertIslandThemes(page,pill)
- await openDesktopActions(page);await page.getByRole('menuitem',{name:'New Notes File (.notes)',exact:true}).click()
+ await openDesktopActions(page);await page.getByRole('menuitem',{name:await openNewFiles(page,'New Notes File (.notes)'),exact:true}).click()
  const dialog=page.locator('dialog[open]');await dialog.locator('input[name=name]').fill('Island QA');await btn(dialog,'Create').click();await dialog.waitFor({state:'hidden'})
  const win=page.locator('.window.active:not([hidden])');await win.waitFor();const windowBefore=await bounds(win),before=await bounds(pill)
  await assertHeaderClear(win,pill,'mobile idle');await assertCapsule(pill,'mobile window idle');await islandScreenshot(page,'320-window-idle')
@@ -157,9 +157,9 @@ try{
  await page.setViewportSize({width:320,height:780});await page.evaluate(()=>{for(const side of ['left','right','top','bottom'])document.documentElement.style.setProperty('--safe-'+side,'0px')})
  await page.waitForFunction(()=>innerWidth===320);await assertReachable(btn(win,'Save note'),'Notes Save after rotation')
  await pill.click();const panel=page.getByRole('region',{name:'Activity and focus timer'});const panelRect=await bounds(panel);assert.ok(panelRect.x>=0&&panelRect.x+panelRect.width<=320+1);assert.deepEqual(await bounds(win),windowBefore);await assertIntegratedIsland(page,'mobile active window');await islandScreenshot(page,'320-expanded-unsaved')
- await btn(panel,'Save selected file').click();await win.getByRole('button',{name:'Edit note',exact:true}).waitFor();assert.match(await win.locator('.notes-reading').innerText(),/தமிழ் local draft/)
+ assert.equal(await panel.getByRole('combobox',{name:'Choose file (unsaved)',exact:true}).count(),1);await btn(panel,'Save selected file').click();await win.getByRole('button',{name:'Edit note',exact:true}).waitFor();assert.match(await win.locator('.notes-reading').innerText(),/தமிழ் local draft/)
  await page.waitForFunction(()=>document.querySelector('.island-unsaved')?.textContent.includes('No unsaved files'))
- await btn(panel,'Start timer').click();await btn(panel,'Pause timer').waitFor();assert.equal(await pill.locator('.island-task-count').count(),0);await islandScreenshot(page,'320-expanded-timer');await btn(panel,'Pause timer').click();await btn(panel,'Start timer').waitFor()
+ await btn(panel,'Start timer').click();await btn(panel,'Pause timer').waitFor();assert.equal(await pill.locator('.island-task-count').count(),0);await islandScreenshot(page,'320-expanded-timer');await btn(panel,'Pause timer').click();const resume=btn(panel,'Resume timer');await resume.waitFor();assert.equal((await resume.innerText()).trim(),'Resume');await resume.click();await btn(panel,'Pause timer').waitFor()
  await btn(panel,'Reset timer').click();assert.equal(await panel.locator('.island-time').innerText(),'25:00')
  for(const [width,height,L,R,T,B] of [[390,844,0,0,0,0],[568,320,110,8,12,22],[1280,800,0,0,0,0]]){
   await page.setViewportSize({width,height});await page.evaluate(({L,R,T,B})=>{for(const [key,value] of Object.entries({left:L,right:R,top:T,bottom:B}))document.documentElement.style.setProperty('--safe-'+key,value+'px')},{L,R,T,B})
@@ -181,7 +181,7 @@ try{
  await page.evaluate(()=>{for(const side of ['left','right','top','bottom'])document.documentElement.style.setProperty('--safe-'+side,'0px')})
  await pill.click();await win.locator('header button[aria-label="Close window"]:visible').click();await win.waitFor({state:'hidden'})
  // Inline editor footer has an explicit right-aligned Save/Cancel row.
- await page.setViewportSize({width:320,height:420});await openDesktopActions(page);await page.getByRole('menuitem',{name:'New Sticky File (.sticky)',exact:true}).click()
+ await page.setViewportSize({width:320,height:420});await openDesktopActions(page);await page.getByRole('menuitem',{name:await openNewFiles(page,'New Sticky File (.sticky)'),exact:true}).click()
  const stickyName=page.locator('dialog[open]');await stickyName.locator('input[name=name]').fill('Sticky QA');await btn(stickyName,'Create').click();await stickyName.waitFor({state:'hidden'})
  await btn(win,'Add sticky').click();await win.getByRole('textbox',{name:'Sticky title',exact:true}).fill('Manual footer QA')
  await page.waitForFunction(()=>document.querySelector('.island-pill')?.textContent.includes('1 unsaved'))
@@ -199,7 +199,7 @@ try{
  page.once('dialog',d=>d.accept());await btn(win,'Cancel sticky').click();await btn(win,'Add sticky').waitFor()
  await win.locator('header button[aria-label="Close window"]:visible').click();await win.waitFor({state:'hidden'})
  await page.setViewportSize({width:390,height:844})
- await openDesktopActions(page);await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click()
+ await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
  const backup=page.locator('dialog[open]');await btn(backup,'Export Study Desktop backup').waitFor()
  await page.evaluate(()=>{window.__islandStates=[];const root=document.querySelector('dialog[open][data-operation-dialog]');const record=()=>{const badge=root.querySelector('.dialog-operation-island');if(!badge)return;const r=badge.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);window.__islandStates.push({text:badge.textContent,visible:r.width>0&&r.height>0&&r.y>=0&&r.y+r.height<=innerHeight+1&&!!hit&&badge.contains(hit),rootHidden:getComputedStyle(document.querySelector('.dynamic-island')).visibility==='hidden'})};new MutationObserver(record).observe(root,{childList:true,subtree:true,characterData:true});record()})
  const download=page.waitForEvent('download');await btn(backup,'Export Study Desktop backup').click();const file=await download;assert.ok(file.suggestedFilename().endsWith('.dc'));const payload=await readFile(await file.path());assert.equal(payload.subarray(0,8).toString(),'SDESK01\n')

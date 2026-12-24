@@ -1,4 +1,4 @@
-import {openDesktopActions} from '../desktop-actions-helper.mjs'
+import {closeSettingsWindow,openNewFiles,openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 import {legacyCommitted,saveLegacyDraft} from './manual-legacy-save.mjs'
 /** Actual Playwright Firefox/WebKit/Chromium desktop engines; synthetic local
  * data, disposable on-disk profiles. No real user data or remote app access.
@@ -98,7 +98,7 @@ async function readCollectionNote(page,collection,name){
 }
 async function createManualNote(page,collection,name,text){
  await openDesktopActions(page)
- await page.getByRole('menuitem',{name:'New Notes File (.notes)',exact:true}).click()
+ await page.getByRole('menuitem',{name:await openNewFiles(page,'New Notes File (.notes)'),exact:true}).click()
  const dialog=page.locator('dialog[open]')
  await dialog.locator('input[name=name]').fill(collection);await click(dialog,'Create');await dialog.waitFor({state:'hidden'})
  const win=active(page)
@@ -238,7 +238,7 @@ async function run(name){
   console.log('FORCED_BACKUP_CAPABILITIES '+JSON.stringify({name,...forced}))
   assert.equal(forced.picker,'undefined','native picker was not disabled for fallback test')
   assert.equal(forced.opfs,'undefined','OPFS was not disabled for fallback test')
-  await openDesktopActions(page);await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click()
+  await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
   const dlg=page.locator('dialog[open]').last();await wait(dlg.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}))
   const afterOpen=await page.evaluate(()=>({picker:typeof window.showSaveFilePicker,opfs:typeof navigator.storage?.getDirectory,storage:typeof navigator.storage}))
   console.log('FORCED_BACKUP_MODAL '+JSON.stringify({name,...afterOpen,text:(await dlg.innerText()).slice(0,3200)}))
@@ -256,7 +256,7 @@ async function run(name){
   assert.equal(receipt?.downloadOffered,true,'download was not offered')
   const fileChooser=page.waitForEvent('filechooser');await click(dlg,'Import Study Desktop backup');await (await fileChooser).setFiles({name:'matrix.sdesk',mimeType:'application/octet-stream',buffer:bytes})
   await dlg.getByRole('button',{name:'Discard verified backup',exact:true}).waitFor({state:'visible',timeout:120000})
-  await click(dlg,'Discard verified backup');await dlg.getByText(/Your current library was not changed/).waitFor({timeout:60000});await click(dlg,'Close dialog')
+  await click(dlg,'Discard verified backup');await dlg.getByText(/Your current library was not changed/).waitFor({timeout:60000});await click(dlg,'Close dialog');await dlg.waitFor({state:'hidden'});await closeSettingsWindow(page)
   stages.push({name:'simulated no picker/OPFS backup fallback: actual memory-mode receipt, download and validated import staging',bytes:bytes.length,mode:receipt.mode})
   // Stronger than a navigation-only check: a second offline process restart
   // must retain the unsimulated local database and its offline edit.

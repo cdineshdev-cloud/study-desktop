@@ -1,4 +1,4 @@
-import {openDesktopActions} from '../desktop-actions-helper.mjs'
+import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 /** Native offline legacy-note Image choice and confirmed crop gate. */
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
@@ -69,7 +69,7 @@ try{
  await pick('cancel-after.png',small);await hd();await btn(dialog(),'Save').click();await win.locator('img[alt="cancel-after.png"]').waitFor();await cancelLegacyDraft(win,after);assert.equal(await win.locator('img[alt="cancel-after.png"]').count(),0)
  // Actual .dc round trip compares committed row metadata and full media SHA-256.
  const exportSnapshot=await snapshot(page)
- await btn(win,'Close window').click();await win.waitFor({state:'hidden'});await openDesktopActions(page);await page.getByRole('menuitem',{name:'Backup & Restore',exact:true}).click()
+ await btn(win,'Close window').click();await win.waitFor({state:'hidden'});await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
  let backup=page.locator('dialog[open]');const download=page.waitForEvent('download',{timeout:60000});await btn(backup,'Export Study Desktop backup').click();const file=await download;assert.match(file.suggestedFilename(),/\.dc$/);assert.equal(await file.failure(),null);const bytes=await readFile(await file.path());assert.equal(bytes.subarray(0,8).toString(),'SDESK01\n')
  await backup.getByText(/Temporary backup prepared\. Download offered/).waitFor()
  const picker=page.waitForEvent('filechooser');await btn(backup,'Import Study Desktop backup').click();await(await picker).setFiles({name:'legacy-hd.dc',mimeType:'application/octet-stream',buffer:bytes});await backup.getByText('Backup verified.',{exact:true}).waitFor()

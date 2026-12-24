@@ -1,4 +1,4 @@
-import {openDesktopActionsDOM} from './desktop-actions-helper.mjs'
+import {openNewFilesDOM,openDesktopActionsDOM,openSettingsTileDOM,closeSettingsWindowDOM} from './desktop-actions-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
@@ -53,7 +53,7 @@ async function legacyReady(scope){await until(()=>{const f=(scope??active())?.qu
 async function manualClick(label,scope=active()){const b=await until(()=>{const x=manualControl(label,scope);return x&&!x.disabled&&x},'manual '+label);b.click();await sleep(45)}
 async function saveLegacy(scope=active()){await manualClick('Save',scope);await until(()=>manualStatus(scope).includes('Saved ·'),'explicit legacy save and recovery cleanup')}
 async function click(label,scope=document){if(label==='Desktop actions'){openDesktopActionsDOM();await new Promise(r=>setTimeout(r,50));return}const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
-async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
+async function menu(label){label=await openNewFilesDOM(label,until);const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
 const dialog=()=>document.querySelector('dialog[open]')
 function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))}
 async function submit(text){const d=await until(dialog,'dialog');const b=await until(()=>[...d.querySelectorAll('button')].find(x=>x.textContent===text&&!x.disabled),text);b.click();await sleep(60)}
@@ -71,7 +71,7 @@ async function selectFile(file){
  pick.dispatchEvent(new Event('change',{bubbles:true}));await sleep(60)
 }
 async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
-async function backupPanel(){await click('Desktop actions');await menu('Backup & Restore');await until(dialog,'backup panel')}
+async function backupPanel(){await click('Desktop actions');await openSettingsTileDOM('Backup & Restore',until);await until(dialog,'backup panel')}
 try{
  console.log('Bundling actual React application and store')
  await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
@@ -84,11 +84,30 @@ try{
   assert.equal(button('Create or manage desktop'),null);assert.equal(button('New sticky file'),null)
   const root=document.querySelector('#desktop .finder-desktop[role="region"]');assert.ok(root);assert.equal(root.getAttribute('aria-describedby'),'desktop-creation-help')
   assert.match(document.querySelector('.desktop-creation-hint').textContent,/Right-click.*touch and hold.*Shift\+F10/)
-  const assertCreationMenu=async()=>{await until(()=>document.querySelector('[role=menu]'),'desktop context');const files=document.querySelector('[role=group][aria-label=Files]'),settings=document.querySelector('[role=group][aria-label=Settings]');assert.ok(files&&settings);for(const name of ['New Folder','New Sticky File (.sticky)'])assert.ok([...files.querySelectorAll('[role=menuitem]')].some(x=>x.textContent===name));for(const name of ['Change Wallpaper / Appearance','Backup & Restore','Sort by…'])assert.ok([...settings.querySelectorAll('[role=menuitem]')].some(x=>x.textContent===name));assert.ok(![...document.querySelectorAll('[role=menuitem]')].some(x=>x.textContent==='Trash'));document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await until(()=>!document.querySelector('[role=menu]'),'menu dismissed')}
+  const creationKinds=['Terms .terms','Notes .notes','Concept .concept','Flowchart .flowchart','Sticky .sticky']
+  const assertCreationMenu=async()=>{
+   await until(()=>document.querySelector('[role=menu][aria-label="File actions"]'),'desktop context')
+   const files=document.querySelector('[role=group][aria-label=Files]'),settings=document.querySelector('[role=group][aria-label=Settings]');assert.ok(files&&settings)
+   const labels=[...files.querySelectorAll('[role=menuitem]')].map(x=>x.textContent)
+   assert.equal(labels[0],'New Folder');assert.ok(labels.includes('New File'));assert.ok(creationKinds.every(n=>!labels.includes(n)))
+   assert.ok(['Themes','Wallpapers','Display & Offline','Backup & Restore','Shortcuts','Info'].every(name=>![...settings.querySelectorAll('[role=menuitem]')].some(x=>x.textContent===name)));for(const name of ['Settings','Arrange by','Sort by'])assert.ok([...settings.querySelectorAll('[role=menuitem]')].some(x=>x.textContent===name))
+   assert.ok(![...document.querySelectorAll('[role=menuitem]')].some(x=>x.textContent==='Trash'))
+   const launcher=[...files.querySelectorAll('[role=menuitem]')].find(x=>x.textContent==='New File');assert.equal(launcher.getAttribute('aria-haspopup'),'menu');launcher.focus()
+   launcher.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}))
+   await until(()=>document.querySelector('[role=menu][aria-label="New File"]'),'opened submenu')
+   assert.deepEqual([...document.querySelectorAll('[role=menu] [role=menuitem]')].map(x=>x.textContent),['Back',...creationKinds])
+   assert.equal(document.activeElement.textContent,creationKinds[0])
+   document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))
+   await until(()=>document.querySelector('[role=menu][aria-label="File actions"]'),'returned root menu')
+   assert.equal(document.activeElement.textContent,'New File');
+   for(const group of ['Sort by','Arrange by']){const row=[...document.querySelectorAll('[role=menuitem]')].find(x=>x.textContent===group);row.click();await until(()=>document.querySelector('[role=menu][aria-label='+JSON.stringify(group)+']'),'opened '+group);assert.deepEqual([...document.querySelectorAll('[role=menuitem]')].map(x=>x.textContent),['Back','Manual','Name','Kind','Date modified']);document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true,cancelable:true}));await until(()=>document.querySelector('[role=menu][aria-label="File actions"]'),'return '+group);assert.equal(document.activeElement.textContent,group)}
+   document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))
+   await until(()=>!document.querySelector('[role=menu]'),'menu dismissed')
+  }
   openDesktopActionsDOM();await assertCreationMenu()
   document.querySelector('#files').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:20,clientY:200}));await assertCreationMenu()
-  openDesktopActionsDOM();await menu('Shortcuts');await until(dialog,'shortcuts dialog');assert.equal(dialog().getAttribute('aria-label'),'Shortcuts');assert.match(dialog().textContent,/Search everywhere.*New folder.*Move selection to Trash.*Touch & pointer.*Switch windows/s);await click('Close dialog',dialog());await until(()=>!dialog(),'shortcuts dismissed')
-  const trash=button('Trash',root);assert.ok(trash&&trash.classList.contains('desktop-trash-shortcut'));assert.equal(trash.closest('[data-file-id]'),null);assert.equal(trash.draggable,false);await click('Trash',root);await until(dialog,'Trash dialog');assert.equal(dialog().getAttribute('aria-label'),'Trash');await click('Close dialog',dialog());await until(()=>!dialog(),'trash dismissed');assert.equal(module.items.size,0)
+  openDesktopActionsDOM();await openSettingsTileDOM('Shortcuts',until);const shortcuts=await until(()=>document.querySelector('.window[data-system-window="Shortcuts"]'),'Shortcuts window');assert.equal(shortcuts.closest('dialog'),null);assert.match(shortcuts.textContent,/Search everywhere.*New folder.*Move selection to Trash.*Touch & pointer.*Switch windows/s);await click('Close window',shortcuts);await until(()=>!shortcuts.isConnected,'Shortcuts closed');await closeSettingsWindowDOM(until)
+  const trash=button('Trash',root);assert.ok(trash&&trash.classList.contains('desktop-trash-shortcut'));assert.equal(trash.closest('[data-file-id]'),null);assert.equal(trash.draggable,false);await click('Trash',root);const trashWindow=await until(()=>document.querySelector('.window[data-system-window="Trash"]'),'Trash window');assert.equal(trashWindow.closest('dialog'),null);await click('Close window',trashWindow);await until(()=>!trashWindow.isConnected,'trash closed');assert.equal(module.items.size,0)
   root.focus();root.dispatchEvent(new KeyboardEvent('keydown',{key:'n',ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true}));await until(dialog,'keyboard New Folder');assert.equal(dialog().getAttribute('aria-label'),'New Folder');await click('Close dialog',dialog());await until(()=>!dialog(),'cancelled create')
   assert.equal(module.items.size,0)
  })

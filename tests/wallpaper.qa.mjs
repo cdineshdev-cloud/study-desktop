@@ -1,4 +1,4 @@
-import {openDesktopActionsDOM} from './desktop-actions-helper.mjs'
+import {openNewFilesDOM,openDesktopActionsDOM,openSettingsTileDOM} from './desktop-actions-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
@@ -54,7 +54,7 @@ const button=(label,scope=document)=>scope.querySelector('button[aria-label="'+l
 const active=()=>document.querySelector('.window.active:not([hidden])')
 const editor=()=>active()?.querySelector('.editor.tiptap')?.editor
 async function click(label,scope=document){if(label==='Desktop actions'){openDesktopActionsDOM();await new Promise(r=>setTimeout(r,50));return}const b=await until(()=>{const x=button(label,scope);return x&&!x.disabled&&x},label);b.click();await sleep(45)}
-async function menu(label){const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
+async function menu(label){label=await openNewFilesDOM(label,until);const item=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===label),label);item.click();await sleep(45)}
 const dialog=()=>document.querySelector('dialog[open]')
 function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))}
 async function submit(text){const d=await until(dialog,'dialog');const b=await until(()=>[...d.querySelectorAll('button')].find(x=>x.textContent===text&&!x.disabled),text);b.click();await sleep(60)}
@@ -72,7 +72,7 @@ async function selectFile(file){
  pick.dispatchEvent(new Event('change',{bubbles:true}));await sleep(60)
 }
 async function closeActive(){const a=await until(active,'active window');await click('Close window',a);await until(()=>!a.isConnected,'window closed')}
-async function backupPanel(){await click('Desktop actions');await menu('Backup & Restore');await until(dialog,'backup panel')}
+async function backupPanel(){await click('Desktop actions');await openSettingsTileDOM('Backup & Restore',until);await until(dialog,'backup panel')}
 const SELECTION='study.desktop.active-library.v1'
 const imageBytes=pngFixture()
 let archive,initialNote,oldSecond,previous,restoredName,latest
@@ -99,19 +99,32 @@ try{
  const exactWebp=await installWebpFixture(checkout)
  await build({stdin:{contents:"import './src/app/main';export * from './src/storage/store';export * from './src/shared/editor/drafts';export * from './src/storage/library-pointer';export * from './src/backup/portable-backup';export * from './src/backup/sdesk';export {wallpaper} from './src/shared/common';",resolveDir:checkout,loader:'tsx',sourcefile:'qa-portable-app-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href);allModules.push(module)
- const openAppearance=async()=>{await click('Desktop actions');await menu('Change Wallpaper / Appearance');return until(()=>dialog()?.getAttribute('aria-label')==='Appearance'&&dialog(),'appearance dialog')}
+ const openAppearance=async(name='Wallpapers')=>{await click('Desktop actions');await openSettingsTileDOM(name,until);return until(()=>dialog()?.getAttribute('aria-label')===name&&dialog(),name+' dialog')}
  const select=(input,value)=>{input.value=value;input.dispatchEvent(new Event('change',{bubbles:true}))}
- const applyAppearance=async({wall,theme}={})=>{const d=await openAppearance();if(wall)d.querySelector('input[name=wall][value='+JSON.stringify(wall)+']').click();if(theme)d.querySelector('input[name=theme][value='+JSON.stringify(theme)+']').click();await submit('Apply');await until(()=>!d.isConnected,'appearance saved')}
+ const applyAppearance=async({wall,theme}={})=>{for(const [name,key,value] of [['Wallpapers','wall',wall],['Themes','theme',theme]])if(value){const d=await openAppearance(name);assert.equal(d.querySelectorAll('input[name='+ (key==='wall'?'theme':'wall') +']').length,0);d.querySelector('input[name='+key+'][value='+JSON.stringify(value)+']').click();await submit('Apply');await until(()=>!d.isConnected,'appearance saved')}}
  const currentUrl=()=>[...blobs.keys()].find(url=>document.body.style.backgroundImage.includes(url))
  let wallpaperId,wallpaperBlob
  await test('Gallery shows preset radio previews; selecting and Cancel leaves persisted and visible wallpaper unchanged',async()=>{
   await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'desktop ready')
   const before=document.body.style.backgroundImage,persisted=(await module.db.preferences.get('prefs'))?.wall
   const d=await openAppearance(),radios=[...d.querySelectorAll('input[type=radio][name=wall]')]
-  assert.deepEqual(radios.map(x=>x.value),['Lake','Midnight','Ocean','Sand','Paper']);assert.equal(radios.filter(x=>x.checked).length,1);assert.equal(d.querySelectorAll('.wallpaper-thumb').length,5)
+  assert.deepEqual(radios.map(x=>x.value),['Lake','Midnight','Ocean','Blue Glass','Flower Meadow','Sand','Paper']);assert.equal(radios.filter(x=>x.checked).length,1);assert.equal(d.querySelectorAll('.wallpaper-thumb').length,7)
   d.querySelector('input[name=wall][value=Ocean]').click();assert.equal(radios.filter(x=>x.checked).length,1);assert.equal(radios.find(x=>x.value==='Ocean').checked,true)
   assert.equal(document.body.style.backgroundImage,before);assert.equal((await module.db.preferences.get('prefs'))?.wall,persisted)
   await click('Cancel',d);await until(()=>!d.isConnected,'cancelled');assert.equal(document.body.style.backgroundImage,before);assert.equal((await module.db.preferences.get('prefs'))?.wall,persisted)
+ })
+ await test('Blue Glass original preset is opt-in, backed up as an existing preference, not a duplicate asset',async()=>{
+  const prior=(await module.db.preferences.get('prefs')).wall,priorImage=document.body.style.backgroundImage,assets=await module.db.assets.count()
+  const d=await openAppearance(),radio=d.querySelector('input[name=wall][value="Blue Glass"]')
+  assert.equal(radio.closest('label').querySelector('.wallpaper-thumb').style.backgroundImage,'url("blue-glass.svg")')
+  radio.click();assert.equal(document.body.style.backgroundImage,priorImage);assert.equal((await module.db.preferences.get('prefs')).wall,prior)
+  await submit('Apply');await until(()=>!d.isConnected,'preset applied')
+  assert.equal((await module.db.preferences.get('prefs')).wall,'Blue Glass');assert.ok(document.body.style.backgroundImage.includes('blue-glass.svg'));assert.equal(await module.db.assets.count(),assets)
+  await backupPanel();await portableReady();downloaded=undefined;await click('Export Study Desktop backup',panel());await until(()=>downloaded?.filename?.endsWith('.dc'),'preset archive',120000)
+  const prepared=await module.preparePortableImport(downloaded.blob,new AbortController().signal,()=>{})
+  try{assert.equal(prepared.report.verified,true);assert.equal((await prepared.stage.get('preferences','prefs')).wall,'Blue Glass');assert.equal(prepared.report.counts.assets,assets)}finally{await prepared.stage.dispose()}
+  await click('Close dialog',panel());await until(()=>!panel(),'backup closed');downloaded=undefined
+  await applyAppearance({wall:'Flower Meadow'});assert.ok(document.body.style.backgroundImage.includes('flower-meadow.svg'));assert.equal(await module.db.assets.count(),assets);assert.equal((await module.db.preferences.get('prefs')).wall,'Flower Meadow');await applyAppearance({wall:prior});assert.equal(document.body.style.backgroundImage,priorImage);assert.equal(await module.db.assets.count(),assets)
  })
  await test('Actual wallpaper upload stores one pixel-exact capped WebP, holds ingestion until prefs commit, reuses active URL',async()=>{
   await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'desktop ready');const d=await openAppearance();let release,blocked=false;const gate=new Promise(r=>release=r),original=module.db.preferences.put

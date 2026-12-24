@@ -94,10 +94,10 @@ async function openBackup(){
  assert.ok(await root.evaluate(el=>document.activeElement===el),'Desktop workspace not keyboard reachable')
  await root.press('Shift+F10')
  const menu=page.getByRole('menu',{name:'File actions'});await menu.waitFor({state:'visible'})
- const backup=menu.getByRole('menuitem',{name:'Backup & Restore',exact:true});await backup.waitFor({state:'visible'});await backup.scrollIntoViewIfNeeded()
+ const backup=menu.getByRole('menuitem',{name:'Settings',exact:true});await backup.waitFor({state:'visible'});await backup.scrollIntoViewIfNeeded()
  const evidence=await backup.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {width:r.width,height:r.height,reachable:!!hit&&el.contains(hit),activeWindows:document.querySelectorAll('.window.active:not([hidden])').length,minHeight:matchMedia('(pointer:coarse)').matches?44:38}})
  assert.ok(evidence.reachable&&evidence.width>=44&&evidence.height>=evidence.minHeight&&evidence.activeWindows===0,'Desktop context backup action not reachable')
- await backup.focus();assert.ok(await backup.evaluate(el=>document.activeElement===el));await backup.press('Enter')
+ await backup.focus();assert.ok(await backup.evaluate(el=>document.activeElement===el));await backup.press('Enter');const settings=page.locator('.window[data-system-window="Settings"]:not([hidden])'),tile=settings.getByRole('button',{name:'Backup & Restore',exact:true});await tile.waitFor({state:'visible'});await tile.focus();assert.ok(await tile.evaluate(el=>document.activeElement===el));await tile.press('Enter')
  const dlg=page.locator('dialog[open]').last();await dlg.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}).waitFor()
  report.desktopBackupAccess={...evidence,method:'actual workspace Shift+F10, focused menu Enter; reachable target and visible menu verified'}
  console.log('BACKUP_ACCESS '+JSON.stringify(report.desktopBackupAccess))
