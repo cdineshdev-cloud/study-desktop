@@ -1,3 +1,4 @@
+import {assertCompactToolbar} from './compact-toolbar-helper.mjs'
 import {openNewFilesDOM,openDesktopActionsDOM,openSettingsTileDOM} from './desktop-actions-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
@@ -151,17 +152,16 @@ try{
   const existing=module.kids(owner.id).length
   await mount(owner);await click('New note');await until(ed,'note editor');setValue(document.querySelector('[aria-label="Note title"]'),'Nested parent தமிழ்');ed().commands.setContent('<p>Parent draft</p>')
   await click('Add sticky (queued linked draft)')
-  await until(()=>document.querySelector('[aria-label="Queued sticky title"]'),'simple sticky form');assert.equal(document.querySelector('.sticky-linked-dialog-fields select'),null)
-  setValue(document.querySelector('[aria-label="Queued sticky title"]'),'Nested title தமிழ்')
+  await until(()=>document.querySelector('.sticky-linked-dialog-fields'),'simple sticky form');assert.equal(document.querySelector('[aria-label="Queued sticky title"]'),null);assert.deepEqual([...document.querySelectorAll('.sticky-linked-dialog-fields select')].map(x=>x.getAttribute('aria-label')),['Heading'])
   const nestedEd=()=>document.querySelector('.sticky-collection-editor')?.editor
-  await until(nestedEd,'sticky body')
-  nestedEd().commands.setContent('<p>தமிழ் nested <strong>sticky body</strong></p>',{emitUpdate:true})
+  await until(nestedEd,'sticky body');assertCompactToolbar(document.querySelector('.sticky-linked-dialog-fields'),{linked:true})
+  nestedEd().commands.setContent('<h2>Nested title தமிழ்</h2><p>தமிழ் nested <strong>sticky body</strong></p>',{emitUpdate:true})
   await checkpoint();const record=await waitOffer(owner);assert.equal(record.restorable,true)
-  await simulateClose();const draft=await inspectRecovery(record);assert.equal(draft.queueOpen,true);assert.equal(draft.nestedSticky.destination,'');assert.equal(draft.nestedSticky.name,'Nested title தமிழ்');assert.ok(['yellow','pink','mint','blue','lavender'].includes(draft.nestedSticky.colour));const draftColour=draft.nestedSticky.colour;assert.match(draft.nestedSticky.html,/sticky body/)
+  await simulateClose();const draft=await inspectRecovery(record);assert.equal(draft.queueOpen,true);assert.equal(draft.nestedSticky.destination,'');assert.equal(draft.nestedSticky.name,'');assert.match(draft.nestedSticky.html,/<h2>Nested title தமிழ்<\/h2>/);assert.ok(['yellow','pink','mint','blue','lavender'].includes(draft.nestedSticky.colour));const draftColour=draft.nestedSticky.colour;assert.match(draft.nestedSticky.html,/sticky body/)
   assert.equal(module.kids(owner.id).length,existing);assert.equal(module.kids(dest.id).length,0);assert.equal(module.get(record.summary.childId),undefined)
   const backup=await module.makeBackup();assert.doesNotMatch(JSON.stringify(backup),/Nested title|sticky body|Nested parent/)
   await mount(owner);await click('Restore recovery draft');await until(nestedEd,'open nested editor restored')
-  assert.equal(document.querySelector('[aria-label="Note title"]').value,'Nested parent தமிழ்');assert.equal(document.querySelector('[aria-label="Queued sticky title"]').value,'Nested title தமிழ்');assert.equal(document.querySelector('.sticky-linked-dialog-fields select'),null);assert.match(nestedEd().getHTML(),/<strong>sticky body<\/strong>/)
+  assert.equal(document.querySelector('[aria-label="Note title"]').value,'Nested parent தமிழ்');assert.equal(document.querySelector('[aria-label="Queued sticky title"]'),null);assert.deepEqual([...document.querySelectorAll('.sticky-linked-dialog-fields select')].map(x=>x.getAttribute('aria-label')),['Heading']);assert.match(nestedEd().getHTML(),/<h2>Nested title தமிழ்<\/h2>/);assert.match(nestedEd().getHTML(),/<strong>sticky body<\/strong>/)
   assert.equal(button('Save note').disabled,true);await click('Queue sticky');await until(()=>button('Save note')&&!button('Save note').disabled,'parent save available')
   assert.equal(module.kids(dest.id).length,0);assert.equal(module.get(record.summary.childId),undefined)
   await click('Save note');await until(()=>button('Edit note'),'parent saved');assert.equal(module.get(record.summary.childId).name,'Nested parent தமிழ்');const sticky=module.kids(dest.id)[0];assert.equal(sticky.name,'Nested title தமிழ்');assert.equal(sticky.color,draftColour);assert.equal(module.stickyLinkedNoteId(sticky),record.summary.childId);assert.match(sticky.html,/sticky body/);assert.equal(await offer(owner),undefined);await simulateClose()
@@ -182,12 +182,12 @@ try{
   const original=await module.db.entries.get(source.id)
   const modal=()=>document.querySelector('dialog[open][aria-label="Add linked sticky"]')
   const body=()=>modal()?.querySelector('.sticky-collection-editor')?.editor
-  async function open(){await mount(owner);await click('Open note Direct linked saved note');await click('Add sticky (linked to this note)');await until(modal,'linked modal');assert.equal(modal().querySelector('select'),null);setValue(modal().querySelector('[aria-label="Linked sticky title"]'),'Direct linked தமிழ்');await until(body,'linked body');body().commands.setContent('<p><strong>Direct recovered தமிழ்</strong></p>');await until(()=>modal()?.textContent.includes('Draft protected · Unsaved'),'linked sticky recovery checkpoint')}
+  async function open(){await mount(owner);await click('Open note Direct linked saved note');await click('Add sticky (linked to this note)');await until(modal,'linked modal');assert.equal(modal().querySelector('[aria-label="Linked sticky title"]'),null);assert.deepEqual([...modal().querySelectorAll('select')].map(x=>x.getAttribute('aria-label')),['Heading']);await until(body,'linked body');assertCompactToolbar(modal(),{linked:true});body().commands.setContent('<h2>Direct linked தமிழ்</h2><p><strong>Direct recovered தமிழ்</strong></p>');await until(()=>modal()?.textContent.includes('Draft protected · Unsaved'),'linked sticky recovery checkpoint')}
   await open();const item=await waitOffer(owner);assert.equal(item.restorable,true);await assert.rejects(()=>module.discardNotesRecovery(item.summary),/open in an editor/)
   assert.equal(module.kids(dest.id).length,destCount);assert.deepEqual(await module.db.entries.get(source.id),original);await simulateClose()
-  const captured=await inspectRecovery(item);assert.equal(captured.linkedOnly,true);assert.equal(captured.row.id,source.id);assert.equal(captured.nestedSticky.destination,'');assert.equal(captured.nestedSticky.name,'Direct linked தமிழ்');assert.ok(captured.stickyId)
+  const captured=await inspectRecovery(item);assert.equal(captured.linkedOnly,true);assert.equal(captured.row.id,source.id);assert.equal(captured.nestedSticky.destination,'');assert.equal(captured.nestedSticky.name,'');assert.match(captured.nestedSticky.html,/<h2>Direct linked தமிழ்<\/h2>/);assert.ok(captured.stickyId)
   const backup=await module.makeBackup();assert.doesNotMatch(JSON.stringify(backup),/Direct recovered/);assert.ok(!backup.entries.some(e=>e.id===captured.stickyId))
-  await mount(owner);await click('Restore recovery draft');await until(body,'restored linked modal');assert.equal(modal().querySelector('[aria-label="Linked sticky title"]').value,'Direct linked தமிழ்');assert.match(body().getHTML(),/<strong>Direct recovered தமிழ்<\/strong>/);assert.equal(module.get(captured.stickyId),undefined);assert.equal(button('Save note'),null)
+  await mount(owner);await click('Restore recovery draft');await until(body,'restored linked modal');assert.equal(modal().querySelector('[aria-label="Linked sticky title"]'),null);assert.match(body().getHTML(),/<h2>Direct linked தமிழ்<\/h2>/);assert.match(body().getHTML(),/<strong>Direct recovered தமிழ்<\/strong>/);assert.equal(module.get(captured.stickyId),undefined);assert.equal(button('Save note'),null)
   // A real cleanup failure after sticky commit must not permit duplicate Save
   // from the prior journal since parent Note itself does not change.
   const originalDelete=fake.IDBObjectStore.prototype.delete;let injected=false

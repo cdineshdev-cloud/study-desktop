@@ -24,6 +24,7 @@ import {draft,saveDraft,flushAll} from '../shared/editor/drafts'
 import {LegacyDocument} from '../features/legacy/manual-document'
 import LazyOutletBoundary from '../shared/lazy-outlet-boundary'
 import {prepareOffline} from '../pwa/pwa'
+import {applyThemeChrome,readThemePaintHint,type ChromeTheme} from '../pwa/theme-chrome'
 import OfflinePreparationStatus,{OfflineUpdateAnnouncement} from '../pwa/offline-status'
 import {openRestartPrompt} from '../pwa/restart-review'
 import {fitPosition,transformPosition,displayPosition,fitSplitBoundary,splitBoundaryBounds,snapTarget,snappedPosition,floatingPosition,resizeEdges,type ResizeEdge,type SnapTarget} from '../desktop/window-geometry'
@@ -102,9 +103,11 @@ function historyIndex(ids:string[]){for(let i=ids.length-1;i>=0;i--)if(available
 function historyTarget(ids:string[]){const index=historyIndex(ids);return index<0?undefined:ids[index]}
 const WALLPAPER_PRESETS={Lake:'url("lake.svg")',Midnight:'linear-gradient(145deg,#111a38,#30365d 50%,#151825)',Ocean:'linear-gradient(155deg,#0b3460,#237aab 60%,#40c7bf)','Blue Glass':'url("blue-glass.svg")','Flower Meadow':'url("flower-meadow.svg")',Sand:'linear-gradient(155deg,#9a7862,#b8997e 45%,#d5c1a0)',Paper:'linear-gradient(155deg,#bcc2ca,#e9edf2)'} as const
 let wallpaperUrl='',wallpaperAssetId='',wallpaperGeneration=0,wallpaperUploadInProgress=false
+let committedChromeTheme:ChromeTheme|undefined
+const refreshSystemChrome=()=>applyThemeChrome(committedChromeTheme??readThemePaintHint())
 function appearance(){
- const root=document.documentElement,theme=prefs.theme
- root.dataset.theme=theme;root.classList.toggle('dark',theme==='Dark'||theme==='Focus'||(theme==='System'&&matchMedia('(prefers-color-scheme:dark)').matches));root.classList.toggle('reduce-motion',prefs.reduce)
+ const root=document.documentElement
+ committedChromeTheme=applyThemeChrome(prefs.theme,true);root.classList.toggle('reduce-motion',prefs.reduce)
  root.style.setProperty('--icon-size',prefs.size+'px');root.style.setProperty('--grid-gap',prefs.gap+'px');root.style.setProperty('--window-opacity',String(prefs.opacity/100))
  const custom=prefs.wall==='Custom'?prefs.custom:'',generation=++wallpaperGeneration
  // Theme/spacing changes and resize do not manufacture another URL for the
@@ -210,7 +213,10 @@ function settingsAvailable(){
 }
 async function applySettings(next:Partial<typeof prefs>){
  if(wallpaperUploadInProgress)throw Error('Wait for the wallpaper to finish saving.')
- Object.assign(prefs,next);await setPrefs();appearance();changed()
+ const previousTheme=prefs.theme
+ Object.assign(prefs,next)
+ try{await setPrefs()}catch(error){if(next.theme!==undefined&&prefs.theme===next.theme)prefs.theme=previousTheme;throw error}
+ appearance();changed()
 }
 function themes(){
  if(!settingsAvailable())return
@@ -462,9 +468,9 @@ function App(){
   active.querySelector<HTMLElement>(':scope > header')?.focus({preventScroll:true})
  },[wins])
  const shellRef=useRef(''),menuOpenRef=useRef(false);menuOpenRef.current=!!dockMenu;shellRef.current=shellSignature(wins,menuOpenRef.current)
- useEffect(()=>{const cleanupOffline=prepareOffline(),refresh=(event:Event)=>{const detail=(event as CustomEvent<StudyChange>).detail;if(detail?.kind==='progress')return;const signature=shellSignature(latest.current,menuOpenRef.current);if(!detail||signature!==shellRef.current){shellRef.current=signature;setTick(n=>n+1)}},resize=()=>{setPhone(mobile());setViewport(v=>v.width===innerWidth&&v.height===innerHeight?v:{width:innerWidth,height:innerHeight})};window.addEventListener('study-change',refresh);window.addEventListener('resize',resize);const dark=matchMedia('(prefers-color-scheme:dark)');dark.addEventListener('change',appearance)
+ useEffect(()=>{const cleanupOffline=prepareOffline(),refresh=(event:Event)=>{const detail=(event as CustomEvent<StudyChange>).detail;if(detail?.kind==='progress')return;const signature=shellSignature(latest.current,menuOpenRef.current);if(!detail||signature!==shellRef.current){shellRef.current=signature;setTick(n=>n+1)}},resize=()=>{setPhone(mobile());setViewport(v=>v.width===innerWidth&&v.height===innerHeight?v:{width:innerWidth,height:innerHeight})};window.addEventListener('study-change',refresh);window.addEventListener('resize',resize);const dark=matchMedia('(prefers-color-scheme:dark)');dark.addEventListener('change',refreshSystemChrome)
   init().then(()=>{appearance();setReady(true)}).catch(e=>setError(e.message||'Unable to open local workspace'))
-  return()=>{cleanupOffline();window.removeEventListener('study-change',refresh);window.removeEventListener('resize',resize);dark.removeEventListener('change',appearance)}
+  return()=>{cleanupOffline();window.removeEventListener('study-change',refresh);window.removeEventListener('resize',resize);dark.removeEventListener('change',refreshSystemChrome)}
  },[])
  const raise=useCallback((key:string)=>{setDockOpen(false);setWins(a=>{const ordered=[...a].sort((x,y)=>x.z-y.z).filter(w=>w.key!==key);const zByKey=new Map<string,number>();ordered.forEach((w,idx)=>zByKey.set(w.key,10+idx));zByKey.set(key,10+ordered.length);serial=10+ordered.length;return a.map(w=>w.key===key?{...w,min:false,z:zByKey.get(w.key)!}:{...w,z:zByKey.get(w.key)??w.z})})},[])
  const showDesktop=useCallback(()=>{void flushAll().catch(()=>{});setDockOpen(phone);setWins(a=>a.map(w=>w.min?w:{...w,min:true}))},[phone])

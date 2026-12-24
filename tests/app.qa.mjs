@@ -84,7 +84,7 @@ try{
   assert.equal(module.items.size,0);assert.equal(document.querySelector('main#root h1.sr-only')?.textContent,'Study Desktop')
   assert.equal(button('Create or manage desktop'),null);assert.equal(button('New sticky file'),null)
   const root=document.querySelector('#desktop .finder-desktop[role="region"]');assert.ok(root);assert.equal(root.getAttribute('aria-describedby'),'desktop-creation-help')
-  assert.match(document.querySelector('.desktop-creation-hint').textContent,/Right-click.*touch and hold.*Shift\+F10/)
+  assert.match(document.querySelector('.desktop-creation-hint').textContent,/Right-click.*Shift\+F10/);assert.doesNotMatch(document.querySelector('.desktop-creation-hint').textContent,/touch and hold/i)
   const creationKinds=['Terms .terms','Notes .notes','Concept .concept','Flowchart .flowchart','Sticky .sticky']
   const assertCreationMenu=async()=>{
    await until(()=>document.querySelector('[role=menu][aria-label="File actions"]'),'desktop context')

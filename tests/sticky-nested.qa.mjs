@@ -75,8 +75,8 @@ try{
  let fid,sid
  const stickyBody='<p>தமிழ் நினைவுக் குறிப்பு &amp; &lt;safe&gt;</p><p>இரண்டாவது வரி</p>'
  const stickyText='தமிழ் நினைவுக் குறிப்பு & <safe>\nஇரண்டாவது வரி'
- const expectedName='Nested Tamil sticky'
- await test('Existing nested legacy sticky opens in actual note editor and saves title plus multiline Tamil',async()=>{
+ const expectedName='Sticky note'
+ await test('Existing nested legacy sticky opens in actual body editor, retains prior title and saves multiline Tamil',async()=>{
   await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'desktop ready')
   await create('Folder','Synthetic notes',true)
   const folderTile=await until(()=>button('Synthetic notes — Folder'),'synthetic folder')
@@ -91,8 +91,7 @@ try{
   legacyTile.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}))
   const win=await until(()=>{const w=active();return w?.getAttribute('data-entry-id')===sid&&w},'nested legacy sticky editor')
   assert.ok(sid);assert.equal(module.get(sid).parentId,fid)
-  const newTitle=await until(()=>{const e=win.querySelector('[aria-label="Note title"]');return e&&!e.disabled&&e},'note title')
-  setValue(newTitle,expectedName)
+  assert.equal(win.querySelector('[aria-label="Note title"]'),null)
   const ed=await until(editor,'nested sticky rich editor')
   ed.commands.setContent(stickyBody,{emitUpdate:true})
   await sleep(850);assert.deepEqual(await module.db.entries.get(sid),legacy)

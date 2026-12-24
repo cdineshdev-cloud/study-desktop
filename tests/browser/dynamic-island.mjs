@@ -26,8 +26,8 @@ async function islandScreenshot(page,label){
 async function assertCapsule(pill,phase){
  const visual=await pill.evaluate(el=>{
   const r=el.getBoundingClientRect(),style=getComputedStyle(el),summary=el.querySelector('.island-summary')
-  const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)
-  return {width:r.width,height:r.height,bg:style.backgroundColor,color:style.color,radius:style.borderTopLeftRadius,summary:summary?.textContent,summaryVisible:summary&&getComputedStyle(summary).display!=='none',hit:!!hit&&el.contains(hit),chevrons:el.querySelectorAll('.island-chevron').length}
+  const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2),pseudo=getComputedStyle(el,"::before"),inset=pseudo.content!=="none"&&pseudo.content!=="normal"&&pseudo.position==="absolute"
+  return {width:r.width,height:r.height,visualHeight:inset?r.height-parseFloat(pseudo.top)-parseFloat(pseudo.bottom):r.height,bg:inset?pseudo.backgroundColor:style.backgroundColor,color:style.color,radius:inset?pseudo.borderTopLeftRadius:style.borderTopLeftRadius,summary:summary?.textContent,summaryVisible:summary&&getComputedStyle(summary).display!=='none',hit:!!hit&&el.contains(hit),chevrons:el.querySelectorAll('.island-chevron').length}
  })
  assert.ok(visual.width/visual.height>=1.6&&visual.hit&&visual.summaryVisible&&visual.chevrons===0,phase+' capsule '+JSON.stringify(visual))
  const rgb=value=>value.match(/\d+/g)?.slice(0,3).map(Number)||[]
@@ -35,7 +35,34 @@ async function assertCapsule(pill,phase){
  const luminance=([r,g,b])=>[r,g,b].map(n=>n/255).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0)
  assert.ok(bg.length===3,phase+' opaque capsule '+JSON.stringify(visual))
  assert.ok((Math.max(luminance(ink),luminance(bg))+.05)/(Math.min(luminance(ink),luminance(bg))+.05)>=4.5,phase+' legibility '+JSON.stringify(visual))
- assert.ok(parseFloat(visual.radius)>=visual.height/2,phase+' rounded capsule '+JSON.stringify(visual))
+ assert.ok(parseFloat(visual.radius)>=visual.visualHeight/2,phase+' rounded capsule '+JSON.stringify(visual))
+}
+async function assertSlimPhoneHome(page,pill){
+ const results=[]
+ for(const [width,height,L,R,T,B] of [[320,780,0,0,0,0],[390,844,0,0,0,0],[568,320,110,8,12,22]]){
+  await page.setViewportSize({width,height});await page.evaluate(({L,R,T,B})=>{for(const [k,v] of Object.entries({left:L,right:R,top:T,bottom:B}))document.documentElement.style.setProperty('--safe-'+k,v+'px')},{L,R,T,B})
+  const geometry=await pill.evaluate(el=>{
+   const r=el.getBoundingClientRect(),p=getComputedStyle(el,'::before'),s=getComputedStyle(el)
+   const hit=(x,y)=>el.contains(document.elementFromPoint(x,y))
+   return {hover:el.matches(':hover'),x:r.x,y:r.y,width:r.width,height:r.height,paintedHeight:r.height-parseFloat(p.top)-parseFloat(p.bottom),bg:p.backgroundColor,ink:s.color,body:s.backgroundColor,hitTop:hit(r.x+r.width/2,r.y+2),hitBottom:hit(r.x+r.width/2,r.bottom-2)}
+  })
+  assert.ok(geometry.width>=100&&geometry.width<=116&&geometry.height>=44&&geometry.paintedHeight>=27&&geometry.paintedHeight<=32&&geometry.body==='rgba(0, 0, 0, 0)'&&geometry.hitTop&&geometry.hitBottom,JSON.stringify(geometry))
+  // Real touch taps can latch the native browser's :hover until another
+  // gesture. Both intentionally authored states must stay exactly dark,
+  // opaque and readable; the untouched first sample must be resting.
+  if(width===320)assert.equal(geometry.hover,false,'untouched idle pill is not resting')
+  assert.equal(geometry.bg,geometry.hover?'rgb(37, 37, 39)':'rgb(17, 17, 19)',JSON.stringify(geometry))
+  assert.equal(geometry.ink,geometry.hover?'rgb(255, 255, 255)':'rgb(245, 245, 247)',JSON.stringify(geometry))
+  assert.ok(Math.abs(geometry.x+geometry.width/2-(width+L-R)/2)<=1&&geometry.y>=T&&geometry.y+geometry.height<=T+55,JSON.stringify(geometry))
+  // Actual touch in the transparent upper margin must toggle the same control.
+  await page.touchscreen.tap(geometry.x+geometry.width/2,geometry.y+2)
+  await page.getByRole('region',{name:'Activity and focus timer'}).waitFor()
+  await pill.tap();await page.getByRole('region',{name:'Activity and focus timer'}).waitFor({state:'hidden'})
+  await islandScreenshot(page,'slim-'+width)
+  results.push({viewport:{width,height,L,R,T,B},...geometry})
+ }
+ console.log('SLIM_PHONE_NOTCH_GEOMETRY '+JSON.stringify(results))
+ await page.setViewportSize({width:320,height:780});await page.evaluate(()=>{for(const k of ['left','right','top','bottom'])document.documentElement.style.setProperty('--safe-'+k,'0px')})
 }
 async function assertIntegratedIsland(page,phase){
  const layout=await page.evaluate(()=>{
@@ -204,7 +231,7 @@ try{
  browser=await chromium.launch({headless:true})
  context=await browser.newContext({viewport:{width:320,height:780},isMobile:true,hasTouch:true,deviceScaleFactor:1,reducedMotion:'reduce',acceptDownloads:true})
  await context.addInitScript(()=>Object.defineProperty(window,'showSaveFilePicker',{value:undefined,configurable:true}));const page=await context.newPage();page.setDefaultTimeout(45000);await page.goto(url)
- const pill=page.locator('.island-pill');await pill.waitFor();const homePill=await bounds(pill);assert.ok(homePill.height>=44);assert.ok(Math.abs(homePill.x+homePill.width/2-160)<=1,'mobile Home pill not centered');assert.ok(homePill.y<16);await assertCapsule(pill,'mobile Home idle');assert.equal(await pill.locator('.island-task-count').count(),0);await islandScreenshot(page,'320-home-idle');await assertIslandThemes(page,pill)
+ const pill=page.locator('.island-pill');await pill.waitFor();const homePill=await bounds(pill);assert.ok(homePill.height>=44);assert.ok(Math.abs(homePill.x+homePill.width/2-160)<=1,'mobile Home pill not centered');assert.ok(homePill.y<16);await assertCapsule(pill,'mobile Home idle');assert.equal(await pill.locator('.island-task-count').count(),0);await islandScreenshot(page,'320-home-idle');await assertSlimPhoneHome(page,pill);await assertIslandThemes(page,pill)
  await openDesktopActions(page);await page.getByRole('menuitem',{name:await openNewFiles(page,'New Notes File (.notes)'),exact:true}).click()
  const dialog=page.locator('dialog[open]');await dialog.locator('input[name=name]').fill('Island QA');await btn(dialog,'Create').click();await dialog.waitFor({state:'hidden'})
  const win=page.locator('.window.active:not([hidden])');await win.waitFor();const windowBefore=await bounds(win),before=await bounds(pill)
@@ -247,7 +274,7 @@ try{
  // Inline editor footer has an explicit right-aligned Save/Cancel row.
  await page.setViewportSize({width:320,height:420});await openDesktopActions(page);await page.getByRole('menuitem',{name:await openNewFiles(page,'New Sticky File (.sticky)'),exact:true}).click()
  const stickyName=page.locator('dialog[open]');await stickyName.locator('input[name=name]').fill('Sticky QA');await btn(stickyName,'Create').click();await stickyName.waitFor({state:'hidden'})
- await btn(win,'Add sticky').click();await win.getByRole('textbox',{name:'Sticky title',exact:true}).fill('Manual footer QA')
+ await btn(win,'Add sticky').click();await win.getByRole('textbox',{name:'Sticky text',exact:true}).fill('Manual footer QA')
  await page.waitForFunction(()=>document.querySelector('.island-pill')?.textContent.includes('1 unsaved'))
  await assertReachable(btn(win,'Save sticky'),'Sticky Save, narrow short viewport');await assertReachable(btn(win,'Cancel sticky'),'Sticky Cancel, narrow short viewport')
  const leftPill=await bounds(pill);assert.ok(leftPill.x<12&&leftPill.width===44&&leftPill.height>=44,'footer action mode must retain a compact accessible left pill')

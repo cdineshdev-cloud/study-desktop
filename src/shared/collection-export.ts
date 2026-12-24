@@ -4,6 +4,7 @@ import {getCollectionDraftActionsSnapshot,displayFileName,displayPath} from '../
 import {prepareNoteExport,printPreparedArticle,encodePreparedPng,measurePreparedArticle,downloadVisualBlob,VISUAL_EXPORT_MAX_HEIGHT} from '../features/notes/note-export'
 import {sanitizeDiagram} from '../features/flowcharts/mermaid-svg'
 import {linkedFlowchartIds,savedFlowchart} from '../features/flowcharts/linked-flowchart'
+import {stickyExportArticle,stickyExportCard} from './sticky-visual-export'
 import {createPdfNoteClient} from './pdf-note-worker-client'
 import type {RawDiagram} from '../features/flowcharts/mermaid-policy'
 
@@ -44,7 +45,8 @@ export async function prepareCollectionExport(ownerId:string,{buildRow,signal=ne
  const snap=snapshotCollectionExportRows(ownerId),name=displayFileName(snap.owner)
  assertCurrent(signal,snap.stillCurrent)
  if(!snap.rows.length)throw Error('This file has no saved entries to export.')
- const article=newArticle(name,snap.rows.length+' saved entries · Full file')
+ const sticky=snap.owner.type==='stickies'
+ const article=sticky?stickyExportArticle():newArticle(name,snap.rows.length+' saved entries · Full file')
  let images=0,imageBytes=0,htmlBytes=0
  const groups=new Map<string,HTMLElement[]>()
  for(const [index,saved] of snap.rows.entries()){
@@ -62,6 +64,11 @@ export async function prepareCollectionExport(ownerId:string,{buildRow,signal=ne
   if(images>MAX_IMAGES||imageBytes>MAX_MEDIA_BYTES)throw Error('Too many image bytes for a safe full-file export; use a workspace backup or split this file.')
   const invalid=Array.from(prepared.article.querySelectorAll('.file-label')).find(x=>x.textContent?.startsWith('Image unavailable:'))
   if(invalid)throw Error('Export stopped: '+invalid.textContent+'. Restore the image first; no partial export was produced.')
+  if(sticky){
+   if(prepared.nonVisual)throw Error('Export stopped: a sticky attachment is unavailable. Restore it first; no partial export was produced.')
+   const body=prepared.article.querySelector<HTMLElement>(':scope>section');if(!body)throw Error('Sticky export body is unavailable.')
+   article.append(stickyExportCard(body));continue
+  }
   const block=el('section',undefined,'collection-export-row')
   const group=row.group??'';let groupRows=groups.get(group);if(!groupRows){groupRows=[];groups.set(group,groupRows);if(group)block.append(el('h2',group,'collection-export-group'))}
   block.append(el('h3',row.title))
@@ -82,7 +89,7 @@ export async function prepareCollectionExport(ownerId:string,{buildRow,signal=ne
  }
  for(const blocks of groups.values())article.append(...blocks)
  assertCurrent(signal,snap.stillCurrent)
- return {article,name,rows:snap.rows.length,stillCurrent:snap.stillCurrent,signal}
+ return {article,name,rows:snap.rows.length,stillCurrent:snap.stillCurrent,signal,sticky}
 }
 /** ZIP STORE, UTF-8 filenames; all sheets complete before a single download. */
 const crcTable=Array.from({length:256},(_,n)=>{let c=n;for(let j=0;j<8;j++)c=(c>>>1)^((c&1)?0xedb88320:0);return c>>>0})
@@ -215,8 +222,64 @@ async function exportNotesVisualZip(ownerId:string,format:'png'|'pdf',{signal=ne
  return {notes:snap.rows.length,files:files.length,bytes:zip.size}
  }finally{pdf?.dispose()}
 }
+/** Sticky visual pages contain only authored body blocks. Small cards stay
+ * intact. Long cards split on complete rich blocks; indivisible oversized
+ * blocks fail closed rather than losing text or images. */
+async function stickyVisualPages(article:HTMLElement,signal:AbortSignal,stillCurrent:()=>boolean,desiredHeight:number){
+ const layout=await measurePreparedArticle(article);assertCurrent(signal,stillCurrent)
+ if(layout.height<=desiredHeight)return [article]
+ const cards=Array.from(article.children) as HTMLElement[]
+ if(layout.blocks.length!==cards.length)throw Error('Sticky export layout mismatch.')
+ const reserve=desiredHeight===VISUAL_EXPORT_MAX_HEIGHT?180:120,limit=desiredHeight-reserve,safeLimit=VISUAL_EXPORT_MAX_HEIGHT-180
+ const units:{node:HTMLElement;height:number}[]=[]
+ for(const [index,card] of cards.entries()){
+  assertCurrent(signal,stillCurrent)
+  const measured=layout.blocks[index],height=Math.ceil(measured.bottom-measured.top)+16
+  if(height<=limit){units.push({node:card,height});continue}
+  const copy=card.cloneNode(true) as HTMLElement
+  for(const node of Array.from(copy.childNodes))if(node.nodeType===Node.TEXT_NODE&&node.textContent?.trim()){const p=el('p');copy.replaceChild(p,node);p.append(node)}
+  const blocks=Array.from(copy.children),probe=stickyExportArticle();probe.append(copy)
+  const sub=await measurePreparedArticle(probe,'article>.sticky-export-card>*');assertCurrent(signal,stillCurrent)
+  if(!blocks.length||sub.blocks.length!==blocks.length)throw Error('Sticky is too long for a safe visual export. Split it into smaller cards; nothing was cropped.')
+  let chunk:Element[]=[],used=0
+  const flush=()=>{if(!chunk.length)return;const node=card.cloneNode(false) as HTMLElement;node.append(...chunk.map(n=>n.cloneNode(true)));units.push({node,height:used+64});chunk=[];used=0}
+  for(const [i,block] of blocks.entries()){
+   const b=sub.blocks[i],h=Math.ceil(b.bottom-b.top)+32
+   if(h>safeLimit-64)throw Error('One sticky content block is too large for a safe visual export. Split the block; nothing was cropped.')
+   if(h>limit-64){flush();chunk.push(block);used=h;flush();continue}
+   if(chunk.length&&used+h>limit-64)flush()
+   chunk.push(block);used+=h
+  }flush()
+ }
+ const pages:HTMLElement[]=[];let current=stickyExportArticle(),height=0
+ for(const unit of units){if(current.children.length&&height+unit.height>limit){pages.push(current);current=stickyExportArticle();height=0}current.append(unit.node.cloneNode(true));height+=unit.height}
+ if(current.children.length)pages.push(current)
+ if(!pages.length||pages.length>MAX_SHEETS)throw Error('Too many Sticky visual pages. Split the collection.')
+ return pages
+}
+/** Direct local image-based PDF or PNG download; no browser print dialog for
+ * Sticky files. PDF pages reuse the tested local PNG renderer and worker. */
+export async function exportStickyArticleVisual(article:HTMLElement,name:string,format:'pdf'|'png',signal:AbortSignal,stillCurrent:()=>boolean){
+ const valid=()=>!signal.aborted&&stillCurrent(),pages=await stickyVisualPages(article,signal,stillCurrent,format==='pdf'?1100:VISUAL_EXPORT_MAX_HEIGHT)
+ const pdf=format==='pdf'?createPdfNoteClient(signal):undefined,sheets:Blob[]=[];let bytes=0
+ try{
+  if(pdf)await pdf.begin('Sticky notes')
+  for(const page of pages){assertCurrent(signal,stillCurrent);const png=await encodePreparedPng(page,valid);if(!png)throw Error('Export cancelled or changed.')
+   if(pdf){await pdf.page(await png.arrayBuffer());assertCurrent(signal,stillCurrent)}
+   else{sheets.push(png);bytes+=png.size;if(bytes>MAX_ZIP_BYTES)throw Error('Too many PNG sheet bytes. Split the collection.')}
+  }
+  assertCurrent(signal,stillCurrent)
+  if(pdf){const data=await pdf.finish();assertCurrent(signal,stillCurrent);downloadVisualBlob(new Blob([data],{type:'application/pdf'}),fileName(name,'pdf'))}
+  else if(sheets.length===1)downloadVisualBlob(sheets[0],fileName(name,'png'))
+  else{const zip=await zipPngSheets(sheets,name);assertCurrent(signal,stillCurrent);downloadVisualBlob(zip,fileName(name+'-PNG-sheets','zip'))}
+ }catch(error){
+  if(error instanceof Error&&/Print \/ Save as PDF/.test(error.message))throw Error('The complete Sticky content could not be rendered safely. Nothing was downloaded. Split the content into smaller cards or retry in a supported browser.')
+  throw error
+ }finally{pdf?.dispose()}
+}
 export async function exportCollectionVisual(ownerId:string,format:'pdf'|'png',options:{buildRow:CollectionExportBuilder;signal?:AbortSignal}){
  const p=await prepareCollectionExport(ownerId,options),valid=()=>!p.signal.aborted&&p.stillCurrent();assertCurrent(p.signal,p.stillCurrent)
+ if(p.sticky)return exportStickyArticleVisual(p.article,p.name,format,p.signal,p.stillCurrent)
  if(format==='pdf'){if(!await printPreparedArticle(p.article,valid))throw Error('Export cancelled or changed.');return}
  const layout=await measurePreparedArticle(p.article);assertCurrent(p.signal,p.stillCurrent)
  if(layout.height<=VISUAL_EXPORT_MAX_HEIGHT){const png=await encodePreparedPng(p.article,valid);if(!png)throw Error('Export cancelled or changed.');assertCurrent(p.signal,p.stillCurrent);downloadVisualBlob(png,fileName(p.name,'png'));return}

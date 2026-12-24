@@ -1,3 +1,4 @@
+import {assertCompactToolbar} from './compact-toolbar-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
@@ -57,7 +58,7 @@ try{
  assert.equal(document.querySelector('[data-collection="'+a.id+'"] button[aria-label="Add sticky"]').disabled,true,"Add must be blocked while recovery lookup is pending")
  const rootA=await until(()=>document.querySelector('[data-collection="'+a.id+'"]'),'File A'),rootB=await until(()=>document.querySelector('[data-collection="'+b.id+'"]'),'File B')
  await click(rootA,'Add sticky')
- let e=await until(()=>rootA.querySelector('.sticky-collection-editor')?.editor,'TipTap A')
+ let e=await until(()=>rootA.querySelector('.sticky-collection-editor')?.editor,'TipTap A');assertCompactToolbar(rootA)
  // The rich formatting panel can be taller than the narrow screen. Keep the
  // real form submit/cancel controls outside its scrolling/stacking surface.
  const form=rootA.querySelector('form.sticky-collection-form'),fields=form.querySelector('.sticky-collection-fields.scroll'),footer=form.querySelector('.sticky-collection-actions')

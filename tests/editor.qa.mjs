@@ -1,3 +1,4 @@
+import {assertCompactToolbar} from './compact-toolbar-helper.mjs'
 /** Focused shared TipTap editor and autosave simulation. See tests/README.md. */
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
@@ -44,7 +45,7 @@ try{
  await put({...note,html:initial},deck,card)
  root=createRoot(document.getElementById('root'))
  let latest=''
- const render=(key,html)=>root.render(createElement(RichEditor,{key,initial:html,onChange:h=>latest=h}))
+ const render=(key,html)=>root.render(createElement(RichEditor,{key,initial:html,toolbarMode:key==='card'?'basic':'full',onChange:h=>latest=h}))
  const button=label=>document.querySelector('button[aria-label="'+label+'"]')
  const surface=()=>document.querySelector('.editor.tiptap[contenteditable="true"]')
  const click=async label=>{const b=await until(()=>{const el=button(label);return el&&!el.disabled&&el});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}));b.click();await sleep(40)}
@@ -79,17 +80,36 @@ try{
   await until(()=>surface()?.querySelector('table'))
   assert.match(surface().textContent,/தமிழ்/)
  })
- await test('Card Extra reuses full editor and explicit attachments are persisted',async()=>{
+ await test('Card Extra compact controls preserve full editor schema and explicit attachments',async()=>{
   await saveAsset({id:'qa-editor-attachment',name:'qa.txt',blob:new Blob(['local-only'],{type:'application/octet-stream'})})
-  latest='';render('card','<p>Extra தமிழ்</p><figure data-asset="qa-editor-attachment" data-media="file"></figure>')
+  latest='';render('card','<p>Extra தமிழ்</p><table><tbody><tr><th><p>Legacy table cell</p></th></tr><tr><td><p>தமிழ் table</p></td></tr></tbody></table><pre><code class="language-js">legacyCode(42)</code></pre><figure data-asset="qa-editor-attachment" data-media="file"></figure>')
   await until(()=>surface()?.textContent.includes('Extra தமிழ்'))
-  assert.ok(button('Bold'));assert.ok(button('Checklist'));await click('More formatting');assert.ok(button('Table'));assert.equal(button('Attach file'),null);assert.ok(button('Insert image'))
+  const toolbar=assertCompactToolbar(document.querySelector('.rich-editor'))
+  assert.equal(button('More formatting'),null);assert.equal(button('Table'),null);assert.equal(button('Attach file'),null)
   const ed=surface().editor;assert.ok(ed)
+  // Real mounted compact controls, not merely icon presence. The wider
+  // schema must preserve imported tables/code and attachments while editing.
+  ed.commands.focus();ed.commands.setTextSelection({from:1,to:6})
+  for(const label of ['Bold','Italic','Underline','Strikethrough'])await click(label)
+  const setControl=async(label,value)=>{
+   const el=toolbar.querySelector('[aria-label="'+label+'"]'),proto=el.tagName==='SELECT'?dom.window.HTMLSelectElement.prototype:dom.window.HTMLInputElement.prototype
+   Object.getOwnPropertyDescriptor(proto,'value').set.call(el,value);el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));await sleep(60)
+  }
+  await setControl('Text color','#123456');await setControl('Highlight color','#abcdef')
+  assert.match(ed.getHTML(),/<strong>/);assert.match(ed.getHTML(),/<em>/);assert.match(ed.getHTML(),/<u>/);assert.match(ed.getHTML(),/<s>/)
+  assert.match(ed.getHTML(),/color: rgb\(18, 52, 86\)|color: #123456/i);assert.match(ed.getHTML(),/data-color="#abcdef"|background-color: rgb\(171, 205, 239\)|background-color: #abcdef/i)
+  await setControl('Heading','2');assert.match(ed.getHTML(),/<h2[ >]/)
+  await setControl('Heading','p');await click('Quote');assert.match(ed.getHTML(),/<blockquote>/);await click('Quote')
+  await click('Checklist');assert.match(ed.getHTML(),/data-type="taskList"/);await click('Checklist')
+  await click('Bullets');assert.match(ed.getHTML(),/<ul[ >]/);await click('Bullets')
+  await click('Numbered list');assert.match(ed.getHTML(),/<ol[ >]/);await click('Numbered list')
+  assert.match(ed.getHTML(),/Legacy table cell/);assert.match(ed.getHTML(),/legacyCode\(42\)/);assert.match(ed.getHTML(),/qa-editor-attachment/)
+  ed.commands.setTextSelection(ed.state.doc.content.size-1)
   ed.commands.insertContent('<p>Extra persisted</p>')
   assert.match(latest,/qa-editor-attachment/)
   await patch(card.id,{html:latest});await flushWrites()
   const persisted=(await db.entries.get(card.id)).html
-  assert.match(persisted,/Extra persisted/)
+  assert.match(persisted,/Extra persisted/);assert.match(persisted,/Legacy table cell/);assert.match(persisted,/தமிழ் table/);assert.match(persisted,/legacyCode\(42\)/);assert.match(persisted,/qa-editor-attachment/)
   root.render(createElement(Rich,{html:persisted}))
   await until(()=>document.querySelector('.rich')?.textContent.includes('Extra persisted'))
   assert.ok(await until(()=>[...document.querySelectorAll('.rich a')].find(a=>a.download==='qa.txt')))

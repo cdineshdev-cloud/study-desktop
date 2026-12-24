@@ -4,6 +4,7 @@ import {createPortal} from 'react-dom'
 import SystemAppIcon from './system-app-icon'
 import {scanFinderChunk} from './finder-scan'
 import {OfflineUpdateCue} from '../pwa/offline-status'
+import {InstallAppButton,requestAppInstall,useInstallAvailability} from '../pwa/install-app'
 import {initialOverlayStyle,placeFixedOverlay,overlayBounds,currentSafeInsets} from './safe-area'
 import {desktopSlotPlan,movedDesktopSlots,desktopGridShape,desktopSlotAt,createTrailingClickGate,sparseDesktopTarget} from './desktop-grid'
 import {Image as ImageIcon,ArrowLeft,ArrowRight,ChevronRight,Grid2X2,List,Search,Plus,MoreHorizontal,FolderPlus,FileText,Layers3,Check,Star,Trash2,Palette,Download,Copy,Clipboard,Scissors,Info,Folder,Edit3,Move,Settings,ArrowUpDown,X,StickyNote,Lightbulb,GitBranch,Keyboard} from 'lucide-react'
@@ -106,7 +107,22 @@ export function ShortcutsContent(){
   </dl></div>
  }
 
+/** Display only help for the active device's primary input. The pointer
+ * media queries react to input changes (e.g. a tablet mouse), rather than
+ * guessing from a browser brand or user agent string. */
+function DesktopCreationHint({empty}:{empty:boolean}){
+ const detect=()=>window.matchMedia('(pointer: coarse)').matches||(!window.matchMedia('(pointer: fine)').matches&&window.innerWidth<=650)
+ const [touch,setTouch]=useState(detect)
+ useEffect(()=>{
+  const coarse=window.matchMedia('(pointer: coarse)'),fine=window.matchMedia('(pointer: fine)')
+  const update=()=>setTouch(detect())
+  coarse.addEventListener?.('change',update);fine.addEventListener?.('change',update);window.addEventListener('resize',update)
+  return()=>{coarse.removeEventListener?.('change',update);fine.removeEventListener?.('change',update);window.removeEventListener('resize',update)}
+ },[])
+ return <p id="desktop-creation-help" className={empty?'desktop-creation-hint':'sr-only'}>{touch?'Touch and hold the desktop to create files or search.':<>Right-click the desktop to create files or search.<span>Keyboard: Shift+F10 for actions; Ctrl or Command+K to search; Ctrl or Command+Shift+N for a folder.</span></>}</p>
+}
 function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,canForward,onNavigate,desktop=false,onTrash,onFavourites,onSettings,onShortcuts,onFlowDocumentation,onAppearance,onSoftwareUpdate,onThemes,onWallpapers,onBackup,onSpotlight}:FinderProps){
+ const installAvailability=useInstallAvailability()
  const [rev,setRev]=useState(0),[,setClipboardRev]=useState(0)
  useEffect(()=>{const update=(event:Event)=>{
   const detail=(event as CustomEvent<StudyChange>).detail
@@ -349,6 +365,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
    {label:'Arrange by',icon:<Grid2X2/>,group:'Settings',submenu:orderNames.map(mode=>({label:mode,icon:<Grid2X2/>,run:()=>arrange(mode)}))},
    {label:'Sort by',icon:<ArrowUpDown/>,group:'Settings',submenu:orderNames.map(mode=>({label:mode,icon:mode===sort?<Check/>:<ArrowUpDown/>,run:()=>changeSetting('sort',mode)}))},
    ...(onSettings?[{label:'Settings',icon:<Settings/>,run:onSettings,group:'Settings'}]:[]),
+   ...(desktop&&installAvailability!=='hidden'?[{label:'Install App',icon:<Download/>,run:requestAppInstall,group:'Settings'}]:[]),
    ...(!desktop&&onTrash?[{label:'Trash',icon:<Trash2/>,group:'Settings',run:onTrash}]:[]),
    {label:'Properties',icon:<Info/>,group:'Settings',run:()=>folder?properties(folder):modal('Desktop properties',<><p>{kids('').length} items on Desktop</p><p className="muted">Stored locally in this browser. No cloud sync. Use Backup &amp; Restore to create a copy.</p></>)}
   ]
@@ -623,7 +640,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
   e.preventDefault();e.stopPropagation();if(menuDismissArmed.current){menuDismissArmed.current=false;closeMenu()}
  }}/>{menu.side&&menu.parent?<>{menuPanel(menu.parent.actions,menu.parent.label,menuRef)}{menuPanel(menu.actions,menu.label,submenuRef,true)}</>:menuPanel(menu.actions,menu.label,menuRef,!!menu.parent)}</>,document.body)
  return <div ref={container} data-finder-id={id} data-sort={sort} className={'finder '+(desktop?'finder-desktop'+(stickies.length?' has-stickies':''):'finder-window panel'+(searchOpen?' finder-search-expanded':''))} tabIndex={0} id={folderTabPanel?'finder-tabpanel-'+folderTabPanel:undefined} role={desktop?'region':folderTabPanel?'tabpanel':undefined} aria-labelledby={folderTabPanel?'finder-tab-'+folderTabPanel:undefined} aria-label={desktop?'Desktop':folder?title(folder):'Desktop'} aria-describedby={desktop?'desktop-creation-help':undefined} aria-keyshortcuts={desktop?'Shift+F10 ContextMenu Control+Shift+N Meta+Shift+N Control+K Meta+K Control+Space Meta+Space':undefined} onKeyDown={keydown}>
-  {desktop?<><p id="desktop-creation-help" className={!entries.length&&!stickies.length?'desktop-creation-hint':'sr-only'}>Right-click or touch and hold the desktop to create files or search.<span>Keyboard: Shift+F10 for actions; Ctrl or Command+K to search; Ctrl or Command+Shift+N for a folder.</span></p><div className="desktop-actions">{onSoftwareUpdate&&<OfflineUpdateCue onOpen={onSoftwareUpdate}/>}</div></>:<>
+  {desktop?<><DesktopCreationHint empty={!entries.length&&!stickies.length}/><InstallAppButton availability={installAvailability}/><div className="desktop-actions">{onSoftwareUpdate&&<OfflineUpdateCue onOpen={onSoftwareUpdate}/>}</div></>:<>
    <div className="path finder-breadcrumb finder-history-bar" role="group" aria-label="Folder history">
     {onBack&&<B label="Back" on={onBack} disabled={!canBack}><ArrowLeft/></B>}{onForward&&<B label="Forward" on={onForward} disabled={!canForward}><ArrowRight/></B>}
    </div>

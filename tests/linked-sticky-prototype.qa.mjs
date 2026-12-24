@@ -1,3 +1,4 @@
+import {assertCompactToolbar} from './compact-toolbar-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
@@ -119,8 +120,8 @@ try{
  const beforeUI=await s.db.entries.count()
  await click(nr,'Add sticky (linked to this note)')
  const simpleDialog=await until(()=>document.querySelector('dialog[open][aria-label="Add linked sticky"]'),'simplified automatic linked dialog')
- assert.equal(simpleDialog.querySelector('[aria-label="Find sticky files"]'),null);assert.equal(simpleDialog.querySelector('[aria-label="Sticky file"]'),null);assert.equal(simpleDialog.querySelector('select'),null)
- assert.ok(simpleDialog.querySelector('.linked-sticky-close svg'));assert.equal(await s.db.entries.count(),beforeUI)
+ assert.equal(simpleDialog.querySelector('[aria-label="Find sticky files"]'),null);assert.equal(simpleDialog.querySelector('[aria-label="Sticky file"]'),null);assert.equal(simpleDialog.querySelector('[aria-label="Linked sticky title"]'),null);assert.deepEqual([...simpleDialog.querySelectorAll('select')].map(x=>x.getAttribute('aria-label')),['Heading'])
+ assertCompactToolbar(simpleDialog,{linked:true});assert.ok(simpleDialog.querySelector('.linked-sticky-close svg'));assert.equal(await s.db.entries.count(),beforeUI)
  await submit(simpleDialog,'Cancel');await until(()=>!document.querySelector('dialog[open]'),'cancel automatic link');assert.equal(await s.db.entries.count(),beforeUI);assert.equal(s.linkedStickyRows(uiNote.id).length,0)
  console.log('PASS simplified dialog hides destination and color pickers; cancel zero writes')
  async function openDialog(){
@@ -131,6 +132,21 @@ try{
   return dialog
  }
  let dlg=await openDialog();assert.ok(s.unsaved());assert.equal(await s.db.entries.count(),beforeUI);
+ // Quick linked Sticky uses the same compact commands and its own text-only
+ // TipTap schema; exercise the actual controls without committing any draft.
+ const quick=dlg.querySelector('.sticky-collection-editor').editor,toolbar=assertCompactToolbar(dlg,{linked:true})
+ quick.commands.setContent('<p>தமிழ் format</p>');quick.commands.focus();quick.commands.setTextSelection({from:1,to:5})
+ for(const mark of ['Bold','Italic','Underline','Strikethrough'])await click(toolbar,mark)
+ assert.match(quick.getHTML(),/<strong>/);assert.match(quick.getHTML(),/<em>/);assert.match(quick.getHTML(),/<u>/);assert.match(quick.getHTML(),/<s>/)
+ for(const [label,value,expected] of [['Text color','#123456',/color: rgb\(18, 52, 86\)|color: #123456/i],['Highlight color','#abcdef',/data-color="#abcdef"|background-color: rgb\(171, 205, 239\)|background-color: #abcdef/i]]){
+  const control=toolbar.querySelector('[aria-label="'+label+'"]');Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype,'value').set.call(control,value);control.dispatchEvent(new Event('input',{bubbles:true}));control.dispatchEvent(new Event('change',{bubbles:true}));await until(()=>expected.test(quick.getHTML()),label+' applied')
+ }
+ for(const [label,pattern] of [['Quote',/<blockquote>/],['Checklist',/data-type="taskList"/],['Bullets',/<ul[ >]/],['Numbered list',/<ol[ >]/]]){
+  await click(toolbar,label);assert.match(quick.getHTML(),pattern);await click(toolbar,label)
+ }
+ const heading=toolbar.querySelector('select[aria-label="Heading"]');heading.value='2';heading.dispatchEvent(new Event('change',{bubbles:true}));await until(()=>/<h2[ >]/.test(quick.getHTML()),'linked heading applied')
+ quick.commands.setContent('<p>தமிழ் <strong>linked</strong></p>');assert.equal(await s.db.entries.count(),beforeUI)
+
  let confirms=0;window.confirm=()=>{confirms++;return false}
  await click(dlg,'Close dialog');assert.ok(dlg.open);assert.equal(confirms,1)
  const esc=new Event('cancel',{cancelable:true});dlg.dispatchEvent(esc);assert.ok(esc.defaultPrevented);assert.ok(dlg.open);assert.equal(confirms,2)
@@ -139,7 +155,7 @@ try{
 await submit(dlg,'Cancel');await until(()=>!document.querySelector('dialog[open]'),'dialog canceled')
  assert.equal(await s.db.entries.count(),beforeUI);assert.equal(s.unsaved(),false);assert.equal(s.linkedStickyRows(uiNote.id).length,0)
  console.log('PASS saved-note linked sticky dialog Cancel writes neither note nor sticky')
- dlg=await openDialog();await input(dlg.querySelector('[aria-label="Linked sticky title"]'),'Direct linked sticky');await submit(dlg,'Save sticky')
+ dlg=await openDialog();assert.equal(dlg.querySelector('[aria-label="Linked sticky title"]'),null);dlg.querySelector('.sticky-collection-editor').editor.commands.setContent('<h2>Direct linked sticky</h2><p>தமிழ் <strong>linked</strong></p>');await submit(dlg,'Save sticky')
  await until(()=>s.linkedStickyRows(uiNote.id).length===1,'linked commit')
  const uiSticky=s.linkedStickyRows(uiNote.id)[0];assert.equal(s.stickyLinkedNoteId(uiSticky),uiNote.id);assert.equal(s.get(uiNote.id).html,uiNote.html)
  await until(()=>nr.querySelector('[aria-label="Open linked sticky Direct linked sticky"]'),'linked note section update')
@@ -178,7 +194,7 @@ await submit(dlg,'Cancel');await until(()=>!document.querySelector('dialog[open]
  await until(()=>nr.querySelector('.notes-linked-heading h2')?.textContent.includes('(0)'),'old note removes relinked sticky')
  await click(sr,'Edit sticky: Direct linked sticky');await click(sr,'Choose linked note')
  await click(sr,'No linked note');await submit(sr,'Save sticky');await until(()=>s.stickyLinkedNoteId(s.get(uiSticky.id))===undefined&&!s.unsaved(),'detached')
- assert.equal(s.get(uiSticky.id).html,'<p>தமிழ் <strong>linked</strong></p>')
+ assert.equal(s.get(uiSticky.id).html,'<h2>Direct linked sticky</h2><p>தமிழ் <strong>linked</strong></p>')
  console.log('PASS optional Sticky editor relink/detach updates old note live and retains standalone text')
  // Same title in two local Notes files and remote file; display paths and immutable IDs.
  const remoteFolder=s.fresh('folder','','Remote Subject'),remoteFile=s.fresh('notes',remoteFolder.id,'Remote Lessons'),remoteNote={...s.fresh('note',remoteFile.id,'Same topic title'),html:'<p>remote</p>'}
@@ -186,7 +202,7 @@ await submit(dlg,'Cancel');await until(()=>!document.querySelector('dialog[open]
  const deep=s.fresh('folder',remoteFolder.id,'உள்ளுறை'),deepFile=s.fresh('notes',deep.id,'தமிழ் பாடங்கள்'),tamilNote=s.fresh('note',deepFile.id,'தமிழ் நினைவகம்'),trashedFolder={...s.fresh('folder','','Trash folder'),trash:Date.now()},hiddenFile=s.fresh('notes',trashedFolder.id,'Hidden'),hiddenNote=s.fresh('note',hiddenFile.id,'தமிழ் நினைவகம்')
  await s.put(remoteFolder,remoteFile,remoteNote,localFile,localOne,localTwo,deep,deepFile,tamilNote,trashedFolder,hiddenFile,hiddenNote)
  await click(sr,'Edit sticky: Direct linked sticky');await click(sr,'Choose linked note')
- await click(sr,'Open find saved notes');await until(()=>sr.querySelector('input[aria-label="Find saved notes"]'),'expanded note search');await input(sr.querySelector('[aria-label="Find saved notes"]'),'Desktop / Remote Subject › உள்ளுறை / தமிழ் பாடங்கள்.notes / தமிழ் நினைவகம்');await until(()=>noteLeaf(tamilNote.id),'Tamil nested path search');assert.deepEqual(treePath(noteLeaf(tamilNote.id)),['Desktop','Remote Subject','உள்ளுறை','தமிழ் பாடங்கள்.notes','தமிழ் நினைவகம்']);assert.equal(noteLeaf(hiddenNote.id),null);assert.equal(noteLeaf(tamilNote.id).getAttribute('aria-selected'),'false')
+ if(sr.querySelector('[aria-label="Open find saved notes"]'))await click(sr,'Open find saved notes');await until(()=>sr.querySelector('input[aria-label="Find saved notes"]'),'expanded note search');await input(sr.querySelector('[aria-label="Find saved notes"]'),'Desktop / Remote Subject › உள்ளுறை / தமிழ் பாடங்கள்.notes / தமிழ் நினைவகம்');await until(()=>noteLeaf(tamilNote.id),'Tamil nested path search');assert.deepEqual(treePath(noteLeaf(tamilNote.id)),['Desktop','Remote Subject','உள்ளுறை','தமிழ் பாடங்கள்.notes','தமிழ் நினைவகம்']);assert.equal(noteLeaf(hiddenNote.id),null);assert.equal(noteLeaf(tamilNote.id).getAttribute('aria-selected'),'false')
  await input(sr.querySelector('[aria-label="Find saved notes"]'),'Same topic title')
  const exactTree=await until(()=>[remoteNote.id,localOne.id,localTwo.id].every(id=>noteLeaf(id))&&folderTree(),'three same-title tree leaves')
  const leaves=[...exactTree.querySelectorAll('[data-note-id]')];assert.equal(leaves.length,3);assert.ok(leaves.every(n=>n.getAttribute('aria-selected')==='false'),'search never auto-links')
@@ -206,9 +222,9 @@ await submit(dlg,'Cancel');await until(()=>!document.querySelector('dialog[open]
  assert.ok(addQueued.getAttribute('aria-label').startsWith(addQueued.textContent.trim()),'Voice access must match queued Add sticky caption')
  await click(nr,'Add sticky (queued linked draft)')
   const form=await until(()=>nr.querySelector('[aria-label="Queue linked sticky"]'),'queue editor')
-  assert.equal(form.querySelector('select'),null);await input(form.querySelector('[aria-label="Queued sticky title"]'),name)
+  assert.deepEqual([...form.querySelectorAll('select')].map(x=>x.getAttribute('aria-label')),['Heading']);assert.equal(form.querySelector('[aria-label="Queued sticky title"]'),null);assertCompactToolbar(form,{linked:true})
   const ed=await until(()=>form.querySelector('.sticky-collection-editor')?.editor,'queued body')
-  ed.commands.setContent('<p>தமிழ் queued content</p>');await click(form,'Queue sticky')
+  ed.commands.setContent('<h2>'+name+'</h2><p>தமிழ் queued content</p>');await click(form,'Queue sticky')
   await until(()=>!nr.querySelector('[aria-label="Queue linked sticky"]'),'queue closed')
  }
  const oldCount=await s.db.entries.count()
@@ -253,7 +269,7 @@ await submit(dlg,'Cancel');await until(()=>!document.querySelector('dialog[open]
  const noMount=m.mount(noMatch.id,stickies.id),noReader=await until(()=>document.querySelector('[data-owner="'+noMatch.id+'"]'),'fresh reader')
  await click(noReader,'Open note No companion note')
  const noModal=()=>document.querySelector('dialog[open][aria-label="Add linked sticky"]')
- const openNoMatch=async text=>{await click(noReader,'Add sticky (linked to this note)');const d=await until(noModal,'new dialog');const ed=await until(()=>d.querySelector('.sticky-collection-editor')?.editor,'new text editor');ed.commands.setContent('<p>'+text+'</p>');assert.equal(d.querySelector('input').value,'');assert.equal(d.querySelector('select'),null);return d}
+ const openNoMatch=async text=>{await click(noReader,'Add sticky (linked to this note)');const d=await until(noModal,'new dialog');const ed=await until(()=>d.querySelector('.sticky-collection-editor')?.editor,'new text editor');ed.commands.setContent('<p>'+text+'</p>');assert.equal(d.querySelector('[aria-label="Linked sticky title"]'),null);assert.deepEqual([...d.querySelectorAll('select')].map(x=>x.getAttribute('aria-label')),['Heading']);return d}
  const beforeNoMatch=await s.db.entries.count()
  let simple=await openNoMatch('தமிழ் canceled content');await submit(simple,'Cancel');await until(()=>!noModal(),'new modal canceled');assert.equal(await s.db.entries.count(),beforeNoMatch)
  simple=await openNoMatch('தமிழ் new content');await submit(simple,'Save sticky');await until(()=>!noModal(),'new modal saved')

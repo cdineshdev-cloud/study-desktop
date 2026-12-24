@@ -1,13 +1,14 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {Download,X} from 'lucide-react'
 import {B,modal} from './common'
-import type {Entry} from '../storage/store'
+import {get,type Entry} from '../storage/store'
 import type {CollectionExportRow} from './collection-export'
 
 type Builder=(row:Entry,ctx:{signal:AbortSignal})=>Promise<CollectionExportRow>
 /** Explicit full-file export. No draft save, browser/network request or page
  * selection; shared exporter takes an immutable all-saved-child snapshot. */
 export function CollectionExportButton({ownerId,buildRow,individualNotes=false}:{ownerId:string;buildRow:Builder;individualNotes?:boolean}){
+ const sticky=get(ownerId)?.type==='stickies'
  const [busy,setBusy]=useState(false),[status,setStatus]=useState(''),request=useRef<AbortController|null>(null)
  useEffect(()=>{setBusy(false);setStatus('');return()=>{request.current?.abort();request.current=null}},[ownerId])
  async function start(format:'pdf'|'png'|'notes-zip'|'notes-pdf-zip'){
@@ -18,11 +19,11 @@ export function CollectionExportButton({ownerId,buildRow,individualNotes=false}:
    controller.signal.throwIfAborted()
    if(format==='notes-zip'||format==='notes-pdf-zip')await (format==='notes-zip'?exportNotesPngZip:exportNotesPdfZip)(ownerId,{signal:controller.signal,onProgress:(done,total)=>{if(request.current===controller)setStatus('Preparing note '+done+' of '+total+'…')}})
    else await exportCollectionVisual(ownerId,format,{buildRow,signal:controller.signal})
-   if(request.current===controller)setStatus(format==='pdf'?'Print / Save as PDF opened.':format==='notes-zip'?'Individual note PNG ZIP prepared.':format==='notes-pdf-zip'?'Individual image-based PDF ZIP prepared.':'PNG export prepared.')
+   if(request.current===controller)setStatus(format==='pdf'?(sticky?'PDF download prepared.':'Print / Save as PDF opened.'):format==='notes-zip'?'Individual note PNG ZIP prepared.':format==='notes-pdf-zip'?'Individual image-based PDF ZIP prepared.':'PNG export prepared.')
   }catch(error){if(request.current===controller)setStatus(controller.signal.aborted?'Export cancelled.':(error instanceof Error?error.message:String(error)))}
   finally{if(request.current===controller){request.current=null;setBusy(false)}}
  }
- const choose=()=>modal('Export collection',close=><><p>Export every saved item in this file, including items outside the current search or page. Save or cancel unsaved changes before exporting.</p><div className="actions"><B label="Export PDF" on={()=>{close();void start('pdf')}}>{individualNotes?'Full file PDF':'PDF'}</B>{individualNotes?<><B label="Export individual PDF ZIP" on={()=>{close();void start('notes-pdf-zip')}}>Individual PDF ZIP (image-based)</B><B label="Export PNG" on={()=>{close();void start('notes-zip')}}>Individual PNGs (.zip)</B><B label="Export full PNG" on={()=>{close();void start('png')}}>Full file PNG</B></>:<B label="Export PNG" on={()=>{close();void start('png')}}>PNG</B>}</div>{individualNotes&&<p>One ZIP with each saved note named separately. Very long notes use numbered PNG sheets or multiple PDF pages. Individual PDFs contain images of the formatted pages (text is not selectable). Full file PDF opens the browser print dialog for selectable text where supported.</p>}</>)
+ const choose=()=>modal('Export collection',close=><><p>Export every saved item in this file, including items outside the current search or page. Save or cancel unsaved changes before exporting.</p><div className="actions"><B label="Export PDF" on={()=>{close();void start('pdf')}}>{individualNotes?'Full file PDF':sticky?'PDF (image-based)':'PDF'}</B>{individualNotes?<><B label="Export individual PDF ZIP" on={()=>{close();void start('notes-pdf-zip')}}>Individual PDF ZIP (image-based)</B><B label="Export PNG" on={()=>{close();void start('notes-zip')}}>Individual PNGs (.zip)</B><B label="Export full PNG" on={()=>{close();void start('png')}}>Full file PNG</B></>:<B label="Export PNG" on={()=>{close();void start('png')}}>PNG</B>}</div>{sticky&&<p>PDF downloads directly and preserves the visual card (text is not selectable).</p>}{individualNotes&&<p>One ZIP with each saved note named separately. Very long notes use numbered PNG sheets or multiple PDF pages. Individual PDFs contain images of the formatted pages (text is not selectable). Full file PDF opens the browser print dialog for selectable text where supported.</p>}</>)
  return <div className="row flex-wrap">
   <B label="Export collection" disabled={busy} on={choose}><Download size={16}/> Export</B>
   {busy&&<B label="Cancel export" on={()=>request.current?.abort()}><X size={16}/>Cancel</B>}

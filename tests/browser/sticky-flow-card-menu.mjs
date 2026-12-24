@@ -1,5 +1,6 @@
 import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 import assert from 'node:assert/strict'
+import {PDFDocument,PDFName,PDFRawStream} from 'pdf-lib'
 import {createServer} from 'node:http'
 import {readFile,stat,mkdir} from 'node:fs/promises'
 import {resolve,join,extname} from 'node:path'
@@ -32,19 +33,26 @@ async function database(page){
 }
 async function waitForDatabase(page,fn){for(let n=0;n<120;n++){const data=await database(page);if(fn(data))return data;await page.waitForTimeout(100)}throw Error('Expected committed rows were not found')}
 async function exportOne(page,touch,card,name,other,image){
- await openCardMenu(page,card,touch);await page.evaluate(()=>window.__cardPrint=null);await choose(page,'Save PDF',touch)
- await page.waitForFunction(()=>!!window.__cardPrint)
- const proof=await page.evaluate(()=>window.__cardPrint)
- assert.ok(proof.text.includes(name)&&!proof.text.includes(other),JSON.stringify(proof));assert.equal(proof.images,image)
- if(name.includes('sticky'))assert.match(proof.text,/Linked note: .*Note target/)
+ await openCardMenu(page,card,touch);await page.evaluate(()=>window.__cardPrint=null)
+ let proof
+ if(name.includes('sticky')){
+  const pdfEvent=page.waitForEvent('download');await choose(page,'Save PDF',touch)
+  const download=await pdfEvent,bytes=await readFile(await download.path());assert.ok(download.suggestedFilename().endsWith('.pdf'));assert.equal(bytes.subarray(0,5).toString(),'%PDF-')
+  const pdf=await PDFDocument.load(bytes);assert.equal(pdf.getPageCount(),1);assert.equal(await page.evaluate(()=>window.__cardPrint),null)
+  const embedded=pdf.context.enumerateIndirectObjects().filter(([,o])=>o instanceof PDFRawStream&&o.dict.get(PDFName.of('Subtype'))?.toString()==='/Image');assert.ok(embedded.length>=1)
+  proof={directPdf:true,bytes:bytes.length,pages:pdf.getPageCount(),embeddedImages:embedded.length}
+ }else{
+  await choose(page,'Save PDF',touch);await page.waitForFunction(()=>!!window.__cardPrint);proof=await page.evaluate(()=>window.__cardPrint)
+  assert.ok(proof.text.includes(name)&&!proof.text.includes(other),JSON.stringify(proof));assert.equal(proof.images,image)
+ }
  await openCardMenu(page,card,touch);const dl=page.waitForEvent('download');await choose(page,'Save PNG',touch)
  const download=await dl,png=await readFile(await download.path());assert.ok(download.suggestedFilename().endsWith('.png'));assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(png.readUInt32BE(16),800)
- const ink=await page.evaluate(async(base64)=>{const img=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),c=>c.charCodeAt(0))],{type:'image/png'}));const canvas=new OffscreenCanvas(img.width,img.height),ctx=canvas.getContext('2d');ctx.drawImage(img,0,0);const b=ctx.getImageData(0,0,img.width,img.height).data;let dark=0,red=0;for(let i=0;i<b.length;i+=4){if(b[i]<80&&b[i+1]<80&&b[i+2]<80)dark++;if(b[i]>200&&b[i+1]<80&&b[i+2]<110)red++}img.close();return {dark,red}},png.toString('base64'))
- assert.ok(ink.dark>100);if(name.includes('sticky'))assert.ok(ink.red>1000,'Selected Sticky image did not render')
+ const ink=await page.evaluate(async(base64)=>{const img=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),c=>c.charCodeAt(0))],{type:'image/png'}));const canvas=new OffscreenCanvas(img.width,img.height),ctx=canvas.getContext('2d');ctx.drawImage(img,0,0);const b=ctx.getImageData(0,0,img.width,img.height).data;let dark=0,red=0,pink=0;for(let i=0;i<b.length;i+=4){if(b[i]<80&&b[i+1]<80&&b[i+2]<80)dark++;if(b[i]>200&&b[i+1]<80&&b[i+2]<110)red++;if(b[i]===255&&b[i+1]===214&&b[i+2]===229)pink++}img.close();return {dark,red,pink}},png.toString('base64'))
+ assert.ok(ink.dark>100);if(name.includes('sticky'))assert.ok(ink.red>1000&&ink.pink===0,'Selected Sticky image must render without pastel paper')
  console.log('INDIVIDUAL_CARD_EXPORT '+JSON.stringify({name,bytes:png.length,proof,ink,touch}))
 }
 try{
- browser=await chromium.launch({headless:true})
+ browser=await chromium.launch({headless:true,...(process.env.STUDY_CHROMIUM?{executablePath:process.env.STUDY_CHROMIUM,args:['--no-sandbox']}:{})})
  for(const width of [1280,390]){
   const touch=width<650
   context=await browser.newContext({viewport:{width,height:touch?844:800},hasTouch:touch,isMobile:touch,acceptDownloads:true,reducedMotion:'reduce'});const page=await context.newPage();page.setDefaultTimeout(60000)
@@ -58,20 +66,20 @@ try{
   await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
   const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await backup.locator('summary').filter({hasText:'Import older backup'}).click();await btn(backup,'Import older backup').click();await (await chooser).setFiles({name:'synthetic-cards.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))})
   const replace=page.getByRole('dialog',{name:'Replace this desktop?'});await replace.waitFor();await btn(replace,'Replace').click();await btn(page,'Sticky QA.sticky — Sticky File').waitFor()
-  await page.evaluate(()=>{window.__cardContextEvents=[];document.addEventListener('contextmenu',event=>setTimeout(()=>window.__cardContextEvents.push({trusted:event.isTrusted,prevented:event.defaultPrevented,target:event.target.tagName}),0),true);new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export')node.addEventListener('load',()=>{node.contentWindow.print=()=>{const d=node.contentDocument;window.__cardPrint={text:d.body.textContent,images:d.images.length};node.contentWindow.dispatchEvent(new Event('afterprint'))}},true)}).observe(document.body,{childList:true})})
+  await page.evaluate(()=>{window.__cardContextEvents=[];document.addEventListener('contextmenu',event=>setTimeout(()=>window.__cardContextEvents.push({trusted:event.isTrusted,prevented:event.defaultPrevented,target:event.target.tagName}),0),true);new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export')node.addEventListener('load',()=>{node.contentWindow.print=()=>{const d=node.contentDocument;window.__cardPrint={text:d.body.textContent,images:d.images.length,cards:[...d.querySelectorAll('.sticky-export-card')].map(c=>c.ownerDocument.defaultView.getComputedStyle(c).backgroundColor),headers:d.querySelectorAll('article>header,article>h1,article>.meta').length};node.contentWindow.dispatchEvent(new Event('afterprint'))}},true)}).observe(document.body,{childList:true})})
   const original=await database(page),sticky=original.entries.find(r=>r.id==='sticky-a'),flow=original.entries.find(r=>r.id==='flow-a')
   const open=async(label,id)=>{const tile=btn(page,label);if(touch)await tile.tap();else await tile.dblclick();const win=page.locator('.window.active:not([hidden])[data-entry-id='+JSON.stringify(id)+']');await win.waitFor();return win}
   const close=async(win)=>{await tapOrClick(win.locator('header button[aria-label="Close window"]:visible'),touch);await win.waitFor({state:'detached'})}
   // Sticky: long press/right-click must not enter editor; menu Edit is explicit.
   let win=await open('Sticky QA.sticky — Sticky File','stickies'),card=btn(win,'Edit sticky: Alpha sticky')
-  await openCardMenu(page,card,touch);assert.equal(await win.getByRole('textbox',{name:'Sticky title'}).count(),0)
+  await openCardMenu(page,card,touch);assert.equal(await win.getByRole('textbox',{name:'Sticky text'}).count(),0)
   assert.deepEqual(await menu(page).getByRole('menuitem').allTextContents(),['Edit','Duplicate','Save PDF','Save PNG','Delete'])
   // The outside shield must swallow a tap on the underlying second card.
   const sibling=btn(win,'Edit sticky: Beta sibling sticky'),rect=await sibling.boundingBox(),menuRect=await menu(page).boundingBox();assert.ok(rect&&menuRect)
   const corners=[{x:rect.x+4,y:rect.y+4},{x:rect.x+rect.width-4,y:rect.y+4},{x:rect.x+4,y:rect.y+rect.height-4},{x:rect.x+rect.width-4,y:rect.y+rect.height-4}]
   const point=corners.find(p=>p.x<menuRect.x||p.x>menuRect.x+menuRect.width||p.y<menuRect.y||p.y>menuRect.y+menuRect.height)??{x:4,y:4}
   if(touch)await page.touchscreen.tap(point.x,point.y);else await page.mouse.click(point.x,point.y)
-  await menu(page).waitFor({state:'detached'});assert.equal(await win.getByRole('textbox',{name:'Sticky title'}).count(),0)
+  await menu(page).waitFor({state:'detached'});assert.equal(await win.getByRole('textbox',{name:'Sticky text'}).count(),0)
   if(!touch){await btn(win,'Duplicate Alpha sticky').click({button:'right'});await menu(page).waitFor();assert.equal(await page.getByRole('dialog',{name:'Duplicate sticky',exact:true}).count(),0);await menu(page).getByRole('menuitem',{name:'Edit',exact:true}).press('Escape');await menu(page).waitFor({state:'detached'});await card.focus();await card.press('Shift+F10');await menu(page).waitFor();await menu(page).getByRole('menuitem',{name:'Edit',exact:true}).press('Escape');await menu(page).waitFor({state:'detached'});await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Edit sticky: Alpha sticky')}
   if(!touch){
    // A different Notes draft must remain uncommitted. Review/edit navigation
@@ -85,7 +93,7 @@ try{
    await page.getByText('Save or cancel open work before changing or exporting a sticky.',{exact:true}).waitFor()
    assert.equal(await page.getByRole('dialog',{name:'Duplicate sticky',exact:true}).count(),0)
    assert.deepEqual((await database(page)).entries.find(r=>r.id==='note'),original.entries.find(r=>r.id==='note'))
-   await openCardMenu(page,card,false);await choose(page,'Edit',false);await win.getByRole('textbox',{name:'Sticky title'}).waitFor()
+   await openCardMenu(page,card,false);await choose(page,'Edit',false);await win.getByRole('textbox',{name:'Sticky text'}).waitFor()
    await btn(win,'Cancel sticky').click();await card.waitFor()
    await btn(page.locator('#dock'),'Show Notes target.notes').click();await draftEditor.waitFor();assert.equal((await draftEditor.innerText()).trim(),'Uncommitted unrelated தமிழ்')
    const confirm=page.waitForEvent('dialog'),cancel=btn(noteWin,'Cancel note editing').click();await (await confirm).accept();await cancel;await btn(noteWin,'Edit note').waitFor();await close(noteWin)
@@ -98,7 +106,7 @@ try{
   const copy=data.entries.find(r=>r.name==='Alpha sticky copy');assert.equal(copy.html,sticky.html);assert.equal(copy.trick,sticky.trick);assert.equal(copy.color,sticky.color);assert.deepEqual(data.assets,original.assets);assert.deepEqual(data.entries.find(r=>r.id===sticky.id),sticky)
   let copyCard=btn(win,'Edit sticky: Alpha sticky copy');await openCardMenu(page,copyCard,touch);await choose(page,'Delete',touch);let remove=page.getByRole('dialog',{name:'Move sticky to Trash?',exact:true});await tapOrClick(btn(remove,'Cancel'),touch);await remove.waitFor({state:'hidden'});assert.ok(!(await database(page)).entries.find(r=>r.id===copy.id).trash)
   await openCardMenu(page,copyCard,touch);await choose(page,'Delete',touch);remove=page.getByRole('dialog',{name:'Move sticky to Trash?',exact:true});await tapOrClick(btn(remove,'Move to Trash'),touch);await remove.waitFor({state:'hidden'});data=await waitForDatabase(page,d=>d.entries.find(r=>r.id===copy.id)?.trash);assert.deepEqual(data.entries.find(r=>r.id===sticky.id),sticky)
-  await openCardMenu(page,card,touch);await choose(page,'Edit',touch);await win.getByRole('textbox',{name:'Sticky title'}).waitFor();await tapOrClick(btn(win,'Cancel sticky'),touch);await card.waitFor();await close(win)
+  await openCardMenu(page,card,touch);await choose(page,'Edit',touch);await win.getByRole('textbox',{name:'Sticky text'}).waitFor();await tapOrClick(btn(win,'Cancel sticky'),touch);await card.waitFor();await close(win)
   // Flowchart: whole saved card menu with separate preview toggle, source,
   // visual export, exact copy and reversible Trash.
   win=await open('Flow QA.flowchart — Flowchart File','flows');card=win.locator('.collection-flow-card').filter({has:page.getByRole('heading',{name:'Alpha flow',exact:true})})

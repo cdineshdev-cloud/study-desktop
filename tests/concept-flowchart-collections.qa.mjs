@@ -1,3 +1,4 @@
+import {assertCompactToolbar} from './compact-toolbar-helper.mjs'
 import {openNewFilesDOM,openDesktopActionsDOM,openSettingsTileDOM} from './desktop-actions-helper.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
@@ -142,7 +143,7 @@ try{
  await test('Concept Add creates no entry or attachment until explicit atomic Save; rich Extra preserved',async()=>{
   await click('Add concept',active());await until(()=>control('Concept text'),'new concept editor')
   assert.equal(draftRow(c.id),undefined);await field('Concept text','Temporary name');await until(()=>draftRow(c.id)?.childName==='Temporary name','island draft name');await field('Concept text','தமிழ் concept');assert.equal(draftRow(c.id)?.name,'QA Concepts.concept');assert.equal(draftRow(c.id)?.childName,'தமிழ் concept');await field('Concept topic','இணையம்');await field('Concept memory trick','Memory phrase')
-  const ed=await until(editor,'rich concept extra');ed.commands.setContent('<p><strong>தமிழ்</strong> Extra</p>',{emitUpdate:true})
+  const ed=await until(editor,'rich concept extra');assertCompactToolbar(active());ed.commands.setContent('<p><strong>தமிழ்</strong> Extra</p>',{emitUpdate:true})
   assert.equal(control('Meaning'),null);assert.equal(control('Tamil Meaning'),null)
   // DC's latest requirement: Concepts is a manual writing tool; dictionary,
   // prompt and template shortcuts are exclusive to Terms. Typing must remain
@@ -175,11 +176,11 @@ try{
   await click('Pronounce தமிழ் concept',active());assert.equal(spoken.length,1);assert.equal(spoken[0].voice,localVoice);assert.equal(spoken[0].text,'தமிழ் concept')
   speech.getVoices=()=>[cloudVoice];await click('Pronounce தமிழ் concept',active());assert.equal(spoken.length,1)
   await click('Flashcard',active());await until(()=>!active().textContent.includes('Memory phrase'),'front hides details');assert.equal(button('Concept details: தமிழ் concept',active()),null)
-  const frontFlip=button('Tap here to flip — to details: தமிழ் concept',active());assert.equal(frontFlip.textContent.trim(),'Tap here to flip')
-  assert.ok(frontFlip.getAttribute('aria-label').startsWith(frontFlip.textContent.trim()),'Voice access must match concept front caption')
+  const frontFlip=button('Tap here to flip — to details: தமிழ் concept',active());assert.equal(frontFlip.querySelector('.flip-label-wide').textContent,'Tap here to flip');assert.equal(frontFlip.querySelector('.flip-label-short').textContent,'Flip')
+  assert.ok(frontFlip.getAttribute('aria-label').startsWith(frontFlip.querySelector('.flip-label-wide').textContent)&&frontFlip.getAttribute('aria-label').toLowerCase().includes(frontFlip.querySelector('.flip-label-short').textContent.toLowerCase()),'Voice access must match concept front caption')
   await click('Tap here to flip — to details: தமிழ் concept',active());await until(()=>active().textContent.includes('Memory phrase'),'back memory')
-  const backFlip=button('Tap here to flip — to concept: தமிழ் concept',active());assert.equal(backFlip.textContent.trim(),'Tap here to flip')
-  assert.ok(backFlip.getAttribute('aria-label').startsWith(backFlip.textContent.trim()),'Voice access must match concept back caption')
+  const backFlip=button('Tap here to flip — to concept: தமிழ் concept',active());assert.equal(backFlip.querySelector('.flip-label-wide').textContent,'Tap here to flip');assert.equal(backFlip.querySelector('.flip-label-short').textContent,'Flip')
+  assert.ok(backFlip.getAttribute('aria-label').startsWith(backFlip.querySelector('.flip-label-wide').textContent)&&backFlip.getAttribute('aria-label').toLowerCase().includes(backFlip.querySelector('.flip-label-short').textContent.toLowerCase()),'Voice access must match concept back caption')
   assert.ok(!active().textContent.includes('தமிழ் Extra'))
   const info=button('Concept details: தமிழ் concept',active());assert.ok(info);info.focus();await click('Concept details: தமிழ் concept',active());await until(()=>dialog()?.getAttribute('aria-label')==='Concept details','concept details dialog')
   const region=dialog().querySelector('[aria-label="Extra details"]');assert.match(region.textContent,/தமிழ் Extra/);assert.ok(region.querySelector('strong'));assert.ok(region.querySelector('[data-asset]'));assert.doesNotMatch(region.textContent,/Memory phrase/)
