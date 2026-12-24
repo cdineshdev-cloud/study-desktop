@@ -36,15 +36,49 @@ async function destructiveMenuContrast(page,name){
 }
 
 
+async function pressedFormatContrast(page,name){
+ await btn(page,'Formatting QA.notes — Notes File').tap()
+ const win=active(page);await win.waitFor()
+ await btn(win,'New note').click()
+ await win.getByRole('textbox',{name:'Note title',exact:true}).fill('Formatting '+name)
+ const editor=win.locator('.editor.tiptap[contenteditable=true]'),bold=btn(win,'Bold')
+ await editor.waitFor();await editor.fill('தமிழ் formatting');await editor.press('Control+a')
+ assert.equal(await bold.getAttribute('aria-pressed'),'false')
+ const offShadow=await bold.evaluate(el=>getComputedStyle(el).boxShadow)
+ await bold.click();await editor.locator('strong').waitFor()
+ assert.equal(await bold.getAttribute('aria-pressed'),'true')
+ const pressed=await bold.evaluate(el=>{
+  const css=getComputedStyle(el),shadow=css.boxShadow,chrome=getComputedStyle(el.closest('.editor-tools'))
+  const ctx=document.createElement('canvas').getContext('2d',{willReadFrequently:true})
+  const rgba=value=>{ctx.clearRect(0,0,1,1);ctx.fillStyle=value;ctx.fillRect(0,0,1,1);return [...ctx.getImageData(0,0,1,1).data]}
+  const ring=shadow.match(/rgba?[(][^)]*[)]/)?.[0]
+  return {shadow,ring:ring?rgba(ring):null,background:rgba(css.backgroundColor),chrome:rgba(chrome.backgroundColor)}
+ })
+ assert.ok(pressed.shadow!==offShadow&&pressed.shadow.includes('inset')&&pressed.shadow.includes('2px')&&pressed.ring?.[3]===255,JSON.stringify({name,offShadow,pressed}))
+ const activeRatio=contrast(rgb(pressed.ring),rgb(pressed.background)),chromeRatio=contrast(rgb(pressed.ring),rgb(pressed.chrome))
+ assert.ok(pressed.background[3]===255&&pressed.chrome[3]===255&&activeRatio>=3&&chromeRatio>=3,JSON.stringify({name,pressed,activeRatio,chromeRatio}))
+ await btn(win,'Save note').click();await win.locator('.notes-reading').waitFor()
+ assert.equal((await win.locator('.notes-reading strong').textContent()).trim(),'தமிழ் formatting')
+ await win.locator('header button[aria-label="Close window"]:visible').click();await win.waitFor({state:'hidden'})
+ return {activeRatio,chromeRatio}
+}
+
+
 try{
  browser=await chromium.launch({headless:true});context=await browser.newContext({viewport:{width:320,height:780},isMobile:true,hasTouch:true,deviceScaleFactor:1,reducedMotion:'reduce'});const page=await context.newPage();page.setDefaultTimeout(45000);await page.goto(url)
  await create(page,'Folder','தமிழ் QA')
+ await create(page,'Notes File (.notes)','Formatting QA')
+ const initialNotes=active(page);await initialNotes.waitFor()
+ await initialNotes.locator('header button[aria-label="Close window"]:visible').click();await initialNotes.waitFor({state:'hidden'})
  await create(page,'Terms File (.terms)','Theme QA')
  const initialTerms=active(page);await initialTerms.waitFor()
  await initialTerms.locator('header button[aria-label="Close window"]:visible').click();await initialTerms.waitFor({state:'hidden'})
  await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});await theme(page,'System');await page.waitForFunction(()=>document.documentElement.classList.contains('dark'))
  const systemDarkDangerRatio=await destructiveMenuContrast(page,'System (dark)')
+ const systemDarkFormatRatio=await pressedFormatContrast(page,'System (dark)')
  await page.emulateMedia({colorScheme:'light',reducedMotion:'reduce'})
+ await page.waitForFunction(()=>!document.documentElement.classList.contains('dark'))
+ const systemLightFormatRatio=await pressedFormatContrast(page,'System (light)')
  const results=[]
  for(const [name,width] of [['Dark',320],['Focus',390],['Light',320],['Retro',390],['Sketch',320],['Notebook',390],['Index Cards',320]]){
   await page.setViewportSize({width,height:780});await theme(page,name)
@@ -120,7 +154,8 @@ try{
   }
   await btn(termDialog,'Cancel').click();await termDialog.waitFor({state:'hidden'})
   await termsWindow.locator('header button[aria-label="Close window"]:visible').click();await termsWindow.waitFor({state:'hidden'})
-  results.push({name,width,fieldRatio,buttonRatio,switchOnRatio,switchOffRatio,switchBorderRatio,requiredTextRatio,requiredMemoryRatio,destructiveRatio,systemDarkDangerRatio,finderChromeHeight:chromeHeight,compactFinder:true,opaqueContrast:true,tamil:true})
+  const formatRatio=await pressedFormatContrast(page,name)
+  results.push({name,width,formatRatio,systemLightFormatRatio,systemDarkFormatRatio,fieldRatio,buttonRatio,switchOnRatio,switchOffRatio,switchBorderRatio,requiredTextRatio,requiredMemoryRatio,destructiveRatio,systemDarkDangerRatio,finderChromeHeight:chromeHeight,compactFinder:true,opaqueContrast:true,tamil:true})
  }
  // Index Cards has original paper details and retained manual Terms workflow.
  await create(page,'Terms File (.terms)','Index QA');const terms=active(page);await terms.waitFor()
