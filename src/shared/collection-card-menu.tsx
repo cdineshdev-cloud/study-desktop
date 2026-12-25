@@ -21,15 +21,23 @@ function editableControl(event:{target:EventTarget|null}){
 /** Saved-card-only actions; context handling never attaches to editable content. */
 export function useCollectionCardMenu<T>(name:(item:T)=>string,actions:(item:T)=>readonly CollectionCardAction[],active=true){
  const [request,setRequest]=useState<Request<T>|null>(null),requestRef=useRef(request);requestRef.current=request
+ const pendingFocus=useRef<{anchor:HTMLElement,previous:Element|null}|null>(null)
  const hold=useRef<{timer:number,id:number,x:number,y:number}|null>(null),menuRef=useRef<HTMLDivElement>(null),shieldRef=useRef<HTMLDivElement>(null),dismissArmed=useRef(false)
  const gate=useMemo(()=>createTrailingClickGate(),[]),contextSuppressed=useRef(0)
  const clearHold=useCallback(()=>{if(hold.current){window.clearTimeout(hold.current.timer);hold.current=null}},[])
- const close=useCallback((focus:boolean)=>{const old=requestRef.current;setRequest(null);if(focus&&old?.anchor.isConnected)requestAnimationFrame(()=>{if(old.anchor.isConnected&&!old.anchor.closest('[hidden]'))old.anchor.focus({preventScroll:true})})},[])
+ const close=useCallback((focus:boolean)=>{const old=requestRef.current;pendingFocus.current=focus&&old?{anchor:old.anchor,previous:document.activeElement}:null;setRequest(null)},[])
  const fresh=()=>{gate.reset();contextSuppressed.current=0}
  const suppress=()=>{const now=performance.now();gate.arm(now);contextSuppressed.current=now+1000}
- const show=(item:T,anchor:HTMLElement,x:number,y:number)=>{dismissArmed.current=false;setRequest({item,anchor,x,y})}
+ const show=(item:T,anchor:HTMLElement,x:number,y:number)=>{pendingFocus.current=null;dismissArmed.current=false;setRequest({item,anchor,x,y})}
  useEffect(()=>()=>clearHold(),[clearHold])
  useEffect(()=>{if(!active){clearHold();close(false)}},[active,clearHold,close])
+ // Restore the anchor in the commit that removes its menu. A pending frame
+ // must never take keyboard focus away from a newer card or menu.
+ useLayoutEffect(()=>{if(request)return;const restore=pendingFocus.current;pendingFocus.current=null;if(!active||!restore)return
+  const current=document.activeElement,{anchor,previous}=restore
+  if(current&&current!==document.body&&current!==previous&&current.isConnected)return
+  if(anchor.isConnected&&!anchor.closest('[hidden],[inert]')&&!anchor.matches(':disabled'))anchor.focus({preventScroll:true})
+ },[request,active])
  useLayoutEffect(()=>{if(!request||!menuRef.current)return;placeFixedOverlay(menuRef.current,(size,bounds)=>({x:request.x,y:request.y+size.height>bounds.bottom?request.y-size.height:request.y}));(menuRef.current.querySelector<HTMLButtonElement>('button:not(:disabled)')??menuRef.current).focus({preventScroll:true})},[request])
  useEffect(()=>{if(!request)return
   const outside=(e:PointerEvent)=>{if(e.target instanceof Node&&!menuRef.current?.contains(e.target)&&!shieldRef.current?.contains(e.target))close(false)}

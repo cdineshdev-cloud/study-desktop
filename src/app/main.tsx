@@ -453,7 +453,19 @@ function App(){
  const raise=useCallback((key:string)=>{setDockOpen(false);setWins(a=>{const ordered=[...a].sort((x,y)=>x.z-y.z).filter(w=>w.key!==key);const zByKey=new Map<string,number>();ordered.forEach((w,idx)=>zByKey.set(w.key,10+idx));zByKey.set(key,10+ordered.length);serial=10+ordered.length;return a.map(w=>w.key===key?{...w,min:false,z:zByKey.get(w.key)!}:{...w,z:zByKey.get(w.key)??w.z})})},[])
  const showDesktop=useCallback(()=>{void flushAll().catch(()=>{});setDockOpen(phone);setWins(a=>a.map(w=>w.min?w:{...w,min:true}))},[phone])
  const showDesktopFromDock=useCallback((keyboard:boolean)=>{showDesktop();if(keyboard)requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock .dock-window')?.focus({preventScroll:true}))},[showDesktop])
- const focusActiveWindow=useCallback(()=>requestAnimationFrame(()=>document.querySelector<HTMLElement>('.window.active:not([hidden])>header')?.focus({preventScroll:true})),[])
+ // Commit requested keyboard/window focus with the window DOM. A deferred
+ // animation frame can steal focus after the user deliberately returns to
+ // the Dock (even to the same button) for their next keyboard command.
+ const pendingWindowFocus=useRef<{previous:Element|null}|null>(null)
+ const [focusRequest,setFocusRequest]=useState(0)
+ const focusActiveWindow=useCallback(()=>{pendingWindowFocus.current={previous:document.activeElement};setFocusRequest(n=>n+1)},[])
+ useLayoutEffect(()=>{
+  const request=pendingWindowFocus.current;if(!request)return
+  pendingWindowFocus.current=null
+  const current=document.activeElement
+  if(current&&current!==document.body&&current!==request.previous&&current.isConnected)return
+  document.querySelector<HTMLElement>('.window.active:not([hidden])>header')?.focus({preventScroll:true})
+ },[focusRequest])
  const inlineStickyFocus=useRef<string|null>(null)
  const revealInlineSticky=useCallback((ownerId:string)=>{inlineStickyFocus.current=ownerId;setDockOpen(false);setWins(a=>a.map(w=>w.min?w:{...w,min:true}))},[])
  useLayoutEffect(()=>{const ownerId=inlineStickyFocus.current;if(!ownerId||wins.some(w=>!w.min))return;inlineStickyFocus.current=null;if(isInlineStickyDraftOwner(ownerId))window.dispatchEvent(new CustomEvent('study-focus-inline-sticky',{detail:{ownerId}}))},[wins])

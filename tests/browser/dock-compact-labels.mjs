@@ -60,7 +60,13 @@ try{
    const overflow=width===1024;assert.equal(g.scroll>g.client,overflow,JSON.stringify({width,g}));if(overflow){const tail=dock(page).locator('.dock-window').last();await tail.focus();assert.ok(await tail.evaluate(el=>{const r=el.getBoundingClientRect(),b=el.closest('.dock-items').getBoundingClientRect();return r.left>=b.left-1&&r.right<=b.right+1}));await page.mouse.move(0,0)}
    const first=btn(dock(page),'Show Same long தமிழ் file name for truncation.terms').first();await first.scrollIntoViewIfNeeded();await first.hover();const tip=page.locator('.dock-tooltip');await tip.waitFor();assert.match(await tip.innerText(),/Desktop \/ Alpha$/)
    await first.focus();await page.keyboard.press('Shift+F10');const menu=page.getByRole('menu',{name:'Window actions for Same long தமிழ் file name for truncation.terms'});await menu.waitFor();await menu.getByRole('menuitem',{name:'Restore window',exact:true}).click()
-   await reveal(page);await first.scrollIntoViewIfNeeded();await first.focus();await page.keyboard.press('Enter');win=await named(page,'Same long தமிழ் file name for truncation.terms')
+   await reveal(page);await first.scrollIntoViewIfNeeded();await first.focus()
+   // Hold the next paint frame to reproduce a user's fast second keyboard action.
+   await page.evaluate(()=>{const original=window.requestAnimationFrame,queue=[];window.__dockRace={original,queue};window.requestAnimationFrame=cb=>{queue.push(cb);return -queue.length}})
+   await page.keyboard.press('Enter');win=await named(page,'Same long தமிழ் file name for truncation.terms')
+   assert.ok(await win.locator(':scope>header').evaluate(el=>document.activeElement===el),'Keyboard activation should focus the active window immediately')
+   await first.focus();const race=await first.evaluate(el=>{const before=document.activeElement?.getAttribute('aria-label'),{original,queue}=window.__dockRace;window.requestAnimationFrame=original;delete window.__dockRace;for(const cb of queue)cb(performance.now());return{before,after:document.activeElement?.getAttribute('aria-label'),afterTag:document.activeElement?.tagName,queued:queue.length,retained:document.activeElement===el}})
+   console.log('DOCK_FOCUS_RACE',JSON.stringify(race));assert.ok(race.retained,'Delayed window focus stole newer deliberate Dock focus')
    await reveal(page);assert.equal(await first.getAttribute('aria-current'),'true');await first.focus();await page.keyboard.press('Shift+F10');await menu.waitFor();await menu.getByRole('menuitem',{name:'Close window',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('#dock [aria-label="Show Same long தமிழ் file name for truncation.terms"]').length===1)
    await reveal(page);assert.equal(await btn(dock(page),'Show Same long தமிழ் file name for truncation.terms').count(),1)
   }else{await btn(page.locator('#dock-shell'),'Hide open windows').tap();await dock(page).waitFor({state:'hidden'});assert.deepEqual(await win.boundingBox(),before)}

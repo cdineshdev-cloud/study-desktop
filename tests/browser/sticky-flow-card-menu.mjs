@@ -1,7 +1,7 @@
 import {portableFixture,activateVerifiedFixture} from './portable-fixture-helper.mjs'
 import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 import assert from 'node:assert/strict'
-import {PDFDocument,PDFName,PDFRawStream} from 'pdf-lib'
+import {proveSemanticCollectionPdf} from './semantic-collection-pdf-proof.mjs'
 import {createServer} from 'node:http'
 import {readFile,stat,mkdir} from 'node:fs/promises'
 import {resolve,join,extname} from 'node:path'
@@ -33,19 +33,18 @@ async function database(page){
  return {entries:results[0],assets:results[1].map(a=>({id:a.id,bytes:a.blob.size}))}}finally{db.close()}})
 }
 async function waitForDatabase(page,fn){for(let n=0;n<120;n++){const data=await database(page);if(fn(data))return data;await page.waitForTimeout(100)}throw Error('Expected committed rows were not found')}
-async function exportOne(page,touch,card,name,other,image){
+async function exportOne(page,touch,card,name,other){
  await openCardMenu(page,card,touch);await page.evaluate(()=>window.__cardPrint=null)
- let proof
- if(name.includes('sticky')||name.includes('flow')){
-  const pdfEvent=page.waitForEvent('download');await choose(page,'Save PDF',touch)
-  const download=await pdfEvent,bytes=await readFile(await download.path());assert.ok(download.suggestedFilename().endsWith('.pdf'));assert.equal(bytes.subarray(0,5).toString(),'%PDF-')
-  const pdf=await PDFDocument.load(bytes);assert.equal(pdf.getPageCount(),1);assert.equal(await page.evaluate(()=>window.__cardPrint),null)
-  const embedded=pdf.context.enumerateIndirectObjects().filter(([,o])=>o instanceof PDFRawStream&&o.dict.get(PDFName.of('Subtype'))?.toString()==='/Image');assert.ok(embedded.length>=1)
-  proof={directPdf:true,bytes:bytes.length,pages:pdf.getPageCount(),embeddedImages:embedded.length}
- }else{
-  await choose(page,'Save PDF',touch);await page.waitForFunction(()=>!!window.__cardPrint);proof=await page.evaluate(()=>window.__cardPrint)
-  assert.ok(proof.text.includes(name)&&!proof.text.includes(other),JSON.stringify(proof));assert.equal(proof.images,image)
- }
+ const sticky=name.includes('sticky')
+ const pdfEvent=page.waitForEvent('download');await choose(page,'Save PDF',touch)
+ const pdfDownload=await pdfEvent;assert.ok(pdfDownload.suggestedFilename().endsWith('.pdf'))
+ const proof=await proveSemanticCollectionPdf(await pdfDownload.path(),sticky?{
+  required:['தமிழ் Alpha sticky body','Sticky original image'],forbidden:[other,'Other sticky secret','Linked note:','Updated:','saved entries'],image:true,paper:'rgb(255,214,229)',imageWidthRatio:[.36,.45]
+ }:{
+  required:['Alpha flow','தமிழ் Alpha flow','Unique diagram'],forbidden:[other,'Other Flow','Sibling','flowchart LR','saved entries'],image:false,ink:'rgb(29,35,47)'
+ })
+ assert.equal(proof.pages,1);assert.equal(await page.evaluate(()=>window.__cardPrint),null)
+
  await openCardMenu(page,card,touch);const dl=page.waitForEvent('download');await choose(page,'Save PNG',touch)
  const download=await dl,png=await readFile(await download.path());assert.ok(download.suggestedFilename().endsWith('.png'));assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(png.readUInt32BE(16),800)
  const ink=await page.evaluate(async(base64)=>{const img=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),c=>c.charCodeAt(0))],{type:'image/png'}));const canvas=new OffscreenCanvas(img.width,img.height),ctx=canvas.getContext('2d');ctx.drawImage(img,0,0);const b=ctx.getImageData(0,0,img.width,img.height).data;let dark=0,red=0,pink=0;for(let i=0;i<b.length;i+=4){if(b[i]<80&&b[i+1]<80&&b[i+2]<80)dark++;if(b[i]>200&&b[i+1]<80&&b[i+2]<110)red++;if(b[i]===255&&b[i+1]===214&&b[i+2]===229)pink++}img.close();return {dark,red,pink}},png.toString('base64'))
@@ -81,6 +80,20 @@ try{
   const point=corners.find(p=>p.x<menuRect.x||p.x>menuRect.x+menuRect.width||p.y<menuRect.y||p.y>menuRect.y+menuRect.height)??{x:4,y:4}
   if(touch)await page.touchscreen.tap(point.x,point.y);else await page.mouse.click(point.x,point.y)
   await menu(page).waitFor({state:'detached'});assert.equal(await win.getByRole('textbox',{name:'Sticky text'}).count(),0)
+  if(!touch){
+   // Simulate a delayed rendering frame between two real Escape/menu interactions.
+   // The previous card must not steal keyboard focus from the newly opened menu.
+   await btn(win,'Duplicate Alpha sticky').click({button:'right'});await menu(page).waitFor();
+   await page.evaluate(()=>{const raf=window.requestAnimationFrame;const list=[];window.requestAnimationFrame=(fn)=>{list.push(fn);return -list.length};window.__releaseOldMenuFrame=()=>{window.requestAnimationFrame=raf;const n=list.length;return new Promise(resolve=>raf(t=>{list.forEach(fn=>fn(t));resolve(n)}))}})
+   await menu(page).getByRole('menuitem',{name:'Edit',exact:true}).press('Escape');await menu(page).waitFor({state:'detached'});
+   await card.focus();await card.press('Shift+F10');await menu(page).waitFor();
+   const before=await page.evaluate(()=>document.activeElement?.outerHTML.slice(0,180));
+   const frames=await page.evaluate(()=>window.__releaseOldMenuFrame());
+   const after=await page.evaluate(()=>document.activeElement?.outerHTML.slice(0,180));
+   console.log('FOCUS_DELAY_PROBE '+JSON.stringify({frames,before,after}));
+   assert.ok(await page.evaluate(()=>!!document.activeElement?.closest('.collection-card-context-menu')),'Old deferred Escape steals the newly opened card menu keyboard focus');
+   await page.keyboard.press('Escape');await menu(page).waitFor({state:'detached'});await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Edit sticky: Alpha sticky');
+  }
   if(!touch){await btn(win,'Duplicate Alpha sticky').click({button:'right'});await menu(page).waitFor();assert.equal(await page.getByRole('dialog',{name:'Duplicate sticky',exact:true}).count(),0);await menu(page).getByRole('menuitem',{name:'Edit',exact:true}).press('Escape');await menu(page).waitFor({state:'detached'});await card.focus();await card.press('Shift+F10');await menu(page).waitFor();await menu(page).getByRole('menuitem',{name:'Edit',exact:true}).press('Escape');await menu(page).waitFor({state:'detached'});await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Edit sticky: Alpha sticky')}
   if(!touch){
    // A different Notes draft must remain uncommitted. Review/edit navigation
@@ -101,7 +114,7 @@ try{
    await win.waitFor();assert.deepEqual((await database(page)).entries.find(r=>r.id==='note'),original.entries.find(r=>r.id==='note'))
    console.log('UNRELATED_DRAFT_GUARD_PASS')
   }
-  await exportOne(page,touch,card,'Alpha sticky','Beta sibling sticky',1)
+  await exportOne(page,touch,card,'Alpha sticky','Beta sibling sticky')
   await openCardMenu(page,card,touch);await choose(page,'Duplicate',touch);const dup=page.getByRole('dialog',{name:'Duplicate sticky',exact:true});await tapOrClick(btn(dup,'Duplicate'),touch);await dup.waitFor({state:'hidden'})
   let data=await waitForDatabase(page,d=>d.entries.some(r=>r.parentId==='stickies'&&r.id!==sticky.id&&r.name==='Alpha sticky copy'))
   const copy=data.entries.find(r=>r.name==='Alpha sticky copy');assert.equal(copy.html,sticky.html);assert.equal(copy.trick,sticky.trick);assert.equal(copy.color,sticky.color);assert.deepEqual(data.assets,original.assets);assert.deepEqual(data.entries.find(r=>r.id===sticky.id),sticky)
@@ -115,7 +128,7 @@ try{
   assert.ok(await menu(page).getByRole('menuitem',{name:'Copy Mermaid code',exact:true}).isVisible());assert.ok(await menu(page).getByRole('menuitem',{name:/^(Hide preview|Preview)$/}).isVisible())
   const preview=menu(page).getByRole('menuitem',{name:/^(Hide preview|Preview)$/}),previewName=await preview.innerText();await choose(page,previewName,touch)
   assert.equal(await card.locator('.collection-flow-preview').count(),previewName==='Hide preview'?0:1)
-  await exportOne(page,touch,card,'Alpha flow','Beta sibling flow',1)
+  await exportOne(page,touch,card,'Alpha flow','Beta sibling flow')
   await openCardMenu(page,card,touch);await choose(page,'Duplicate',touch);const dupFlow=page.getByRole('dialog',{name:'Duplicate flowchart',exact:true});await tapOrClick(btn(dupFlow,'Duplicate'),touch);await dupFlow.waitFor({state:'hidden'})
   data=await waitForDatabase(page,d=>d.entries.some(r=>r.name==='Alpha flow copy'));const flowCopy=data.entries.find(r=>r.name==='Alpha flow copy');assert.equal(flowCopy.answer,source);assert.equal(flowCopy.parentId,'flows');assert.deepEqual(data.entries.find(r=>r.id===flow.id),flow)
   copyCard=win.locator('.collection-flow-card').filter({has:page.getByRole('heading',{name:'Alpha flow copy',exact:true})});await openCardMenu(page,copyCard,touch);await choose(page,'Delete',touch);remove=page.getByRole('dialog',{name:'Move flowchart to Trash?',exact:true});await tapOrClick(btn(remove,'Move to Trash'),touch);await remove.waitFor({state:'hidden'});data=await waitForDatabase(page,d=>d.entries.find(r=>r.id===flowCopy.id)?.trash)
