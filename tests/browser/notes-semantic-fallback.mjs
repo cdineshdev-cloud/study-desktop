@@ -1,3 +1,4 @@
+import {chooseNotesExport} from './notes-export-sheet-helper.mjs'
 /** Native offline actual Notes PDF fallback contract, desktop and mobile.
  * Complex supported-local renderer diagrams alone may be image-only, with a visible warning. */
 import assert from 'node:assert/strict'
@@ -45,10 +46,10 @@ try{
   },rows)
   await context.setOffline(true);assert.ok((await page.reload()).fromServiceWorker());const desktop=page.locator('#desktop'),tile=btn(desktop,'Synthetic PDF fixture.notes — Notes File');if(touch)await tile.tap();else await tile.dblclick()
   const win=page.locator('.window.active:not([hidden])[data-entry-id="notes"]'),card=btn(win,'Open note தமிழ் Study');await card.waitFor();if(touch)await card.tap();else await card.click()
-  await btn(win,'Download note PDF').waitFor()
+  await btn(win,'Export').waitFor()
   // Print remains a separate route; this gate never intercepts or invokes it.
   const click=(scope,label)=>btn(scope,label).click()
-  async function download(label,path,collection=false){const ev=page.waitForEvent('download',{timeout:60000});if(collection){await click(win,'Export collection');await click(page.getByRole('dialog',{name:'Export collection'}),label)}else await click(win,label);const d=await ev;await d.saveAs(path);console.log('DOWNLOAD '+JSON.stringify({path,name:d.suggestedFilename(),bytes:(await stat(path)).size}))}
+  async function download(label,path,collection=false){const ev=page.waitForEvent('download',{timeout:60000});await chooseNotesExport(page,win,collection?(label==='Export individual PDF ZIP'?'individual':'book'):'note','pdf');const d=await ev;await d.saveAs(path);console.log('DOWNLOAD '+JSON.stringify({path,name:d.suggestedFilename(),bytes:(await stat(path)).size}))}
 
   const direct=join(out,device+'-fallback-direct.pdf');await download('Download note PDF',direct);await auditPdf(direct,false)
   await win.getByText(warning,{exact:false}).waitFor();console.log('DIRECT_FALLBACK_WARNING_VISIBLE')

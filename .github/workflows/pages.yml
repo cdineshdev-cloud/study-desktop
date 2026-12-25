@@ -136,6 +136,10 @@ jobs:
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 8
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/glassmorphism-theme.mjs dist
+      - name: Native Sepia theme across offline desktop and mobile learning surfaces
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 8
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/sepia-theme.mjs dist
       - name: Native compact desktop Dock labels and mobile geometry
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 8
@@ -246,6 +250,10 @@ jobs:
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/island-idle-animation.mjs dist
+      - name: Native Island fullscreen control and camera safe-area behavior
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/island-fullscreen.mjs dist
       - name: Native Pomodoro automatic break screen and safe Stop
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
@@ -279,6 +287,24 @@ jobs:
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/term-concept-card-menu.mjs dist
+      - name: Native Apple-style Notes export scope sheet and real downloads
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 8
+        run: |
+          for width in 1280 320; do
+            STUDY_WIDTH="$width" STUDY_SAMPLE_OUTPUT="$RUNNER_TEMP/notes-export-sheet-$width" STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/notes-export-sheet.mjs dist
+          done
+      - name: Native compact export sheets for Terms Concepts Sticky and Flowcharts
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 8
+        run: |
+          for width in 1280 320; do
+            STUDY_WIDTH="$width" STUDY_SAMPLE_OUTPUT="$RUNNER_TEMP/visual-export-sheet-$width" STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/visual-export-sheet.mjs dist
+          done
+      - name: Native linked Mermaid theme contrast and exact exported media
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 8
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/notes-linked-diagram-theme.mjs dist
       - name: Native Notes themed direct exports and image link integrity
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 12

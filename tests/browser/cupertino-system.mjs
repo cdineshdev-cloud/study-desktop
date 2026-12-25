@@ -80,7 +80,7 @@ try{
  await page.waitForFunction(()=>!document.documentElement.classList.contains('dark'))
  const systemLightFormatRatio=await pressedFormatContrast(page,'System (light)')
  const results=[]
- for(const [name,width] of [['Dark',320],['Focus',390],['Light',320],['Retro',390],['Sketch',320],['Notebook',390],['Index Cards',320]]){
+ for(const [name,width] of [['Dark',320],['Focus',390],['Light',320],['Retro',390],['Sketch',320],['Notebook',390],['Index Cards',320],['Sepia',390]]){
   await page.setViewportSize({width,height:780});await theme(page,name)
   await action(page,'New Folder');const dialog=page.locator('dialog[open]'),input=dialog.locator('input[name=name]')
   // Field fill and keyboard focus must keep a genuine visible boundary.

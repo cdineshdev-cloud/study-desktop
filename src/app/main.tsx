@@ -8,6 +8,7 @@ import Finder,{ShortcutsContent} from '../desktop/finder'
 import SystemSettings from '../desktop/system-settings'
 import {openWorkspaceHtmlExport} from '../shared/html-export-action'
 import DisplayOfflinePanel from '../desktop/display-offline-panel'
+import {setFlashcardMotionOverride,syncFlashcardMotionPreference} from '../shared/flashcard-motion-preference'
 import SystemInfo from '../desktop/system-info'
 import SystemAppIcon from '../desktop/system-app-icon'
 import {isInlineStickyDraftOwner} from '../features/sticky/sticky'
@@ -16,6 +17,8 @@ import {COLLECTION_NEW_ITEM,displayFileName,displayPath,resolveWindowTarget,avai
 import Deck from '../features/terms/deck'
 import ClipboardTray from '../desktop/clipboard-tray'
 import DynamicIsland from '../desktop/dynamic-island'
+import FullscreenStatusBand from '../desktop/fullscreen-status-band'
+import {currentSafeInsets} from '../desktop/safe-area'
 import AppContextFallback from '../desktop/app-context-fallback'
 import '../desktop/native-clipboard-capture'
 import SelectionTerms from '../desktop/selection-terms'
@@ -39,6 +42,10 @@ const StickyCollection=lazy(()=>import('../features/sticky/sticky-collection'))
 const PortableBackupPanel=lazy(()=>import('../backup/portable-backup-panel').then(m=>({default:m.PortableBackupPanel})))
 const StartupLibraryRecovery=lazy(()=>import('../backup/portable-backup-panel').then(m=>({default:m.LibraryRecovery})))
 const mobile=()=>matchMedia('(max-width:650px), (max-height:480px) and (pointer:coarse)').matches
+// The fullscreen status band owns vertical space. Desktop floating and
+// snapped rectangles remain relative to the usable window workspace, and
+// the saved geometry is never mutated merely by entering/leaving fullscreen.
+function windowViewport(){const top=!mobile()&&document.fullscreenElement===document.documentElement?currentSafeInsets().top:0;return {width:innerWidth,height:Math.max(1,innerHeight-top),top}}
 type SystemWindow="Settings"|"Trash"|"Shortcuts"|"Flowchart Documentation"|"Favourites"
 const systemSlug=(system:SystemWindow)=>system.toLowerCase().replaceAll(' ','-')
 type FlowDocumentationOrigin={ownerId:string,childId?:string,mode:'collection'|'editor',token:string}
@@ -65,10 +72,10 @@ function initialPos(key:string,_i?:number,system?:SystemWindow):Position{
  // Settings has six compact app tiles, unlike the large content windows.
  // Size only its first floating launch; saved session geometry, max, snap
  // and phone fullscreen continue through the shared window manager.
- const step=cascade++,compact=system==='Settings'
+ const step=cascade++,compact=system==='Settings',viewport=windowViewport()
  const w=compact?Math.min(innerWidth-24,540):Math.min(innerWidth-24,Math.max(340,Math.min(880,innerWidth*.72)))
- const h=compact?Math.min(innerHeight-90,400):Math.min(innerHeight-90,Math.max(310,innerHeight*.76))
- return fitPosition({id:key,x:Math.max(8,(innerWidth-w)/2+(step%5)*18),y:Math.max(8,(innerHeight-h)/2-20+(step%5)*12),w,h,max:false},innerWidth,innerHeight)
+ const h=compact?Math.min(viewport.height-90,400):Math.min(viewport.height-90,Math.max(310,viewport.height*.76))
+ return fitPosition({id:key,x:Math.max(8,(innerWidth-w)/2+(step%5)*18),y:Math.max(8,(viewport.height-h)/2-20+(step%5)*12),w,h,max:false},viewport.width,viewport.height)
 }
 const availableFolder=(id:string)=>id===''||(get(id)?.type==='folder'&&!trashed(id))
 // The active tab is the existing window navigation state. Only inactive tabs
@@ -108,7 +115,7 @@ let committedChromeTheme:ChromeTheme|undefined
 const refreshSystemChrome=()=>applyThemeChrome(committedChromeTheme??readThemePaintHint())
 function appearance(){
  const root=document.documentElement
- committedChromeTheme=applyThemeChrome(prefs.theme,true);root.classList.toggle('reduce-motion',prefs.reduce)
+ committedChromeTheme=applyThemeChrome(prefs.theme,true);root.classList.toggle('reduce-motion',prefs.reduce);syncFlashcardMotionPreference()
  root.style.setProperty('--icon-size',prefs.size+'px');root.style.setProperty('--grid-gap',prefs.gap+'px');root.style.setProperty('--window-opacity',String(prefs.opacity/100))
  const custom=prefs.wall==='Custom'?prefs.custom:'',generation=++wallpaperGeneration
  // Theme/spacing changes and resize do not manufacture another URL for the
@@ -187,7 +194,7 @@ function WallpaperGallery(){
   {custom&&!loading&&!preview&&<small role="status">Custom image unavailable; the Lake background is used until a supported image is selected.</small>}
  </fieldset>
 }
-const themeChoices=['System','Light','Dark','Focus','Retro','Sketch','Notebook','Index Cards','Glassmorphism Light','Glassmorphism Dark','Bubble Glass'] as const
+const themeChoices=['System','Light','Dark','Focus','Retro','Sketch','Notebook','Index Cards','Glassmorphism Light','Glassmorphism Dark','Bubble Glass','Sepia'] as const
 function ThemeGallery(){
  return <fieldset className="wallpaper-gallery appearance-themes"><legend>Themes</legend>
   <div className="wallpaper-tiles">{themeChoices.map(name=><label key={name} className="wallpaper-choice">
@@ -222,7 +229,7 @@ function wallpapers(){
 function softwareUpdate(){modal('Software Update',close=><OfflinePreparationStatus softwareUpdate onRestart={()=>{close();setTimeout(openRestartPrompt,0)}}/>,undefined,undefined,false,'software-update-dialog')}
 function preferences(){
  if(!settingsAvailable())return
- modal('Display & Offline',close=><DisplayOfflinePanel onSoftwareUpdate={()=>{close();setTimeout(softwareUpdate,0)}}/>,'Apply',f=>applySettings({size:Number(f.get('size')),gap:Number(f.get('gap')),opacity:Number(f.get('opacity')),reduce:f.has('reduce')}),false,'wallpaper-dialog display-offline-dialog')
+ modal('Display & Offline',close=><DisplayOfflinePanel onSoftwareUpdate={()=>{close();setTimeout(softwareUpdate,0)}}/>,'Apply',async f=>{await applySettings({size:Number(f.get('size')),gap:Number(f.get('gap')),opacity:Number(f.get('opacity')),reduce:f.has('reduce')});if(!setFlashcardMotionOverride(f.has('flashcardMotion')))toast('Flashcard rotation applies for this session; your browser blocked saving the setting.')},false,'wallpaper-dialog display-offline-dialog')
 }
 
 function RecoveryStartup({onOpen}:{onOpen:(id:string)=>void}){
@@ -383,7 +390,7 @@ const DockItem=React.memo(function DockItem({windowKey,entryId,system,label,loca
 function App(){
  const [splitLayout,setSplitLayout]=useState<SplitLayout>()
  const splitLayoutRef=useRef(splitLayout);splitLayoutRef.current=splitLayout
- const [wins,setWins]=useState<Win[]>([]),[tick,setTick]=useState(0),[phone,setPhone]=useState(mobile),[error,setError]=useState(''),[ready,setReady]=useState(false),[dockOpen,setDockOpen]=useState(false),[viewport,setViewport]=useState(()=>({width:innerWidth,height:innerHeight}))
+ const [wins,setWins]=useState<Win[]>([]),[tick,setTick]=useState(0),[phone,setPhone]=useState(mobile),[error,setError]=useState(''),[ready,setReady]=useState(false),[dockOpen,setDockOpen]=useState(false),[viewport,setViewport]=useState(windowViewport)
  const [flowOrigin,setFlowOrigin]=useState<FlowDocumentationRoute|null>(null)
  const [dockMenu,setDockMenu]=useState<DockMenuRequest|null>(null)
  const dockGesture=useRef<{id:number,x:number,y:number,center:boolean,moved:boolean}|null>(null),suppressDockPointerClick=useRef(false)
@@ -448,10 +455,18 @@ function App(){
   active.querySelector<HTMLElement>(':scope > header')?.focus({preventScroll:true})
  },[wins])
  const shellRef=useRef(''),menuOpenRef=useRef(false);menuOpenRef.current=!!dockMenu;shellRef.current=shellSignature(wins,menuOpenRef.current)
- useEffect(()=>{const cleanupOffline=prepareOffline(),refresh=(event:Event)=>{const detail=(event as CustomEvent<StudyChange>).detail;if(detail?.kind==='progress')return;const signature=shellSignature(latest.current,menuOpenRef.current);if(!detail||signature!==shellRef.current){shellRef.current=signature;setTick(n=>n+1)}},resize=()=>{setPhone(mobile());setViewport(v=>v.width===innerWidth&&v.height===innerHeight?v:{width:innerWidth,height:innerHeight})};window.addEventListener('study-change',refresh);window.addEventListener('resize',resize);const dark=matchMedia('(prefers-color-scheme:dark)');dark.addEventListener('change',refreshSystemChrome)
+ useEffect(()=>{const cleanupOffline=prepareOffline(),refresh=(event:Event)=>{const detail=(event as CustomEvent<StudyChange>).detail;if(detail?.kind==='progress')return;const signature=shellSignature(latest.current,menuOpenRef.current);if(!detail||signature!==shellRef.current){shellRef.current=signature;setTick(n=>n+1)}},resize=()=>{setPhone(mobile());const next=windowViewport();setViewport(v=>v.width===next.width&&v.height===next.height&&v.top===next.top?v:next)};window.addEventListener('study-change',refresh);window.addEventListener('resize',resize);document.addEventListener('fullscreenchange',resize);const dark=matchMedia('(prefers-color-scheme:dark)');dark.addEventListener('change',refreshSystemChrome)
   init().then(()=>{appearance();setReady(true)}).catch(e=>setError(e.message||'Unable to open local workspace'))
-  return()=>{cleanupOffline();window.removeEventListener('study-change',refresh);window.removeEventListener('resize',resize);dark.removeEventListener('change',refreshSystemChrome)}
+  return()=>{cleanupOffline();window.removeEventListener('study-change',refresh);window.removeEventListener('resize',resize);document.removeEventListener('fullscreenchange',resize);dark.removeEventListener('change',refreshSystemChrome)}
  },[])
+ // A hardware inset can settle after fullscreenchange (without another
+ // window resize). Observe only the actual desktop fullscreen workspace.
+ useLayoutEffect(()=>{
+  if(!ready||typeof ResizeObserver!=='function')return
+  const windows=document.getElementById('windows');if(!windows)return
+  const observer=new ResizeObserver(()=>{if(mobile()||document.fullscreenElement!==document.documentElement)return;pointerGesture.current?.();const next=windowViewport();setViewport(v=>v.width===next.width&&v.height===next.height&&v.top===next.top?v:next)})
+  observer.observe(windows);return()=>observer.disconnect()
+ },[ready])
  const raise=useCallback((key:string)=>{setDockOpen(false);setWins(a=>{const ordered=[...a].sort((x,y)=>x.z-y.z).filter(w=>w.key!==key);const zByKey=new Map<string,number>();ordered.forEach((w,idx)=>zByKey.set(w.key,10+idx));zByKey.set(key,10+ordered.length);serial=10+ordered.length;return a.map(w=>w.key===key?{...w,min:false,z:zByKey.get(w.key)!}:{...w,z:zByKey.get(w.key)??w.z})})},[])
  const showDesktop=useCallback(()=>{void flushAll().catch(()=>{});setDockOpen(phone);setWins(a=>a.map(w=>w.min?w:{...w,min:true}))},[phone])
  const showDesktopFromDock=useCallback((keyboard:boolean)=>{showDesktop();if(keyboard)requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock .dock-window')?.focus({preventScroll:true}))},[showDesktop])
@@ -647,7 +662,7 @@ function App(){
   const finish=(commit:boolean)=>{
    if(finished)return;finished=true;pointerGesture.current=null;splitGesture.current=null;splitGesturePair.current=undefined
    if(frame)cancelAnimationFrame(frame)
-   window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',cancel);window.removeEventListener('blur',abort);window.removeEventListener('resize',abort);window.removeEventListener('keydown',escape)
+   window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',cancel);window.removeEventListener('blur',abort);window.removeEventListener('resize',abort);document.removeEventListener('fullscreenchange',abort);window.removeEventListener('keydown',escape)
    node.removeEventListener('lostpointercapture',cancel)
    try{if(node.hasPointerCapture?.(id))node.releasePointerCapture(id)}catch{}
    delete node.dataset.resizing
@@ -657,7 +672,7 @@ function App(){
   const cancel=(e:PointerEvent)=>{if(e.pointerId===id)finish(false)}
   const abort=()=>finish(false),escape=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();finish(false)}}
   pointerGesture.current=abort;splitGesture.current=abort;splitGesturePair.current=pair;node.dataset.resizing='true'
-  window.addEventListener('pointermove',move,{passive:false});window.addEventListener('pointerup',up);window.addEventListener('pointercancel',cancel);window.addEventListener('blur',abort);window.addEventListener('resize',abort);window.addEventListener('keydown',escape)
+  window.addEventListener('pointermove',move,{passive:false});window.addEventListener('pointerup',up);window.addEventListener('pointercancel',cancel);window.addEventListener('blur',abort);window.addEventListener('resize',abort);document.addEventListener('fullscreenchange',abort);window.addEventListener('keydown',escape)
   node.addEventListener('lostpointercapture',cancel)
   try{node.setPointerCapture(id)}catch{/* global listeners support older pointer implementations */}
  }
@@ -674,14 +689,14 @@ function App(){
   const node=e.currentTarget as HTMLElement,el=node.closest<HTMLElement>('.window')
   if(!el||el.querySelector('.deck-full')||pointerGesture.current)return
   e.preventDefault();e.stopPropagation();raise(win.key)
-  const started=displayPosition(win.p,innerWidth,innerHeight,boundaryFor(latest.current)),p=fitPosition(floatingPosition(win.p),innerWidth,innerHeight),sx=e.clientX,sy=e.clientY,id=e.pointerId,wasSnapped=!!(win.p.max||win.p.snap)
-  const ratio=Math.max(.08,Math.min(.92,(sx-started.x)/started.w)),anchorY=Math.max(6,Math.min(40,sy-started.y))
+  const area=windowViewport(),started=displayPosition(win.p,area.width,area.height,boundaryFor(latest.current)),p=fitPosition(floatingPosition(win.p),area.width,area.height),sx=e.clientX,sy=e.clientY,id=e.pointerId,wasSnapped=!!(win.p.max||win.p.snap)
+  const ratio=Math.max(.08,Math.min(.92,(sx-started.x)/started.w)),anchorY=Math.max(6,Math.min(40,sy-area.top-started.y))
   let next=p,moved=false,finished=false,target:SnapTarget|undefined,preview:HTMLDivElement|undefined
   const paint=(g:Position)=>Object.assign(el.style,{left:g.x+'px',top:g.y+'px',width:g.w+'px',height:g.h+'px'})
   const showPreview=(snap:SnapTarget|undefined)=>{
    if(!snap){preview?.remove();preview=undefined;return}
    if(!preview){preview=document.createElement('div');preview.className='window-snap-preview';preview.setAttribute('aria-hidden','true');document.body.append(preview)}
-   const snapped=snappedPosition(win.p,snap),projected=latest.current.map(w=>w.key===win.key?{...w,p:snapped}:w),g=displayPosition(snapped,innerWidth,innerHeight,boundaryFor(projected));Object.assign(preview.style,{left:g.x+'px',top:g.y+'px',width:g.w+'px',height:g.h+'px'});preview.dataset.snapTarget=snap
+   const snapped=snappedPosition(win.p,snap),projected=latest.current.map(w=>w.key===win.key?{...w,p:snapped}:w),g=displayPosition(snapped,area.width,area.height,boundaryFor(projected));Object.assign(preview.style,{left:g.x+'px',top:(g.y+area.top)+'px',width:g.w+'px',height:g.h+'px'});preview.dataset.snapTarget=snap
   }
   const valid=(current:Win|undefined)=>current&&current.id===win.id&&current.p.max===win.p.max&&current.p.snap===win.p.snap&&!current.min&&el.isConnected&&!mobile()&&!el.querySelector('.deck-full')
   const move=(ev:PointerEvent)=>{
@@ -690,14 +705,14 @@ function App(){
    ev.preventDefault()
    const dx=ev.clientX-sx,dy=ev.clientY-sy
    if(edge==='move'&&!moved&&Math.hypot(dx,dy)<5)return
-   next=edge==='move'&&wasSnapped?fitPosition({...p,x:ev.clientX-p.w*ratio,y:ev.clientY-anchorY},innerWidth,innerHeight):transformPosition(p,edge,dx,dy,innerWidth,innerHeight)
+   next=edge==='move'&&wasSnapped?fitPosition({...p,x:ev.clientX-p.w*ratio,y:ev.clientY-area.top-anchorY},area.width,area.height):transformPosition(p,edge,dx,dy,area.width,area.height)
    moved=edge==='move'?moved||Math.hypot(dx,dy)>=5:next.x!==p.x||next.y!==p.y||next.w!==p.w||next.h!==p.h
-   if(edge==='move'){if(wasSnapped)el.dataset.windowDragFloated='true';target=snapTarget(ev.clientX,ev.clientY,innerWidth,innerHeight);showPreview(target)}
+   if(edge==='move'){if(wasSnapped)el.dataset.windowDragFloated='true';target=snapTarget(ev.clientX,ev.clientY-area.top,area.width,area.height);showPreview(target)}
    paint(next)
   }
   const finish=(commit:boolean)=>{
    if(finished)return;finished=true;pointerGesture.current=null;preview?.remove()
-   window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',cancel);window.removeEventListener('blur',abort);window.removeEventListener('resize',abort);window.removeEventListener('keydown',escape)
+   window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',cancel);window.removeEventListener('blur',abort);window.removeEventListener('resize',abort);document.removeEventListener('fullscreenchange',abort);window.removeEventListener('keydown',escape)
    node.removeEventListener('lostpointercapture',cancel)
    try{if(node.hasPointerCapture?.(id))node.releasePointerCapture(id)}catch{}
    delete el.dataset.windowGesture;delete el.dataset.windowDragFloated
@@ -708,16 +723,16 @@ function App(){
     // retain an equal virtual width/height when changing between snapped halves;
     // explicitly restore committed geometry so stale preview styles cannot win.
     if(committed.max)Object.assign(el.style,{left:'0px',top:'0px',width:'100%',height:'100%'})
-    else paint(displayPosition(committed,innerWidth,innerHeight,boundaryFor(latest.current.map(w=>w.key===win.key?{...w,p:committed}:w))))
+    else paint(displayPosition(committed,area.width,area.height,boundaryFor(latest.current.map(w=>w.key===win.key?{...w,p:committed}:w))))
     applyGeometry(win,committed)
    }
-   else if(current?.id===win.id&&el.isConnected){if(current.p.max)Object.assign(el.style,{left:'0px',top:'0px',width:'100%',height:'100%'});else paint(displayPosition(current.p,innerWidth,innerHeight,boundaryFor(latest.current)))}
+   else if(current?.id===win.id&&el.isConnected){if(current.p.max)Object.assign(el.style,{left:'0px',top:'0px',width:'100%',height:'100%'});else paint(displayPosition(current.p,area.width,area.height,boundaryFor(latest.current)))}
   }
   const up=(ev:PointerEvent)=>{if(ev.pointerId===id){move(ev);finish(true)}}
   const cancel=(ev:PointerEvent)=>{if(ev.pointerId===id)finish(false)}
   const abort=()=>finish(false),escape=(ev:KeyboardEvent)=>{if(ev.key==='Escape'){ev.preventDefault();finish(false)}}
   pointerGesture.current=abort;el.dataset.windowGesture=edge
-  window.addEventListener('pointermove',move,{passive:false});window.addEventListener('pointerup',up);window.addEventListener('pointercancel',cancel);window.addEventListener('blur',abort);window.addEventListener('resize',abort);window.addEventListener('keydown',escape)
+  window.addEventListener('pointermove',move,{passive:false});window.addEventListener('pointerup',up);window.addEventListener('pointercancel',cancel);window.addEventListener('blur',abort);window.addEventListener('resize',abort);document.addEventListener('fullscreenchange',abort);window.addEventListener('keydown',escape)
   node.addEventListener('lostpointercapture',cancel)
   try{node.setPointerCapture(id)}catch{/* window listeners support older mouse implementations */}
  }
@@ -728,7 +743,7 @@ function App(){
  const resizeWithKeyboard=(e:React.KeyboardEvent,win:Win)=>{
   if(phone||win.p.max||win.p.snap||pointerGesture.current||e.currentTarget.closest('.window')?.querySelector('.deck-full'))return
   const step=e.shiftKey?1:16,delta=({ArrowLeft:[-step,0],ArrowRight:[step,0],ArrowUp:[0,-step],ArrowDown:[0,step]} as Record<string,number[]>)[e.key]
-  if(!delta)return;e.preventDefault();e.stopPropagation();raise(win.key);applyGeometry(win,transformPosition(win.p,'se',delta[0],delta[1],innerWidth,innerHeight))
+  if(!delta)return;e.preventDefault();e.stopPropagation();raise(win.key);const area=windowViewport();applyGeometry(win,transformPosition(win.p,'se',delta[0],delta[1],area.width,area.height))
  }
  const openSystem=useCallback((system:SystemWindow)=>{
   const origin=document.activeElement
@@ -856,6 +871,7 @@ function App(){
  </div>}
  {dockMenu&&menuWin&&dockShown&&<DockContextMenu request={dockMenu} label={menuLabel} actions={menuActions} onClose={closeDockMenu} onDismissTouch={()=>{closeDockMenu(false);if(dockCollapsible)setDockOpen(false)}}/>}
  <DynamicIsland dockVisible={dockShown&&wins.length>0}/>
+ <FullscreenStatusBand/>
  <ClipboardTray activeKey={top?top.key+'|'+top.id+'|'+(top.childId??''):''}/>
  <SelectionTerms onOpen={openSelectedTerm}/>
  <AppContextFallback/>

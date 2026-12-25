@@ -1,3 +1,4 @@
+import {chooseNotesExport} from './notes-export-sheet-helper.mjs'
 import {portableFixture,activateVerifiedFixture} from './portable-fixture-helper.mjs'
 import {collectionSearch} from '../collection-search-helper.mjs'
 import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
@@ -47,7 +48,7 @@ try{
  await page.evaluate(()=>{window.__notesExportCaptures=[];new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export')node.addEventListener('study-export-ready',()=>{const article=node.contentDocument?.querySelector('article');if(!article)return;window.__notesExportCaptures.push({title:article.querySelector(':scope>h1')?.textContent,meta:article.querySelector(':scope>.meta')?.textContent,topic:article.querySelector(':scope>.note-export-topic')?.textContent,text:article.textContent,paragraphs:[...article.querySelectorAll(':scope>section>p')].map(p=>p.textContent),images:[...article.querySelectorAll('img')].map(i=>({alt:i.alt,src:i.getAttribute('src')}))})})}).observe(document.body,{childList:true})})
  async function downloadZip(scope,action='Export PNG'){
   const event=page.waitForEvent('download',{timeout:120000})
-  await btn(scope,'Export').click();const dlg=page.getByRole('dialog',{name:'Export collection'});await btn(dlg,action).click()
+  await chooseNotesExport(page,scope,'individual',action==='Export individual PDF ZIP'?'pdf':'png')
   const dl=await event,bytes=await readFile(await dl.path());assert.ok(dl.suggestedFilename().endsWith('.zip'));return bytes
  }
  async function members(zip){
@@ -121,7 +122,7 @@ try{
  // Abort after the worker has already completed two notes; the pending
  // third note must not produce a partial archive and the worker must close.
  const extraDownloads=[];const recordDownload=d=>extraDownloads.push(d.suggestedFilename());page.on('download',recordDownload)
- await btn(win,'Export').click();await btn(page.getByRole('dialog',{name:'Export collection'}),'Export individual PDF ZIP').click()
+ await chooseNotesExport(page,win,'individual','pdf')
  await page.waitForFunction(()=>[...document.querySelectorAll('.window.active [role=status]')].some(e=>e.textContent==='Preparing note 3 of 3…'))
  assert.ok(pdfWorkers.length>=5&&pdfWorkers.length<=6,'Completed first two notes before cancelling third')
  await btn(win,'Cancel export').click();await page.waitForFunction(()=>[...document.querySelectorAll('.window.active [role=status]')].some(e=>e.textContent==='Export cancelled.'))

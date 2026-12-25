@@ -238,7 +238,7 @@ async function recordDirtyDuringWaiting(page,win,editor,text,before){
  const dirtyTime=await page.evaluate(()=>performance.timeOrigin),name=before.row.name
  const restart=()=>page.getByRole('dialog',{name:'Finish Study Desktop update',exact:true})
  const review=()=>page.getByRole('dialog',{name:'Unsaved files',exact:true})
- await click(page,'Update ready');await restart().waitFor();await restart().getByText('The update is ready, but the browser cannot install it while Study Desktop is open.',{exact:true}).waitFor();await restart().getByText('Close every Study Desktop browser tab and installed app window.',{exact:true}).waitFor();assert.equal(await btn(restart(),'Yes').count(),0,'A waiting update must not promise an immediate restart')
+ await click(page,'Update ready');await restart().waitFor();await restart().getByText('Update ready. Close Study Desktop completely, then reopen online.',{exact:true}).waitFor();await restart().getByText('Close every Study Desktop browser tab and installed app window.',{exact:true}).waitFor();await restart().getByText('Reloading does not activate a waiting update. Do not clear browser data or uninstall the app.',{exact:true}).waitFor();assert.equal(await btn(restart(),'Yes').count(),0,'A waiting update must not promise an immediate restart')
  assert.equal(await page.getByRole('dialog',{name:'Software Update',exact:true}).count(),0,'Top-right Update ready must go directly to closure review')
  await click(restart(),'Cancel');await restart().waitFor({state:'hidden'})
  assert.equal(await page.evaluate(()=>performance.timeOrigin),dirtyTime);assert.deepEqual(await legacyCommitted(legacyWindow),before);assert.deepEqual(await readDiscard(),exactDiscard)
@@ -384,6 +384,26 @@ try{
  assert.equal(await page.evaluate(()=>navigator.serviceWorker.controller===window.__studyUpdateAttempt.controller),true)
  await assertShell(page,versionA,assetsA.length,{waiting:true})
  await click(updateDialog,'Finish update');await updateDialog.waitFor({state:'hidden'});const waitingPrompt=page.getByRole('dialog',{name:'Finish Study Desktop update',exact:true});await waitingPrompt.waitFor();await click(waitingPrompt,'Check if safe to close');await waitingPrompt.getByText(/This window is safe to close/).waitFor();assert.equal(await btn(waitingPrompt,'Restart now').count(),0,'Waiting review cannot claim immediate reload');assert.equal(await page.evaluate(()=>performance.timeOrigin),beforeManual.timeOrigin);await assertShell(page,versionA,assetsA.length,{waiting:true})
+ // Fresh guard after a successful check: a late old tab must still block
+ // closure; closing must not force B or reload A.
+ await wait(btn(waitingPrompt,'Close Study Desktop'))
+ const lateTab=await context.newPage();watch(lateTab,'late-before-close');await lateTab.goto(url,{waitUntil:'domcontentloaded'})
+ await lateTab.getByText('Study Desktop is open in another tab. Close that tab, then reload.',{exact:true}).waitFor()
+ await page.bringToFront();await click(waitingPrompt,'Close Study Desktop');await waitingPrompt.getByText(/Another Study Desktop tab or app window is open/).waitFor();assert.equal(page.isClosed(),false);assert.equal(await page.evaluate(()=>performance.timeOrigin),beforeManual.timeOrigin)
+ await lateTab.close();await page.bringToFront();await click(waitingPrompt,'Check if safe to close');await waitingPrompt.getByText(/This window is safe to close/).waitFor()
+ // The primary browsing context was not opened by a script. Multiple
+ // session history entries make Chromium's script-close refusal explicit.
+ await page.evaluate(()=>{history.pushState({qa:1},'',location.href);history.pushState({qa:2},'',location.href)})
+ await click(waitingPrompt,'Close Study Desktop');await waitingPrompt.getByText(/If Study Desktop is still open, the browser did not close it/).waitFor();assert.equal(page.isClosed(),false);assert.equal(await page.evaluate(()=>performance.timeOrigin),beforeManual.timeOrigin);await assertShell(page,versionA,assetsA.length,{waiting:true})
+ await click(waitingPrompt,'Cancel');await waitingPrompt.waitFor({state:'hidden'})
+ // Actual Chromium coarse-pointer emulation plus a mobile viewport tests
+ // the compact phone guidance and same refused browser-close workflow.
+ const cdp=await context.newCDPSession(page);await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>matchMedia('(pointer: coarse)').matches),true)
+ await btn(page.locator('.window[data-system-window="Settings"]'),'Software Update').click();await updateDialog.waitFor();await click(updateDialog,'Finish update');await waitingPrompt.waitFor();await waitingPrompt.getByText(/Close all Study Desktop tabs using the browser tab switcher/).waitFor();assert.ok(await waitingPrompt.evaluate(el=>el.scrollWidth<=el.clientWidth),'mobile update guidance clips horizontally')
+ const tapUpdate=async(label)=>{const button=btn(waitingPrompt,label);await button.scrollIntoViewIfNeeded();const r=await button.boundingBox();assert.ok(r);await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:r.x+r.width/2,y:r.y+r.height/2}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})}
+ await tapUpdate('Check if safe to close');await waitingPrompt.getByText(/This window is safe to close/).waitFor();await tapUpdate('Close Study Desktop');await waitingPrompt.getByText(/If Study Desktop is still open, the browser did not close it/).waitFor()
+ assert.equal(page.isClosed(),false);assert.equal(await page.evaluate(()=>performance.timeOrigin),beforeManual.timeOrigin);await assertShell(page,versionA,assetsA.length,{waiting:true});await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:false});await cdp.detach();await page.setViewportSize({width:1280,height:800})
+ console.log('PWA_FRESH_SAFE_CLOSE_AND_BROWSER_REFUSAL_PASS desktop + mobile, late tab refused, A unchanged')
  console.log('PWA_SINGLE_WAITING_CLOSE_ONLY_PASS')
  console.log('PWA_MANUAL_WAITING_CHECK_PASS '+JSON.stringify({activeRevision:revA,waitingRevision:revB,controllerUnchanged:true,noReload:true}))
  await click(waitingPrompt,'Cancel');await waitingPrompt.waitFor({state:'hidden'});await closeSettingsWindow(page)

@@ -8,6 +8,7 @@ on:
       - 'public/**'
       - 'tests/browser/browser-matrix-smoke.mjs'
       - 'tests/browser/desktop-touch-activation.mjs'
+      - 'tests/browser/flashcard-device-motion.mjs'
       - 'qa/browser/**'
       - 'package*.json'
       - 'build.mjs'
@@ -45,3 +46,10 @@ jobs:
           STUDY_PLAYWRIGHT_MODULE: ${{ github.workspace }}/qa/browser/node_modules/playwright
           STUDY_TOUCH_ENGINE: ${{ matrix.browser }}
         run: node tests/browser/desktop-touch-activation.mjs dist
+      - name: Original flashcard rotation and per-device motion preference
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        env:
+          STUDY_PLAYWRIGHT_MODULE: ${{ github.workspace }}/qa/browser/node_modules/playwright
+          STUDY_FLASHCARD_BROWSER: ${{ matrix.browser }}
+        run: node tests/browser/flashcard-device-motion.mjs dist

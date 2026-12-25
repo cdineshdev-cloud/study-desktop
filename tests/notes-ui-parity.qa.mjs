@@ -71,7 +71,7 @@ try{
  heading.querySelector('h1').click();await pause(40)
  assert.equal(body.hidden,false);assert.equal(body.querySelector('.rich').textContent,original.html.replace(/<[^>]+>/g,''));assert.equal(heading.querySelector('h1').textContent,'Note 48')
  assert.deepEqual(await s.db.entries.get(notes[48].id),original)
- assert.equal(reader.querySelector('[aria-label="Download note PDF"]').disabled,false);assert.equal(reader.querySelector('[aria-label="Save note as PNG"]').disabled,false);assert.ok(reader.querySelector('[aria-label="Linked sticky notes"]'))
+ assert.equal(reader.querySelector('[aria-label="Export"]').disabled,false);assert.equal(reader.querySelectorAll('[aria-label="Export"]').length,1);assert.ok(reader.querySelector('[aria-label="Linked sticky notes"]'))
  await click(notesRoot,'Large reading text')
  assert.equal(reader.dataset.readingScale,'large')
  assert.equal(localStorage.getItem('study-reading-scale'),'large')

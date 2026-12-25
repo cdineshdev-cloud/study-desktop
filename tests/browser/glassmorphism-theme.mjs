@@ -18,7 +18,7 @@ const shot=async(page,name)=>{if(process.env.STUDY_GLASS_SCREENSHOTS){const dir=
 async function theme(page,name){
  await openDesktopActions(page);await openSettingsTile(page,'Themes')
  const d=page.getByRole('dialog',{name:'Themes'});await d.waitFor()
- assert.deepEqual(await d.locator('input[name=theme]').evaluateAll(inputs=>inputs.map(x=>x.value)),['System','Light','Dark','Focus','Retro','Sketch','Notebook','Index Cards','Glassmorphism Light','Glassmorphism Dark','Bubble Glass'])
+ assert.deepEqual(await d.locator('input[name=theme]').evaluateAll(inputs=>inputs.map(x=>x.value)),['System','Light','Dark','Focus','Retro','Sketch','Notebook','Index Cards','Glassmorphism Light','Glassmorphism Dark','Bubble Glass','Sepia'])
  const preview=d.locator('[data-theme-preview='+JSON.stringify(name==='System'?'Glassmorphism Dark':name)+']');assert.match(await preview.evaluate(el=>getComputedStyle(el).backgroundImage),/radial-gradient/)
  if(name!=='System')await shot(page,name.replace(' ','-')+'-gallery-'+page.viewportSize().width)
  await d.getByRole('radio',{name:name+' theme',exact:true}).check();await btn(d,'Apply').click();await d.waitFor({state:'hidden'});await page.waitForFunction(n=>document.documentElement.dataset.theme===n,name)
@@ -94,7 +94,7 @@ async function wallpaperBleed(page,win){
 let browser,context
 try{
  browser=await chromium.launch({headless:true})
- for(const chosen of (process.env.STUDY_GLASS_THEME?[process.env.STUDY_GLASS_THEME]:['Glassmorphism Light','Glassmorphism Dark','Bubble Glass']))for(const width of [320,390,820,1280]){
+ for(const chosen of (process.env.STUDY_GLASS_THEME?[process.env.STUDY_GLASS_THEME]:['Glassmorphism Light','Glassmorphism Dark','Bubble Glass','Sepia']))for(const width of [320,390,820,1280]){
   const touch=width!==1280;context=await browser.newContext({viewport:{width,height:width===820?1180:800},isMobile:touch,hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'allow'})
   const page=await context.newPage();page.setDefaultTimeout(45000);const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(url);await ready(page)
   const wallpaper=await page.evaluate(()=>document.body.style.backgroundImage)

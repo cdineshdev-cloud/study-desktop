@@ -1,3 +1,4 @@
+import {chooseNotesExport} from './notes-export-sheet-helper.mjs'
 /** Real offline Study Desktop HTML download, safe standalone opening, deep
  * hierarchy/linked content/committed snapshot and cancellation. Synthetic only. */
 import assert from 'node:assert/strict'
@@ -18,7 +19,7 @@ await new Promise((ok,bad)=>server.listen(0,'127.0.0.1',ok).once('error',bad))
 const url='http://127.0.0.1:'+server.address().port+prefix,out=process.env.STUDY_AUDIT_OUTPUT?resolve(process.env.STUDY_AUDIT_OUTPUT):await mkdtemp(join(tmpdir(),'study-html-'))
 await mkdir(out,{recursive:true})
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true}),ts=1700000000000,selectedTheme=process.env.STUDY_HTML_THEME||'Dark'
-const themePapers={Dark:'#192131','Glassmorphism Dark':'#20364d',Retro:'#fff3de'}
+const themePapers={Dark:'#192131','Glassmorphism Dark':'#20364d',Retro:'#fff3de',Sepia:'#fff5e2'}
 const row=(id,parentId,type,name,fields={})=>({id,parentId,type,name,order:0,updated:ts,...fields})
 const deep=Array.from({length:130},(_,i)=>row('deep-'+i,i?'deep-'+(i-1):'','folder','Deep-'+String(i).padStart(3,'0')))
 const rows=[...deep,
@@ -95,10 +96,10 @@ try{
  await btn(page,'Scope Notes.notes — Notes File').dblclick()
  const win=page.locator('.window.active:not([hidden])[data-entry-id="notes"]');await btn(win,'Open note தமிழ் Study').click()
  const collectionPath=join(out,'notes-collection.html'),collectionDownload=page.waitForEvent('download',{timeout:120000})
- await btn(win,'Export collection').click();await btn(page.getByRole('dialog',{name:'Export collection'}),'Export HTML').click();const collectionBytes=await save(collectionDownload,collectionPath)
+ await chooseNotesExport(page,win,'book','html');const collectionBytes=await save(collectionDownload,collectionPath)
  const collection=await openArtifact(collectionPath,['தமிழ் Study','Other saved note content','Linked sticky exact'],{exclude:['Deep terminal content exact','Definition meaning exact','flowchart LR'],requireImages:2})
  assert.ok(collection.table&&collection.nested)
- const itemPath=join(out,'note.html'),itemDownload=page.waitForEvent('download',{timeout:120000});await btn(win,'Save as HTML').click();const itemBytes=await save(itemDownload,itemPath)
+ const itemPath=join(out,'note.html'),itemDownload=page.waitForEvent('download',{timeout:120000});await chooseNotesExport(page,win,'note','html');const itemBytes=await save(itemDownload,itemPath)
  await openArtifact(itemPath,['தமிழ் Study','Linked sticky exact','Reference link'],{exclude:['Other saved note content','Concept marker','flowchart LR'],requireImages:2})
  assert.deepEqual(await storage(),before);assert.deepEqual(offOrigin,[])
  console.log('WORKSPACE_HTML_NATIVE_PASS '+JSON.stringify({workspaceBytes,collectionBytes,itemBytes,selectedTheme,deepFolders:130,recordCount:rows.length,allSavedTypes:true,localImages:workspace.images.length,offline:true,cancelledNoPartial:true,revisionGuardNoPartial:true,committedUnchanged:true}))

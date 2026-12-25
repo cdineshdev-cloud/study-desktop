@@ -7,6 +7,7 @@ import {tamilExportFontCss} from '../../shared/tamil-font'
 import {exportSymbolFontCss,loadExportSymbolFaces} from '../../shared/export-symbol-font'
 import {PNG_MARKER_SIZE,visiblePngMarker,visiblePngInk,preservesVisualImagePixels} from './png-render-validation'
 import {LINKED_FLOWCHART_SELECTOR,savedFlowchart,renderLinkedFlowchart} from '../flowcharts/linked-flowchart'
+import {diagramPalette} from '../flowcharts/diagram-theme'
 import {showPaperTitle} from '../sticky/sticky-text'
 import {stickyExportAppearance} from '../../shared/sticky-visual-export'
 import {applyReadingNoteTheme,noteExportPaper,visibleReadingNoteInk,type ReadingNoteTheme} from './note-export-theme'
@@ -140,7 +141,7 @@ export async function prepareNoteExport(entry:Entry,linked:readonly Entry[]=[],s
   if(figure.matches(LINKED_FLOWCHART_SELECTOR)){
    const id=figure.getAttribute('data-flowchart')||'',row=savedFlowchart(id)
    let diagram
-   if(row)try{diagram=await renderLinkedFlowchart(row.answer??'',signal)}catch{signal.throwIfAborted()}
+   if(row)try{diagram=await renderLinkedFlowchart(row.answer??'',signal,readingTheme?diagramPalette(readingTheme):undefined)}catch{signal.throwIfAborted()}
    if(row!==savedFlowchart(id))throw Error('A linked flowchart changed during export. Retry using the saved diagram.')
    if(row&&diagram){
     if(++images>MAX_IMAGES||(total+=new TextEncoder().encode(diagram.svg).length)>MAX_IMAGE_BYTES)throw Error('Too many or too-large images for visual export. Export a workspace backup instead.')
@@ -228,17 +229,26 @@ function verifyVisualImagePixels(article:HTMLElement,result:HTMLCanvasElement,of
  // or diagrams, while allowing ordinary rasterization/readback differences.
   const originalBounds=article.getBoundingClientRect(),images=Array.from(article.querySelectorAll('img')),height=result.height/scale-offsetY
   if(!images.length)return
-  const reference=document.createElement('canvas'),rendered=document.createElement('canvas')
-  const rg=reference.getContext('2d'),gg=rendered.getContext('2d');if(!rg||!gg)throw Error('Cannot verify local image pixels.')
+  const reference=document.createElement('canvas'),rendered=document.createElement('canvas'),sourceRaster=document.createElement('canvas')
+  const rg=reference.getContext('2d'),gg=rendered.getContext('2d'),sg=sourceRaster.getContext('2d');if(!rg||!gg||!sg)throw Error('Cannot verify local image pixels.')
   try{for(const img of images){
    const b=img.getBoundingClientRect(),x=b.left-originalBounds.left,y=b.top-originalBounds.top,w=b.width,h=b.height
    if(w<1||h<1||x<-.25||y<-.25||x+w>WIDTH+.25||y+h>height+.25)throw Error('Visual PNG could clip a local image.')
    const sw=Math.min(256,Math.max(16,Math.ceil(w))),sh=Math.min(256,Math.max(16,Math.ceil(h)))
    reference.width=rendered.width=sw;reference.height=rendered.height=sh
-   rg.drawImage(img,0,0,sw,sh);gg.drawImage(result,x*scale,(y+offsetY)*scale,w*scale,h*scale,0,0,sw,sh)
+   if(img.src.startsWith('data:image/svg+xml')){
+    // SVG antialiasing depends on raster density. Sample its source at the
+    // same output density before reducing both reference and result, rather
+    // than comparing a direct thumbnail against a Retina raster. Keep the
+    // temporary proof canvas bounded; the existing pixel gates are unchanged.
+    const proofScale=Math.min(scale,Math.sqrt(4_000_000/(w*h)));let rw=Math.max(1,Math.ceil(w*proofScale)),rh=Math.max(1,Math.ceil(h*proofScale))
+    if(rw*rh>4_000_000){rw=Math.max(1,Math.floor(w*proofScale));rh=Math.max(1,Math.floor(h*proofScale))}
+    sourceRaster.width=rw;sourceRaster.height=rh;sg.drawImage(img,0,0,rw,rh);rg.drawImage(sourceRaster,0,0,sw,sh)
+   }else rg.drawImage(img,0,0,sw,sh)
+   gg.drawImage(result,x*scale,(y+offsetY)*scale,w*scale,h*scale,0,0,sw,sh)
    const a=rg.getImageData(0,0,sw,sh).data,bits=gg.getImageData(0,0,sw,sh).data
    if(!preservesVisualImagePixels(a,bits,sw,sh))throw Error('Visual PNG did not preserve a local image or diagram.')
-  }}finally{reference.width=reference.height=rendered.width=rendered.height=0}
+  }}finally{reference.width=reference.height=rendered.width=rendered.height=sourceRaster.width=sourceRaster.height=0}
 }
 async function renderRichArticleFallback(article:HTMLElement,height:number,scale:number,stillCurrent:()=>boolean){
  const doc=article.ownerDocument,images=Array.from(article.querySelectorAll('img'))

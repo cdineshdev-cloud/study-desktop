@@ -272,12 +272,13 @@ export async function exportReadingPages(pages:readonly HTMLElement[],name:strin
  else{const zip=await zipPngSheets(sheets,name);assertCurrent(signal,stillCurrent);downloadVisualBlob(zip,fileName(name+'-PNG-sheets','zip'))}
  return {nonVisual:0,pages:pages.length}
 }
-export async function exportReadingNoteVisual(entry:Entry,linked:readonly Entry[],format:'pdf'|'png',stillCurrent=()=>true,signal=new AbortController().signal){
+export async function exportReadingNoteVisual(entry:Entry,linked:readonly Entry[],format:'pdf'|'png'|'print',stillCurrent=()=>true,signal=new AbortController().signal){
  const diagramIds=[...new Set([entry,...linked].flatMap(row=>linkedFlowchartIds(row.html??'')))],snapshot=signature(diagramIds.map(id=>[id,savedFlowchart(id)??null]))
  const valid=()=>!signal.aborted&&!unsaved()&&stillCurrent()&&get(entry.id)===entry&&!trashed(entry.id)&&snapshot===signature(diagramIds.map(id=>[id,savedFlowchart(id)??null]))
  assertCurrent(signal,valid)
  const prepared=await prepareNoteExport(entry,linked,signal,captureReadingNoteTheme());assertCurrent(signal,valid)
  if(prepared.nonVisual)throw Error('A saved note attachment or linked diagram is unavailable. Restore it first; nothing was downloaded.')
+ if(format==='print'){if(!await printPreparedArticle(prepared.article,valid))throw Error('Export cancelled or changed.');return {pages:1,nonVisual:0}}
  if(format==='pdf')return exportSelectablePreparedArticle(prepared.article,title(entry),signal,valid)
  const pages=await notePngPages(prepared.article,signal,valid,VISUAL_EXPORT_MAX_HEIGHT,false)
  return exportReadingPages(pages,title(entry),format,signal,valid)

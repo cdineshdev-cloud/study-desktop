@@ -1,3 +1,4 @@
+import {chooseNotesExport} from './notes-export-sheet-helper.mjs'
 import {openNewFiles,openDesktopActions} from '../desktop-actions-helper.mjs'
 /** Synthetic actual Chromium Notes visual export gate. No user data. */
 import assert from 'node:assert/strict'
@@ -44,11 +45,11 @@ try{
  const image=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=32;c.height=32;const g=c.getContext('2d');g.fillStyle='#f02040';g.fillRect(0,0,32,32);return c.toDataURL('image/png').split(',')[1]})
  const choose=page.waitForEvent('filechooser');await btn(page,'Insert image').click();await (await choose).setFiles({name:'fixture-red.png',mimeType:'image/png',buffer:Buffer.from(image,'base64')});await page.getByRole('dialog',{name:'Insert image',exact:true}).getByRole('button',{name:'Save',exact:true}).click()
  await page.waitForFunction(()=>document.querySelector('.editor.tiptap figure[data-asset]')||document.querySelector('.editor.tiptap figure .row'))
- await btn(page,'Save note').click();await btn(page,'Download note PDF').waitFor()
+ await btn(page,'Save note').click();await btn(page,'Export').waitFor()
  // Intercept native print only, inspect isolated self-contained frame. This
  // tests the actual application preparation but not physical printer dialogs.
  await page.evaluate(()=>{window.__printCapture=null;new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export'){node.addEventListener('study-export-ready',()=>{node.contentWindow.print=()=>{const doc=node.contentDocument;const tamil=Array.from(doc.querySelectorAll('p')).find(p=>p.textContent==='தமிழ்மொழி வாழ்க'),range=doc.createRange();range.selectNodeContents(tamil);const r=range.getBoundingClientRect();window.__printCapture={text:doc.body.textContent,images:[...doc.images].map(i=>({src:i.src,naturalWidth:i.naturalWidth})),bold:!!doc.querySelector('strong'),table:!!doc.querySelector('table'),csp:doc.querySelector('meta[http-equiv="Content-Security-Policy"]').content,html:doc.documentElement.outerHTML,fontCheck:doc.fonts.check('400 16px "Study Desktop Tamil"','தமிழ்'),fontLoaded:[...doc.fonts].map(f=>({family:f.family,status:f.status,weight:f.weight})),tamilRect:{x:r.x,y:r.y,width:r.width,height:r.height}};node.contentWindow.dispatchEvent(new Event('afterprint'))}},true)}}).observe(document.body,{childList:true})})
- const directPdfEvent=page.waitForEvent('download');await btn(page,'Download note PDF').click();const directPdf=await directPdfEvent,directBytes=await readFile(await directPdf.path());assert.ok(directPdf.suggestedFilename().endsWith('.pdf'));const directDoc=await PDFDocument.load(directBytes)
+ const directPdfEvent=page.waitForEvent('download');await chooseNotesExport(page,page,'note','pdf');const directPdf=await directPdfEvent,directBytes=await readFile(await directPdf.path());assert.ok(directPdf.suggestedFilename().endsWith('.pdf'));const directDoc=await PDFDocument.load(directBytes)
  const directLinks=directDoc.getPages().flatMap(p=>{const annots=p.node.Annots();return annots?annots.asArray().map(ref=>{const a=directDoc.context.lookup(ref,PDFDict),action=a.lookup(PDFName.of('A'),PDFDict),uri=action.lookup(PDFName.of('URI'),PDFHexString).decodeText(),rect=a.lookup(PDFName.of('Rect'),PDFArray).asArray().map(x=>Number(x.toString()));assert.equal(a.lookup(PDFName.of('Subtype'),PDFName).toString(),'/Link');assert.equal(action.lookup(PDFName.of('S'),PDFName).toString(),'/URI');assert.ok(rect[0]>=0&&rect[1]>=0&&rect[2]>rect[0]&&rect[3]>rect[1]&&rect[2]<=p.getWidth()&&rect[3]<=p.getHeight());return uri}):[]})
  assert.deepEqual(directLinks,['https://example.invalid/private']);assert.equal(await page.evaluate(()=>window.__printCapture),null)
  const directTxt=spawnSync('pdftotext',['-enc','UTF-8','-','-'],{input:directBytes,encoding:'utf8',maxBuffer:4*1024*1024})
@@ -62,7 +63,7 @@ try{
  const directInk=await page.evaluate(async base64=>{const img=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:'image/png'})),c=new OffscreenCanvas(img.width,img.height),g=c.getContext('2d');g.drawImage(img,0,0);let dark=0,red=0;const rgba=g.getImageData(0,0,c.width,c.height).data;for(let i=0;i<rgba.length;i+=4){if(rgba[i]<80&&rgba[i+1]<80&&rgba[i+2]<80)dark++;if(rgba[i]>200&&rgba[i+1]<80&&rgba[i+2]<110)red++}img.close();return {dark,red}},directRender.stdout.toString('base64'))
  assert.ok(directInk.dark>100&&directInk.red>300,'Actual PDF rendering lost text or raster image')
  console.log('NOTES_DIRECT_SELECTABLE_NATIVE '+JSON.stringify({bytes:directBytes.length,pages:directDoc.getPageCount(),selectable:true,exactTamil:true,linkedUris:directLinks,rasterImages:directImages.length,render:directInk}))
- await btn(page,'Export collection').click();await btn(page.getByRole('dialog',{name:'Export collection'}),'Print selectable PDF').click();await page.waitForFunction(()=>!!window.__printCapture)
+ await chooseNotesExport(page,page,'book','print');await page.waitForFunction(()=>!!window.__printCapture)
  const printed=await page.evaluate(()=>window.__printCapture);assert.match(printed.text,/தமிழ் heading/);assert.match(printed.html,/href="https:\/\/example.invalid\/private"/);assert.doesNotMatch(printed.text,/https:\/\/example.invalid\/private/);assert.ok(printed.bold&&printed.table);assert.equal(printed.images.length,1);assert.ok(printed.images[0].src.startsWith('data:image/'));assert.equal(printed.images[0].naturalWidth,32);assert.match(printed.csp,/default-src 'none'/)
  assert.match(printed.csp,/font-src data:/);assert.ok(printed.fontCheck&&printed.fontLoaded.some(f=>f.family.includes('Study Desktop Tamil')&&f.status==='loaded'))
  const fontPayload=printed.html.match(/data:font\/woff2;base64,([A-Za-z0-9+/=]+)/)?.[1];assert.ok(fontPayload)
@@ -103,8 +104,8 @@ try{
    return image
   }
  })
- await page.getByText('Print / Save as PDF opened.',{exact:false}).waitFor()
- const dl=page.waitForEvent('download');await btn(page,'Save note as PNG').click()
+ await page.getByText('Print dialog opened.',{exact:false}).waitFor()
+ const dl=page.waitForEvent('download');await chooseNotesExport(page,page,'note','png')
  const downloaded=await dl,bytes=await readFile(await downloaded.path());assert.ok(downloaded.suggestedFilename().endsWith('.png'));assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');verifyPngDensity(bytes);assert.ok(bytes.readUInt32BE(20)>200)
  // Confirm visibly rendered red local image and dark text, not a blank PNG.
  const pixels=await page.evaluate(async ({base64,tamilRect})=>{const img=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:'image/png'}));const c=new OffscreenCanvas(img.width,img.height),ctx=c.getContext('2d');ctx.drawImage(img,0,0);const rgba=ctx.getImageData(0,0,img.width,img.height).data;let red=0,dark=0,transparent=0,tamilInk=0;for(let i=0;i<rgba.length;i+=4){const x=((i/4)%img.width)/(img.width/800),y=Math.floor((i/4)/img.width)/(img.width/800);if(x>=tamilRect.x&&x<tamilRect.x+tamilRect.width&&y>=tamilRect.y&&y<tamilRect.y+tamilRect.height&&rgba[i]<150&&rgba[i+1]<150&&rgba[i+2]<150)tamilInk++;if(rgba[i+3]!==255)transparent++;if(rgba[i]>200&&rgba[i+1]<80&&rgba[i+2]<110)red++;if(rgba[i]<80&&rgba[i+1]<80&&rgba[i+2]<80)dark++}img.close();return {red,dark,transparent,tamilInk}},{base64:bytes.toString('base64'),tamilRect:printed.tamilRect})
@@ -113,7 +114,7 @@ try{
  // same full UTF-8 SVG is retried via base64, and decoded output must carry
  // the same visible document rather than a blank/partial fallback.
  await page.evaluate(()=>{window.__pngForceRetry=true;window.__pngTamilSource=null})
- const retryEvent=page.waitForEvent('download');await btn(page,'Save note as PNG').click()
+ const retryEvent=page.waitForEvent('download');await chooseNotesExport(page,page,'note','png')
  const retryDownload=await retryEvent,retryBytes=await readFile(await retryDownload.path())
  assert.equal(retryBytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(verifyPngDensity(retryBytes),verifyPngDensity(bytes));assert.equal(retryBytes.readUInt32BE(20),bytes.readUInt32BE(20))
  assert.ok(await page.evaluate(()=>window.__pngForcedFailure&&window.__pngTamilSource?.base64&&window.__pngTamilSource?.tamil),'actual alternate encoding used')
@@ -123,7 +124,7 @@ try{
  // A primary FO can paint marker+heading but silently replace media. The
  // actual source-image pixel gate must reject it and rerender the exact SVG.
  await page.evaluate(()=>{window.__pngForceRetry=false;window.__pngDropImage=true;window.__pngTamilSource=null})
- const dropEvent=page.waitForEvent('download');await btn(page,'Save note as PNG').click()
+ const dropEvent=page.waitForEvent('download');await chooseNotesExport(page,page,'note','png')
  const dropDownload=await dropEvent,dropBytes=await readFile(await dropDownload.path())
  assert.equal(dropBytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a')
  assert.ok(await page.evaluate(()=>window.__pngDropInjected&&window.__pngTamilSource?.base64),'Correct marker/heading but wrong image must force alternate exact renderer')
@@ -133,7 +134,7 @@ try{
  // Force BOTH self-contained foreignObject encodings to fail. The
  // independent DOM renderer must produce a complete nonblank image offline.
  await page.evaluate(()=>{window.__pngForceBoth=true})
- const fallbackEvent=page.waitForEvent('download');await btn(page,'Save note as PNG').click()
+ const fallbackEvent=page.waitForEvent('download');await chooseNotesExport(page,page,'note','png')
  const fallbackDownload=await fallbackEvent,fallbackBytes=await readFile(await fallbackDownload.path())
  assert.equal(fallbackBytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(verifyPngDensity(fallbackBytes),verifyPngDensity(bytes));assert.equal(fallbackBytes.readUInt32BE(20),bytes.readUInt32BE(20))
  assert.equal(await page.evaluate(()=>window.__pngBothRejected),2,'both FO attempts failed')

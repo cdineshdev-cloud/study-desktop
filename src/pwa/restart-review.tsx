@@ -4,7 +4,7 @@ import {unsaved,get,title,trashed,toast} from '../storage/store'
 import {draft,draftStatus,saveDraft} from '../shared/editor/drafts'
 import {getCollectionDraftActionsSnapshot,subscribeCollectionDraftActions,saveCollectionDraft,discardCollectionDraft,canDiscardCollectionDraft,displayFileName,type CollectionDraftAction} from '../desktop/collection-routing'
 import {hasActiveOperations} from '../shared/operation-progress'
-import {requestSafeOfflineReload,offlinePreparation} from './pwa'
+import {requestSafeOfflineReload,offlinePreparation,checkOfflineUpdate} from './pwa'
 
 type LegacyReview={ownerId:string,name:string,saving:boolean}
 const EMPTY_LEGACY:readonly LegacyReview[]=[]
@@ -36,29 +36,32 @@ async function verifySavedState(){
 
 const subscribeOffline=(notify:()=>void)=>{window.addEventListener('study-offline-status',notify);return()=>window.removeEventListener('study-offline-status',notify)}
 function RestartPrompt({close,closeOnly}:{close:()=>void;closeOnly:boolean}){
- const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),run=useRef(false),panel=useRef<HTMLDivElement>(null),live=useRef(true)
+ const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[safeToClose,setSafeToClose]=useState(false),run=useRef(false),panel=useRef<HTMLDivElement>(null),live=useRef(true)
  const state=useSyncExternalStore(subscribeOffline,offlinePreparation,offlinePreparation)
- // Keep an explicitly close-only review read-only even if the worker state
- // changes. If an update arrives during an existing restart dialog, switch
- // from the reload action to closure guidance before the user confirms.
- const waiting=closeOnly||state==='update-waiting'
+ const waiting=state==='update-waiting',resolved=closeOnly&&state==='ready',reviewPending=closeOnly&&!waiting&&!resolved
+ const compact=matchMedia('(pointer: coarse)').matches||matchMedia('(display-mode: standalone)').matches
+ const attempt=waiting&&safeToClose
  useEffect(()=>{live.current=true;return()=>{live.current=false}},[])
+ // Never show a stale approval after a foreground or controller transition.
+ useEffect(()=>{setSafeToClose(false);setMessage('')},[state])
+ useEffect(()=>{const invalidate=()=>{setSafeToClose(false);setMessage('')};window.addEventListener('pageshow',invalidate);return()=>window.removeEventListener('pageshow',invalidate)},[])
  const confirmAction=async()=>{
   if(run.current)return
   if(hasReviewRows()){close();openLater(openUnsavedReview);return}
-  run.current=true;setBusy(true);setMessage('Checking…')
-  try{const result=await requestSafeOfflineReload({blocked:localBlocker,recovery:verifySavedState,isCurrent:()=>live.current&&!!panel.current?.closest('dialog[open].restart-review-dialog'),mode:waiting?'close-only':'reload'})
+  run.current=true;setBusy(true);setSafeToClose(false);setMessage('Checking…')
+  try{if(reviewPending){const result=await checkOfflineUpdate();if(live.current)setMessage(result);return}
+   const result=await requestSafeOfflineReload({blocked:localBlocker,recovery:verifySavedState,isCurrent:()=>live.current&&!!panel.current?.closest('dialog[open].restart-review-dialog'),mode:waiting?(attempt?'close-window':'close-only'):reviewPending?'close-only':'reload',onSafeToClose:()=>{if(live.current)setSafeToClose(true)}})
    if(live.current)setMessage(result)
   }catch{if(live.current)setMessage('Could not verify a safe operation. Your saved work is unchanged.')}
   finally{run.current=false;if(live.current)setBusy(false)}
  }
  return <div ref={panel} className="restart-review-prompt">
   {waiting?<>
-   <p><strong>The update is ready, but the browser cannot install it while Study Desktop is open.</strong></p>
-   <ol className="update-close-steps"><li>Review and save any unsaved files.</li><li>Close every Study Desktop browser tab and installed app window.</li><li>Reopen Study Desktop online to activate the update.</li></ol>
-   <p className="muted">Reloading this page does not safely activate the waiting version. Do not clear browser data or uninstall the app.</p>
-  </>:<><p>Restart the currently verified Study Desktop version?</p><p className="muted">This reloads the active app only after checking for unsaved work and other open tabs.</p></>}
-  <div className="actions"><button type="button" disabled={busy} onClick={close}>Cancel</button><button type="button" className="primary" disabled={busy} onClick={()=>void confirmAction()}>{waiting?'Check if safe to close':'Restart now'}</button></div>
+   <p><strong>Update ready. Close Study Desktop completely, then reopen online.</strong></p>
+   <ol className="update-close-steps"><li>Save or discard unsaved files.</li><li>{compact?'Close all Study Desktop tabs using the browser tab switcher. If installed, swipe Study Desktop out of Recent apps / the app switcher.':'Close every Study Desktop browser tab and installed app window.'}</li><li>Open Study Desktop again online.</li></ol>
+   <p className="muted">Reloading does not activate a waiting update. Do not clear browser data or uninstall the app.</p>
+  </>:resolved?<><p><strong>No waiting update remains.</strong></p><p>Restart the verified active version, or close this dialog to continue. This does not confirm that a newer version was installed.</p></>:reviewPending?<><p><strong>Checking update status.</strong></p><p>Keep Study Desktop open and online until the browser verifies its current version.</p></>:<><p>Restart the currently verified Study Desktop version?</p><p className="muted">This reloads the active app only after checking for unsaved work and other open tabs.</p></>}
+  <div className="actions"><button type="button" disabled={busy} onClick={close}>Cancel</button><button type="button" className="primary" disabled={busy} onClick={()=>void confirmAction()}>{waiting?(attempt?'Close Study Desktop':'Check if safe to close'):resolved?'Restart active version':reviewPending?'Check update status':'Restart now'}</button></div>
   {message&&<p role="status" className="muted">{message}</p>}
  </div>
 }

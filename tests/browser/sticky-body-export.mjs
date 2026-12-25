@@ -1,3 +1,4 @@
+import {chooseVisualFormat} from './visual-export-sheet-helper.mjs'
 import {portableFixture,activateVerifiedFixture} from './portable-fixture-helper.mjs'
 import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 import assert from 'node:assert/strict'
@@ -91,7 +92,7 @@ try{
   for(const full of [true,false])for(const format of ['pdf','png']){
    await page.evaluate(()=>window.__stickyCaptures=[])
    const event=page.waitForEvent('download')
-   if(full){await btn(win,'Export').click();await btn(page.getByRole('dialog',{name:'Export collection'}),format==='pdf'?'Export PDF':'Export PNG').click()}
+   if(full){await btn(win,'Export').click();await chooseVisualFormat(page.getByRole('dialog',{name:'Export collection'}),format)}
    else{const card=win.locator('[data-sticky-id="sticky-a"] .sticky-collection-hit');await openCardMenu(page,card,touch);await choose(page,format==='pdf'?'Save PDF':'Save PNG',touch)}
    const download=await event,proof=await proofDownload(page,download,format,full)
    const captures=await page.evaluate(()=>window.__stickyCaptures)
