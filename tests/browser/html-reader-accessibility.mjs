@@ -39,7 +39,7 @@ async function measureControls(p,scope='document'){
  for(let i=0;i<count;i++){
   const l=loc.nth(i);if(!await l.isVisible())continue
   await l.evaluate(el=>el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}))
-  const m=await l.evaluate(el=>{const b=el.getBoundingClientRect(),hit=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2),label=el.getAttribute('aria-label')||Array.from(el.labels||[],x=>x.textContent?.trim()).filter(Boolean).join(' ')||el.textContent?.trim()||el.title||el.getAttribute('placeholder')||'';return{tag:el.tagName,role:el.getAttribute('role'),id:el.id,name:label,title:el.title,w:Math.round(b.width*100)/100,h:Math.round(b.height*100)/100,hit:!!hit&&(el===hit||el.contains(hit)),disabled:!!el.disabled,visible:!el.closest('[hidden],[inert]'),insideReader:!!el.closest('.reader-header,.reader-main')}})
+  const m=await l.evaluate(el=>{const b=el.getBoundingClientRect(),hit=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2),label=el.getAttribute('aria-label')||Array.from(el.labels||[],x=>x.textContent?.trim()).filter(Boolean).join(' ')||el.textContent?.trim()||el.title||el.getAttribute('placeholder')||'';const metrics=/^font-(?:smaller|normal|larger)$/.test(el.id)?(()=>{const style=getComputedStyle(el),range=document.createRange();range.selectNodeContents(el);const text=range.getBoundingClientRect();return{minWidth:style.minWidth,minHeight:style.minHeight,font:style.fontFamily,fontSize:style.fontSize,fontWeight:style.fontWeight,paddingInlineStart:style.paddingInlineStart,paddingInlineEnd:style.paddingInlineEnd,clientWidth:el.clientWidth,scrollWidth:el.scrollWidth,textWidth:Math.round(text.width*100)/100,textFits:text.left>=b.left-.5&&text.right<=b.right+.5&&text.top>=b.top-.5&&text.bottom<=b.bottom+.5}})():undefined;return{tag:el.tagName,role:el.getAttribute('role'),id:el.id,name:label,title:el.title,w:Math.round(b.width*100)/100,h:Math.round(b.height*100)/100,hit:!!hit&&(el===hit||el.contains(hit)),disabled:!!el.disabled,visible:!el.closest('[hidden],[inert]'),insideReader:!!el.closest('.reader-header,.reader-main'),metrics}})
   if(!m.visible||m.disabled)continue
   // Native accessibility snapshot if this pinned Playwright supports it;
   // explicit role/name checks for key controls below regardless.
@@ -80,7 +80,14 @@ try{
     if(process.env.STUDY_HTML_A11Y_SCREENSHOTS){await p.locator('.read-card:visible').filter({hasText:'Highlight accessibility note'}).scrollIntoViewIfNeeded();await p.screenshot({path:join(out,width+'-'+scope+'-'+theme+'.png')})}
    }
    await activate(p.getByRole('button',{name:'Increase reading text size',exact:true}));assert.equal(await p.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--text-size').trim()),'18px');assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false)
-   const initial=await measurePhase(p,width,scope+'-initial',coarse);if(!coarse){const font=initial.result.find(x=>x.id==='font-smaller');assert.equal(font?.h,30,'Fine pointer font controls must remain compact');assert.equal(font?.w,36,'Fine pointer font controls must remain compact')}
+   const initial=await measurePhase(p,width,scope+'-initial',coarse);if(!coarse){const fonts=initial.result.filter(x=>/^font-(?:smaller|normal|larger)$/.test(x.id));assert.equal(fonts.length,3);for(const font of fonts){
+    // The design sets a 36px MINIMUM, not a fixed width: the visible A−/A+
+    // glyphs and system fallback metrics may need an extra pixel or two.
+    // Keep all fine-pointer font buttons compact and genuinely readable.
+    assert.equal(font.metrics?.minWidth,'36px');assert.equal(font.metrics?.minHeight,'30px')
+    assert.ok(font.w>=35.9&&font.w<=44&&Math.abs(font.h-30)<=.1,'Fine pointer font controls must remain compact: '+JSON.stringify(font))
+    assert.ok(font.metrics?.textFits&&font.metrics.scrollWidth<=font.metrics.clientWidth+1&&font.hit,'Fine pointer font label must be fully visible and hittable: '+JSON.stringify(font))
+   }console.log('HTML_A11Y_FINE_FONT_INTRINSIC '+JSON.stringify({width,scope,fonts}))}
    if(scope==='workspace'){
     await p.getByRole('searchbox',{name:'Search saved items'}).fill('Highlight accessibility');await p.getByRole('button',{name:'Clear search',exact:true}).waitFor();await measurePhase(p,width,'workspace-search-clear',coarse);await activate(p.getByRole('button',{name:'Clear search',exact:true}))
     await activate(p.locator('.reader-file-path summary').first());await activate(p.locator('.library-map summary'));await measurePhase(p,width,'workspace-expanded-navigation',coarse)
