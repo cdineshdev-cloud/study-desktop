@@ -38,9 +38,14 @@ function fieldActions(field:HTMLInputElement|HTMLTextAreaElement):{actions:Actio
  if(field.disabled||field.closest('fieldset[disabled],[inert],[hidden]')||field.selectionStart===null||field.selectionEnd===null)return undefined
  const value=field.value,start=field.selectionStart,end=field.selectionEnd,direction=field.selectionDirection
  const selected=value.slice(start,end)
- const restore=()=>{if(!field.isConnected||field.disabled||field.value!==value||field.closest('[hidden],[inert]'))return false;field.focus({preventScroll:true});field.setSelectionRange(start,end,direction??'none');return true}
+ const available=()=>field.isConnected&&!field.disabled&&field.value===value&&!field.closest('[hidden],[inert],fieldset[disabled]')
+ const restore=()=>{if(!available())return false;field.focus({preventScroll:true});field.setSelectionRange(start,end,direction??'none');return true}
+ const stillSelected=()=>available()&&document.activeElement===field&&field.selectionStart===start&&field.selectionEnd===end
  const replace=(text:string)=>{
-  if(field.readOnly||!restore())throw Error('The field changed. Select the text again.')
+  // Permission/OS clipboard completion may arrive after the user moved
+  // focus or caret to another field/window. Never restore a stale target
+  // after that asynchronous boundary or raise its floating window.
+  if(field.readOnly||!stillSelected())throw Error(text?'The field or selection changed. Paste again.':'Copied, but the selection changed. Nothing was cut.')
   const next=value.slice(0,start)+text+value.slice(end)
   if(field.maxLength>=0&&next.length>field.maxLength)throw Error('The pasted text exceeds this field’s length limit.')
   const proto=field instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype
@@ -63,10 +68,16 @@ function richActions(element:HTMLElement):{actions:Action[],restore:()=>boolean}
  const node=(selection as unknown as {node?:unknown}).node
  const selected=node?'':doc.textBetween(from,to,'\n')
  const live=()=>element.isConnected&&!editor.isDestroyed&&editor.isEditable&&!element.closest('[hidden],[inert],fieldset[disabled]')&&editor.state.doc===doc
- const restore=()=>{if(!live())return false;editor.view.focus();if(!node)editor.commands.setTextSelection({from,to});return true}
+ let restoredFrom=from,restoredTo=to
+ const restore=()=>{if(!live())return false;editor.view.focus();if(!node)editor.commands.setTextSelection({from,to})
+  // ProseMirror can normalize a whole-document AllSelection into valid
+  // text endpoints when restoring focus. Fence the actual applied range.
+  restoredFrom=editor.state.selection.from;restoredTo=editor.state.selection.to;return true
+ }
+ const stillSelected=()=>live()&&editor.view.hasFocus()&&!('node' in editor.state.selection)&&editor.state.selection.from===restoredFrom&&editor.state.selection.to===restoredTo
  const actions:Action[]=[]
- if(selected)actions.push({label:'Copy',icon:<Copy/>,run:()=>{if(restore())return copySelected(selected)}},{label:'Cut',icon:<Scissors/>,run:async()=>{if(restore()&&await copySelected(selected)&&restore())editor.commands.deleteSelection()}})
- if(!node)actions.push({label:'Paste',icon:<Clipboard/>,run:async()=>{if(!restore())return;const text=await pasteText();if(text===undefined||!guardPaste(text))return;if(!restore())throw Error('The editor changed. Paste again.');const lines=text.split(/\r\n?|\n/);const content=lines.length===1?{type:'text',text}:lines.map(line=>({type:'paragraph',content:line?[{type:'text',text:line}]:[]}));if(!editor.commands.insertContentAt({from,to},content))throw Error('Could not paste text into this editor.')}})
+ if(selected)actions.push({label:'Copy',icon:<Copy/>,run:()=>{if(restore())return copySelected(selected)}},{label:'Cut',icon:<Scissors/>,run:async()=>{if(restore()&&await copySelected(selected)){if(!stillSelected())throw Error('Copied, but the selection changed. Nothing was cut.');editor.commands.deleteSelection()}}})
+ if(!node)actions.push({label:'Paste',icon:<Clipboard/>,run:async()=>{if(!restore())return;const text=await pasteText();if(text===undefined||!guardPaste(text))return;if(!stillSelected())throw Error('The editor or selection changed. Paste again.');const lines=text.split(/\r\n?|\n/);const content=lines.length===1?{type:'text',text}:lines.map(line=>({type:'paragraph',content:line?[{type:'text',text:line}]:[]}));if(!editor.commands.insertContentAt({from,to},content))throw Error('Could not paste text into this editor.')}})
  actions.push({label:'Select All',icon:<Check/>,run:()=>{if(live()){editor.view.focus();editor.commands.selectAll()}}})
  if(editor.can().undo())actions.push({label:'Undo',icon:<RotateCcw/>,run:()=>{if(restore())editor.commands.undo()}})
  return {actions,restore}

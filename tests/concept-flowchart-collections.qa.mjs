@@ -195,7 +195,7 @@ try{
   cardMenu=await openMenu(copy);await choose(cardMenu,'Open details');const full=await until(()=>document.querySelector('dialog[aria-label="Concept details"][open]'),'saved full details');assert.match(full.textContent,/Memory phrase/);assert.match(full.textContent,/தமிழ் Extra/);await click('Close dialog',full)
   cardMenu=await openMenu(copy);await choose(cardMenu,'Move concept to Trash');const confirm=await until(()=>document.querySelector('dialog[aria-label="Move concept to Trash?"][open]'),'confirmation');await click('Cancel',confirm);assert.equal(module.get(copy.id).trash,undefined)
   cardMenu=await openMenu(copy);await choose(cardMenu,'Move concept to Trash');await submit('Move to Trash');await until(()=>!!module.get(copy.id).trash,'exact duplicate trashed');assert.deepEqual(module.get(concept.id),original);assert.equal(await module.db.assets.count(),1)
-  await click('Open concept: தமிழ் concept',active());await field('Concept topic','')
+  await click('Edit தமிழ் concept',active());await field('Concept topic','')
   await until(editor,'existing rich extra');await save();await until(()=>module.get(concept.id).label==='','optional topic saved')
   assert.equal(module.get(concept.id).html,html);assert.equal(await module.db.assets.count(),1);await until(()=>active().textContent.includes('No topic'),'ungrouped concept')
  })

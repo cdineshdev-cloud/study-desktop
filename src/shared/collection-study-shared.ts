@@ -54,7 +54,7 @@ export function useManualStudyDraft(owner:string,initial:Entry,expected:Entry|un
  const clear=()=>{dirtyRef.current=false;markDraftSaved(owner);markDraftSaved(initial.id);staged.current.clear();setDirty(false);notifyCollectionDraftActions(owner)}
  // Inert/disabled UI prevents fresh typing, but a rich editor may still
  // deliver a final queued transaction while the durable Save is in flight.
- const change=(fields:Partial<Entry>)=>{if(busyRef.current&&!savingWrite.current)return;const next={...current.current,...fields};if(Object.entries(fields).every(([k,v])=>Object.is(current.current[k as keyof Entry],v)))return;const publish=!dirtyRef.current||next.name!==current.current.name;current.current=next;mark();setValue(next);setError('');if(publish)notifyCollectionDraftActions(owner);journal.current?.schedule()}
+ const change=(fields:Partial<Entry>)=>{if(busyRef.current&&!savingWrite.current)return;const next={...current.current,...fields};if(Object.entries(fields).every(([k,v])=>Object.is(current.current[k as keyof Entry],v)))return;current.current=next;mark();setValue(next);setError('');notifyCollectionDraftActions(owner);journal.current?.schedule()}
  // Queue ownership begins before image decoding/optimization, not at
  // insertion into the rich body. A clean editor must not lose pending
  // media when another Finder window tries to Trash the owning file.

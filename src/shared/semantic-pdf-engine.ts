@@ -83,7 +83,7 @@ class Shaper{
   return out
  }
  private make(font:hb.Font,logical:string,glyphs:ShapedGlyph[],slant:number){let x=0,y=0,box:[number,number,number,number]=[Infinity,Infinity,-Infinity,-Infinity],paths:string[]=[];for(const q of glyphs){const dx=x+q.xOffset,dy=y+q.yOffset,e=font.glyphExtents(q.gid);if(e&&e.width&&e.height){const l=dx+e.xBearing,r=l+e.width,t=dy+e.yBearing,b=t+e.height;box=[Math.min(box[0],l+Math.min(slant*b,slant*t)),Math.min(box[1],b),Math.max(box[2],r+Math.max(slant*b,slant*t)),Math.max(box[3],t)]}const path=glyphPath(font,q.gid,dx,dy,slant);if(path)paths.push(path);x+=q.xAdvance;y+=q.yAdvance}if(!Number.isFinite(box[0]))box=[0,0,0,0];assert(x>=0&&x<=100000,'Invalid shaped glyph advance.');return {logical,width:x,box,paths:paths.join('\n')}}
- async shape(text:string,style:SemanticPdfFont,lineBreak=false){assert(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(text)&&!/[\r\n]/.test(text),'Text contains an unsupported control character or unlaid line break.');assert(!/[\u0590-\u08ff]/u.test(text),'RTL shaping is not supported by this export yet; no corrupted text was exported.');const specs:{key:string;make:()=>Omit<Glyph,'id'|'part'>;logical:string}[]=[]
+ async shape(text:string,style:SemanticPdfFont,lineBreak=false,cellSeparator=false){assert(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(text)&&!/[\r\n]/.test(text),'Text contains an unsupported control character or unlaid line break.');assert(!/[\u0590-\u08ff]/u.test(text),'RTL shaping is not supported by this export yet; no corrupted text was exported.');const specs:{key:string;make:()=>Omit<Glyph,'id'|'part'>;logical:string}[]=[]
   for(const piece of text.split(/(\t)/u)){if(!piece)continue;if(piece==='\t'){specs.push({key:'\0tab-'+style,logical:'\t',make:()=>({logical:'\t',width:style==='mono'?2400:1200,box:[0,0,0,0],paths:''})});continue}for(const scriptRun of scriptRuns(piece))for(const run of await this.fontRuns(scriptRun.text,style,scriptRun.script)){const font=run.font,b=new hb.Buffer();b.addText(run.text);b.guessSegmentProperties();hb.shape(font,b);const info=b.getGlyphInfos(),pos=b.getGlyphPositions(),groups:{start:number;glyphs:ShapedGlyph[]}[]=[];for(let i=0;i<info.length;i++){const {cluster,codepoint:gid}=info[i];assert(gid!==0,'A saved character is unavailable in the local Tamil/English PDF fonts. No partial export was produced.');let last=groups.at(-1);assert(!last||cluster>=last.start,'Unsupported logical text direction.');if(last?.start!==cluster){last={start:cluster,glyphs:[]};groups.push(last)}last.glyphs.push({gid,...pos[i]})}
    // HB may split adjacent Tamil virama consonants into multiple glyph clusters.
    // Combine their outlines in original visual position but map the full logical
@@ -101,6 +101,29 @@ class Shaper{
    if(/^[ .,;:!?]+$/u.test(next.logical)&&!/^[ .,;:!?]+$/u.test(last.logical)&&last.logical.length+next.logical.length<=64){
     const merged={key:JSON.stringify(['suffix',last.key,next.key]),logical:last.logical+next.logical,make:()=>{const a=last.make(),b=next.make();return {logical:a.logical+b.logical,width:a.width+b.width,box:[Math.min(a.box[0],b.box[0]+a.width),Math.min(a.box[1],b.box[1]),Math.max(a.box[2],b.box[2]+a.width),Math.max(a.box[3],b.box[3])] as [number,number,number,number],paths:a.paths+(b.paths?'\nq 1 0 0 1 '+a.width+' 0 cm\n'+b.paths+'\nQ':'')}}}
     specs.splice(i-1,2,merged);i--
+   }
+  }
+  // Keep authored mono indentation with its first visible glyph rather
+  // than empty space glyphs that copy/extraction heuristics discard.
+  // Merge only real leading spaces; use the exact original advances/outlines
+  // and U+0020 text, never NBSP substitution or a hidden raster.
+  if(style==='mono'){
+   let spaces=0
+   while(spaces<specs.length&&/^ +$/u.test(specs[spaces].logical))spaces++
+   if(spaces>0&&spaces<specs.length&&specs.slice(0,spaces+1).reduce((n,s)=>n+s.logical.length,0)<=64){
+    const leading=specs.slice(0,spaces+1),logical=leading.map(s=>s.logical).join('')
+    const key=JSON.stringify(['indent',...leading.map(s=>s.key)])
+    const make=()=>{let width=0,paths:string[]=[];let box:[number,number,number,number]=[0,0,0,0]
+     for(const spec of leading){const g=spec.make();if(g.paths){box=[Math.min(box[0],g.box[0]+width),Math.min(box[1],g.box[1]),Math.max(box[2],g.box[2]+width),Math.max(box[3],g.box[3])];paths.push('q 1 0 0 1 '+width+' 0 cm\n'+g.paths+'\nQ')}width+=g.width}
+     return {logical,width,box,paths:paths.join('\n')}}
+    specs.splice(0,spaces+1,{key,logical,make})
+   }
+  }
+  if(cellSeparator&&specs.length){
+   const last=specs.at(-1)!
+   if(!/\s$/u.test(last.logical)&&last.logical.length<64){
+    const logical=last.logical+' '
+    specs[specs.length-1]={key:JSON.stringify(['table-gutter',last.key]),logical,make:()=>({...last.make(),logical})}
    }
   }
   // Explicit authored/visual line boundary glyph represents actual whitespace,
@@ -165,7 +188,7 @@ export async function assembleSemanticPdf(input:SemanticPdfDocument):Promise<Uin
  const shaper=new Shaper(),glyphPages=new Map<SemanticPdfText,Glyph[]>(),doc=await PDFDocument.create();doc.setTitle(input.title);doc.setProducer('Study Desktop');doc.setSubject('Selectable text and vector PDF export');
  // Shape before drawing to build immutable font subsets. Each subset uses at
  // most 250 distinct one-byte CIDs. Page text references the actual glyphs.
- for(const page of input.pages)for(const c of page.commands)if(c.kind==='text'){glyphPages.set(c,await shaper.shape(c.text,c.font,!!c.lineBreak))}
+ for(const page of input.pages)for(const c of page.commands)if(c.kind==='text'){glyphPages.set(c,await shaper.shape(c.text,c.font,!!c.lineBreak,c.cellSeparator===true))}
  shaper.embed(doc)
  const imageCache=new Map<string,Awaited<ReturnType<PDFDocument['embedPng']>>>()
  for(const p of input.pages){const page=doc.addPage([p.width*PX,p.height*PX]),bg=composite(color(p.background),white);page.drawRectangle({x:0,y:0,width:p.width*PX,height:p.height*PX,color:solid(bg)});for(const c of p.commands){switch(c.kind){case 'text':textPaint(doc,page,p,c,glyphPages.get(c)!,shaper,bg);break;case 'rect':paintRect(page,p,c);break;case 'line':{const col=color(c.color);for(const n of [c.x1,c.x2])limited(n,0,p.width+1);for(const n of [c.y1,c.y2])limited(n,0,p.height+1);page.drawLine({start:{x:c.x1*PX,y:(p.height-c.y1)*PX},end:{x:c.x2*PX,y:(p.height-c.y2)*PX},thickness:limited(c.width,.05,100)*PX,color:solid(col),opacity:col.a});break}case 'path':paintPath(page,p,c);break;case 'image':{boxGeometry(p,c.x,c.y,c.width,c.height);const key=mediaKeys.get(c)!;let image=imageCache.get(key);if(!image){image=c.mime==='image/png'?await doc.embedPng(safePngBytes.get(key)!):await doc.embedJpg(c.bytes);imageCache.set(key,image)}page.drawImage(image,{x:c.x*PX,y:(p.height-c.y-c.height)*PX,width:c.width*PX,height:c.height*PX});break}default:throw Error('Unknown PDF geometry command.')}}}

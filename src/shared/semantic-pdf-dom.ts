@@ -18,7 +18,7 @@ article figure{break-inside:avoid}
 `
 type C=SemanticPdfCommand
 type Box={x:number;y:number;width:number;height:number}
-type Item={command:C;box:Box;paint?:boolean;group?:Node;whole?:boolean;svg?:boolean}
+type Item={command:C;box:Box;paint?:boolean;group?:Node;cell?:HTMLElement;whole?:boolean;svg?:boolean}
 type Interval={from:number;to:number}
 const ensure=(signal:AbortSignal,valid:()=>boolean)=>{signal.throwIfAborted();if(!valid())throw Error('Export cancelled or changed. Nothing was exported.')}
 const finite=(n:number)=>Number.isFinite(n)&&Math.abs(n)<100_000_000
@@ -169,7 +169,7 @@ export async function compilePreparedPdfArticle(article:HTMLElement,title:string
    const cmd:Extract<C,{kind:'text'}>={kind:'text',x:b.x,y:baseline,text:value,font:fontOverride??textFont(s,el),size,color:color(s.color,nearestPaint(el))??'#20232a',underline:decor.includes('underline')||!!el.closest('u,a[href]'),strike:decor.includes('line-through')||!!el.closest('s,strike'),lineBreak:false,...(link?{link}:{})}
    // Measured browser shaping rather than guessed character advance.
    if(b.width>0)cmd.width=b.width
-   push({command:cmd,box:b,group:scope});addProtection(b)
+   push({command:cmd,box:b,group:scope,cell:el.closest<HTMLElement>('td,th')??undefined});addProtection(b)
   }
   const segmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter(undefined,{granularity:'grapheme'}):null
   async function boundaries(value:string){
@@ -283,7 +283,14 @@ export async function compilePreparedPdfArticle(article:HTMLElement,title:string
   for(let i=0;i<texts.length;i++){
    if(i%512===0)await checkpoint()
    const item=texts[i],next=texts[i+1]
-   if(item.command.kind==='text')item.command.lineBreak=!next||item.group!==next.group||next.box.y>bottom(item.box)-2||next.box.y<item.box.y-3
+   if(item.command.kind==='text'){
+    const cellBoundary=!!item.cell&&!!next?.cell&&item.cell!==next.cell&&item.cell.parentElement===next.cell.parentElement
+    // A real table gutter separates adjacent cell values even where a PDF
+    // reader discards the geometric space. Associate a logical whitespace
+    // separator with the preceding visible glyph; do not paint another glyph.
+    if(cellBoundary)item.command.cellSeparator=true
+    item.command.lineBreak=!next||(!cellBoundary&&item.group!==next.group)||next.box.y>bottom(item.box)-2||next.box.y<item.box.y-3
+   }
   }
   const cuts=pageCuts(height,intervals,pageHeight),buckets=cuts.map(()=>[] as C[]);let emitted=0
   const pushPage=(index:number,c:C)=>{buckets[index].push(c);if(++emitted>MAX_COMMANDS)throw Error('Too much paginated PDF content. Split the collection.')}

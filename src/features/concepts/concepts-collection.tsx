@@ -30,7 +30,7 @@ function ConceptCard({entry,flash,onEdit,cardMenu,editDisabled=false}:{entry:Ent
    <B label={'Pronounce '+title(entry)} disabled={!entry.name.trim()} on={e=>pronounceConcept(entry.name,e.currentTarget)}><Volume2/></B>
    <B label={'Edit '+title(entry)} disabled={editDisabled} on={onEdit}><Edit3/></B>
   </div></div>
-  {!flash?<h3><B label={'Open concept: '+title(entry)} cls="concept-title-edit" disabled={editDisabled} on={onEdit}>{title(entry)}</B></h3>:<div ref={turn.face} className="flashcard-motion-face collection-turn-face" data-side={turned?'answer':'question'}>{!turned?<h3>{title(entry)}</h3>:<div className="collection-answer">{memory}</div>}</div>}
+  {!flash?<h3 data-study-readable>{title(entry)}</h3>:<div ref={turn.face} className="flashcard-motion-face collection-turn-face" data-side={turned?'answer':'question'}>{!turned?<h3>{title(entry)}</h3>:<div className="collection-answer">{memory}</div>}</div>}
   {!flash&&details}
   {flash&&<button type="button" className="collection-flip" aria-pressed={turned} aria-label={'Tap here to flip — '+(turned?'to concept: ':'to details: ')+title(entry)} onClick={()=>setTurned(v=>!v)}><RotateCw size={16} aria-hidden="true"/><span className="flip-label-wide">Tap here to flip</span><span className="flip-label-short">Flip</span></button>}
  </article>

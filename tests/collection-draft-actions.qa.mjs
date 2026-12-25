@@ -44,7 +44,7 @@ const until=async(fn,label='',ms=60000)=>{const start=Date.now();while(Date.now(
 
 let module
 try{
- const source="import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {flushSync} from 'react-dom';import Deck from './src/features/terms/deck';export * from './src/storage/store';export * from './src/desktop/collection-routing';const root=createRoot(document.getElementById('root'));function Harness({id}){const [child,setChild]=useState();const [active,setActive]=useState(true);return <><button id='restore' onClick={()=>setActive(true)}>Restore</button><Deck id={id} childId={child} onOpenChild={setChild} active={active} onMinimize={()=>setActive(false)}/></>;}export function mount(id){flushSync(()=>root.render(<Harness id={id}/>))}"
+ const source="import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {flushSync} from 'react-dom';import Deck from './src/features/terms/deck';export * from './src/storage/store';export * from './src/desktop/collection-routing';export {openUnsavedReview} from './src/pwa/restart-review';const root=createRoot(document.getElementById('root'));function Harness({id}){const [child,setChild]=useState();const [active,setActive]=useState(true);return <><button id='restore' onClick={()=>setActive(true)}>Restore</button><Deck id={id} childId={child} onOpenChild={setChild} active={active} onMinimize={()=>setActive(false)}/></>;}export function mount(id){flushSync(()=>root.render(<Harness id={id}/>))}"
  await build({stdin:{contents:source,resolveDir:checkout,loader:'tsx',sourcefile:'terms-same-tick-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  module=await import(pathToFileURL(target).href);await module.init()
  const a=module.fresh('deck','','QA Terms');await module.put(a);module.mount(a.id)
@@ -101,8 +101,49 @@ try{
  setValue(dialog().querySelector('[aria-label="Text"]'),'Discard exact term')
  await sleep(40)
  const discardRow=module.getCollectionDraftActionsSnapshot().find(r=>r.ownerId===a.id);assert.ok(discardRow&&module.canDiscardCollectionDraft(discardRow))
- assert.equal(await module.discardCollectionDraft(discardRow),true);await until(()=>!dialog(),'discarded editor closed')
+ const confirmedRevision=module.collectionDraftRevision(discardRow);assert.ok(confirmedRevision)
+ // Actual mounted body-only update preserves the displayed row identity,
+ // but must invalidate the earlier confirmation, without autosaving.
+ const laterBody='<p>Newer unsaved body தமிழ்</p>'
+ dialog().querySelector('.editor.tiptap').editor.commands.setContent(laterBody,{emitUpdate:true})
+ assert.equal(module.getCollectionDraftActionsSnapshot().find(r=>r.ownerId===a.id),discardRow)
+ assert.notEqual(module.collectionDraftRevision(discardRow),confirmedRevision)
+ assert.equal(await module.discardCollectionDraft(discardRow,confirmedRevision),false)
+ assert.ok(dialog());assert.equal(dialog().querySelector('.editor.tiptap').editor.getHTML(),laterBody)
+ assert.equal(module.kids(a.id).length,1);assert.equal((await module.db.entries.get(term.id)).html,expected)
+ const freshRevision=module.collectionDraftRevision(discardRow)
+ // A content notification even in the same microtask interval after the
+ // confirmed request must stop before the owning asynchronous discard.
+ const pendingDiscard=module.discardCollectionDraft(discardRow,freshRevision)
+ module.notifyCollectionDraftActions(a.id);assert.equal(await pendingDiscard,false);assert.ok(dialog())
+ assert.equal(dialog().querySelector('.editor.tiptap').editor.getHTML(),laterBody)
+ const revisedRow=module.getCollectionDraftActionsSnapshot().find(r=>r.ownerId===a.id)
+ assert.equal(await module.discardCollectionDraft(revisedRow,module.collectionDraftRevision(revisedRow)),true);await until(()=>!dialog(),'discarded editor closed')
  assert.equal(module.getCollectionDraftActionsSnapshot().length,0);assert.equal(module.kids(a.id).length,1);assert.equal((await module.db.entries.get(term.id)).html,expected)
- console.log('PASS exact stale registry row cannot discard replacement; actual Terms discard closes owning editor without creating or changing saved rows')
+ // Mount the actual restart-review modal. The confirmed operation must not
+ // expose the underlying editor while its owning journal cleanup is pending.
+ let releaseDiscard,discardCalls=0,saveCalls=0,unregister
+ unregister=module.registerCollectionDraftActions('qa-modal-discard',{getDraft:()=>({name:'Pending synthetic cleanup',childId:'child',childName:'Exact child'}),save:async()=>{saveCalls++;return false},discard:async()=>{discardCalls++;await new Promise(ok=>{releaseDiscard=ok});unregister();return true}})
+ const oldConfirm=window.confirm;window.confirm=()=>true
+ try{
+  module.openUnsavedReview()
+  const review=await until(()=>document.querySelector('dialog[open][aria-label="Unsaved files"]'),'mounted review')
+  const control=()=>review.querySelector('button[aria-label="Discard Pending synthetic cleanup · Exact child"]')
+  ;(await until(()=>control()&&!control().disabled&&control(),'exact discard control')).click()
+  await until(()=>typeof releaseDiscard==='function','owning cleanup pending')
+  assert.equal(review.open,true);assert.equal(discardCalls,1);assert.equal(saveCalls,0)
+  assert.equal(review.querySelector('button[aria-label="Open Pending synthetic cleanup · Exact child"]').disabled,true)
+  assert.equal(review.querySelector('button[aria-label="Save Pending synthetic cleanup · Exact child"]').disabled,true)
+  assert.equal([...review.querySelectorAll('button')].find(b=>b.textContent.trim()==='Cancel').disabled,true)
+  review.querySelector('button[aria-label="Close dialog"]').click();assert.equal(review.open,true,'outer close must not release the underlying editor')
+  const escape=new Event('cancel',{cancelable:true});review.dispatchEvent(escape);assert.equal(escape.defaultPrevented,true)
+  releaseDiscard()
+  await until(()=>review.textContent.includes('No unsaved files.')&&[...review.querySelectorAll('button')].some(b=>b.textContent.trim()==='Continue'&&!b.disabled),'cleanup complete within same review')
+  assert.equal(review.open,true);assert.equal(saveCalls,0)
+  ;[...review.querySelectorAll('button')].find(b=>b.textContent.trim()==='Cancel').click()
+  await until(()=>!review.open,'review closed after cleanup')
+ }finally{window.confirm=oldConfirm;unregister()}
+ assert.equal(module.kids(a.id).length,1);assert.equal((await module.db.entries.get(term.id)).html,expected)
+ console.log('PASS stale body/revision refuses discard; confirmed owning cleanup stays within modal and never autosaves; exact saved rows preserved')
  console.log('PASS stable dirty registry, validation retention, minimization, explicit coalesced Save, exact rich Extra and no pre-Save durable record')
 }finally{module?.db.close();dom.window.close();await rm(bundleDir,{recursive:true,force:true})}

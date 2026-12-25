@@ -20,7 +20,7 @@ for(const entry of assets)lookup.set(new URL(entry.path,root).href,await fs.read
 
 const packLookup=new Map();for(const p of packs){const bytes=await fs.readFile(path.join(dist,p.path));verifyPackBytes(p,bytes,transport.byName);packLookup.set(new URL(p.path,root).href,bytes)}
 function harness({streams=true,securityHeaders=()=>({'Content-Security-Policy':"default-src 'self'"})}={}){
- const events={},maps=new Map(),network=[],removed=[],state={online:true,claimed:false,windowClients:[],clientQuery:undefined,navigatorOnline:undefined,hintAfterRequests:undefined,hang:false,aborts:0,timers:[]},stale=new Set()
+ const events={},maps=new Map(),network=[],removed=[],state={online:true,claimed:false,windowClients:[],clientQuery:undefined,navigatorOnline:undefined,hintAfterRequests:undefined,hang:false,aborts:0,timers:[],keyScans:0,matchScans:0,unavailableKeys:false,qualifiedKeys:new Set()},stale=new Set()
  const key=req=>new URL(typeof req==='string'?req:req.url,root).href
  const caches={
   keys:async()=>[...maps.keys()],
@@ -28,7 +28,7 @@ function harness({streams=true,securityHeaders=()=>({'Content-Security-Policy':"
   open:async name=>{
    if(!maps.has(name))maps.set(name,new Map())
    const data=maps.get(name)
-   return {match:async req=>data.get(key(req))?.clone(),put:async(req,response)=>{data.set(key(req),response.clone())}}
+   return {keys:async()=>{state.keyScans++;if(state.unavailableKeys)throw Error('Inventory unavailable');return [...data.keys()].map(url=>new Request(url,state.qualifiedKeys.has(url)?{headers:{'X-Proof':'synthetic'}}:{}))},match:async req=>{state.matchScans++;return state.qualifiedKeys.has(key(req))?undefined:data.get(key(req))?.clone()},put:async(req,response)=>{data.set(key(req),response.clone());state.qualifiedKeys.delete(key(req))}}
   }
  }
  const fetcher=async req=>{
@@ -165,4 +165,19 @@ test('Read-only update census requires exact release and matching scoped source,
  assert.equal((await h.audit({...source,id:'not-sender'},version)).sourcePresent,false)
  assert.equal((await h.audit(null,version)).ready,false)
  assert.equal(h.state.claimed,false);assert.deepEqual(h.removed,[])
+})
+
+test('Inventory avoids per-response matches, counts exact plain GET keys and falls back for Vary-qualified or unavailable keys',async()=>{
+ const h=harness();await h.lifecycle('install');const asset=root+'app.js',cache=h.maps.get(version);
+ const keyBefore=h.state.keyScans,matchBefore=h.state.matchScans;
+ assert.equal((await h.status()).ready,true);assert.equal(h.state.keyScans,keyBefore+1);assert.equal(h.state.matchScans,matchBefore);
+ const original=cache.get(asset);cache.delete(asset);cache.set(asset+'?extra=1',original);
+ assert.equal((await h.status()).cached,assets.length-1,'query variant cannot satisfy exact asset');
+ cache.set(asset,original);h.state.qualifiedKeys.add(asset);
+ const qualifiedBefore=h.state.matchScans;assert.equal((await h.status()).cached,assets.length-1,'Vary-qualified key must not be counted');assert.equal(h.state.matchScans,qualifiedBefore+assets.length);
+ h.state.qualifiedKeys.delete(asset);h.state.unavailableKeys=true;const unavailableBefore=h.state.matchScans;
+ assert.equal((await h.status()).ready,true);assert.equal(h.state.matchScans,unavailableBefore+assets.length);
+ h.state.unavailableKeys=false;cache.delete(asset);h.state.online=false;
+ assert.equal((await h.status()).ready,false,'fresh inventory detects later eviction');assert.equal((await h.handle(root)).status,503);
+ h.state.online=true;assert.equal((await h.handle(root)).status,200);assert.equal((await h.status()).ready,true);
 })
