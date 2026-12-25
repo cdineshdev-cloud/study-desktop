@@ -75,6 +75,29 @@ body{line-height:1.7;-webkit-font-smoothing:antialiased;text-rendering:optimizeL
 .read-content pre{border-radius:14px;padding:14px 18px}
 .read-content figure img{border-radius:10px}
 @media(max-width:679px){.reader-max{padding:max(8px,env(safe-area-inset-top)) 14px 8px}.reader-heading{gap:8px}.reader-title h1{font-size:14px;white-space:nowrap;display:block}.reader-main{padding:16px 14px 64px}.reader-tabs{gap:8px;padding:0}.reader-tab{min-height:48px;height:48px;padding:0;border-radius:16px}.tab-label,.tab-count{display:none}.reader-controls{gap:6px;max-width:100%}.reader-segment button{min-height:44px;min-width:44px;padding:4px 6px}.reader-filter{flex:1 1 100%}#reader-file-pills button{min-height:44px}.reading-state{min-height:20px}.reader-cards{grid-template-columns:minmax(0,1fr);gap:16px}.read-card{border-radius:16px;padding:18px 16px}.reader-search{padding:0 14px}.reader-title h1{min-width:0}}
+/* Keep the five labeled tablet tabs within their own hit regions at the
+   icon-to-label breakpoint. Large real counts can wrap within a row-sized
+   button rather than clipping the label or leaking across neighboring tabs. */
+@media(min-width:680px) and (max-width:767px){
+ .reader-tab{height:auto;min-height:46px;flex-wrap:wrap;align-content:center;gap:0 2px;padding:1px}
+ .reader-tab svg{width:18px;height:18px}
+ .reader-tab .tab-label,.reader-tab .tab-count{flex:none;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+}
+/* Known default bright highlights need dark ink in every reader palette.
+   Match only unstyled marks and the serializer’s exact default toolbar
+   value; arbitrary authored highlight/text colors remain unchanged. */
+.read-content mark:is(:not([style]),[style="color:inherit;background-color:rgb(255, 240, 144)" i],[style="color:inherit;background-color:rgb(255,240,144)" i],[style="color:inherit;background-color:#fff090" i]){color:var(--reader-default-mark-ink,#1d1d1f)!important}
+.read-content a[href] mark:is(:not([style]),[style="color:inherit;background-color:rgb(255, 240, 144)" i],[style="color:inherit;background-color:rgb(255,240,144)" i],[style="color:inherit;background-color:#fff090" i]),
+.read-content mark:is(:not([style]),[style="color:inherit;background-color:rgb(255, 240, 144)" i],[style="color:inherit;background-color:rgb(255,240,144)" i],[style="color:inherit;background-color:#fff090" i]) a[href]{color:var(--reader-default-mark-link,#0066cc)!important}
+@media(forced-colors:active){:root{--reader-default-mark-ink:CanvasText;--reader-default-mark-link:LinkText}}
+/* Tablet/convertible touch, not viewport width, determines standalone UI
+   target size. Keep desktop compact and authored inline links untouched. */
+@media(pointer:coarse){
+ .reader-segment button,#reader-file-pills button{min-width:44px;min-height:44px}
+ .library-map summary{min-height:44px;padding-block:8px}
+ .library-map li{white-space:normal;overflow:visible;overflow-wrap:anywhere}
+ .library-map a[data-target-file]{display:inline-flex;align-items:center;min-width:44px;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere;vertical-align:middle}
+}
 @media print{.reader-nav,.reader-header{display:none!important}.reader-main{padding:0;max-width:none}.reader-cards{display:block!important;max-width:none!important}.read-card{box-shadow:none;border-radius:0;padding:0 0 12pt}.reader-file-heading{break-after:avoid}}
 /* The standalone Notes reader echoes the editorial book/card layout while
    preserving keyboard navigation, its theme selector and offline controls. */
@@ -89,7 +112,7 @@ html[data-notes-mode] .notes-html-badge{font-size:.72em;font-weight:700;border-r
 html[data-notes-mode] .notes-html-toc ol{padding-inline-start:1.6em;margin:.5em 0 0}
 html[data-notes-mode] .notes-html-toc li{padding:.3em 0;border-bottom:1px solid var(--line)}
 html[data-notes-mode] .notes-html-toc li:last-child{border-bottom:0}
-html[data-notes-mode] .notes-html-toc li span{float:right;color:var(--muted);font-size:.78em;margin-inline-start:8px}
+html[data-notes-mode] .notes-html-toc li > span{float:right;color:var(--muted);font-size:.78em;margin-inline-start:8px}
 html[data-notes-mode] .read-content .note-export-diagram{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--soft)}
 html[data-notes-mode] .read-content .linked-paper{border-radius:13px;border-inline-start-width:1px}
 html[data-notes-mode] .read-content .note-export-body>pre{background:#101b2b;color:#f5f7fb;border-color:#101b2b;border-radius:10px}

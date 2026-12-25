@@ -66,3 +66,37 @@ The exact normal application source (not diagnostic import code) using the fixed
 Final UI candidate (source development `d7dc5cb2f8d44946e1075de8d833c20f8e473cde`): [standard CI](https://github.com/cdineshdev-cloud/study-desktop/actions/runs/51106735674) 31/31 suites plus actual Chromium desktop/mobile-emulation and asymmetric landscape safe-area gate passed; exact same-name upload dedup preserved independent references and binary WebP. [Final 14-width matrix](https://github.com/cdineshdev-cloud/study-desktop/actions/runs/51106826884) and [actual Firefox/WebKit image and offline matrix](https://github.com/cdineshdev-cloud/study-desktop/actions/runs/51106826755) passed, including exact original retention when optimizer was deliberately unavailable. Latest [hard random PNG benchmark](https://github.com/cdineshdev-cloud/study-desktop/actions/runs/51106913512) again restored all record fields and 1,000 exact hashes and the same archive bytes: export14.44s, usable restore17.39s on Intel Xeon Platinum 8573C (runner differs from earlier samples). The fallback 10s export budget is not consistently achieved; integrity is prioritized, and direct file writing where supported avoids an additional browser copy. Real phone measurement remains required.
 
 Final candidate representative 1,000-image continuous [acceptance run](https://github.com/cdineshdev-cloud/study-desktop/actions/runs/51106913514) PASS on actual Chromium, original logical150,319,947→95,404,530 bytes (36.5324% smaller), 900/1,000 images optimized and 100 safe originals retained. Export 1.760s, full usable import 5.877s. All 1,000 stored image hashes, 6,121 record fields/relationships, decoded sample equality and previous library retention passed. Earlier failure remains recorded; the production fixed serial/direct Blob policy passed independently without diagnostic overrides. Neither test represents physical-device performance; the full 1 crore editable desktop remains a long-term scaling target.
+
+## Actual 5,100-note Spotlight benchmark (25 December 2026)
+
+The opt-in [native benchmark](../tests/benchmark/search-worker-native.mjs) used the real Study Desktop build in a disposable local Chromium context: 5,100 synthetic Tamil/English notes plus two folders, 7,150,291 UTF-16 body units, mixed short/medium/long HTML, and a hidden (trashed-folder) record. An entity-containing subset deliberately exercises the optional body index's uncovered-record path. Synthetic IDB seeding (477.3 ms) is separate from the timings; no CRUD, image, personal-library or production-network performance is implied.
+
+Exact tested shell: `study-desktop-shell-6f2ce1632bfe7e0a223e9a51`; SW SHA-256 `e3f84c011ab8e9d0960ce9171adaae0d906441bd1b8694314c3e9c26c0bcb9fe`. The original local JSON report SHA-256 is `9ecda1fa17c9e7371e81ef3f63d506b0b412f71c275b54df438821620550f1a5` (its local path fields are environment-specific).
+
+| Actual UI measurement (five samples each) | Cold durable search, median / p95 | Naturally warm optional worker, median / p95 |
+|---|---:|---:|
+| First result | 147.1 / 150.0 ms | 37.9 / 40.5 ms |
+| Complete six-result query | 675.5 / 774.0 ms | 37.9 / 40.5 ms |
+
+Each cold sample reloaded offline and made 79 durable IDB key-page requests, with no body-worker query. The browser reported 8 GiB device memory and nine logical cores; the worker became available through the normal idle/capability gate, not a forced test flag. Its measured build took 1,019.2 ms after dispatch, with all 5,102 records, 6,356 posting buckets, an estimated 1,187,478 retained bytes and 51 uncovered rows. Each warm sample received 57–58 candidate IDs and performed zero durable key-page scans; all six expected result IDs matched and the hidden record remained excluded. The median complete time was 94.4% lower **between these two existing search paths on this fixture**, not a before/after code optimization or universal speed guarantee.
+
+Other actual checks: the broad query returned a null worker candidate result and fell back to exactly 100+100 non-overlapping committed rows (141.7 ms first page); a two-character absent query bypassed the worker and scanned all pages (702.2 ms); a started durable search was superseded, then only the six new expected results appeared. There were no observed page errors or off-origin requests; the committed record count remained 5,102. Cold populated offline startup measured 979–1,071 ms (median 1,004.8 ms, including a 100 ms observation settle).
+
+Renderer V8 used-heap samples were approximately 25.6–123.7 MB across cold reloads and 105.7–112.9 MB across warm queries. These are samples without forced garbage collection, not a leak diagnosis, process RSS, exact peak, or worker heap; retained worker bytes above are the app's estimate. No sampled Long Task exceeded 50 ms during measured query windows. With only five values, nearest-rank p95 is simply the observed maximum. This is one local Linux Chromium environment, not physical Android/iOS, other browsers or an application capacity guarantee.
+
+Reproduce one size at a time from the repository root, with installed browser tooling and a disposable runner:
+
+```sh
+npm run build
+STUDY_SEARCH_BENCH_ALLOW=YES \
+STUDY_SEARCH_BENCH_ROWS=5100 \
+STUDY_SEARCH_BENCH_REPORT=search-worker-5100.json \
+STUDY_PLAYWRIGHT_MODULE="$PWD/qa/browser/node_modules/playwright" \
+node tests/benchmark/search-worker-native.mjs dist
+```
+
+The launch guard requires at least 3 GiB available RAM for 5,100 notes, 5 GiB for 10,000, 1.5 GiB free temporary space, 96 MiB free origin quota, and bounded synthetic seeding/runtime checks. Use only an isolated profile; do not run simultaneous heavy jobs. The optional 10,000-note run and a separate 100-image backup run were deferred under the available-resource guards. They are not part of this result, and no default heavyweight CI step is required.
+
+### Future full-map hypothesis (not implemented or measured)
+
+Production startup still hydrates every canonical entry into synchronous maps in batches of 128 rows (see `hydratePages` and `initialize` in `src/storage/store.ts`). The worker accelerates selective body queries but does not remove that resident map. An inexpensive next experiment is to hold record count constant while varying rich-text body size, initially at 1,000 notes and then the guarded 5,100 size; separately measure cold offline readiness, renderer heap/backing-storage samples, long tasks, and exact existing editor/relationship/search behavior. A fixed row-count fetch can deserialize a larger batch when bodies are large. Compare its actual transient allocation and latency against a conservative adaptive/chunked entry-read prototype in isolation, retaining identical canonical rows and safety fences. A smaller batch may trade memory for more IndexedDB round trips; an individual oversized record remains a distinct constraint. Do not change persisted schema, create an unapproved derived store, or claim bounded total resident memory while all full rows remain in the maps. Evidence is required before any architectural migration.

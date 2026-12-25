@@ -13,6 +13,13 @@ const MAX_NODES=1_200_000,MAX_DEPTH=180,MAX_DATA_IMAGE_CHARS=35_000_000,MAX_SVG_
 export const htmlEscape=(value:string)=>value.replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]!))
 const attr=(key:string,value:string)=>' '+key+'="'+htmlEscape(value)+'"'
 const escapeText=(value:string)=>htmlEscape(value)
+// Script metadata is added only to generated reader text, not the saved
+// document. Keep all characters, internal spaces and joiners byte-for-byte
+// through HTML escaping; never infer a language from Latin/Tanglish.
+const TAMIL_SCRIPT=/\p{Script=Tamil}/u
+const TAMIL_CLUSTER=/^[\p{Script=Tamil}\p{Mark}\u200C\u200D]+$/u
+const tamilGraphemes=typeof Intl.Segmenter==='function'?new Intl.Segmenter(undefined,{granularity:'grapheme'}):undefined
+
 function safeUrl(value:string){
  if(!value||value.length>4096||/[\u0000-\u001f\u007f]/.test(value))return ''
  try{const u=new URL(value);if(u.username||u.password)return '';return safePdfLinkUrl(value)}catch{return ''}
@@ -61,6 +68,28 @@ function safeSvg(source:string,fonts:string){
 export class StudyHtmlSerializer{
  private nodes=0;private length=0;private media=0;private readonly svgCache=new Map<string,string>();private readonly validated=new Set<string>()
  constructor(private readonly svgFonts=''){}
+ /** Visible prose/title text only. Generated span nodes share the existing
+  * document structure bound, including deliberately alternating scripts. */
+ languageText(value:string):string{
+  // Older engines without grapheme segmentation still export exact text.
+  // Never risk splitting an authored combining sequence just to annotate it.
+  if(!tamilGraphemes||!TAMIL_SCRIPT.test(value))return escapeText(value)
+  const parts:string[]=[];let written=0,start=-1,end=0
+  const flush=()=>{
+   if(start<0)return
+   if((this.nodes+=3)>MAX_NODES)throw Error('HTML export document exceeds safe structure limits.')
+   parts.push(escapeText(value.slice(written,start)),'<span lang="ta">'+escapeText(value.slice(start,end))+'</span>')
+   written=end;start=-1
+  }
+  for(const {segment,index} of tamilGraphemes.segment(value)){
+   if(TAMIL_SCRIPT.test(segment)&&TAMIL_CLUSTER.test(segment)){
+    if(start<0)start=index
+    end=index+segment.length
+   }else if(start<0||!/^\s+$/u.test(segment)||/[\r\n]/u.test(segment))flush()
+  }
+  flush();parts.push(escapeText(value.slice(written)));return parts.join('')
+ }
+
  private resolveSource(el:HTMLElement){
   const raw=el.dataset.exportSource??el.getAttribute('src')??''
   // Never load a network resource; unsupported referenced images cause a
@@ -80,13 +109,14 @@ export class StudyHtmlSerializer{
    try{image.src=value;await Promise.race([image.decode(),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('Local HTML export image decode timed out.')),10000)})]);check();assertDecodedExportImage(image,expected);this.validated.add(value)}catch(error){check();throw Error('A saved local image could not be decoded for HTML export. Restore it first; nothing was downloaded.',{cause:error})}finally{if(timer)clearTimeout(timer);image.removeAttribute('src')}
   }
  }
- private node(node:Node,depth:number):string{
+ private node(node:Node,depth:number,literal=false):string{
   if(++this.nodes>MAX_NODES||depth>MAX_DEPTH)throw Error('HTML export document exceeds safe structure limits.')
-  if(node.nodeType===Node.TEXT_NODE)return escapeText(node.nodeValue??'')
+  if(node.nodeType===Node.TEXT_NODE)return literal?escapeText(node.nodeValue??''):this.languageText(node.nodeValue??'')
   if(node.nodeType!==Node.ELEMENT_NODE)return ''
   const el=node as HTMLElement,tag=el.localName.toLowerCase()
   if(el.namespaceURI!=='http://www.w3.org/1999/xhtml'||DROP.has(tag))return ''
-  const children=()=>Array.from(el.childNodes,child=>this.node(child,depth+1)).join('')
+  const childLiteral=literal||['pre','code','kbd','samp'].includes(tag)||el.classList.contains('flow-export-code')
+  const children=()=>Array.from(el.childNodes,child=>this.node(child,depth+1,childLiteral)).join('')
   if(!TAGS.has(tag))return children()
   if(tag==='input')return el.getAttribute('type')==='checkbox'?'<span class="read-check" role="img" aria-label="'+((el as HTMLInputElement).checked||el.hasAttribute('checked')?'Checked':'Unchecked')+'">'+((el as HTMLInputElement).checked||el.hasAttribute('checked')?'☑':'☐')+'</span>':''
   let attributes='';const classes=Array.from(el.classList).filter(c=>CLASSES.has(c));if(classes.length)attributes+=attr('class',classes.join(' '))
