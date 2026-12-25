@@ -2123,8 +2123,11 @@ body:has(#toast:not([hidden])) #root:has(.window.active:not([hidden])) .dynamic-
 .finder-shortcuts dd{color:var(--sub)}
 .finder-shortcuts kbd{display:inline-block;background:var(--soft);color:var(--ink);border:1px solid var(--edge);border-radius:5px;padding:2px 4px;font:inherit;font-size:.74rem;line-height:1.1}
 /* The six system applications share one safe-area-aware desktop row.
-   Grid files retain their existing saved slots and scroll clearance. */
-.desktop-system-shortcuts{position:fixed;z-index:3;left:calc(10px + var(--safe-left));bottom:calc(10px + var(--safe-bottom));width:min(522px,calc(100vw - 20px - var(--safe-left) - var(--safe-right)));display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
+   Grid files retain their existing saved slots and scroll clearance.
+   On narrow non-mobile desktops keep useful room for the Dock; never
+   shrink the six cells below their 44px hit areas plus five gaps. */
+:root{--desktop-system-strip-width:min(522px,max(284px,calc(100vw - 220px - var(--safe-left) - var(--safe-right))))}
+.desktop-system-shortcuts{position:fixed;z-index:3;left:calc(10px + var(--safe-left));bottom:calc(10px + var(--safe-bottom));width:var(--desktop-system-strip-width);display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
 #desktop .desktop-system-shortcuts>button{min-width:44px;min-height:66px;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:3px;border:0;border-radius:9px;padding:4px;background:transparent;color:white;font-size:.75rem;font-weight:600;line-height:1.1;text-shadow:0 1px 4px #000,0 0 7px #00112b9a;touch-action:manipulation;text-align:center;overflow-wrap:normal}
 #desktop .desktop-system-shortcuts .desktop-flowchart-shortcut-label{white-space:nowrap}
 #desktop .desktop-system-shortcuts>button:hover,#desktop .desktop-system-shortcuts>button:focus-visible{background:#1c324780}
@@ -3788,12 +3791,12 @@ dialog.app-group-popover{width:min(430px,calc(100vw - 24px - var(--safe-left) - 
 #dock-shell:not(.mobile-dock) #dock .dock-window.min:after{
  background:transparent;border:1px solid var(--sub)
 }
-/* Avoid covering the five fixed system shortcuts. Keep centered whenever
-   possible; shift only the portion required for actual Dock width. A wide
-   open-window list scrolls inside the remaining safe desktop width. */
+/* Avoid covering the six fixed system shortcuts. Share the actual row
+   width with the Dock instead of relying on the old five-icon constants.
+   Keep centered when possible and scroll long window lists safely. */
 #dock-shell:not(.mobile-dock):has(>#dock:not([hidden])){
- max-width:calc(100% - 461px - var(--safe-left) - var(--safe-right));
- transform:translateX(max(-50%,calc(453px - 50vw + (var(--safe-left) + var(--safe-right)) / 2)))
+ max-width:calc(100% - var(--desktop-system-strip-width) - 26px - var(--safe-left) - var(--safe-right));
+ transform:translateX(max(-50%,calc(var(--desktop-system-strip-width) + 18px - 50vw + (var(--safe-left) + var(--safe-right)) / 2)))
 }
 
 
@@ -3958,9 +3961,9 @@ dialog.app-group-popover{width:min(430px,calc(100vw - 24px - var(--safe-left) - 
    target and active/expanded status rendering are unchanged. */
 .dynamic-island.idle:not(.expanded) .island-pill:has(>.island-idle-cat){padding-block:2px}
 .dynamic-island.idle:not(.expanded) .island-pill>.island-idle-cat{
- width:40px;height:28px;max-width:100%;max-height:28px;min-width:0;flex:0 1 40px;
- color:#fff4e5;color:color-mix(in srgb,#fff4e5 92%,var(--island-focus));
- --island-cat-pupil:#252932;pointer-events:none;
+ width:64px;height:20px;max-width:100%;max-height:20px;min-width:0;flex:0 1 64px;
+ color:var(--island-ink);color:color-mix(in srgb,var(--island-focus) 65%,var(--island-ink));
+ --island-cat-pupil:var(--island-surface);pointer-events:none;
 }
 .island-idle-cat[data-motion=running] .island-cat-pupil{transition:transform .17s ease-out}
 /* The first small glance is visible immediately; soft paired blinks do
@@ -3974,7 +3977,7 @@ dialog.app-group-popover{width:min(430px,calc(100vw - 24px - var(--safe-left) - 
 .reduce-motion .island-idle-cat :is(.island-cat-pupil-motion,.island-cat-blink-eye){animation:none!important}
 @media(prefers-reduced-motion:reduce){.island-idle-cat .island-cat-pupil{transition:none!important}.island-idle-cat :is(.island-cat-pupil-motion,.island-cat-blink-eye){animation:none!important}}
 @media(max-width:650px),(max-height:480px) and (pointer:coarse){
- .dynamic-island.idle:not(.expanded) .island-pill>.island-idle-cat{height:28px;max-height:28px}
+ .dynamic-island.idle:not(.expanded) .island-pill>.island-idle-cat{height:22px;max-height:22px;color:#d8f1ff;--island-cat-pupil:#111113}
 }
 .dynamic-island .island-panel .island-idle-toggle{
  display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;min-height:44px;
@@ -4081,3 +4084,9 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
 .pod-system-window:not([data-connected="true"]) iframe{visibility:hidden;pointer-events:none}
 :root[data-theme="Bubble Glass" i] .desktop-pod-art{--bubble-glyph:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M4 14v-3a8 8 0 0 1 16 0v3'/%3E%3Crect x='3' y='13' width='5' height='7' rx='2' fill='black'/%3E%3Crect x='16' y='13' width='5' height='7' rx='2' fill='black'/%3E%3C/svg%3E")}
 @media(max-width:420px){#desktop .desktop-system-shortcuts>button{font-size:.60rem}}
+/* Six equal system shortcuts still need their full labels on the smallest
+   phones. Recover the outer/gap space, rather than shrinking text or art. */
+@media(max-width:350px){
+ .desktop-system-shortcuts{left:calc(2px + var(--safe-left));width:calc(100vw - 4px - var(--safe-left) - var(--safe-right));gap:1px}
+ #desktop .desktop-system-shortcuts>button{padding-inline:0}
+}

@@ -8,7 +8,7 @@ type FaceSpec={expression:string;duration:number;eyes:readonly [EyeSpec,EyeSpec]
 const eyeSpec=(shape:EyeShape='almond',x=0,y=0,rx=3.1,ry=4.8):EyeSpec=>({shape,x,y,rx,ry})
 const both=(shape:EyeShape='almond',x=0,y=0,rx=3.1,ry=4.8)=>[eyeSpec(shape,x,y,rx,ry),eyeSpec(shape,x,y,rx,ry)] as const
 const lips={
- neutral:'M27 16 Q30 22 34 17 Q38 22 41 16',
+ neutral:'M31 16 Q34 20 37 16',
  smile:'M28 16 Q34 23 40 16',
  slight:'M30 17 Q34 20 38 17',
  flat:'M31 18 L37 18',
@@ -53,16 +53,16 @@ const sequence=[
 type Expression=typeof sequence[number]['expression']
 const eyePath=(shape:EyeShape,side:'left'|'right')=>{
  switch(shape){
-  case 'wide':return 'M-7 0 C-7 -11 7 -11 7 0 C7 9 -7 9 -7 0Z'
-  case 'round':return 'M-8 0 C-8 -11 8 -11 8 0 C8 11 -8 11 -8 0Z'
-  case 'half':return 'M-8 -1 Q0 -4 8 -1 Q6 7 0 7 Q-6 7 -8 -1Z'
-  case 'narrow':return 'M-8 -2 Q0 0 8 -2 Q6 5 0 5 Q-6 5 -8 -2Z'
-  case 'glare':return side==='left'?'M-8 -3 Q0 -1 8 1 Q6 7 0 7 Q-6 7 -8 -3Z':'M-8 1 Q0 -1 8 -3 Q6 7 0 7 Q-6 7 -8 1Z'
-  case 'sad':return side==='left'?'M-8 1 Q0 -1 8 -3 Q6 7 0 7 Q-6 7 -8 1Z':'M-8 -3 Q0 -1 8 1 Q6 7 0 7 Q-6 7 -8 -3Z'
+  case 'wide':return 'M-11 0 Q-8 -8.5 0 -8.5 Q8 -8.5 11 0 Q8 7 0 7 Q-8 7 -11 0Z'
+  case 'round':return 'M-9 0 C-9 -11 9 -11 9 0 C9 10 -9 10 -9 0Z'
+  case 'half':return 'M-11 -1 Q0 -3 11 -1 Q8 6 0 6 Q-8 6 -11 -1Z'
+  case 'narrow':return 'M-11 -2 L11 -2 Q8 5 0 5 Q-8 5 -11 -2Z'
+  case 'glare':return side==='left'?'M-11 -4 L11 2 Q7 7 0 7 Q-8 6 -11 -4Z':'M-11 2 L11 -4 Q8 6 0 7 Q-7 7 -11 2Z'
+  case 'sad':return side==='left'?'M-11 2 L11 -4 Q7 7 0 7 Q-8 6 -11 2Z':'M-11 -4 L11 2 Q8 6 0 7 Q-7 7 -11 -4Z'
   case 'smile':return 'M-10 2 Q0 -8 10 2'
   case 'rest':return 'M-10 0 Q0 3 10 0'
   case 'closed':return 'M-10 0 L10 0'
-  default:return 'M-6.5 0 C-6.5 -9 6.5 -9 6.5 0 C6.5 9 -6.5 9 -6.5 0Z'
+  default:return 'M-11 0 Q-8 -7 0 -7 Q8 -7 11 0 Q8 6 0 6 Q-8 6 -11 0Z'
  }
 }
 const closed=(shape:EyeShape)=>shape==='smile'||shape==='rest'||shape==='closed'
@@ -105,33 +105,31 @@ export const IslandIdleFace=memo(function IslandIdleFace({explicitMotion=false}:
   return()=>{stopped=true;clear();observer.disconnect();unsubscribeActivity();document.removeEventListener('visibilitychange',sync);if(reduced?.removeEventListener)reduced.removeEventListener('change',sync);else reduced?.removeListener?.(sync)}
  },[explicitMotion])
  const face:FaceSpec=sequence.find(item=>item.expression===expression)??sequence[0]
- const eye=(side:'left'|'right',x:number,spec:EyeSpec,brow?:string)=><g key={side} transform={'translate('+x+' 18)'}>
-  {brow&&<path d={brow} transform="translate(0 -1.2) scale(.42)" fill="none" stroke="var(--island-cat-pupil)" strokeWidth="2.6" strokeLinecap="round"/>}
-  {closed(spec.shape)?<path d={eyePath(spec.shape,side)} transform="scale(.4)" fill="none" stroke="var(--island-cat-pupil)" strokeWidth={spec.shape==='closed'?3:3.5} strokeLinecap="round"/>:<g className="island-cat-blink-eye">
-   <g className="island-cat-pupil" style={{transform:'translate('+(spec.x*.5)+'px, '+(spec.y*.5)+'px)'}}>
-    <g className="island-cat-pupil-motion"><g transform={'scale('+(.44*(.82+spec.rx/17))+' '+(.44*(.72+spec.ry/16))+')'}>
-     <path d={eyePath(spec.shape,side)} fill="var(--island-cat-pupil)"/>
-     <circle cx="-2.2" cy="-2.7" r="1.5" fill="currentColor"/>
-    </g></g>
+ // Restore the earlier original minimalist eye/face artwork. Keep the
+ // current local CSS glance/blink groups and the current safe scheduler.
+ const eye=(side:'left'|'right',x:number,spec:EyeSpec,brow?:string)=><g key={side} transform={'translate('+x+' 9)'}>
+  {brow&&<path d={brow} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>}
+  {closed(spec.shape)?<path d={eyePath(spec.shape,side)} fill="none" stroke="currentColor" strokeWidth={spec.shape==='closed'?2.1:2.6} strokeLinecap="round"/>:<g className="island-cat-blink-eye">
+   <path data-cat-part="eye" d={eyePath(spec.shape,side)} fill="currentColor"/>
+   <g className="island-cat-pupil" style={{transform:'translate('+spec.x+'px, '+spec.y+'px)'}}>
+    <g className="island-cat-pupil-motion">
+     <ellipse data-cat-part="pupil" cx="0" cy="0" rx={spec.rx} ry={spec.ry} fill="var(--island-cat-pupil)"/>
+     <circle cx="-.85" cy={-spec.ry*.42} r=".75" fill="currentColor"/>
+    </g>
    </g>
   </g>}
  </g>
- return <svg className="island-idle-cat" viewBox="0 0 48 36" aria-hidden="true" focusable="false" data-expression={expression} data-motion={animated?'running':'paused'}>
-  {/* One friendly, full cat silhouette; warm round cheeks, upright ears,
-      little nose and whiskers. Expressions stay inside its face. */}
-  <path d="M8.5 14.5 6.8 5 Q6.3 1.7 9.3 3.2 L17 9.5 Q24 7.4 31 9.5 L38.7 3.2 Q41.7 1.7 41.2 5 L39.5 14.5 Q43 21.5 38.8 27.8 Q34.5 34.2 24 34.2 Q13.5 34.2 9.2 27.8 Q5 21.5 8.5 14.5Z" fill="currentColor" stroke="var(--island-cat-pupil)" strokeWidth="1.55" strokeLinejoin="round"/>
-  <path d="M10.5 6.4 14.7 10.6 10.9 12.6Z M37.5 6.4 33.3 10.6 37.1 12.6Z" fill="var(--island-cat-pupil)" opacity=".28"/>
-  {eye('left',16,face.eyes[0],face.brows?.[0])}{eye('right',32,face.eyes[1],face.brows?.[1])}
-  <path d="M21.8 21.5 Q24 20.4 26.2 21.5 L24.5 23.5 Q24 24 23.5 23.5Z" fill="var(--island-cat-pupil)"/>
-  <path d={face.mouth} transform="translate(24 26) scale(.47) translate(-34 -18)" fill={face.filled?'var(--island-cat-pupil)':'none'} stroke="var(--island-cat-pupil)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/>
-  <path d="M2.5 22 9.2 23 M2.5 26 9.8 25.5 M45.5 22 38.8 23 M45.5 26 38.2 25.5" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"/>
-  <path d="M2.5 22 13.1 23.7 M2.5 26 13.1 25 M45.5 22 34.9 23.7 M45.5 26 34.9 25" fill="none" stroke="var(--island-cat-pupil)" strokeWidth="1.5" strokeLinecap="round"/>
-  <g style={{color:'var(--island-cat-pupil)'}} transform="translate(24 19) scale(.52) translate(-34 -9)">
-   {face.detail==='cheeks'&&<g fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" opacity=".65"><path d="M8 16 L11 16 M57 16 L60 16"/></g>}
-   {face.detail==='blush'&&<g fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" opacity=".85"><path d="M7 17 L9 14 M11 17 L13 14 M55 17 L57 14 M59 17 L61 14"/></g>}
-   {face.detail==='sparkles'&&<path d="M3 3 L4 5 L6 6 L4 7 L3 9 L2 7 L0 6 L2 5Z M65 3 L66 5 L68 6 L66 7 L65 9 L64 7 L62 6 L64 5Z" fill="currentColor" opacity=".75"/>}
-   {face.detail==='thought'&&<g fill="currentColor" opacity=".8"><circle cx="61" cy="3" r="1.3"/><circle cx="65" cy="1.6" r=".8"/></g>}
-   {face.detail==='tongue'&&<path d="M35 20 Q35 24 38 22 Q40 21 38 20Z" fill="currentColor"/>}
-  </g>
+ return <svg className="island-idle-cat" viewBox="0 0 68 24" aria-hidden="true" focusable="false" data-expression={expression} data-motion={animated?'running':'paused'} data-artwork="minimal-face-side-hair">
+  {eye('left',18,face.eyes[0],face.brows?.[0])}{eye('right',50,face.eyes[1],face.brows?.[1])}
+  <path data-cat-part="mouth" d={face.mouth} fill={face.filled?'currentColor':'none'} stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"/>
+  {/* Only the requested two simple side hair strokes per cheek; no filled
+      head, ears, nose or double-stroked whisker outlines. */}
+  <path data-cat-part="side-hair" data-side="left" d="M1 15.5 L6.5 17 M1 19.5 L6.5 18.5" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round"/>
+  <path data-cat-part="side-hair" data-side="right" d="M67 15.5 L61.5 17 M67 19.5 L61.5 18.5" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round"/>
+  {face.detail==='cheeks'&&<g fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" opacity=".65"><path d="M8 16 L11 16 M57 16 L60 16"/></g>}
+  {face.detail==='blush'&&<g fill="none" stroke="currentColor" strokeWidth="1.05" strokeLinecap="round" opacity=".85"><path d="M7 17 L9 14 M11 17 L13 14 M55 17 L57 14 M59 17 L61 14"/></g>}
+  {face.detail==='sparkles'&&<path d="M3 3 L4 5 L6 6 L4 7 L3 9 L2 7 L0 6 L2 5Z M65 3 L66 5 L68 6 L66 7 L65 9 L64 7 L62 6 L64 5Z" fill="currentColor" opacity=".75"/>}
+  {face.detail==='thought'&&<g fill="currentColor" opacity=".8"><circle cx="61" cy="3" r="1.3"/><circle cx="65" cy="1.6" r=".8"/></g>}
+  {face.detail==='tongue'&&<path d="M35 18 Q35 23 38 21 Q40 20 38 18Z" fill="currentColor"/>}
  </svg>
 })

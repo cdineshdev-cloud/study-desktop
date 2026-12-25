@@ -30,11 +30,23 @@ try{
    const buttonRect=button.getBoundingClientRect()
    return {words,button:{x:buttonRect.x,y:buttonRect.y,width:buttonRect.width,height:buttonRect.height},accessible:button.getAttribute('aria-label')}
   })
+  console.log('SYSTEM_SHORTCUT_LABEL_GEOMETRY '+JSON.stringify({width,height,...labelGeometry}))
   assert.equal(labelGeometry.accessible,'Flowchart Documentation')
   if(!baseline){
    assert.deepEqual(labelGeometry.words.map(w=>w.text),['Flowchart','Docs'])
    assert.ok(labelGeometry.words.every(w=>w.rects.length===1&&w.rects[0].x>=labelGeometry.button.x&&w.rects[0].x+w.rects[0].width<=labelGeometry.button.x+labelGeometry.button.width),'System shortcut broken or overflowing label')
    assert.ok(labelGeometry.words[1].rects[0].y>labelGeometry.words[0].rects[0].y,'Expected deliberate two lines')
+   const strip=await desktop.locator('.desktop-system-shortcuts').evaluate(el=>{
+    const b=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,right:r.right,bottom:r.bottom}}
+    return {row:b(el),controls:[...el.querySelectorAll('button')].map(button=>{
+     const bounds=b(button),label=b(button.lastElementChild),hit=document.elementFromPoint(bounds.x+bounds.width/2,bounds.y+bounds.height/2)
+     return {name:button.getAttribute('aria-label'),bounds,label,hit:!!hit&&button.contains(hit)}
+    })}
+   })
+   console.log('SYSTEM_SHORTCUT_STRIP_GEOMETRY '+JSON.stringify({width,height,...strip}))
+   assert.equal(strip.controls.length,6)
+   assert.ok(strip.controls.every(c=>c.bounds.width>=44&&c.bounds.height>=44&&Math.abs(c.bounds.width-strip.controls[0].bounds.width)<.1&&c.label.x>=c.bounds.x-.5&&c.label.right<=c.bounds.right+.5&&c.hit),JSON.stringify(strip))
+   assert.ok(strip.row.x>=0&&strip.row.right<=width+.5,JSON.stringify(strip))
   }
   await snap(page,'desktop-'+width)
   if(touch)await setting.tap();else{await setting.focus();await setting.press('Enter')}

@@ -41,12 +41,25 @@ async function geometry(page){return page.locator('#dock-shell').evaluate(shell=
 })}
 try{
  browser=await chromium.launch({headless:true})
- for(const width of [1024,1366,1920,320,390]){
+ for(const width of [1024,1366,1920,320,390,651,820]){
   const touch=width<=390;context=await browser.newContext({viewport:{width,height:width===320?640:900},isMobile:touch,hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'allow'})
   const page=await context.newPage();page.setDefaultTimeout(45000);const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(url);await ready(page)
   let win=await createFolder(page,'Alpha',touch);await create(page,win,'Terms File (.terms)','Same long தமிழ் file name for truncation');win=await named(page,'Same long தமிழ் file name for truncation.terms');await showDesk(page)
   win=await createFolder(page,'Beta',touch);await create(page,win,'Terms File (.terms)','Same long தமிழ் file name for truncation');win=await named(page,'Same long தமிழ் file name for truncation.terms');await showDesk(page)
   for(const n of (width===1024?['Study','Coursework','Reading','Projects','Long title தமிழ் sample for Dock recognition','Practice','Review','Timeline']:['Practice','Review'])){win=await createFolder(page,n,touch);await showDesk(page)}
+  if(width===651||width===820){
+   // Actual show-desktop hit proof at the non-mobile boundary. The six
+   // shortcut labels must remain contained and a usable Dock lane remains.
+   await reveal(page);const shortcuts=await page.locator('.desktop-system-shortcuts').evaluate(strip=>{
+    const box=e=>{const r=e.getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom}}
+    const dock=box(document.querySelector('#dock-shell')),row=box(strip),buttons=[...strip.querySelectorAll('button')].map(b=>{const bounds=box(b),label=box(b.lastElementChild),hit=document.elementFromPoint(bounds.x+bounds.w/2,bounds.y+bounds.h/2);return{name:b.getAttribute('aria-label'),bounds,label,hit:!!hit&&b.contains(hit)}})
+    return {row,dock,buttons,visibleDockWidth:document.querySelector('.dock-items').clientWidth}
+   })
+   assert.deepEqual(shortcuts.buttons.map(b=>b.name),['Trash','Settings','Shortcuts','Flowchart Documentation','Favourites','Pod'])
+   assert.ok(shortcuts.row.right<=shortcuts.dock.x-4&&shortcuts.visibleDockWidth>=120,JSON.stringify({width,shortcuts}))
+   assert.ok(shortcuts.buttons.every(b=>b.bounds.w>=44&&b.bounds.h>=44&&b.hit&&b.label.x>=b.bounds.x-.5&&b.label.right<=b.bounds.right+.5),JSON.stringify({width,shortcuts}))
+   console.log('SIX_SYSTEM_DOCK_NARROW_NATIVE '+JSON.stringify({width,shortcuts}))
+  }
   const betaDuplicate=btn(dock(page),'Show Same long தமிழ் file name for truncation.terms').nth(1)
   await betaDuplicate.scrollIntoViewIfNeeded();if(touch)await betaDuplicate.tap();else await betaDuplicate.click();win=await named(page,'Same long தமிழ் file name for truncation.terms');const before=await win.boundingBox()
   await reveal(page);const g=await geometry(page)
@@ -57,7 +70,7 @@ try{
   if(!touch){const visibleTip=page.locator('.dock-tooltip');if(await visibleTip.isVisible()){const t=await visibleTip.boundingBox(),i=await page.locator('.island-pill').boundingBox();assert.ok(t.x+t.width<=i.x||i.x+i.width<=t.x||t.y+t.height<=i.y||i.y+i.height<=t.y,JSON.stringify({tooltip:t,island:i}))}}
   await shot(page,'compact-dock-'+width);if(!touch){
    assert.equal(g.items.filter(i=>i.description.endsWith('Desktop / Alpha')).length,1);assert.equal(g.items.filter(i=>i.description.endsWith('Desktop / Beta')).length,1)
-   const overflow=width===1024;assert.equal(g.scroll>g.client,overflow,JSON.stringify({width,g}));if(overflow){const tail=dock(page).locator('.dock-window').last();await tail.focus();assert.ok(await tail.evaluate(el=>{const r=el.getBoundingClientRect(),b=el.closest('.dock-items').getBoundingClientRect();return r.left>=b.left-1&&r.right<=b.right+1}));await page.mouse.move(0,0)}
+   const overflow=width<=1024;assert.equal(g.scroll>g.client,overflow,JSON.stringify({width,g}));if(overflow){const tail=dock(page).locator('.dock-window').last();await tail.focus();assert.ok(await tail.evaluate(el=>{const r=el.getBoundingClientRect(),b=el.closest('.dock-items').getBoundingClientRect();return r.left>=b.left-1&&r.right<=b.right+1}));await page.mouse.move(0,0)}
    const first=btn(dock(page),'Show Same long தமிழ் file name for truncation.terms').first();await first.scrollIntoViewIfNeeded();await first.hover();const tip=page.locator('.dock-tooltip');await tip.waitFor();assert.match(await tip.innerText(),/Desktop \/ Alpha$/)
    await first.focus();await page.keyboard.press('Shift+F10');const menu=page.getByRole('menu',{name:'Window actions for Same long தமிழ் file name for truncation.terms'});await menu.waitFor();await menu.getByRole('menuitem',{name:'Restore window',exact:true}).click()
    await reveal(page);await first.scrollIntoViewIfNeeded();await first.focus()
