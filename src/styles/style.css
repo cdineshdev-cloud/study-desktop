@@ -1457,6 +1457,19 @@ dialog[data-operation-dialog] .operation-dialog-header:has(.dialog-operation-isl
 @media(max-width:650px),(max-height:480px) and (pointer:coarse){
  #root:has(.window.active:not([hidden])) .dynamic-island{--island-bottom:calc(54px + var(--safe-bottom))}
 }
+/* The fullscreen landscape Notes window already leaves 64px of bottom
+   clearance for the mobile Dock (below its scrolling panel). Keep the
+   collapsed unsaved Island in that safe band, rather than covering the
+   rightmost More formatting control at the top of the editor. The centered
+   Dock gesture, expanded Island / Dock, and portrait stay unchanged. */
+@media (pointer:coarse) and (orientation:landscape) and (max-height:480px) and (min-width:651px){
+ :root:fullscreen #root:has(.window.active:not([hidden]) .notes-edit[data-unsaved=true]):has(>#dock-shell.mobile-dock>#dock[hidden]) .dynamic-island:not(.expanded){
+  --island-bottom:calc(8px + var(--safe-bottom))
+ }
+ :root:fullscreen #root:has(.window.active:not([hidden]) .notes-edit[data-unsaved=true]):has(>#dock-shell.mobile-dock>#dock[hidden]) .dynamic-island:not(.expanded) .island-pill{
+  max-width:min(176px,max(44px,calc((100vw - var(--safe-left) - var(--safe-right)) / 2 - 56px)))
+ }
+}
 /* A visible Dock may include its heading, labels, row and safe-area padding;
    clear its actual measured height, not a fixed estimate. The 8px gap is
    additional to the Dock's own 8px safe-bottom anchor. */
@@ -1661,6 +1674,18 @@ dialog.image-choice-dialog{width:min(460px,calc(100vw - 24px - var(--safe-left) 
 #toast{pointer-events:none}
 
 
+/* A populated floating Clipboard owns the right-middle edge in compact windows.
+   Keep normal Terms card controls in their existing DOM order on a compact
+   leading row beneath the full-width title, only while that handle exists.
+   Flashcards, other collections and the empty Clipboard layout are unchanged. */
+@media(max-width:650px),(max-height:480px) and (pointer:coarse){
+ :root:has(.study-clipboard:not(.clipboard-in-dialog)) .window.active:not([hidden]) .terms-view .term-card:not(.term-flash)>.term-card-head{
+  flex-direction:column;align-items:stretch;gap:2px
+ }
+ :root:has(.study-clipboard:not(.clipboard-in-dialog)) .window.active:not([hidden]) .terms-view .term-card:not(.term-flash)>.term-card-head>.term-card-actions{
+  align-self:flex-start;gap:4px
+ }
+}
 /* Session clipboard: floating side handle, never reserves editor/Dock space. */
 .study-clipboard{position:fixed;right:calc(5px + var(--safe-right));top:50%;transform:translateY(-50%);z-index:10002;display:flex;align-items:center;gap:4px;pointer-events:none}
 .study-clipboard.clipboard-in-dialog{position:absolute;right:5px;z-index:4}

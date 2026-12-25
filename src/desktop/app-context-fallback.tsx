@@ -144,8 +144,25 @@ export default function AppContextFallback(){
  const [request,setRequest]=useState<Request|null>(null),current=useRef<Request|null>(null),menu=useRef<HTMLDivElement>(null),shield=useRef<HTMLDivElement>(null),dismissArmed=useRef(false)
  const hold=useRef<{id:number,x:number,y:number,timer:number}|null>(null),trailing=useRef(0)
  const clearHold=()=>{if(hold.current){window.clearTimeout(hold.current.timer);hold.current=null}}
- const close=(restore:boolean)=>{const old=current.current;current.current=null;setRequest(null);if(restore&&old)requestAnimationFrame(()=>{if(old.restore?.())return;if(old.anchor.isConnected&&!old.anchor.closest('[hidden],[inert]')){const target=old.anchor.closest<HTMLElement>('button,input,textarea,select,[tabindex],[contenteditable=true]')??old.anchor.closest('.window')?.querySelector<HTMLElement>(':scope > header')??old.anchor;target.focus({preventScroll:true})}})}
- const show=(next:Request)=>{dismissArmed.current=false;current.current=next;setRequest(next)}
+ // A dismissed menu owns only its own focus restoration. A later trusted
+ // gesture or menu must not be overwritten by a deferred old field/caret.
+ const focusGeneration=useRef(0),pendingRestore=useRef<{request:Request;previous:Element|null;generation:number}|null>(null)
+ const invalidateFocusRestore=()=>{focusGeneration.current++;pendingRestore.current=null}
+ const close=(restore:boolean)=>{const old=current.current;invalidateFocusRestore();pendingRestore.current=restore&&old?{request:old,previous:document.activeElement,generation:focusGeneration.current}:null;current.current=null;setRequest(null)}
+ const show=(next:Request)=>{invalidateFocusRestore();dismissArmed.current=false;current.current=next;setRequest(next)}
+ useLayoutEffect(()=>{
+  if(request)return
+  const pending=pendingRestore.current;pendingRestore.current=null
+  if(!pending||current.current||pending.generation!==focusGeneration.current)return
+  const active=document.activeElement,old=pending.request
+  // Removing the menu normally leaves focus at body. Do not steal a newer
+  // connected focus owner, even if it was set without a pointer event.
+  if(active&&active!==document.body&&active!==document.documentElement&&active!==pending.previous&&active.isConnected)return
+  if(!old.anchor.isConnected||old.anchor.closest('[hidden],[inert]'))return
+  if(old.restore?.())return
+  const target=old.anchor.closest<HTMLElement>('button,input,textarea,select,[tabindex],[contenteditable=true]')??old.anchor.closest('.window')?.querySelector<HTMLElement>(':scope > header')??old.anchor
+  target.focus({preventScroll:true})
+ },[request])
  const desktopContext=(target:HTMLElement,x:number,y:number)=>{
   if(target.closest('#desktop')&&!target.closest('button,input,textarea,select')&&(!target.closest('#files')||target===document.getElementById('files'))){
    const files=document.getElementById('files');if(files){files.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:x,clientY:y}));return true}
@@ -163,11 +180,12 @@ export default function AppContextFallback(){
   const clearReadHold=()=>{epoch++;readHold=undefined;if(readTimer){window.clearTimeout(readTimer);readTimer=0}}
   const trackPointer=(e:PointerEvent)=>{
    if(!e.isTrusted)return
+   invalidateFocusRestore()
    const control=e.pointerType==='touch'&&e.isPrimary!==false&&e.button===0&&e.target instanceof Element?e.target.closest(activationControl):null
    touchActivation=control?{id:e.pointerId,control,start:performance.now()}:undefined
   }
   const trackEnd=(e:PointerEvent)=>{if(touchActivation?.id===e.pointerId)touchActivation.end=performance.now()}
-  const trackKeyboard=()=>{touchActivation=undefined}
+  const trackKeyboard=(e:KeyboardEvent)=>{if(e.isTrusted)invalidateFocusRestore();touchActivation=undefined}
   const accidentalTouchContext=(e:MouseEvent,target:Element)=>{
    const touch=touchActivation,now=performance.now()
    // A stationary App Group long-press opens its own modal on pointerup.
