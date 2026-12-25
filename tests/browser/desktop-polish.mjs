@@ -62,7 +62,7 @@ async function verifyMobileShortcutDock(page){
  for(const [width,height] of [[390,844],[320,640],[844,390]]){
   await page.setViewportSize({width,height});await page.waitForFunction(({width,height})=>innerWidth===width&&innerHeight===height,{width,height});await dock.waitFor({state:'visible'})
   const expanded=await layout();assert.ok(expanded.row.bottom<=expanded.dock.y-4,'system shortcuts collide with expanded Dock '+JSON.stringify({width,height,expanded}))
-  assert.equal(await row.locator('button').count(),5)
+  assert.equal(await row.locator('button').count(),6)
   for(const icon of await row.locator('button').all())await reachable(icon)
   await btn(shell,'Hide open windows').tap();await dock.waitFor({state:'hidden'})
   const collapsed=await layout();assert.ok(collapsed.row.bottom<=collapsed.dock.y-4,'system shortcuts collide with collapsed handle')

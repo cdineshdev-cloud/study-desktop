@@ -1,6 +1,6 @@
 import {useId} from 'react'
 
-export type SystemAppKind='Settings'|'Trash'|'Shortcuts'|'Flowchart Documentation'|'Favourites'
+export type SystemAppKind='Settings'|'Trash'|'Shortcuts'|'Flowchart Documentation'|'Favourites'|'Pod'
 
 /** Original dimensional vector artwork, shared by desktop and Dock. */
 export default function SystemAppIcon({kind}:{kind:SystemAppKind}){
@@ -41,6 +41,12 @@ export default function SystemAppIcon({kind}:{kind:SystemAppKind}){
    <rect x="3" y="3" width="58" height="58" rx="14" fill="#293a5c" stroke="#90afd4"/>
    <path d="M11 34 28 21q4-3 8 0l17 13q4 3 0 7L36 54q-4 3-8 0L11 41q-4-4 0-7" fill={url('purple')} stroke="#afa7ff"/>
    <path d="M11 21 28 8q4-3 8 0l17 13q4 3 0 7L36 41q-4 3-8 0L11 28q-4-4 0-7" fill={url('coral')} stroke="#ffd4f4"/>
+  </>:kind==='Pod'?<>
+   <rect x="4" y="5" width="56" height="57" rx="14" fill="#572337" opacity=".25"/>
+   <rect x="3" y="2" width="58" height="58" rx="14" fill="#be1848" stroke="#ffe5ed" strokeWidth="1"/>
+   <path d="M15 34v-4a17 17 0 0 1 34 0v4" fill="none" stroke="#fff3f5" strokeWidth="5" strokeLinecap="round"/>
+   <rect x="12" y="31" width="12" height="17" rx="5" fill="#fff3f5"/><rect x="40" y="31" width="12" height="17" rx="5" fill="#fff3f5"/>
+   <path d="M11 16Q16 7 27 6" fill="none" stroke="#ffc3d4" strokeWidth="1.5" strokeLinecap="round"/>
   </>:kind==='Favourites'?<>
    <rect x="4" y="5" width="56" height="57" rx="14" fill="#1e3c65" opacity=".25"/>
    <rect x="3" y="2" width="58" height="58" rx="14" fill={url('book')} stroke="#b9eeff"/>
