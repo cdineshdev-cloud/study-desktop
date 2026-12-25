@@ -14,7 +14,7 @@ import StarterKit from '@tiptap/starter-kit'
 import Highlight from '@tiptap/extension-highlight'
 import {TextStyleKit} from '@tiptap/extension-text-style'
 import {TaskList,TaskItem} from '@tiptap/extension-list'
-import {CompactToolbar,compactMarks} from '../../shared/editor/compact-toolbar'
+import {CompactToolbar,compactMarks,selectedEditorColors} from '../../shared/editor/compact-toolbar'
 import {type Entry,type Asset,db,clean,get,kids,chain,norm,title,trashed,unsaved,toast,fresh,transfer,patch,markDraftPending,markDraftSaved,stickyLinkedNoteId,linkedNote,linkedStickyRows} from '../../storage/store'
 import {STICKY_LABEL,isSticky} from './sticky'
 import {OptionalStickyNoteLink} from './sticky-linked-picker'
@@ -67,14 +67,15 @@ function StickyPaperPreview({html}:{html:string}){
 }
 export function StickyFormat({initial,onChange,disabled,onReadHtml,compact=false}:{initial:string;onChange:(html:string)=>void;disabled:boolean;compact?:boolean;onReadHtml?:(read:(()=>string)|undefined)=>void}){
  const host=useRef<HTMLDivElement>(null),editor=useRef<Editor|null>(null),change=useRef(onChange);change.current=onChange
- const [ready,setReady]=useState(false),[marks,setMarks]=useState<string[]>([]),[heading,setHeading]=useState('p')
+ const [ready,setReady]=useState(false),[marks,setMarks]=useState<string[]>([]),[heading,setHeading]=useState('p'),[textColor,setTextColor]=useState('#222222'),[highlightColor,setHighlightColor]=useState('#fff090')
  useEffect(()=>{
-  const sync=(ed:Editor)=>{setMarks(compactMarks.filter(m=>ed.isActive(m)));const level=ed.getAttributes('heading').level;setHeading(ed.isActive('heading')&&level>=1&&level<=6?String(level):'p')}
+  const syncColors=(ed:Editor)=>{const colors=selectedEditorColors(ed);setTextColor(colors.textColor);setHighlightColor(colors.highlightColor)}
+  const sync=(ed:Editor)=>{syncColors(ed);setMarks(compactMarks.filter(m=>ed.isActive(m)));const level=ed.getAttributes('heading').level;setHeading(ed.isActive('heading')&&level>=1&&level<=6?String(level):'p')}
   const ed=new Editor({element:host.current!,extensions:[StarterKit.configure({trailingNode:false,codeBlock:false,code:false,horizontalRule:false,link:false}),TextStyleKit,Highlight.configure({multicolor:true}),TaskList,TaskItem.configure({nested:true})],content:clean(initial||'<p></p>'),parseOptions:{preserveWhitespace:'full'},
    editorProps:{attributes:{class:'sticky-collection-editor',role:'textbox','aria-label':'Sticky text','aria-multiline':'true'},handleDOMEvents:{copy(view,event){
     if(event.isTrusted&&event.target instanceof Element&&!event.target.closest('input,textarea,select,[contenteditable=false]')&&!view.state.selection.empty){const sel=view.state.selection,text=view.state.doc.textBetween(sel.from,sel.to,'\n');recordNativeClipboardText(event,text)}return false
    }},handlePaste(view,event){event.preventDefault();const text=event.clipboardData?.getData('text/plain')||'';if(text)view.dispatch(view.state.tr.insertText(text.replace(/\r\n?/g,'\n')));return true},handleDrop(){return true}},
-   onUpdate:({editor:ed})=>{change.current(ed.getHTML());sync(ed)},onSelectionUpdate:({editor:ed})=>sync(ed)})
+   onUpdate:({editor:ed})=>{change.current(ed.getHTML());sync(ed)},onSelectionUpdate:({editor:ed})=>sync(ed),onTransaction:({editor:ed,transaction})=>{if(transaction.storedMarksSet&&!transaction.docChanged&&!transaction.selectionSet)syncColors(ed)}})
   editor.current=ed;const unregister=registerManualPasteTarget({element:ed.view.dom,accepts:['text'],label:()=>ed.view.dom.closest('.window,dialog')?.getAttribute('aria-label')||'Sticky editor',available:()=>!ed.isDestroyed&&ed.isEditable,insert:async(clip,guard)=>{
    if(clip.kind!=='text')return false;guard()
    const lines=clip.text.split(/\r\n?|\n/),content=lines.length===1?{type:'text',text:clip.text}:lines.map(text=>({type:'paragraph',content:text?[{type:'text',text}]:[]}))
@@ -84,7 +85,7 @@ export function StickyFormat({initial,onChange,disabled,onReadHtml,compact=false
  useEffect(()=>{editor.current?.setEditable(!disabled,false);notifyClipboardTarget()},[disabled])
  const run=(f:(e:Editor)=>unknown)=>{if(editor.current&&!disabled)f(editor.current)}
  return <div className="sticky-collection-format"><span className="sticky-collection-label">Sticky text</span>{!compact&&<div role="toolbar" aria-label="Sticky formatting" className="sticky-collection-toolbar basic-editor-tools">
- <CompactToolbar active={marks} heading={heading} disabled={!ready||disabled} run={run}/></div>}<div ref={host}/></div>
+ <CompactToolbar active={marks} heading={heading} textColor={textColor} highlightColor={highlightColor} disabled={!ready||disabled} run={run}/></div>}<div ref={host}/></div>
 }
 function liveChild(id:string,owner:string){const x=get(id);return x&&x.parentId===owner&&isSticky(x)&&!trashed(id)?x:undefined}
 const matchStickySearch=(x:Entry,q:string)=>norm(x.name+' '+textOf(x.html||'')+' '+(linkedNote(x)?.name??'')).includes(q)

@@ -156,6 +156,10 @@ jobs:
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 8
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/terms-toolbar-alignment.mjs dist
+      - name: Native compact mobile Concept toolbar reading
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_READ_AUDIT_WIDTHS=320,390,1280 STUDY_READ_AUDIT_TYPE=concepts STUDY_CONCEPT_TOOLBAR_STRICT=1 STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/collection-reading-audit.mjs dist
       - name: Native standalone and linked Sticky text spacing
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 8
@@ -299,6 +303,10 @@ jobs:
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/sticky-basic-toolbar.mjs dist
+      - name: Native editor color selection state and repeated formatting
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/editor-color-state.mjs dist
       - name: Native local App Groups in desktop and nested Finder
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5

@@ -59,7 +59,7 @@ export async function renderStudyHtmlDocument(model:StudyHtmlModel,signal=new Ab
  // order, preserving original row order within each file and original card IDs.
  // Scoped single and collection exports retain their exact existing order.
  function* exportRows(){if(scoped)yield* model.sections.entries();else for(const rows of fileRows.values())yield* rows}
- const emittedFiles=new Set<string>();let emittedRows=0
+ const emittedFiles=new Set<string>();let emittedRows=0,rowSliceStarted=performance.now()
  for(const [i,s] of exportRows()){
   ensure(signal,stillCurrent);await serializer.validateImages(s.article,()=>ensure(signal,stillCurrent));const file=fileMap.get(s.fileId);if(!file)throw Error('Missing saved file metadata.');const color=s.color&&COLORS.has(s.color.toLowerCase())?' data-color="'+s.color.toLowerCase()+'"':''
   if(!scoped&&!emittedFiles.has(file.token)){
@@ -68,7 +68,12 @@ export async function renderStudyHtmlDocument(model:StudyHtmlModel,signal=new Ab
    parts.push('<header class="reader-file-heading" data-file="'+file.token+'" data-kind="'+s.kind+'" data-total="'+total+'" data-unit="'+unit+'">'+fileHeadingPath(file.path,file.name,visibleText)+'<small class="reader-file-count">'+total+' '+unit+(total===1?'':'s')+'</small></header>')
   }
   parts.push('<section class="read-card" id="study-item-'+i+'" data-kind="'+s.kind+'" data-file="'+file.token+'"'+color+(s.wide?' data-wide="true"':'')+'><header class="read-heading">'+(model.notesMode?'<span class="read-topic notes-html-pill">'+visibleText(model.notesMode==='book'?'CHAPTER '+(i+1)+(s.topic?.trim()?' · '+s.topic:''):(s.topic?.trim()?s.topic+' · SINGLE NOTE':'SINGLE NOTE'))+'</span><h2>'+visibleText(s.title||'Untitled')+'</h2>':(s.hideTitle?'':'<h2>'+visibleText(s.title||'Untitled')+'</h2>')+(s.topic?.trim()?'<span class="read-topic">'+visibleText(s.topic)+'</span>':''))+'</header><div class="read-content">'+serializer.serialize(s.article)+'</div></section>')
-  if(++emittedRows%50===0)await new Promise<void>(ok=>setTimeout(ok,0))
+  // Large bilingual text can consume a full frame even in a single saved row.
+  // Bound batches by elapsed time as well as row count, then recheck the
+  // immutable snapshot and cancellation before continuing.
+  if(++emittedRows%50===0||performance.now()-rowSliceStarted>=8){
+   await new Promise<void>(ok=>setTimeout(ok,0));ensure(signal,stillCurrent);rowSliceStarted=performance.now()
+  }
  }
  parts.push('</div><p id="reader-empty" class="empty-view" hidden>No saved items.</p>')
  if(!scoped&&model.locations?.length){parts.push('<details class="library-map"><summary>Library locations ('+model.locations.length+')</summary><ul>');for(const l of model.locations){ensure(signal,stillCurrent);const all=[...l.path,l.name],label=l.kind==='folder'?'Folder':l.kind==='app-group'?'App Group':typeLabel(l.type!),token=l.kind==='file'?fileMap.get(l.id)?.token:undefined;const display=visibleText(compactPath(all));const link=token?'<a href="#reader-grid" data-target-file="'+token+'">'+display+'</a>':display;const shortcuts=l.shortcuts?.length?' <span class="shortcuts">'+l.shortcuts.map(s=>{const target=s.targetId&&fileMap.get(s.targetId);return target?'<a href="#reader-grid" data-target-file="'+target.token+'">'+visibleText(s.label)+'</a>':visibleText(s.label)}).join(' · ')+'</span>':'';parts.push('<li title="'+esc(pathText(all))+'"><strong>'+label+'</strong> · '+link+shortcuts+'</li>')}parts.push('</ul></details>')}
