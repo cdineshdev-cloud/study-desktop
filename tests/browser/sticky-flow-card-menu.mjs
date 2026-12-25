@@ -19,13 +19,18 @@ const stickyHtml='<p><strong>தமிழ் Alpha sticky body</strong></p><figu
 let browser,context
 async function tapOrClick(l,touch){if(touch)await l.tap();else await l.click()}
 async function openCardMenu(page,card,touch){
- const handle=card.locator('button[aria-label^="Edit "],button[aria-label^="Open "]').first();if(await handle.count())card=handle
+ await card.scrollIntoViewIfNeeded()
+ // Flow headings/source are now genuine selectable reading text. Find a
+ // visible card padding hit, not a text or preview/control hit, for its
+ // distinct saved-card actions; Sticky's edit button stays unchanged.
+ const padding=await card.evaluate(el=>{if(!el.classList.contains('collection-flow-card'))return null;const r=el.getBoundingClientRect();for(const y of [.5,.25,.75,.12,.88])for(const dx of [2,4,6,8])for(const x of [r.left+dx,r.right-dx]){const point={x,y:r.top+r.height*y};if(point.x>=0&&point.x<innerWidth&&point.y>=0&&point.y<innerHeight&&document.elementFromPoint(point.x,point.y)===el)return point}throw Error('No visible non-text Flow card padding for actual actions')})
+ if(!padding){const handle=card.locator('button[aria-label^="Edit "],button[aria-label^="Open "]').first();if(await handle.count())card=handle}
+ await card.scrollIntoViewIfNeeded();const box=await card.boundingBox();assert.ok(box)
  if(touch){
-  await card.scrollIntoViewIfNeeded();const box=await card.boundingBox();assert.ok(box)
   const cdp=await page.context().newCDPSession(page)
-  try{await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:box.x+box.width/2,y:box.y+Math.min(box.height/2,16)}]});await menu(page).waitFor({state:'visible'});await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})}finally{await cdp.detach()}
+  try{await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[padding??{x:box.x+box.width/2,y:box.y+Math.min(box.height/2,16)}]});await menu(page).waitFor({state:'visible'});await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})}finally{await cdp.detach()}
   await page.waitForTimeout(150);assert.ok(await menu(page).isVisible(),'Long press activated or dismissed item on release')
- }else{await card.click({button:'right',position:{x:15,y:15}});await menu(page).waitFor({state:'visible'});await page.waitForFunction(()=>window.__cardContextEvents.some(x=>x.trusted&&x.prevented))}
+ }else{const before=await page.evaluate(()=>window.__cardContextEvents.length);if(padding)await page.mouse.click(padding.x,padding.y,{button:'right'});else await card.click({button:'right',position:{x:15,y:15}});await menu(page).waitFor({state:'visible'});await page.waitForFunction(before=>window.__cardContextEvents.slice(before).some(x=>x.trusted&&x.prevented),before)}
  return menu(page)
 }
 async function choose(page,name,touch){await tapOrClick(menu(page).getByRole('menuitem',{name,exact:true}),touch);await menu(page).waitFor({state:'detached'})}
@@ -126,6 +131,7 @@ try{
   // Flowchart: whole saved card menu with separate preview toggle, source,
   // visual export, exact copy and reversible Trash.
   win=await open('Flow QA.flowchart — Flowchart File','flows');card=win.locator('.collection-flow-card').filter({has:page.getByRole('heading',{name:'Alpha flow',exact:true})})
+  if(!touch){const heading=card.getByRole('heading',{name:'Alpha flow',exact:true}),before=await page.evaluate(()=>window.__cardContextEvents.length);const oldHandle=card.locator('button[aria-label^="Edit "],button[aria-label^="Open "]').first(),oldTarget=await oldHandle.count()?oldHandle:card;console.log('OLD_FLOW_CONTEXT_HIT '+JSON.stringify(await oldTarget.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.left+15,r.top+15);return{label:el.getAttribute('aria-label'),hit:hit?.outerHTML.slice(0,180),userSelect:hit&&getComputedStyle(hit).userSelect}})));assert.equal(await heading.evaluate(el=>getComputedStyle(el).userSelect),'text');await heading.click({button:'right'});await page.waitForFunction(n=>window.__cardContextEvents.length>n,before);const native=await page.evaluate(()=>window.__cardContextEvents.at(-1));assert.ok(native.trusted&&!native.prevented,'Heading text must retain its native copy context');assert.equal(await menu(page).count(),0);assert.equal(await page.locator('.app-context-menu[role=menu]').count(),0);console.log('FLOW_READ_TEXT_CONTEXT_PASS')}
   await openCardMenu(page,card,touch);assert.ok(await menu(page).getByRole('menuitem',{name:'Open details',exact:true}).isVisible())
   assert.ok(await menu(page).getByRole('menuitem',{name:'Copy Mermaid code',exact:true}).isVisible());assert.ok(await menu(page).getByRole('menuitem',{name:/^(Hide preview|Preview)$/}).isVisible())
   const preview=menu(page).getByRole('menuitem',{name:/^(Hide preview|Preview)$/}),previewName=await preview.innerText();await choose(page,previewName,touch)
