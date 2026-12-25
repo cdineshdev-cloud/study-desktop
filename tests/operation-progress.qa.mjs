@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {beginDelayedOperationProgress,beginOperationProgress,getOperationProgress,getServerOperationProgress,subscribeOperationProgress,reportPortableProgress} from '../src/shared/operation-progress.ts'
+import {beginDelayedOperationProgress,beginOperationProgress,getOperationProgress,getServerOperationProgress,subscribeOperationProgress,reportPortableProgress,subscribeOperationActivity,hasActiveOperations} from '../src/shared/operation-progress.ts'
 
 test('phase-specific measured progress, no invented denominator or completion',()=>{
  assert.equal(getOperationProgress(),null);assert.equal(getServerOperationProgress(),null)
@@ -84,4 +84,15 @@ test('all task snapshots preserve independent IDs, same-name jobs and lower-prio
   backup.end();assert.equal(getOperationTasks()[0].kind,'save')
  }finally{save.end();backup.end();a.end();b.end()}
  assert.equal(getOperationTasks().length,0)
+})
+
+test('idle decorations receive only busy edges, even for invisible quick operations',async()=>{
+ const activity=[],progress=[],off=subscribeOperationActivity(()=>activity.push(hasActiveOperations())),quiet=subscribeOperationProgress(()=>progress.push(getOperationProgress()))
+ const a=beginDelayedOperationProgress('save','Saving locally','Quick.notes',1000),b=beginDelayedOperationProgress('prepare','Preparing highlights','Quick.terms',1000)
+ try{
+  assert.equal(hasActiveOperations(),true);assert.deepEqual(activity,[true]);assert.deepEqual(progress,[])
+  a.end();assert.deepEqual(activity,[true]);b.end();assert.deepEqual(activity,[true,false]);assert.deepEqual(progress,[])
+  const visible=beginOperationProgress('export','Exporting');try{assert.deepEqual(activity,[true,false,true]);visible.update('Writing',1,2);assert.deepEqual(activity,[true,false,true])}finally{visible.end()}
+  assert.deepEqual(activity,[true,false,true,false])
+ }finally{a.end();b.end();off();quiet()}
 })

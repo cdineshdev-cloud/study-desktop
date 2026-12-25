@@ -8,6 +8,12 @@ type Listener=()=>void
 const listeners=new Set<Listener>(),active=new Map<number,OperationProgress>()
 let delayedOperations=0
 export const hasActiveOperations=()=>active.size>0||delayedOperations>0
+// Separate visibility-independent activity edge, including quick saves and
+// preparations that correctly never show a progress pill.
+const activityListeners=new Set<Listener>()
+let activitySnapshot=false
+export function subscribeOperationActivity(listener:Listener){activityListeners.add(listener);return ()=>{activityListeners.delete(listener)}}
+function publishActivity(){const next=hasActiveOperations();if(next===activitySnapshot)return;activitySnapshot=next;for(const listener of [...activityListeners])try{listener()}catch{/* decorative subscriber cannot affect work */}}
 export type OperationTask=Readonly<OperationProgress & {id:number}>
 const EMPTY_TASKS:readonly OperationTask[]=Object.freeze([])
 let tasks:readonly OperationTask[]=EMPTY_TASKS
@@ -54,20 +60,20 @@ function measured(kind:OperationKind,phase:string,processed?:number,total?:numbe
 let taskSerial=0
 export function beginOperationProgress(kind:OperationKind,phase:string,fileName?:string){
  const token=++taskSerial
- active.set(token,measured(kind,phase,undefined,undefined,fileName));publish()
+ active.set(token,measured(kind,phase,undefined,undefined,fileName));publishActivity();publish()
  return {
   update(phase:string,processed?:number,total?:number){if(!active.has(token))return;active.set(token,measured(kind,phase,processed,total,fileName));publish()},
   setFileName(name:string){const state=active.get(token);if(!state)return;fileName=name;active.set(token,Object.freeze({...state,fileName:name}));publish()},
-  end(){if(active.delete(token))publish()}
+  end(){if(active.delete(token)){publishActivity();publish()}}
  }
 }
 /** No status flash for quick operations; show only if the real caller is
  * still awaiting a Save or committed reader preparation after the delay. */
 export function beginDelayedOperationProgress(kind:'save'|'prepare',phase:string,fileName:string,delayMs=250){
  let running=true,handle:ReturnType<typeof beginOperationProgress>|undefined
- delayedOperations++
+ delayedOperations++;publishActivity()
  const timer=setTimeout(()=>{if(running)handle=beginOperationProgress(kind,phase,fileName)},delayMs)
- return {end(){if(!running)return;running=false;delayedOperations--;clearTimeout(timer);handle?.end()}}
+ return {end(){if(!running)return;running=false;delayedOperations--;clearTimeout(timer);handle?.end();publishActivity()}}
 }
 type Handle=ReturnType<typeof beginOperationProgress>
 type PortableProgress={phase:string;stats?:{archiveBytes:number;mediaBytes:number;counts:Record<string,number>};totalBytes?:number;totalMediaBytes?:number;totalRecords?:number}

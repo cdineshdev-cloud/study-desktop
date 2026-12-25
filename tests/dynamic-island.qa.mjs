@@ -71,6 +71,13 @@ try{
  module=await import(pathToFileURL(target).href)
  const pill=()=>document.querySelector('.island-pill'),icon=(name)=>document.querySelector('button[aria-label="'+name+'"]')
  let owner
+ await test('Idle cat motion pauses immediately for a quick invisible operation and resumes without a status flash',async()=>{
+  await until(()=>pill()?.querySelector('.island-idle-cat[data-motion="running"]'),'idle motion running')
+  const handle=module.beginDelayedOperationProgress('prepare','Preparing highlights','Synthetic.notes',10000)
+  try{await until(()=>pill()?.querySelector('.island-idle-cat[data-motion="paused"]'),'quick invisible operation freezes cat');assert.equal(module.getOperationProgress(),null);assert.equal(pill().getAttribute('aria-label'),'Dynamic Island: Focus')}
+  finally{handle.end()}
+  await until(()=>pill()?.querySelector('.island-idle-cat[data-motion="running"]'),'idle motion resumes after quick operation');assert.equal(module.getOperationProgress(),null)
+ })
  await test('Real toast status updates only transient Island clearance, uses latest wrapped height and clears on hidden',async()=>{
   await until(pill,'island ready')
   const toastEl=document.getElementById('toast'),island=document.querySelector('.dynamic-island'),original=toastEl.getBoundingClientRect,originalIsland=island.getBoundingClientRect
