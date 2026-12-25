@@ -1,6 +1,7 @@
 import CollectionSearch from '../../shared/collection-search'
 import {useCollectionRecovery,CollectionRecoveryBanner,type RestoredCollectionDraft} from '../../recovery/collection-recovery'
 import {releaseRecoveryReservation} from '../../recovery/notes-recovery'
+import {HtmlItemExportButton,openItemHtmlExport} from '../../shared/html-export-action'
 import {CollectionExportButton} from '../../shared/collection-export-button'
 import {buildConceptExportRow} from './concept-collection-export'
 import React,{lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState} from 'react'
@@ -25,7 +26,7 @@ function ConceptCard({entry,flash,onEdit,cardMenu,editDisabled=false}:{entry:Ent
  const details=<>{memory}{entry.answer&&<div><strong>Explanation</strong><p className="collection-prewrap">{entry.answer}</p></div>}{entry.html&&<div className="collection-extra"><strong>Extra details</strong><Rich html={entry.html}/></div>}</>
  return <article data-card-id={entry.id} className={'collection-concept-card'+(flash?' collection-flash':'')} {...cardMenu} tabIndex={0} aria-label={title(entry)+' concept'}>
   <div className="row collection-card-top"><small className="muted">{flash?(turned?'Answer':'Concept'):'Concept'}</small><div className="row">
-   {flash&&turned&&(entry.html||entry.answer)&&<B label={'Concept details: '+title(entry)} on={()=>modal('Concept details',<section aria-label="Extra details"><h3>{title(entry)}</h3>{entry.answer&&<p className="collection-prewrap">{entry.answer}</p>}{entry.html&&<Rich html={entry.html}/>}</section>)}><Info/></B>}
+   {flash&&turned&&(entry.html||entry.answer)&&<B label={'Concept details: '+title(entry)} on={()=>modal('Concept details',<section aria-label="Extra details"><h3>{title(entry)}</h3>{entry.answer&&<p className="collection-prewrap">{entry.answer}</p>}{entry.html&&<Rich html={entry.html}/>}<HtmlItemExportButton row={entry}/></section>)}><Info/></B>}
    <B label={'Pronounce '+title(entry)} disabled={!entry.name.trim()} on={e=>pronounceConcept(entry.name,e.currentTarget)}><Volume2/></B>
    <B label={'Edit '+title(entry)} disabled={editDisabled} on={onEdit}><Edit3/></B>
   </div></div>
@@ -103,12 +104,13 @@ export function ConceptsCollection({id,childId,onOpenChild,active=true}:StudyCol
  const actions=(row:Entry):CollectionCardAction[]=>{
   const disabled=blockedRecovery||actionBusy||!!childId
   return [
-   {label:'Open details',icon:<Eye/>,disabled,run:()=>{const current=assertSavedStudyCard(id,row);modal('Concept details',<section aria-label="Saved concept details"><h3>{title(current)}</h3>{current.label&&<p><strong>Topic: </strong>{current.label}</p>}<p><strong>Memory Trick: </strong>{current.trick||''}</p>{current.answer&&<p className="collection-prewrap">{current.answer}</p>}{current.html&&<Rich html={current.html}/>}</section>)}},
+   {label:'Open details',icon:<Eye/>,disabled,run:()=>{const current=assertSavedStudyCard(id,row);modal('Concept details',<section aria-label="Saved concept details"><h3>{title(current)}</h3>{current.label&&<p><strong>Topic: </strong>{current.label}</p>}<p><strong>Memory Trick: </strong>{current.trick||''}</p>{current.answer&&<p className="collection-prewrap">{current.answer}</p>}{current.html&&<Rich html={current.html}/>}<HtmlItemExportButton row={current}/></section>)}},
    {label:'Edit concept',icon:<Edit3/>,disabled,run:()=>{assertSavedStudyCard(id,row);onOpenChild(row.id)}},
    {label:'Pronounce',icon:<Volume2/>,disabled:disabled||!row.name.trim(),run:()=>{const current=assertSavedStudyCard(id,row),trigger=document.querySelector<HTMLButtonElement>('[data-card-id="'+CSS.escape(row.id)+'"] button[aria-label^="Pronounce "]');pronounceConcept(current.name,trigger??undefined)}},
    {label:'Duplicate concept',icon:<Copy/>,disabled,run:()=>duplicate(row)},
    {label:'Print selectable PDF',icon:<Download/>,disabled,run:()=>exportConcept(row,'print')},{label:'Save as PDF',icon:<Download/>,disabled,run:()=>exportConcept(row,'pdf')},
    {label:'Save as PNG',icon:<Download/>,disabled,run:()=>exportConcept(row,'png')},
+   {label:'Save as HTML',icon:<Download/>,disabled,run:()=>openItemHtmlExport(assertSavedStudyCard(id,row))},
    {label:'Move concept to Trash',icon:<Trash2/>,danger:true,disabled,run:()=>trash(row)}
   ]
  }

@@ -46,7 +46,7 @@ try{
  await win.getByRole('switch',{name:'Flashcard mode'}).check()
  const term=win.locator('[data-card-id="term-b"]'),termFace=term.locator('.term-paper');await termFace.waitFor();assert.equal(await termFace.getAttribute('data-side'),'question')
  await termFace.click({button:'right'});let m=menu(page,'Beta term');await m.waitFor()
- assert.deepEqual(await m.getByRole('menuitem').allTextContents(),['Open details','Edit term','Pronounce','Duplicate term','Move term','Save as PDF','Save as PNG','Move term to Trash'])
+ assert.deepEqual(await m.getByRole('menuitem').allTextContents(),['Open details','Edit term','Pronounce','Duplicate term','Move term','Save as PDF','Save as PNG','Save as HTML','Move term to Trash'])
  const dl=page.waitForEvent('download');await item(m,'Save as PNG').click();const png=await dl,bytes=await readFile(await png.path());assert.equal(png.suggestedFilename(),'Beta term.png');assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a')
  const ink=await pixels(page,bytes);assert.ok(ink.red>100&&ink.ink>50)
  const captured=await page.evaluate(()=>window.__cardExports.at(-1));for(const text of ['Exact Beta meaning தமிழ்','Exact Beta memory தமிழ்','Beta extra தமிழ்'])assert.ok(captured.text.includes(text));assert.ok(!captured.text.includes('Alpha extra'));assert.equal(await termFace.getAttribute('data-side'),'question');desktopResults.push({termsPng:ink})

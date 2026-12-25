@@ -1,6 +1,7 @@
 import {portableFixture,activateVerifiedFixture} from './portable-fixture-helper.mjs'
 import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 import assert from 'node:assert/strict'
+import {verifyPngDensity} from './png-density-proof.mjs'
 import {proveSemanticCollectionPdf} from './semantic-collection-pdf-proof.mjs'
 import {createServer} from 'node:http'
 import {readFile,stat,mkdir,writeFile} from 'node:fs/promises'
@@ -58,9 +59,9 @@ async function proofDownload(page,download,format,full){
   if(process.env.STUDY_STICKY_EXPORT_SHOTS){await mkdir(process.env.STUDY_STICKY_EXPORT_SHOTS,{recursive:true});await writeFile(join(process.env.STUDY_STICKY_EXPORT_SHOTS,'sticky-'+page.viewportSize().width+'-'+(full?'full':'individual')+'.pdf'),bytes)}
   return proof
  }
- assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a')
+ assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');verifyPngDensity(bytes)
  if(process.env.STUDY_STICKY_EXPORT_SHOTS){await mkdir(process.env.STUDY_STICKY_EXPORT_SHOTS,{recursive:true});await writeFile(join(process.env.STUDY_STICKY_EXPORT_SHOTS,'sticky-'+page.viewportSize().width+'-'+(full?'full':'individual')+'.png'),bytes)}
- const pixels=await page.evaluate(async base64=>{const bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:'image/png'}));const c=new OffscreenCanvas(bitmap.width,bitmap.height),ctx=c.getContext('2d');ctx.drawImage(bitmap,0,0);const data=ctx.getImageData(0,0,c.width,c.height).data;bitmap.close();return {width:c.width,height:c.height,data:Array.from(data)}},bytes.toString('base64'))
+ const pixels=await page.evaluate(async base64=>{const bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:'image/png'}));const c=new OffscreenCanvas(800,bitmap.height/(bitmap.width/800)),ctx=c.getContext('2d');ctx.drawImage(bitmap,0,0,c.width,c.height);const data=ctx.getImageData(0,0,c.width,c.height).data;bitmap.close();return {width:c.width,height:c.height,data:Array.from(data)}},bytes.toString('base64'))
  return {bytes:bytes.length,...pixelProof(pixels.data,pixels.width,pixels.height,4,full)}
 }
 try{

@@ -4,6 +4,7 @@ import {createStudyRecoveryJournal,releaseRecoveryReservation} from '../../recov
 import {useChunkedCollectionFilter} from '../../shared/use-chunked-collection-filter'
 import {saveCollectionItemWithProgress} from '../../shared/manual-save-progress'
 import {useCollectionCardMenu} from '../../shared/collection-card-menu'
+import {openItemHtmlExport} from '../../shared/html-export-action'
 import {CollectionExportButton} from '../../shared/collection-export-button'
 import type {CollectionExportBuilder} from '../../shared/collection-export'
 import React,{lazy,Suspense,useEffect,useMemo,useRef,useState} from 'react'
@@ -207,6 +208,7 @@ export default function StickyCollection({id,childId,onOpenChild,onOpenFile,acti
   {label:'Duplicate',icon:<Copy/>,disabled:cardsBlocked.current,run:()=>{requireSaved(entry);duplicate(entry)}},
   {label:'Save PDF',icon:<Download/>,disabled:cardsBlocked.current,run:()=>exportCard(entry,'pdf')},
   {label:'Save PNG',icon:<Download/>,disabled:cardsBlocked.current,run:()=>exportCard(entry,'png')},
+  {label:'Save as HTML',icon:<Download/>,disabled:cardsBlocked.current,run:()=>openItemHtmlExport(requireSaved(entry))},
   {label:'Delete',icon:<Trash2/>,danger:true,disabled:cardsBlocked.current,run:()=>{requireSaved(entry,false);trash(entry)}}
  ],active&&!form)
  if(form){

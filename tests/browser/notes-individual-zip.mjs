@@ -3,6 +3,7 @@ import {collectionSearch} from '../collection-search-helper.mjs'
 import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 /** Synthetic actual Chromium full collection visual export gate. No user data. */
 import assert from 'node:assert/strict'
+import {verifyPngDensity} from './png-density-proof.mjs'
 import {createServer} from 'node:http'
 import {readFile,stat,mkdtemp,writeFile,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
@@ -56,7 +57,7 @@ try{
    assert.equal(zip.readUInt32LE(c),0x02014b50);const n=zip.readUInt16LE(c+28),l=zip.readUInt32LE(c+42),name=new TextDecoder('utf-8',{fatal:true}).decode(zip.subarray(c+46,c+46+n))
    assert.equal(zip.readUInt32LE(l),0x04034b50);assert.equal(zip.readUInt16LE(l+6),0x800);assert.equal(zip.readUInt32LE(l+14),zip.readUInt32LE(c+16));const ln=zip.readUInt16LE(l+26),len=zip.readUInt32LE(l+18)
    assert.equal(n,ln);assert.deepEqual(zip.subarray(l+30,l+30+n),zip.subarray(c+46,c+46+n))
-   const image=zip.subarray(l+30+n,l+30+n+len);assert.equal(image.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(image.readUInt32BE(16),800);assert.ok(image.readUInt32BE(20)<=12000)
+   const image=zip.subarray(l+30+n,l+30+n+len);assert.equal(image.subarray(0,8).toString('hex'),'89504e470d0a1a0a');verifyPngDensity(image);assert.ok(image.readUInt32BE(20)<=12000)
    const ink=await page.evaluate(async base64=>{const b=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:'image/png'}));try{const c=new OffscreenCanvas(200,Math.ceil(b.height/4)),ctx=c.getContext('2d');ctx.drawImage(b,0,0,c.width,c.height);const data=ctx.getImageData(0,0,c.width,c.height).data;let dark=0,red=0;for(let i=0;i<data.length;i+=4){if(data[i]<210&&data[i+1]<210&&data[i+2]<210)dark++;if(data[i]>210&&data[i+1]<75&&data[i+2]<100)red++}return {dark,red}}finally{b.close()}},image.toString('base64'))
    assert.ok(ink.dark>30,name+' blank');out.push({name,ink,height:image.readUInt32BE(20)});c+=46+n
   }

@@ -2824,8 +2824,8 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
  padding:16px clamp(16px,3vw,24px);color:var(--ink);background:var(--sheet);
 }
 .system-settings-grid{
- display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
- max-width:384px;margin-inline:auto;gap:10px 12px;align-items:start;
+ display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
+ max-width:440px;margin-inline:auto;gap:10px 12px;align-items:start;
 }
 .system-settings .system-settings-tile{
  display:flex;flex-direction:column;justify-content:flex-start;align-items:center;gap:9px;
@@ -2852,10 +2852,11 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
 .system-settings .setting-art-info{background:linear-gradient(150deg,#85baff,#3883e5 55%,#2252bd)}
 .system-settings .setting-art-shortcuts{background:linear-gradient(150deg,#8e9daf,#596577 60%,#303c50)}
 .system-settings .setting-art-display{background:linear-gradient(150deg,#6bdbfa,#2866c7 60%,#2546a6)}
+.system-settings .setting-art-html{background:linear-gradient(150deg,#ffcd85,#ed8042 58%,#bb462d)}
 .system-settings-label{font-size:.8125rem;text-align:center;max-width:104px;overflow-wrap:normal;white-space:normal}
 @media(max-width:650px),(max-height:480px) and (pointer:coarse){
  .system-settings{padding-top:24px;padding-bottom:76px}
- .system-settings-grid{gap:8px}
+ .system-settings-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 }
 :root[data-theme="sketch" i] .system-settings-art{filter:grayscale(1)}
 @media(forced-colors:active){
@@ -3930,3 +3931,6 @@ dialog.focus-break-overlay .focus-break-stop{
 dialog.focus-break-overlay .focus-break-stop svg{width:24px;height:24px}
 dialog.focus-break-overlay .focus-break-stop:hover{background:#333;color:#fff}
 dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #fff;outline-offset:4px}
+
+/* Read-only HTML export progress uses the same theme materials and native controls. */
+.html-export-controls{display:grid;gap:10px;min-width:0}.html-export-controls p{margin:0;overflow-wrap:anywhere}.html-export-progress{display:grid;gap:5px;min-width:0}.html-export-progress progress{width:100%;accent-color:var(--blue)}

@@ -20,7 +20,8 @@ function getLegacy(){
 }
 function subscribeLegacy(notify:()=>void){window.addEventListener('study-draft-change',notify);window.addEventListener('study-change',notify);return()=>{window.removeEventListener('study-draft-change',notify);window.removeEventListener('study-change',notify)}}
 const IDLE_ANIMATION_KEY='study-desktop.island-idle-animation.v1'
-function loadIdleAnimation(){try{return localStorage.getItem(IDLE_ANIMATION_KEY)!=='off'}catch{return true}}
+type IdleAnimationChoice='auto'|'on'|'off'
+function loadIdleAnimation():IdleAnimationChoice{try{const value=localStorage.getItem(IDLE_ANIMATION_KEY);return value==='on'||value==='off'?value:'auto'}catch{return 'auto'}}
 function loadTimer():FocusTimer{try{return normalizeTimer(JSON.parse(localStorage.getItem(FOCUS_TIMER_KEY)||'null'))}catch{return resetTimer()}}
 const focusOwner=(ownerId:string)=>window.dispatchEvent(new CustomEvent('study-focus-collection-draft',{detail:{ownerId}}))
 type Row={key:string,ownerId:string,name:string,childName?:string,saving:boolean,manual:boolean}
@@ -36,7 +37,8 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
  const manual=useSyncExternalStore(subscribeCollectionDraftActions,getCollectionDraftActionsSnapshot,getCollectionDraftActionsSnapshot)
  const legacy=useSyncExternalStore(subscribeLegacy,getLegacy,()=>EMPTY_LEGACY)
  useSyncExternalStore(subscribePaths,getPathSnapshot,()=> '[]')
- const [timer,setTimer]=useState(loadTimer),[now,setNow]=useState(Date.now),[expanded,setExpanded]=useState(false),[savingKey,setSavingKey]=useState(''),[feedback,setFeedback]=useState(''),[idleAnimation,setIdleAnimation]=useState(loadIdleAnimation)
+ const [timer,setTimer]=useState(loadTimer),[now,setNow]=useState(Date.now),[expanded,setExpanded]=useState(false),[savingKey,setSavingKey]=useState(''),[feedback,setFeedback]=useState(''),[idleChoice,setIdleChoice]=useState(loadIdleAnimation)
+ const idleAnimation=idleChoice!=='off'
  const saveLock=useRef(false),live=useRef(true),host=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null),savedFocus=useRef<string|null>(null),panelId=useId()
  useEffect(()=>{live.current=true;return()=>{live.current=false}},[])
  const toastMeasureRef=useRef<(dockRect?:DOMRect)=>void>(()=>{})
@@ -125,7 +127,7 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
  },[rows,expanded])
  const timerActive=running||complete||timer.remainingMs<duration(timer.mode)
  const idle=!progress&&!rows.length&&!timerActive
- const changeIdleAnimation=()=>{const next=!idleAnimation;setIdleAnimation(next);try{localStorage.setItem(IDLE_ANIMATION_KEY,next?'on':'off')}catch{/* UI still works without persistent browser storage */}}
+ const changeIdleAnimation=()=>{const next=idleAnimation?'off':'on';setIdleChoice(next);try{localStorage.setItem(IDLE_ANIMATION_KEY,next)}catch{/* UI still works without persistent browser storage */}}
  const timerAction=running?'Pause':timerActive&&!complete?'Resume':'Start'
  function toggleTimer(){const current=Date.now();setNow(current);setTimer(t=>t.deadline!==null?pauseTimer(t,current):startTimer(t,current))}
  function switchMode(mode:TimerMode){setNow(Date.now());setTimer(resetTimer(mode))}
@@ -155,7 +157,7 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
  return <div ref={host} className={'dynamic-island'+(expanded?' expanded':'')+(idle?' idle':'')}>
   <span className="sr-only" role="status" aria-live="polite">{activityAnnouncement}</span>
   <button ref={trigger} type="button" className="island-pill" aria-label={'Dynamic Island: '+compactText+(taskCount>1?' · '+taskCount+' active tasks':'')} aria-expanded={expanded} aria-controls={panelId} title={activityAnnouncement||'Focus timer and activity'} onClick={()=>setExpanded(v=>!v)}>
-   {idle&&!expanded&&idleAnimation?<IslandIdleFace/>:<><CompactIcon size={15} aria-hidden="true"/><span className="island-summary">{compactText}</span>{tinyText&&<span className="island-tiny-summary" aria-hidden="true">{tinyText}</span>}{taskCount>1&&<span className="island-task-count" aria-hidden="true">{taskCount}</span>}</>}
+   {idle&&!expanded&&idleAnimation?<IslandIdleFace explicitMotion={idleChoice==='on'}/>:<><CompactIcon size={15} aria-hidden="true"/><span className="island-summary">{compactText}</span>{tinyText&&<span className="island-tiny-summary" aria-hidden="true">{tinyText}</span>}{taskCount>1&&<span className="island-task-count" aria-hidden="true">{taskCount}</span>}</>}
   </button>
   {expanded&&<section id={panelId} className="island-panel" aria-label="Activity and focus timer">
    {tasks.length>0&&<section aria-label="Active operations"><strong>Active tasks ({taskCount})</strong>{tasks.map(task=><div key={task.id} className="island-operation island-task" role="status"><div className="row"><strong>{task.kind==='import'?'Import':task.kind==='export'?'Export':task.kind==='save'?'Saving':task.kind==='prepare'?'Preparing':'Compressing'}</strong><span>{task.percent===null?'Working…':task.percent+'%'}</span></div>
@@ -173,7 +175,7 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
     })}</ul>:<p>No unsaved files.</p>}
     {feedback&&<p role="status">{feedback}</p>}
    </section>
-   <button type="button" role="switch" aria-label="Idle animation" aria-checked={idleAnimation} className="island-idle-toggle" onClick={changeIdleAnimation}><span>Idle animation</span><span className="island-idle-toggle-state" aria-hidden="true">{idleAnimation?'On':'Off'}<span className="island-idle-switch"/></span></button>
+   <button type="button" role="switch" aria-label="Idle animation" aria-checked={idleAnimation} className="island-idle-toggle" title="On enables cat reactions; app Reduce motion always pauses them." onClick={changeIdleAnimation}><span>Idle animation</span><span className="island-idle-toggle-state" aria-hidden="true">{idleAnimation?'On':'Off'}<span className="island-idle-switch"/></span></button>
   </section>}
   {running&&timer.mode==='break'&&<FocusBreakOverlay left={left} onStop={stopBreak}/>}
  </div>
