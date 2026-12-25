@@ -53,13 +53,17 @@ export type CollectionDraftDetails={name:string,childId?:string,childName?:strin
 export type CollectionDraftAction=CollectionDraftDetails&{ownerId:string,saving:boolean}
 type DraftActions={getDraft:()=>CollectionDraftDetails|undefined,save:()=>Promise<boolean>,discard?:()=>Promise<boolean>}
 const draftActions=new Map<string,DraftActions>(),draftRows=new Map<string,CollectionDraftAction>(),draftSaving=new Map<string,Promise<boolean>>(),draftListeners=new Set<()=>void>()
+// A body-only edit must invalidate a confirmed destructive action without
+// forcing the Island/review to repaint an unchanged display row.
+const draftRevisions=new Map<string,symbol>()
 let draftSnapshot:readonly CollectionDraftAction[]=[]
 export function subscribeCollectionDraftActions(listener:()=>void){draftListeners.add(listener);return()=>{draftListeners.delete(listener)}}
 export function getCollectionDraftActionsSnapshot(){return draftSnapshot}
 function publishDraftRows(){draftSnapshot=Array.from(draftRows.values());for(const listener of draftListeners)listener()}
-export function notifyCollectionDraftActions(ownerId:string){
+export function notifyCollectionDraftActions(ownerId:string,contentChanged=true){
  const data=draftActions.get(ownerId)?.getDraft(),old=draftRows.get(ownerId)
- if(!data){if(draftRows.delete(ownerId))publishDraftRows();return}
+ if(!data){draftRevisions.delete(ownerId);if(draftRows.delete(ownerId))publishDraftRows();return}
+ if(contentChanged||!draftRevisions.has(ownerId))draftRevisions.set(ownerId,Symbol())
  const next={...data,ownerId,saving:draftSaving.has(ownerId)}
  if(old&&old.name===next.name&&old.childId===next.childId&&old.childName===next.childName&&old.saving===next.saving)return
  draftRows.set(ownerId,next);publishDraftRows()
@@ -76,20 +80,21 @@ export function saveCollectionDraft(ownerId:string,expected?:CollectionDraftActi
  const pending=draftSaving.get(ownerId);if(pending)return pending
  const action=draftActions.get(ownerId);if(!action?.getDraft())return Promise.resolve(false)
  // Re-check registration at invocation: another route may have replaced it.
- const result=Promise.resolve().then(async()=>draftActions.get(ownerId)===action&&!!action.getDraft()&&(!expected||sameDraftIdentity(expected,action.getDraft()))?await action.save():false).catch(()=>false).finally(()=>{if(draftSaving.get(ownerId)===result){draftSaving.delete(ownerId);notifyCollectionDraftActions(ownerId)}})
- draftSaving.set(ownerId,result);notifyCollectionDraftActions(ownerId);return result
+ const result=Promise.resolve().then(async()=>draftActions.get(ownerId)===action&&!!action.getDraft()&&(!expected||sameDraftIdentity(expected,action.getDraft()))?await action.save():false).catch(()=>false).finally(()=>{if(draftSaving.get(ownerId)===result){draftSaving.delete(ownerId);notifyCollectionDraftActions(ownerId,false)}})
+ draftSaving.set(ownerId,result);notifyCollectionDraftActions(ownerId,false);return result
 }
 
 // Review uses the current registry row object, never a filename lookup.
 // Only an owning editor's registered discard callback can remove its draft.
 const sameDraftIdentity=(row:CollectionDraftAction,value:CollectionDraftDetails|undefined)=>!!value&&row.name===value.name&&row.childId===value.childId&&row.childName===value.childName
 export function canDiscardCollectionDraft(row:CollectionDraftAction){return draftRows.get(row.ownerId)===row&&!!draftActions.get(row.ownerId)?.discard&&!draftSaving.has(row.ownerId)}
-export function discardCollectionDraft(row:CollectionDraftAction):Promise<boolean>{
+export function collectionDraftRevision(row:CollectionDraftAction){return draftRows.get(row.ownerId)===row?draftRevisions.get(row.ownerId):undefined}
+export function discardCollectionDraft(row:CollectionDraftAction,confirmedRevision=collectionDraftRevision(row)):Promise<boolean>{
  const ownerId=row.ownerId,action=draftActions.get(ownerId)
- if(!action?.discard||!canDiscardCollectionDraft(row)||!sameDraftIdentity(row,action.getDraft()))return Promise.resolve(false)
+ if(!confirmedRevision||collectionDraftRevision(row)!==confirmedRevision||!action?.discard||!canDiscardCollectionDraft(row)||!sameDraftIdentity(row,action.getDraft()))return Promise.resolve(false)
  const result=Promise.resolve().then(async()=>{
-  if(draftActions.get(ownerId)!==action||!sameDraftIdentity(row,action.getDraft()))return false
+  if(draftRevisions.get(ownerId)!==confirmedRevision||draftActions.get(ownerId)!==action||!sameDraftIdentity(row,action.getDraft()))return false
   return await action.discard!()
- }).catch(()=>false).finally(()=>{if(draftSaving.get(ownerId)===result){draftSaving.delete(ownerId);notifyCollectionDraftActions(ownerId)}})
- draftSaving.set(ownerId,result);notifyCollectionDraftActions(ownerId);return result
+ }).catch(()=>false).finally(()=>{if(draftSaving.get(ownerId)===result){draftSaving.delete(ownerId);notifyCollectionDraftActions(ownerId,false)}})
+ draftSaving.set(ownerId,result);notifyCollectionDraftActions(ownerId,false);return result
 }

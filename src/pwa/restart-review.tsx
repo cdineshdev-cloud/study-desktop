@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState,useSyncExternalStore} from 'react'
 import {modal} from '../shared/common'
 import {unsaved,get,title,trashed,toast} from '../storage/store'
 import {draft,draftStatus,saveDraft} from '../shared/editor/drafts'
-import {getCollectionDraftActionsSnapshot,subscribeCollectionDraftActions,saveCollectionDraft,discardCollectionDraft,canDiscardCollectionDraft,displayFileName,type CollectionDraftAction} from '../desktop/collection-routing'
+import {getCollectionDraftActionsSnapshot,subscribeCollectionDraftActions,saveCollectionDraft,discardCollectionDraft,canDiscardCollectionDraft,collectionDraftRevision,displayFileName,type CollectionDraftAction} from '../desktop/collection-routing'
 import {hasActiveOperations} from '../shared/operation-progress'
 import {requestSafeOfflineReload,offlinePreparation,checkOfflineUpdate} from './pwa'
 
@@ -67,11 +67,11 @@ function RestartPrompt({close,closeOnly}:{close:()=>void;closeOnly:boolean}){
 }
 
 type ReviewRow={record:CollectionDraftAction|LegacyReview,manual:boolean}
-function UnsavedReview({close}:{close:()=>void}){
+function UnsavedReview({close,onDiscardBusy}:{close:()=>void,onDiscardBusy:(busy:boolean)=>void}){
  const waiting=useSyncExternalStore(subscribeOffline,offlinePreparation,offlinePreparation)==='update-waiting'
  const manual=useSyncExternalStore(subscribeCollectionDraftActions,getCollectionDraftActionsSnapshot,getCollectionDraftActionsSnapshot)
  const legacy=useSyncExternalStore(subscribeLegacy,getLegacyRows,()=>EMPTY_LEGACY)
- const [message,setMessage]=useState(''),running=useRef(false)
+ const [message,setMessage]=useState(''),[discarding,setDiscarding]=useState(false),running=useRef(false)
  const rows:ReviewRow[]=[...manual.map(record=>({record,manual:true})),...legacy.filter(record=>!manual.some(m=>m.ownerId===record.ownerId)).map(record=>({record,manual:false}))]
  const open=(row:ReviewRow)=>{if(running.current)return;close();openLater(()=>focusOwner(row.record.ownerId))}
  const act=async(row:ReviewRow,kind:'save'|'discard')=>{
@@ -81,30 +81,39 @@ function UnsavedReview({close}:{close:()=>void}){
   if(kind==='discard'){
    if(!row.manual||!canDiscardCollectionDraft(record))return
    if(document.querySelector('[data-attachment-busy]')||hasActiveOperations()){setMessage('Wait for the current operation to finish.');return}
-   if(!window.confirm('Discard unsaved changes to “'+rowTitle(record)+'”?'))return
-   if(!reviewStillCurrent(record)||!canDiscardCollectionDraft(record)){setMessage('This item changed. Review the current file again.');return}
+   const revision=collectionDraftRevision(record)
+   if(!revision||!window.confirm('Discard unsaved changes to “'+rowTitle(record)+'”?'))return
+   if(!reviewStillCurrent(record)||!canDiscardCollectionDraft(record)||collectionDraftRevision(record)!==revision){setMessage('This item changed. Review the current file again.');return}
+   // Do not expose the editor for three frames between confirmation and
+   // discard. Keep the native modal open/inert until the owning cleanup
+   // finishes; also reject a body-only revision queued after confirmation.
+   running.current=true;onDiscardBusy(true);setDiscarding(true);setMessage('Discarding…')
+   try{const ok=await discardCollectionDraft(record,revision);setMessage(ok?'Unsaved changes discarded.':'This item changed or could not be discarded. Open it and review again.')}
+   catch{setMessage('Could not discard this item. Your draft is still pending.')}
+   finally{running.current=false;onDiscardBusy(false);setDiscarding(false)}
+   return
   }
   running.current=true
-  // Release our native modal before focusing an owning Term modal or editor.
-  // The normal owner workflow alone can save or cancel its draft.
+  // Saving still focuses the exact owning editor so its normal manual Save
+  // can capture the last live field/blur transaction. Open is unchanged.
   close();await nextFrame();focusOwner(row.record.ownerId);await afterFrame()
   try{
-   const ok=row.manual?(kind==='save'?await saveCollectionDraft(record.ownerId,record):await discardCollectionDraft(record)):
-      (kind==='save'?(await saveDraft(row.record.ownerId),draftStatus(row.record.ownerId)==='saved'):false)
+   const ok=row.manual?await saveCollectionDraft(record.ownerId,record):
+      (await saveDraft(row.record.ownerId),draftStatus(row.record.ownerId)==='saved')
    await afterFrame()
    if(ok&&!document.querySelector('dialog[open]'))openUnsavedReview()
-   else if(!ok)toast('Not '+(kind==='save'?'saved':'discarded')+'. Review the open file and try again.')
+   else if(!ok)toast('Not saved. Review the open file and try again.')
   }catch{toast('Could not finish this item. Your draft is still pending.')}
  }
  return <div className="restart-review-list">
   {rows.length?<><p>Save or discard each file before {waiting?'closing to update':'restarting'}.</p><ul aria-label="Unsaved files list">{rows.map(row=>{
    const name=rowTitle(row.record),canDiscard=row.manual&&canDiscardCollectionDraft(row.record as CollectionDraftAction)
    return <li key={(row.manual?'manual:':'legacy:')+row.record.ownerId}><strong>{row.record.name}</strong>{'childName' in row.record&&row.record.childName&&<small>{row.record.childName}</small>}
-    <div className="row restart-review-actions"><button type="button" aria-label={'Open '+name} onClick={()=>open(row)}>Open</button><button type="button" className="primary" aria-label={'Save '+name} disabled={row.record.saving} onClick={()=>void act(row,'save')}>{row.record.saving?'Saving…':'Save'}</button><button type="button" className="delete" aria-label={'Discard '+name} disabled={!canDiscard||row.record.saving} title={!canDiscard?'Open or save this pending write first':undefined} onClick={()=>void act(row,'discard')}>Discard</button></div>
+    <div className="row restart-review-actions"><button type="button" aria-label={'Open '+name} disabled={discarding} onClick={()=>open(row)}>Open</button><button type="button" className="primary" aria-label={'Save '+name} disabled={discarding||row.record.saving} onClick={()=>void act(row,'save')}>{row.record.saving?'Saving…':'Save'}</button><button type="button" className="delete" aria-label={'Discard '+name} disabled={discarding||!canDiscard||row.record.saving} title={!canDiscard?'Open or save this pending write first':undefined} onClick={()=>void act(row,'discard')}>Discard</button></div>
    </li>
   })}</ul></>:<p>No unsaved files.</p>}
   {message&&<p role="status" className="muted">{message}</p>}
-  <div className="actions"><button type="button" onClick={close}>Cancel</button><button type="button" className="primary" disabled={rows.length>0} onClick={()=>{close();openLater(openRestartPrompt)}}>Continue</button></div>
+  <div className="actions"><button type="button" disabled={discarding} onClick={()=>{if(!running.current)close()}}>Cancel</button><button type="button" className="primary" disabled={discarding||rows.length>0} onClick={()=>{if(!running.current){close();openLater(openRestartPrompt)}}}>Continue</button></div>
  </div>
 }
 export function openRestartPrompt(){
@@ -114,5 +123,6 @@ export function openRestartPrompt(){
 }
 export function openUnsavedReview(){
  if(document.querySelector('dialog[open][aria-label="Unsaved files"]'))return
- modal('Unsaved files',close=><UnsavedReview close={close}/>,undefined,undefined,false,'restart-review-dialog')
+ let discardBusy=false
+ modal('Unsaved files',close=><UnsavedReview close={close} onDiscardBusy={busy=>{discardBusy=busy}}/>,undefined,undefined,false,'restart-review-dialog',()=>!discardBusy)
 }

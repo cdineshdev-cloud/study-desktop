@@ -19,6 +19,18 @@ async function verifiedFetch(asset){
   }finally{clearTimeout(timer)}
 }
 async function missing(cache){
+  // All shell entries are written using plain URL keys, so one inventory
+  // avoids constructing hundreds of unused response bodies on navigation.
+  // Do not retain the inventory: eviction must be detected on every audit.
+  try{
+    const keys=await cache.keys();
+    if(keys.every(key=>key.method==='GET'&&[...key.headers].length===0)){
+      const urls=new Set(keys.map(key=>key.url));
+      return assets.filter(asset=>!urls.has(asset.url));
+    }
+    // Unexpected header-qualified keys may have Vary mismatches; retain
+    // the ordinary Cache.match semantics rather than count them as present.
+  }catch{/* Older/unavailable inventory API: preserve ordinary matching. */}
   const matches=await Promise.all(assets.map(asset=>cache.match(asset.url)));
   return assets.filter((asset,i)=>!matches[i]);
 }

@@ -306,8 +306,10 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .editor code,.rich code{font-family:"Study Desktop Tamil",ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.9em;background:var(--soft);padding:2px 4px;border-radius:4px;white-space:pre-wrap}
 .editor pre,.rich pre{font-family:"Study Desktop Tamil",ui-monospace,SFMono-Regular,Consolas,monospace;background:var(--soft);border:1px solid var(--line);padding:13px;border-radius:10px;margin:10px 0;max-width:100%;overflow:auto;white-space:pre}
 .editor pre code,.rich pre code{padding:0;background:none;white-space:pre}
-.hljs-keyword,.hljs-selector-tag,.hljs-literal{color:#7c3eb2}.hljs-string,.hljs-attr{color:#1a8053}.hljs-number,.hljs-built_in{color:#a45520}.hljs-comment{color:var(--sub)}
-:root.dark .hljs-keyword,:root.dark .hljs-selector-tag,:root.dark .hljs-literal,:root[data-theme="dark" i] .hljs-keyword,:root[data-theme="dark" i] .hljs-selector-tag,:root[data-theme="dark" i] .hljs-literal,:root.focus .hljs-keyword,:root.focus .hljs-selector-tag,:root.focus .hljs-literal,:root[data-theme="focus" i] .hljs-keyword,:root[data-theme="focus" i] .hljs-selector-tag,:root[data-theme="focus" i] .hljs-literal{color:#c9a2ff}
+/* Saved code inherits the block’s reading size; do not shrink .88em a second time. */
+.rich pre code{font-size:inherit}
+.hljs-keyword,.hljs-selector-tag,.hljs-literal{color:#7c3eb2}.hljs-string,.hljs-attr{color:#146c48}.hljs-number,.hljs-built_in{color:#914718}.hljs-comment{color:var(--sub)}
+:root.dark .hljs-keyword,:root.dark .hljs-selector-tag,:root.dark .hljs-literal,:root[data-theme="dark" i] .hljs-keyword,:root[data-theme="dark" i] .hljs-selector-tag,:root[data-theme="dark" i] .hljs-literal,:root.focus .hljs-keyword,:root.focus .hljs-selector-tag,:root.focus .hljs-literal,:root[data-theme="focus" i] .hljs-keyword,:root[data-theme="focus" i] .hljs-selector-tag,:root[data-theme="focus" i] .hljs-literal{color:#d7b8ff}
 :root.dark .hljs-string,:root.dark .hljs-attr,:root[data-theme="dark" i] .hljs-string,:root[data-theme="dark" i] .hljs-attr,:root.focus .hljs-string,:root.focus .hljs-attr,:root[data-theme="focus" i] .hljs-string,:root[data-theme="focus" i] .hljs-attr{color:#92d9b6}
 :root.dark .hljs-number,:root.dark .hljs-built_in,:root[data-theme="dark" i] .hljs-number,:root[data-theme="dark" i] .hljs-built_in,:root.focus .hljs-number,:root.focus .hljs-built_in,:root[data-theme="focus" i] .hljs-number,:root[data-theme="focus" i] .hljs-built_in{color:#ffbb91}
 .editor blockquote,.rich blockquote{border-inline-start:3px solid var(--blue);padding:6px 14px;color:var(--sub);background:var(--soft);margin:10px 0;border-radius:0 8px 8px 0}
@@ -1207,6 +1209,14 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .collection-flow-preview{min-width:0;overflow:hidden}.collection-flow-preview .flowchart-canvas{min-height:110px;max-height:min(48dvh,360px)}
 .collection-flow-preview.compact .flowchart-canvas{min-height:80px;max-height:180px}
 .collection-flow-card .row{justify-content:space-between}.collection-flow-card .collection-source-excerpt{max-height:82px;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.78rem}
+/* The session clipboard floats on the right edge at mid-height. In a
+   fullscreen phone Flowchart list it can cover the right-aligned Open
+   action. Keep both existing actions together on the leading side only
+   while that edge handle exists; no reserved gutter or desktop change. */
+@media(max-width:650px),(max-height:480px) and (pointer:coarse){
+ :root:has(.study-clipboard:not(.clipboard-in-dialog)) .window.active:not([hidden]) .flowcharts-collection .collection-flow-card>.row{justify-content:flex-start;gap:8px}
+}
+
 .collection-mobile-preview{display:none}
 @media(max-width:650px){.collection-workspace,.study-collection-editor{padding:9px}.collection-mobile-preview{display:block}.collection-flow-columns{grid-template-columns:1fr}.collection-flow-columns:not(.showing-preview) .collection-flow-preview{max-height:170px;overflow:auto}.collection-flow-columns.showing-preview .collection-flow-code{display:none}.collection-flow-columns.showing-preview .collection-flow-preview{max-height:none}}
 
@@ -3877,6 +3887,13 @@ dialog.app-group-popover{width:min(430px,calc(100vw - 24px - var(--safe-left) - 
 }
 :is(.notes-reader-body,.notes-draft-preview)>.rich a[href] :where(span,b,strong,i,em,u,s,strike,mark,code),
 :is(.notes-editor-fields,.notes-full-editor,.document:has(.doc-title-label input[aria-label="Note title"])) .tiptap a[href] :where(span,b,strong,i,em,u,s,strike,mark,code){color:inherit!important}
+/* Default plain and toolbar-yellow highlights retain dark reading ink on
+   dark themes. Only the exact built-in default markup is targeted; custom
+   highlight values and saved authored HTML remain untouched. */
+ :is(:root.dark,:root[data-theme="Dark" i],:root[data-theme="Focus" i],:root[data-theme="Glassmorphism Dark" i]) :is(.notes-reader-body,.notes-draft-preview)>.rich mark:is(:not([style]):not([data-color]),[data-color="#fff090" i][style="background-color: #fff090; color: inherit" i],[data-color="#fff090" i][style="background-color: #fff090; color: inherit;" i]){color:var(--notes-default-highlight-ink,#17243a)!important}
+ :is(:root.dark,:root[data-theme="Dark" i],:root[data-theme="Focus" i],:root[data-theme="Glassmorphism Dark" i]) :is(.notes-reader-body,.notes-draft-preview)>.rich a[href] mark:is(:not([style]):not([data-color]),[data-color="#fff090" i][style="background-color: #fff090; color: inherit" i],[data-color="#fff090" i][style="background-color: #fff090; color: inherit;" i]),
+ :is(:root.dark,:root[data-theme="Dark" i],:root[data-theme="Focus" i],:root[data-theme="Glassmorphism Dark" i]) :is(.notes-reader-body,.notes-draft-preview)>.rich mark:is(:not([style]):not([data-color]),[data-color="#fff090" i][style="background-color: #fff090; color: inherit" i],[data-color="#fff090" i][style="background-color: #fff090; color: inherit;" i]) a[href]{color:var(--notes-default-highlight-link,#0754b8)!important}
+@media(forced-colors:active){:root{--notes-default-highlight-ink:CanvasText;--notes-default-highlight-link:LinkText}}
 :is(.notes-reader-body,.notes-draft-preview)>.rich a[href]{cursor:pointer}
 :is(.notes-reader-body,.notes-draft-preview)>.rich a[href]:focus-visible{outline:2px solid currentColor;outline-offset:2px;border-radius:2px}
 :is(.notes-editor-fields,.notes-full-editor,.document:has(.doc-title-label input[aria-label="Note title"])) .tiptap a[href]{cursor:text}
