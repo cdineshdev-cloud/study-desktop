@@ -325,6 +325,10 @@ jobs:
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
         run: STUDY_TERMS_THEMES=Light STUDY_TERMS_FORCE_PNG_FALLBACK=1 STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/terms-themed-export.mjs dist
+      - name: Native arbitrary authored Terms groups and long collection export
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 8
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/terms-arbitrary-extra-boxes.mjs dist
       - name: Native Concepts clean themed direct exports and long pages
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 12

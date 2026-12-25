@@ -67,11 +67,8 @@ body{line-height:1.7;-webkit-font-smoothing:antialiased;text-rendering:optimizeL
 .reader-cards{grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:18px;align-items:start}
 .reader-cards[data-view=notes],.reader-cards[data-view=flowcharts]{grid-template-columns:minmax(0,1fr);max-width:940px}
 .reader-file-heading{grid-column:1/-1;border-bottom:1px solid var(--line);padding:4px 0 12px;margin-top:10px;min-width:0}
-.reader-file-heading>div{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.reader-file-type{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;background:var(--soft);border:1px solid var(--line);border-radius:999px;padding:3px 10px;color:var(--accent)}
-.reader-file-location{font-size:12px;color:var(--muted);overflow-wrap:anywhere;min-width:0}
-.reader-file-heading h2{font-size:1.45em;font-weight:700;line-height:1.24;letter-spacing:-.025em;margin:8px 0 0}
-.reader-file-count{font-size:12px;color:var(--muted)}
+.reader-file-heading h2{font-size:1.25em;font-weight:700;line-height:1.32;letter-spacing:-.015em;margin:8px 0 0;overflow-wrap:anywhere}.reader-file-path.read-breadcrumb{font-size:inherit;margin:0;white-space:normal;overflow:visible}.reader-file-path summary{white-space:normal;display:block;overflow-wrap:anywhere;min-height:28px}.reader-file-path summary h2{display:inline}.reader-file-path summary::after{content:' ▾';color:var(--accent)}.reader-file-path[open] summary::after{content:' ▴'}.reader-path-depth{font-size:.65em;font-weight:500;color:var(--muted)}.reader-file-path ol{font-size:.8em;overflow-wrap:anywhere}.reader-file-path summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}@media(pointer:coarse){.reader-file-path summary{min-height:44px;padding-block:8px}}
+.reader-file-count{display:block;margin-top:4px;font-size:12px;color:var(--muted)}
 .read-card{border-radius:20px;padding:24px 26px;box-shadow:0 1px 2px rgba(0,0,0,.04),var(--shadow)}
 .read-heading h2{font-size:1.24em;line-height:1.28;font-weight:700}
 .read-breadcrumb{margin-bottom:6px}

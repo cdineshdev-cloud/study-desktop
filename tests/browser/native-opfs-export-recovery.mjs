@@ -7,7 +7,8 @@
  * fallback, never claims WebKit behavior. */
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
-import {readFile,stat} from 'node:fs/promises'
+import {readFile,stat,mkdtemp,rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
 import {resolve,join,extname} from 'node:path'
 import {createRequire} from 'node:module'
 import {createHash} from 'node:crypto'
@@ -47,9 +48,21 @@ async function diagnostics(page,dlg){return page.evaluate(el=>({receipt:JSON.par
 async function nextDownload(events,from,ms){const end=Date.now()+ms;while(Date.now()<end){if(events.length>from)return events[from];await sleep(100)}return null}
 async function actualBytes(download){assert.ok(download,'No actual browser download event');assert.match(download.suggestedFilename(),/\.dc$/);assert.equal(await download.failure(),null);const bytes=await readFile(await download.path());assert.equal(bytes.subarray(0,8).toString(),'SDESK01\n');return bytes}
 let browser,context,destination
+const profiles=[]
+const browserOptions={headless:true,...(engine==='chromium'&&process.env.STUDY_CHROMIUM?{executablePath:process.env.STUDY_CHROMIUM,args:['--no-sandbox']}:{}),...(engine==='webkit'&&process.env.STUDY_WEBKIT?{executablePath:process.env.STUDY_WEBKIT}:{})},contextOptions={viewport:{width:1280,height:800},acceptDownloads:true}
+async function freshContext(){
+ if(engine!=='webkit')return browser.newContext(contextOptions)
+ // WebKit's Linux ephemeral contexts expose IndexedDB/OPFS APIs, but can
+ // refuse native Blob writes and getDirectory(). A native OPFS durability
+ // gate needs a normal persistent profile, as installed/user app browsers
+ // use. Both source and restore destination get independent disposable
+ // profiles; all real native file/archive assertions below remain required.
+ const dir=await mkdtemp(join(tmpdir(),'study-native-opfs-webkit-'));profiles.push(dir)
+ return pw.webkit.launchPersistentContext(dir,{...browserOptions,...contextOptions})
+}
 try{
- browser=await pw[engine].launch({headless:true,...(engine==='chromium'&&process.env.STUDY_CHROMIUM?{executablePath:process.env.STUDY_CHROMIUM,args:['--no-sandbox']}:{})})
- context=await browser.newContext({viewport:{width:1280,height:800},acceptDownloads:true})
+ if(engine!=='webkit')browser=await pw[engine].launch(browserOptions)
+ context=await freshContext()
  // Disable only the platform-specific direct-picker path. Native OPFS is
  // completely untouched; observe the app's actual blob anchor offers.
  await context.addInitScript(({suppress,throwOffer})=>{
@@ -100,8 +113,8 @@ try{
  const bytes=await actualBytes(retry);assert.equal(bytes.length,first.bytes);assert.equal(sha(bytes),first.hash);console.log('NATIVE_OPFS_EXPLICIT_RETRY_EXACT '+JSON.stringify({engine,bytes:bytes.length,sha:sha(bytes),diagnostics:await diagnostics(page,dialog)}))
  // Actual downloaded bytes (not OPFS bytes or synthetic substitute) are
  // independently verified and restored by the production import UI.
- destination=await browser.newContext({viewport:{width:1280,height:800},acceptDownloads:true});const dest=await destination.newPage();await dest.goto(url);await ready(dest);await importBytes(dest,{name:'actual-opfs-retry.dc',mimeType:'application/octet-stream',buffer:bytes})
+ destination=await freshContext();const dest=await destination.newPage();await dest.goto(url);await ready(dest);await importBytes(dest,{name:'actual-opfs-retry.dc',mimeType:'application/octet-stream',buffer:bytes})
  const restored=await snapshot(dest);assert.deepEqual(restored.entries,before.entries);assert.deepEqual(restored.assets,before.assets);assert.deepEqual(restored.appearance,before.appearance);assert.equal(restored.assets[0].sha,sha(Buffer.from(image,'base64')))
  await closeBackup(page,dialog);assert.deepEqual(await snapshot(page),before);assert.deepEqual(errors,[]);assert.deepEqual(offOrigin,[])
  console.log('NATIVE_OPFS_RECOVERY_PASS '+JSON.stringify({engine,syntheticInitialSuppression:suppress,syntheticInitialOfferError:throwOffer,automaticDownloadObserved:!!initial,explicitRetryDownloadObserved:true,receiptMode:'opfs',bytes:bytes.length,sha256:sha(bytes),retainedMarkerExact:true,restoredAllFieldsAndAssetsExact:true,sourceUnchanged:true}))
-}finally{await destination?.close();await context?.close();await browser?.close();server.closeAllConnections?.();await new Promise(ok=>server.close(ok))}
+}finally{await destination?.close();await context?.close();await browser?.close();for(const dir of profiles)await rm(dir,{recursive:true,force:true});server.closeAllConnections?.();await new Promise(ok=>server.close(ok))}
