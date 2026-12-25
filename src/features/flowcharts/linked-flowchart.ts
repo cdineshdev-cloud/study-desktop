@@ -4,7 +4,9 @@ import {diagramPalette,paletteKey} from './diagram-theme'
 
 export const LINKED_FLOWCHART_SELECTOR='figure[data-flowchart]:not([data-asset]):not([data-src])'
 export function linkedFlowchartIds(html:string):string[]{
- if(!html.includes('data-flowchart'))return []
+ // Verified portable archives retain DOM-equivalent raw HTML, including
+ // upper/mixed-case attribute spelling. Match the actual HTML parser.
+ if(!/data-flowchart/i.test(html))return []
  const template=document.createElement('template');template.innerHTML=html
  return [...new Set(Array.from(template.content.querySelectorAll(LINKED_FLOWCHART_SELECTOR),f=>f.getAttribute('data-flowchart')||''))]
 }

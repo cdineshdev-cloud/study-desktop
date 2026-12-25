@@ -68,6 +68,11 @@ try{
  const harness=`import React,{useState} from 'react';import{createRoot}from'react-dom/client';import Notes from './src/features/notes/notes-collection';export * from './src/storage/store';export * from './src/backup/parquet';export * from './src/backup/sdesk';export {IdbSdeskStage} from './src/backup/idb-stage';export {sourceFromFrozenIdb} from './src/backup/idb-source';export {portableHtmlRefs} from './src/backup/portable-backup';export {prepareNoteExport} from './src/features/notes/note-export';export {prepareCollectionExport,snapshotCollectionExportRows} from './src/shared/collection-export';export {linkedFlowchartIds} from './src/features/flowcharts/linked-flowchart';export function mount(id){const root=createRoot(document.getElementById('root'));function App(){const [child,setChild]=useState();return <Notes id={id} childId={child} onOpenChild={setChild}/>};root.render(<App/>);return ()=>root.unmount()}`
  await build({stdin:{contents:harness,resolveDir:checkout,loader:'tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
  m=await import(pathToFileURL(target).href);await m.init()
+ // The portable archive retains DOM-equivalent raw markup. The cheap
+ // dependency scanner must recognize exactly what the HTML renderer does,
+ // including duplicate mixed-case markers and excluding actual assets.
+ assert.deepEqual(m.linkedFlowchartIds('<FIGURE DATA-FLOWCHART="A"></FIGURE><FiGuRe DaTa-FlOwChArT="B"></FiGuRe><FiGuRe DaTa-FlOwChArT="A"></FiGuRe><figure DATA-FLOWCHART="ignored" DATA-ASSET="asset"></figure><p>DATA-FLOWCHART prose</p>'),['A','B'])
+
  const local=m.fresh('folder','','Local'),remote=m.fresh('folder','','Remote'),notes=m.fresh('notes',local.id,'Networking'),localFile=m.fresh('flowcharts',local.id,'Local diagrams'),remoteFile=m.fresh('flowcharts',remote.id,'Other diagrams'),localDiagram={...m.fresh('flowchart',localFile.id,'Local diagram'),answer:'flowchart LR\n A[Local original] --> B[Review]'},remoteDiagram={...m.fresh('flowchart',remoteFile.id,'Remote diagram'),answer:'flowchart LR\n A[Remote original] --> B[Review]'}
  await m.put(local,remote,notes,localFile,remoteFile,localDiagram,remoteDiagram);unmount=m.mount(notes.id)
  async function link(name){

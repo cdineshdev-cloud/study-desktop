@@ -30,7 +30,7 @@ async function checkFileNames(scope,home=false){
   const stem=label.querySelector('.file-name-stem'),suffix=label.querySelector('.file-name-suffix'),tile=label.closest('.file-tile')
   const r=label.getBoundingClientRect(),t=tile.getBoundingClientRect(),range=document.createRange();range.selectNodeContents(suffix)
   const lines=[...range.getClientRects()].map(b=>({x:b.x,y:b.y,w:b.width,h:b.height,right:b.right,bottom:b.bottom})),sr=stem?.getBoundingClientRect(),xr=suffix.getBoundingClientRect()
-  return {full:label.textContent,tip:tile.title,aria:tile.getAttribute('aria-label'),suffix:suffix.textContent,lines,within:lines.every(b=>b.x>=r.x-1&&b.right<=r.right+1&&b.y>=r.y-1&&b.bottom<=r.bottom+1&&b.bottom<=t.bottom+1),oneLine:!sr||Math.abs((sr.top+sr.height/2)-(xr.top+xr.height/2))<=3,ellipsis:stem?getComputedStyle(stem).textOverflow:'',clipped:stem?stem.scrollWidth>stem.clientWidth:false}
+  return {full:label.textContent,tip:tile.title,aria:tile.getAttribute('aria-label'),suffix:suffix.textContent,lines,within:lines.every(b=>b.x>=r.x-1&&b.right<=r.right+1&&b.y>=r.y-1&&b.bottom<=r.bottom+1&&b.bottom<=t.bottom+1),oneLine:!sr||Math.abs((sr.top+sr.height/2)-(xr.top+xr.height/2))<=3,ellipsis:stem?getComputedStyle(stem).textOverflow:'',clipped:stem?stem.scrollWidth>stem.clientWidth||stem.scrollHeight>stem.clientHeight:false}
  }))
  assert.ok(reports.length>=5,JSON.stringify(reports))
  for(const item of reports){assert.equal(item.tip,item.full);assert.ok(item.aria.startsWith(item.full+' — '));assert.ok(/^\.(terms|notes|concept|flowchart|sticky)$/i.test(item.suffix));assert.equal(item.lines.length,1,JSON.stringify(item));assert.ok(item.within&&item.ellipsis==='ellipsis'&&(!home||item.oneLine),JSON.stringify(item))}
