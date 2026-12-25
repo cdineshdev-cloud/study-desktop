@@ -18,14 +18,14 @@ const engines=(process.env.STUDY_BROWSER_ENGINES||'firefox,webkit').split(',').m
 assert.ok(engines.length&&engines.every(x=>['chromium','firefox','webkit'].includes(x)))
 const dist=resolve(process.argv[2]||'dist')
 const prefix='/study-desktop/'
-const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.wasm':'application/wasm','.woff2':'font/woff2'}
+const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.wasm':'application/wasm','.woff2':'font/woff2','.ttf':'font/ttf'}
 await stat(join(dist,'index.html'))
 const builtWorker=await readFile(join(dist,'sw.js'),'utf8'),originalAssets=JSON.parse(builtWorker.match(/const assets=(\[.*?\])\.map\(entry/s)[1])
 const transport=parseOfflinePacks(builtWorker,originalAssets)
 for(const pack of transport.packs)verifyPackBytes(pack,await readFile(join(dist,pack.path)),transport.byName)
 const packLeaves=new Set(transport.packs.map(p=>p.path.slice(2))),probePath=prefix+'__qa-pack-probe/sw.js'
 const probeCode='self.addEventListener("message",e=>e.waitUntil((async()=>{let gzip=false,error="";try{const raw=new Response(new Uint8Array('+JSON.stringify([...gzipSync(Buffer.from('study-pack-probe'))])+')).body.pipeThrough(new DecompressionStream("gzip"));gzip=(await new Response(raw).text())==="study-pack-probe"}catch(e){error=String(e.name||e)}e.ports[0].postMessage({gzip,error})})()))'
-const packedMime={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',mjs:'text/javascript; charset=utf-8',svg:'image/svg+xml',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',avif:'image/avif',ico:'image/x-icon',webmanifest:'application/manifest+json',wasm:'application/wasm',woff:'font/woff',woff2:'font/woff2',json:'application/json',bin:'application/octet-stream',txt:'text/plain; charset=utf-8'}
+const packedMime={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',mjs:'text/javascript; charset=utf-8',svg:'image/svg+xml',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',avif:'image/avif',ico:'image/x-icon',webmanifest:'application/manifest+json',wasm:'application/wasm',woff:'font/woff',woff2:'font/woff2',ttf:'font/ttf',json:'application/json',bin:'application/octet-stream',txt:'text/plain; charset=utf-8'}
 async function workerCompressionCapability(page){
  return page.evaluate(async probePath=>{
   const reg=await navigator.serviceWorker.register(probePath,{updateViaCache:'none'})

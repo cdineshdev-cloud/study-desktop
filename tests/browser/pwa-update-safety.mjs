@@ -42,7 +42,7 @@ for(const f of ['index.html','app.js','flow-worker.js','manifest.webmanifest'])a
 console.log('PWA_UPDATE_EXPECTED '+JSON.stringify({versionA,versionB,countA:assetsA.length,countB:assetsB.length,markerSha:entry.sha256}))
 if(process.env.STUDY_UPDATE_MANIFEST_ONLY==='1'){console.log('PASS exact A/B synthetic worker manifest construction; no browser used');process.exit(0)}
 const require=createRequire(import.meta.url),{chromium}=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
-const mime={'.bin':'application/octet-stream','.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.wasm':'application/wasm','.woff2':'font/woff2','.txt':'text/plain; charset=utf-8'}
+const mime={'.bin':'application/octet-stream','.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.wasm':'application/wasm','.woff2':'font/woff2','.ttf':'font/ttf','.txt':'text/plain; charset=utf-8'}
 let release='A'
 const served=[],requests=[],errors=[],blocked=[]
 const server=createServer((req,res)=>{

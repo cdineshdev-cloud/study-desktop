@@ -15,7 +15,7 @@ const require=createRequire(import.meta.url)
 const {chromium}=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
 const dist=resolve(process.argv[2]||'dist')
 const prefix='/study-desktop/'
-const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.wasm':'application/wasm','.woff2':'font/woff2'}
+const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.wasm':'application/wasm','.woff2':'font/woff2','.ttf':'font/ttf'}
 await stat(join(dist,'index.html'))
 const errors=[],requests=[]
 const server=createServer(async(req,res)=>{
