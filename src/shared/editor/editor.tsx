@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {Image as ImageIcon,GitBranch,Type,AlignLeft,AlignCenter,AlignRight,AlignJustify,Table2,Code2,Braces,Link2,Ellipsis,IndentIncrease,IndentDecrease,Quote,Minus,Rows3,Columns3,Trash2,Undo2,Redo2,Search,Highlighter} from 'lucide-react'
-import {CompactToolbar} from './compact-toolbar'
+import {CompactToolbar,selectedEditorColors} from './compact-toolbar'
 import {Editor,Node,mergeAttributes,Extension} from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import {TextStyleKit} from '@tiptap/extension-text-style'
@@ -47,10 +47,12 @@ export default function RichEditor({initial,toolbarMode='full',accessibleLabel,s
  const ref=useRef<HTMLDivElement>(null), editor=useRef<Editor|null>(null),change=useRef(onChange);change.current=onChange
  const plainPaste=useRef(onPlainTextPaste);plainPaste.current=onPlainTextPaste
  const [ready,setReady]=useState(false),[more,setMore]=useState(false),[active,setActive]=useState(''),[textStyle,setTextStyle]=useState('p')
+ const [textColor,setTextColor]=useState(toolbarMode==='basic'?'#222222':'#000000'),[highlightColor,setHighlightColor]=useState('#fff090')
  const [pending,setPending]=useState(0),[fontSize,setFontSize]=useState('16px'),[inTable,setInTable]=useState(false)
 
  const marks=['bold','italic','underline','strike','bulletList','orderedList','taskList','code','codeBlock','blockquote']
- const syncActive=(e:Editor)=>{setActive(marks.filter(m=>e.isActive(m)).join(' '));const level=e.getAttributes('heading').level;setTextStyle(e.isActive('heading')&&level>=1&&level<=6?String(level):'p');if(toolbarMode==='notes'){const size=e.getAttributes('textStyle').fontSize;setFontSize(typeof size==='string'&&/^\d+(?:\.\d+)?px$/.test(size)?size:'16px');setInTable(e.isActive('table'))}}
+ const syncColors=(e:Editor)=>{const colors=selectedEditorColors(e,toolbarMode==='basic'?'#222222':'#000000');setTextColor(colors.textColor);setHighlightColor(colors.highlightColor)}
+ const syncActive=(e:Editor)=>{syncColors(e);setActive(marks.filter(m=>e.isActive(m)).join(' '));const level=e.getAttributes('heading').level;setTextStyle(e.isActive('heading')&&level>=1&&level<=6?String(level):'p');if(toolbarMode==='notes'){const size=e.getAttributes('textStyle').fontSize;setFontSize(typeof size==='string'&&/^\d+(?:\.\d+)?px$/.test(size)?size:'16px');setInTable(e.isActive('table'))}}
  useEffect(()=>{
   let alive=true,queue=Promise.resolve();let queued=0;const lifetime=new AbortController()
   const surface=ref.current!;const knownAssets=new Set<string>()
@@ -97,7 +99,7 @@ export default function RichEditor({initial,toolbarMode='full',accessibleLabel,s
    // Saved image refs use the explicit copy action; do not intercept OS copy.
    if(!selection.empty&&node?.type.name!=='media'){const text=view.state.doc.textBetween(selection.from,selection.to,'\n');recordNativeClipboardText(event,text)}
    return false
-  }},handlePaste(_v,e){const files=Array.from(e.clipboardData?.files??[]);if(!files.length){const text=e.clipboardData?.getData('text/plain');if(text)plainPaste.current?.(text);return false}enqueueFiles(files,ed);return true},handleDrop(_v,e){const files=Array.from(e.dataTransfer?.files??[]);if(!files.length)return false;enqueueFiles(files,ed);return true},transformPastedHTML:sanitizePaste},onUpdate:({editor})=>{change.current(editor.getHTML());syncActive(editor)},onSelectionUpdate:({editor})=>syncActive(editor)})
+  }},handlePaste(_v,e){const files=Array.from(e.clipboardData?.files??[]);if(!files.length){const text=e.clipboardData?.getData('text/plain');if(text)plainPaste.current?.(text);return false}enqueueFiles(files,ed);return true},handleDrop(_v,e){const files=Array.from(e.dataTransfer?.files??[]);if(!files.length)return false;enqueueFiles(files,ed);return true},transformPastedHTML:sanitizePaste},onUpdate:({editor})=>{change.current(editor.getHTML());syncActive(editor)},onSelectionUpdate:({editor})=>syncActive(editor),onTransaction:({editor,transaction})=>{if(transaction.storedMarksSet&&!transaction.docChanged&&!transaction.selectionSet)syncColors(editor)}})
   editor.current=ed
   const unregisterPaste=storeAttachment?registerManualPasteTarget({element:ed.view.dom,label:()=>surface.closest('.window,dialog')?.getAttribute('aria-label')||'Active editor',available:()=>alive&&!ed.isDestroyed&&!queued&&ed.isEditable&&!surface.closest('[inert],[hidden],fieldset[disabled]'),insert:async(clip,guard)=>{
    guard()
@@ -238,8 +240,8 @@ export default function RichEditor({initial,toolbarMode='full',accessibleLabel,s
  const tableCommand=(name:string,action:(e:Editor)=>unknown,caption:React.ReactNode,can:(e:Editor)=>boolean)=>button(name,action,caption,!editor.current||!can(editor.current))
  const notesAdvanced=more&&toolbarMode==='notes'?<div className="tools editor-tools extra-tools notes-advanced-tools" aria-label="Advanced formatting">
   {group('Text',<Type aria-hidden="true"/>,<>
-   <label><Type aria-hidden="true"/> Text color<input type="color" aria-label="Text color" onChange={v=>run(e=>e.chain().focus().setColor(v.target.value).run())}/></label>
-   <label><Highlighter aria-hidden="true"/> Highlight<input type="color" aria-label="Highlight color" defaultValue="#fff090" onChange={v=>run(e=>e.chain().focus().setHighlight({color:v.target.value}).run())}/></label>
+   <label><Type aria-hidden="true"/> Text color<input type="color" aria-label="Text color" value={textColor} onChange={v=>run(e=>e.chain().focus().setColor(v.target.value).run())}/></label>
+   <label><Highlighter aria-hidden="true"/> Highlight<input type="color" aria-label="Highlight color" value={highlightColor} onChange={v=>run(e=>e.chain().focus().setHighlight({color:v.target.value}).run())}/></label>
   </>)}
   {group('Paragraph',<AlignLeft aria-hidden="true"/>,<>
    {(['left','center','right','justify'] as const).map((a,index)=>{const Icon=[AlignLeft,AlignCenter,AlignRight,AlignJustify][index];return button('Align '+a,e=>e.chain().focus().setTextAlign(a).run(),actionCaption(<Icon aria-hidden="true"/>,a[0].toUpperCase()+a.slice(1)))})}
@@ -273,15 +275,15 @@ export default function RichEditor({initial,toolbarMode='full',accessibleLabel,s
   </>)}
  </div>:null
  return <div className={'rich-editor'+(toolbarMode==='notes'?' notes-full-editor':'')} data-attachment-busy={pending>0?'':undefined}><div className={'tools editor-tools'+(toolbarMode==='basic'?' basic-editor-tools':toolbarMode==='notes'?' notes-main-tools':'')} role="toolbar" aria-label="Formatting">
- {toolbarMode==='basic'?<CompactToolbar active={active.split(' ')} heading={textStyle} disabled={!ready||!!disabled} run={run}/>:toolbarMode==='notes'?mainNotes:<>
+ {toolbarMode==='basic'?<CompactToolbar active={active.split(' ')} heading={textStyle} textColor={textColor} highlightColor={highlightColor} disabled={!ready||!!disabled} run={run}/>:toolbarMode==='notes'?mainNotes:<>
  {button('Bold',e=>e.chain().focus().toggleBold().run(),'B')}{button('Italic',e=>e.chain().focus().toggleItalic().run(),'I')}{button('Underline',e=>e.chain().focus().toggleUnderline().run(),'U')}{button('Strikethrough',e=>e.chain().focus().toggleStrike().run(),'S')}
  <select aria-label="Text style" value={textStyle} onChange={ev=>run(e=>ev.target.value==='p'?e.chain().focus().setParagraph().run():e.chain().focus().setHeading({level:Number(ev.target.value) as 1|2|3|4|5|6}).run())}><option value="p">Text</option><option value="1">Heading 1</option><option value="2">Heading 2</option><option value="3">Heading 3</option><option value="4">Heading 4</option><option value="5">Heading 5</option><option value="6">Heading 6</option></select>
  {button('Bullets',e=>e.chain().focus().toggleBulletList().run(),'• List')}{button('Numbered list',e=>e.chain().focus().toggleOrderedList().run(),'1. List')}{button('Checklist',e=>e.chain().focus().toggleTaskList().run(),'☑')}
  <button type="button" className="editor-image-choice" aria-label="Insert image" title="Insert image" disabled={!ready||pending>0} onClick={addImage}><ImageIcon aria-hidden="true"/></button>{flowchartLinkOwner&&<B label="Link diagram (flowchart)" disabled={!ready} on={addFlowchart}><GitBranch/> Link diagram</B>}<button type="button" aria-label="More formatting" title="More formatting" aria-expanded={more} onClick={()=>setMore(x=>!x)}>···</button>
  </>}</div>{notesAdvanced}{toolbarMode==='full'&&more&&<div className="tools editor-tools extra-tools">
  <label>Size <select aria-label="Font size" defaultValue="16px" onChange={v=>run(e=>e.chain().focus().setFontSize(v.target.value).run())}>{[12,14,16,18,20,24,28,32].map(n=><option key={n}>{n}px</option>)}</select></label>
- <label>Text <input type="color" aria-label="Text color" onChange={v=>run(e=>e.chain().focus().setColor(v.target.value).run())}/></label>
- <label>Highlight <input type="color" aria-label="Highlight color" defaultValue="#fff090" onChange={v=>run(e=>e.chain().focus().setHighlight({color:v.target.value}).run())}/></label>
+ <label>Text <input type="color" aria-label="Text color" value={textColor} onChange={v=>run(e=>e.chain().focus().setColor(v.target.value).run())}/></label>
+ <label>Highlight <input type="color" aria-label="Highlight color" value={highlightColor} onChange={v=>run(e=>e.chain().focus().setHighlight({color:v.target.value}).run())}/></label>
  {(['left','center','right','justify'] as const).map(a=>button('Align '+a,e=>e.chain().focus().setTextAlign(a).run(),a))}
  {button('Indent',e=>{const t=e.state.selection.$from.parent.type.name==='heading'?'heading':'paragraph';e.chain().focus().updateAttributes(t,{indent:Math.min(8,(e.getAttributes(t).indent||0)+1)}).run()})}
  {button('Outdent',e=>{const t=e.state.selection.$from.parent.type.name==='heading'?'heading':'paragraph';e.chain().focus().updateAttributes(t,{indent:Math.max(0,(e.getAttributes(t).indent||0)-1)}).run()})}

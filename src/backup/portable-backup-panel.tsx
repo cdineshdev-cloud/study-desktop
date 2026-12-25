@@ -22,8 +22,8 @@ function GroupHeading({icon,tone,children}:{icon:LucideIcon;tone:string;children
  return <header className="backup-group-heading"><SettingIcon icon={icon} tone={tone}/><h3>{children}</h3></header>
 }
 function useLibraryChoices(startup:boolean,refresh=0){
- const [list,setList]=useState<LibraryDescription[]>([]),[loading,setLoading]=useState(true),[selection,setSelection]=useState<{raw:string|null}|null>(null),[failure,setFailure]=useState('')
- useEffect(()=>{let alive=true;setLoading(true);setSelection(null);setFailure('')
+ const [list,setList]=useState<LibraryDescription[]>([]),[loading,setLoading]=useState(true),[selection,setSelection]=useState<{raw:string|null}|null>(null),[failure,setFailure]=useState(''),[descriptionFailures,setDescriptionFailures]=useState(0)
+ useEffect(()=>{let alive=true;setLoading(true);setSelection(null);setFailure('');setDescriptionFailures(0)
   void (async()=>{
    let active:string|undefined,expected:{raw:string|null}|null=null
    if(!startup)try{const raw=selectionRaw();active=currentSelection().active.name;if(selectionRaw()===raw)expected={raw}}catch{/* recovery mode: deletion unavailable */}
@@ -31,17 +31,18 @@ function useLibraryChoices(startup:boolean,refresh=0){
    const choices=await Promise.all(refs.filter(r=>r.name!==active).map(r=>describeLibrary(r).catch(()=>null)))
    if(alive){
     setList(choices.filter((r):r is LibraryDescription=>r!==null))
+    setDescriptionFailures(choices.filter(r=>r===null).length)
     if(expected&&selectionRaw()===expected.raw)setSelection(expected)
    }
   })().catch(e=>{if(alive){setList([]);setFailure(textError(e))}}).finally(()=>{if(alive)setLoading(false)})
   return()=>{alive=false}
  },[startup,refresh])
- return {list,loading,selection,failure}
+ return {list,loading,selection,failure,descriptionFailures}
 }
 function libraryName(x:LibraryDescription,i:number){return x.ref.name===DEFAULT_LIBRARY?'Original local library':'Verified retained library '+(i+1)}
 function choiceLabel(x:LibraryDescription,i:number){return libraryName(x,i)+' · '+x.entries+' items'+(x.createdAt?' · '+new Date(x.createdAt).toLocaleString():'')}
 export function LibraryRecovery({startup=false,disabled=false,refresh=0,onBusy,onChange}:{startup?:boolean;disabled?:boolean;refresh?:number;onBusy?:(busy:boolean)=>void;onChange?:()=>void}){
- const [revision,setRevision]=useState(0),{list,loading,selection,failure}=useLibraryChoices(startup,refresh+revision),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('')
+ const [revision,setRevision]=useState(0),{list,loading,selection,failure,descriptionFailures}=useLibraryChoices(startup,refresh+revision),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('')
  const busyRef=useRef(false)
  const markBusy=(value:boolean)=>{busyRef.current=value;setBusy(value);onBusy?.(value)}
  const recover=(chosen:LibraryDescription,index:number)=>{
@@ -71,22 +72,24 @@ export function LibraryRecovery({startup=false,disabled=false,refresh=0,onBusy,o
  return <section className="backup-receipt backup-settings-card backup-retained" aria-label="Retained libraries">
  <GroupHeading icon={Database} tone="library">Retained libraries</GroupHeading>
  <p className="muted">Previous verified libraries remain available until you explicitly remove them. Open a library to use it or export its backup.</p>
- {loading?<p role="status">Looking for retained local libraries…</p>:failure?<p role="alert">{failure}</p>:!list.length?<p className="backup-empty">No retained libraries.</p>:<div className="backup-list">
+ {loading?<p role="status">Looking for retained local libraries…</p>:<>
+ {(failure||descriptionFailures>0)&&<><p role="alert">{failure?'Retained library listing unavailable. '+failure:descriptionFailures+' verified retained '+(descriptionFailures===1?'library is':'libraries are')+' temporarily unavailable. '+(list.length?'Available verified libraries are shown below.':'Unable to read their details.')}</p><B label="Retry retained library listing" disabled={disabled||busy} on={()=>setRevision(v=>v+1)}>Retry</B></>}
+ {!list.length?(failure||descriptionFailures>0?null:<p className="backup-empty">No retained libraries.</p>):<div className="backup-list">
  {list.map((chosen,index)=><div className="backup-list-row" key={chosen.ref.name} data-library-key={chosen.ref.name}>
   <SettingIcon icon={FolderOpen} tone="library"/><div className="backup-row-copy"><strong>{libraryName(chosen,index)}</strong><small>{chosen.entries} items{chosen.createdAt?' · '+new Date(chosen.createdAt).toLocaleString():''}</small></div>
   <div className="backup-row-actions"><B label={'Open '+libraryName(chosen,index)} disabled={disabled||busy} on={()=>recover(chosen,index)}>Open</B>
   {!startup&&selection&&<B label={'Delete '+libraryName(chosen,index)} cls="backup-delete-action" disabled={disabled||busy} on={()=>remove(chosen,index)}><Trash2/> Delete</B>}</div>
- </div>)}</div>}
+ </div>)}</div>}</>}
  {message&&<p role="status">{message}</p>}{error&&<p role="alert">{error}</p>}
  </section>
 }
 function TemporaryBackupDownloads({disabled,refresh,onChange}:{disabled:boolean;refresh:number;onChange:()=>void}){
- const [items,setItems]=useState<TemporaryBackup[]>([]),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('')
- useEffect(()=>{let alive=true;setLoading(true)
-  void listTemporaryBackups().then(value=>{if(alive){setItems(value);setError('')}}).catch(e=>{if(alive)setError(textError(e))}).finally(()=>{if(alive)setLoading(false)})
+ const [items,setItems]=useState<TemporaryBackup[]>([]),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState(''),[listError,setListError]=useState(''),[retryRevision,setRetryRevision]=useState(0)
+ useEffect(()=>{let alive=true;setLoading(true);setListError('')
+  void listTemporaryBackups().then(value=>{if(alive){setItems(value);setError('')}}).catch(e=>{if(alive)setListError(textError(e))}).finally(()=>{if(alive)setLoading(false)})
   return()=>{alive=false}
- },[refresh])
- if(!opfsPotentiallyAvailable()&&!items.length&&!error)return null
+ },[refresh,retryRevision])
+ if(!opfsPotentiallyAvailable()&&!items.length&&!error&&!listError)return null
  const offer=async(item:TemporaryBackup)=>{
   if(busy||disabled)return
   setBusy(true);setMessage('');setError('')
@@ -102,7 +105,7 @@ function TemporaryBackupDownloads({disabled,refresh,onChange}:{disabled:boolean;
  return <section className="backup-receipt backup-settings-card">
   <GroupHeading icon={Archive} tone="download">Temporary backup downloads</GroupHeading>
   <p className="muted">Large temporary files are kept in this browser until you explicitly remove them. Save and confirm your downloaded file first.</p>
-  {loading?<p role="status">Checking temporary backups…</p>:!items.length?<p className="backup-empty">No temporary backup copies.</p>:<div className="backup-list">{items.map(item=><div className="backup-list-row" key={item.id} aria-label={item.displayName}>
+  {loading?<p role="status">Checking temporary backups…</p>:listError?<><p role="alert">Temporary backup listing unavailable. {listError}</p><B label="Retry temporary backup listing" disabled={busy||disabled} on={()=>setRetryRevision(v=>v+1)}>Retry</B></>:!items.length?<p className="backup-empty">No temporary backup copies.</p>:<div className="backup-list">{items.map(item=><div className="backup-list-row" key={item.id} aria-label={item.displayName}>
    <SettingIcon icon={Archive} tone="download"/><div className="backup-row-copy"><strong>{item.ready?item.displayName:'Incomplete temporary backup'}</strong>
    <small>{formatBytes(item.bytes)}{item.createdAt?' · '+new Date(item.createdAt).toLocaleString():''}{item.ready?' · Ready to download':' · Not a completed backup'}</small></div>
    <div className="backup-row-actions">{item.ready&&<B label="Download temporary backup again" disabled={busy||disabled} on={()=>void offer(item)}><Download/> Download again</B>}

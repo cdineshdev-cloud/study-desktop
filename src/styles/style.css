@@ -3863,6 +3863,18 @@ dialog.app-group-popover{width:min(430px,calc(100vw - 24px - var(--safe-left) - 
 }
 @media(pointer:coarse),(max-width:650px){.concepts-collection>.concept-search-controls>.concept-flash-switch{min-height:44px}}
 
+/* Narrow Concept windows: the title bar already names the file. Keep the
+   semantic section heading for assistive navigation, but put the existing
+   count and actions on one compact visible row like the Terms toolbar.
+   Search and Flashcard retain their approved independent shared row. */
+@media(max-width:650px){
+ .concepts-collection>.collection-list-header{gap:6px;margin-bottom:4px}
+ .concepts-collection>.collection-list-header>div:first-child{min-width:0;flex:0 1 auto}
+ .concepts-collection>.collection-list-header>div:first-child>h2{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ .concepts-collection>.collection-list-header>div:first-child>small{display:block;min-width:0;overflow-wrap:anywhere;font-size:.78rem;font-weight:650}
+}
+
+
 /* Collection list toolbar actions only: common trailing group and an actual
    icon-only download button. Format dialogs and detail exporters stay unchanged. */
 :is(.term-toolbar,.notes-list-toolbar,.sticky-collection-list-head,.collection-list-header)>.collection-toolbar-actions{
