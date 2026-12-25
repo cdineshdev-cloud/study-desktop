@@ -1209,6 +1209,14 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .collection-flow-preview{min-width:0;overflow:hidden}.collection-flow-preview .flowchart-canvas{min-height:110px;max-height:min(48dvh,360px)}
 .collection-flow-preview.compact .flowchart-canvas{min-height:80px;max-height:180px}
 .collection-flow-card .row{justify-content:space-between}.collection-flow-card .collection-source-excerpt{max-height:82px;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.78rem}
+/* The session clipboard floats on the right edge at mid-height. In a
+   fullscreen phone Flowchart list it can cover the right-aligned Open
+   action. Keep both existing actions together on the leading side only
+   while that edge handle exists; no reserved gutter or desktop change. */
+@media(max-width:650px),(max-height:480px) and (pointer:coarse){
+ :root:has(.study-clipboard:not(.clipboard-in-dialog)) .window.active:not([hidden]) .flowcharts-collection .collection-flow-card>.row{justify-content:flex-start;gap:8px}
+}
+
 .collection-mobile-preview{display:none}
 @media(max-width:650px){.collection-workspace,.study-collection-editor{padding:9px}.collection-mobile-preview{display:block}.collection-flow-columns{grid-template-columns:1fr}.collection-flow-columns:not(.showing-preview) .collection-flow-preview{max-height:170px;overflow:auto}.collection-flow-columns.showing-preview .collection-flow-code{display:none}.collection-flow-columns.showing-preview .collection-flow-preview{max-height:none}}
 
