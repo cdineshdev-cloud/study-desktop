@@ -4084,9 +4084,16 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
 .pod-system-window:not([data-connected="true"]) iframe{visibility:hidden;pointer-events:none}
 :root[data-theme="Bubble Glass" i] .desktop-pod-art{--bubble-glyph:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M4 14v-3a8 8 0 0 1 16 0v3'/%3E%3Crect x='3' y='13' width='5' height='7' rx='2' fill='black'/%3E%3Crect x='16' y='13' width='5' height='7' rx='2' fill='black'/%3E%3C/svg%3E")}
 @media(max-width:420px){#desktop .desktop-system-shortcuts>button{font-size:.60rem}}
-/* Six equal system shortcuts still need their full labels on the smallest
-   phones. Recover the outer/gap space, rather than shrinking text or art. */
+/* Six full labels share one row even with different platform font metrics.
+   Give intrinsically wider labels a little extra room only in narrow strips;
+   artwork, touch targets, visual font size, and the Dock lane stay unchanged.
+   Equal tracks remain the default on every wider viewport. */
 @media(max-width:350px){
- .desktop-system-shortcuts{left:calc(2px + var(--safe-left));width:calc(100vw - 4px - var(--safe-left) - var(--safe-right));gap:1px}
- #desktop .desktop-system-shortcuts>button{padding-inline:0}
+ .desktop-system-shortcuts{left:calc(2px + var(--safe-left));width:calc(100vw - 4px - var(--safe-left) - var(--safe-right));gap:1px;grid-template-columns:repeat(6,minmax(min-content,1fr))}
+ #desktop .desktop-system-shortcuts>button{padding-inline:2px}
+ #desktop .desktop-system-shortcuts>:is(.desktop-flowchart-documentation-shortcut,.desktop-favourites-shortcut){min-width:58px}
+}
+@media(min-width:651px) and (max-width:710px) and (min-height:481px),(min-width:651px) and (max-width:710px) and (pointer:fine){
+ .desktop-system-shortcuts{grid-template-columns:repeat(6,minmax(min-content,1fr))}
+ #desktop .desktop-system-shortcuts>.desktop-favourites-shortcut{min-width:76px}
 }

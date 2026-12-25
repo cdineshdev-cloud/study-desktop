@@ -50,15 +50,22 @@ try{
   if(width===651||width===820){
    // Actual show-desktop hit proof at the non-mobile boundary. The six
    // shortcut labels must remain contained and a usable Dock lane remains.
-   await reveal(page);const shortcuts=await page.locator('.desktop-system-shortcuts').evaluate(strip=>{
+   await reveal(page);await page.evaluate(async()=>{await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))})
+   const shortcuts=await page.locator('.desktop-system-shortcuts').evaluate(strip=>{
     const box=e=>{const r=e.getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom}}
-    const dock=box(document.querySelector('#dock-shell')),row=box(strip),buttons=[...strip.querySelectorAll('button')].map(b=>{const bounds=box(b),label=box(b.lastElementChild),hit=document.elementFromPoint(bounds.x+bounds.w/2,bounds.y+bounds.h/2);return{name:b.getAttribute('aria-label'),bounds,label,hit:!!hit&&b.contains(hit)}})
+    const dock=box(document.querySelector('#dock-shell')),row=box(strip),buttons=[...strip.querySelectorAll('button')].map(b=>{
+     const bounds=box(b),labelEl=b.lastElementChild,label=box(labelEl),art=box(b.firstElementChild),hit=document.elementFromPoint(bounds.x+bounds.w/2,bounds.y+bounds.h/2),style=getComputedStyle(labelEl)
+     const range=document.createRange();range.selectNodeContents(labelEl);const textRects=[...range.getClientRects()].filter(r=>r.width>0).map(r=>({x:r.x,right:r.right,w:r.width}))
+     return{name:b.getAttribute('aria-label'),bounds,label,art,textRects,font:style.fontFamily,fontSize:style.fontSize,labelScroll:labelEl.scrollWidth,labelClient:labelEl.clientWidth,hit:!!hit&&b.contains(hit)}
+    })
     return {row,dock,buttons,visibleDockWidth:document.querySelector('.dock-items').clientWidth}
    })
    assert.deepEqual(shortcuts.buttons.map(b=>b.name),['Trash','Settings','Shortcuts','Flowchart Documentation','Favourites','Pod'])
    assert.ok(shortcuts.row.right<=shortcuts.dock.x-4&&shortcuts.visibleDockWidth>=120,JSON.stringify({width,shortcuts}))
-   assert.ok(shortcuts.buttons.every(b=>b.bounds.w>=44&&b.bounds.h>=44&&b.hit&&b.label.x>=b.bounds.x-.5&&b.label.right<=b.bounds.right+.5),JSON.stringify({width,shortcuts}))
    console.log('SIX_SYSTEM_DOCK_NARROW_NATIVE '+JSON.stringify({width,shortcuts}))
+   assert.ok(shortcuts.buttons.every((b,i)=>b.bounds.w>=44&&b.bounds.h>=44&&b.hit&&b.label.x>=b.bounds.x-.5&&b.label.right<=b.bounds.right+.5&&b.textRects.length&&b.textRects.every(r=>r.x>=b.bounds.x-.5&&r.right<=b.bounds.right+.5)&&Math.abs(b.art.w-shortcuts.buttons[0].art.w)<.1&&Math.abs(b.art.h-shortcuts.buttons[0].art.h)<.1&&Math.abs(b.bounds.y-shortcuts.buttons[0].bounds.y)<.1&&(i===0||b.bounds.x>=shortcuts.buttons[i-1].bounds.right-.1)),JSON.stringify({width,shortcuts}))
+   if(width===651){const b=shortcuts.buttons.find(b=>b.name==='Favourites');assert.ok(b.bounds.w>=76&&b.bounds.w-Math.max(...b.textRects.map(r=>r.w))>=2,JSON.stringify({width,b}))}
+   else assert.ok(shortcuts.buttons.every(b=>Math.abs(b.bounds.w-shortcuts.buttons[0].bounds.w)<.1),JSON.stringify({width,shortcuts}))
   }
   const betaDuplicate=btn(dock(page),'Show Same long தமிழ் file name for truncation.terms').nth(1)
   await betaDuplicate.scrollIntoViewIfNeeded();if(touch)await betaDuplicate.tap();else await betaDuplicate.click();win=await named(page,'Same long தமிழ் file name for truncation.terms');const before=await win.boundingBox()
