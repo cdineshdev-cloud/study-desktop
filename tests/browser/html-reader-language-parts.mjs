@@ -57,7 +57,7 @@ async function noteExact(p,scope,width,explicitSource){
 async function bookTocExact(p,width){
  const toc=p.getByRole('navigation',{name:'Contents'});await toc.waitFor()
  const rows=await toc.locator('li').evaluateAll(items=>items.map(li=>{
-  const a=li.querySelector('a'),inner=a?.querySelector('[lang=ta]'),badge=li.querySelector(':scope > span'),style=el=>{const s=getComputedStyle(el);return{float:s.cssFloat,color:s.color,fontSize:s.fontSize,margin:s.marginInlineStart}}
+  const a=li.querySelector('a'),inner=a?.querySelector('[lang=ta]'),badge=li.querySelector(':scope > .notes-html-toc-row > span'),style=el=>{const s=getComputedStyle(el);return{float:s.cssFloat,color:s.color,fontSize:s.fontSize,margin:s.marginInlineStart}}
   const target=a&&document.querySelector(a.getAttribute('href'));return{title:a?.textContent,href:a?.getAttribute('href'),heading:target?.querySelector('h2')?.textContent,lang:inner?.getAttribute('lang'),innerText:inner?.textContent,innerStyle:inner&&style(inner),anchorStyle:a&&style(a),badgeText:badge?.textContent,badgeStyle:badge&&style(badge)}
  }))
  assert.equal(rows.length,2)

@@ -99,13 +99,13 @@ function findOpenOwner(wins:Win[],id:string,excludeActiveWindow?:string){
  }
  return undefined
 }
-function FinderTabs({tabs,active,onSwitch,onClose}:{tabs:FolderTab[],active:string,onSwitch:(key:string)=>void,onClose:(key:string)=>void}){
+function FinderTabs({tabs,active,onSwitch,onClose}:{tabs:FolderTab[],active:string,onSwitch:(key:string,keyboard?:boolean)=>void,onClose:(key:string)=>void}){
  const tablist=useRef<HTMLDivElement>(null)
  useLayoutEffect(()=>{const selected=tablist.current?.querySelector<HTMLElement>('[aria-selected=true]');selected?.scrollIntoView?.({block:'nearest',inline:'nearest'})},[active])
  return <div className="finder-tabs" ref={tablist} role="tablist" aria-label="Open folder tabs" onKeyDown={e=>{
   if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return
   const i=tabs.findIndex(t=>t.key===active),n=tabs.length,next=tabs[e.key==='Home'?0:e.key==='End'?n-1:(i+(e.key==='ArrowLeft'?-1:1)+n)%n]
-  if(!next)return;e.preventDefault();onSwitch(next.key);requestAnimationFrame(()=>document.getElementById('finder-tab-'+next.key)?.focus({preventScroll:true}))
+  if(!next)return;e.preventDefault();onSwitch(next.key,true)
  }}>{tabs.map(t=>{const entry=get(t.id),name=t.id?(entry?displayFileName(entry):'Unavailable folder'):'Desktop'
  return <div key={t.key} className={'finder-tab'+(active===t.key?' active':'')}><button type="button" id={'finder-tab-'+t.key} role="tab" aria-selected={active===t.key} aria-controls={'finder-tabpanel-'+active} tabIndex={active===t.key?0:-1} title={name} onClick={()=>onSwitch(t.key)}><Folder aria-hidden="true"/><span>{name}</span></button><button type="button" className="finder-tab-close" aria-label={'Close tab '+name} title={'Close tab '+name} onClick={()=>onClose(t.key)}><X aria-hidden="true"/></button></div>})}</div>
 }
@@ -486,6 +486,28 @@ function App(){
   if(current&&current!==document.body&&current!==request.previous&&current.isConnected)return
   document.querySelector<HTMLElement>('.window.active:not([hidden])>header')?.focus({preventScroll:true})
  },[focusRequest])
+ // Tab focus belongs to the exact committed Finder owner/route, not to a
+ // later animation frame or whatever window happens to be active then.
+ // A newer real focus target acquired during the commit takes precedence.
+ type FinderFocusRequest={windowKey?:string,entryId?:string,tabKey?:string,removedTabKey?:string}
+ const pendingFinderFocus=useRef<(FinderFocusRequest&{previous:Element|null})|null>(null)
+ const [finderFocusRequest,setFinderFocusRequest]=useState(0)
+ const queueFinderFocus=useCallback((request:FinderFocusRequest)=>{
+  pendingFinderFocus.current={...request,previous:document.activeElement};setFinderFocusRequest(n=>n+1)
+ },[])
+ useLayoutEffect(()=>{
+  const request=pendingFinderFocus.current;if(!request)return
+  pendingFinderFocus.current=null
+  const element=document.querySelector<HTMLElement>('.window.active:not([hidden])')
+  const owner=element&&wins.find(w=>w.key===element.dataset.win)
+  if(!element||!owner||owner.system||!availableFolder(owner.id)||request.windowKey!==undefined&&owner.key!==request.windowKey||request.entryId!==undefined&&owner.id!==request.entryId)return
+  const tabs=folderTabs(owner),selected=owner.activeTab??owner.key+'-folder'
+  if(request.tabKey!==undefined&&selected!==request.tabKey||request.removedTabKey!==undefined&&tabs.some(t=>t.key===request.removedTabKey))return
+  const current=document.activeElement
+  if(current&&current!==document.body&&current!==request.previous&&current.isConnected)return
+  const target=element.querySelector<HTMLElement>('.finder-tabs [aria-selected=true]')??element.querySelector<HTMLElement>(':scope > header')
+  if(target?.isConnected&&!target.closest('[hidden],[inert]')&&!target.matches(':disabled'))target.focus({preventScroll:true})
+ },[wins,finderFocusRequest])
  const inlineStickyFocus=useRef<string|null>(null)
  const revealInlineSticky=useCallback((ownerId:string)=>{inlineStickyFocus.current=ownerId;setDockOpen(false);setWins(a=>a.map(w=>w.min?w:{...w,min:true}))},[])
  useLayoutEffect(()=>{const ownerId=inlineStickyFocus.current;if(!ownerId||wins.some(w=>!w.min))return;inlineStickyFocus.current=null;if(isInlineStickyDraftOwner(ownerId))window.dispatchEvent(new CustomEvent('study-focus-inline-sticky',{detail:{ownerId}}))},[wins])
@@ -522,18 +544,22 @@ function App(){
    finally{routeLocks.current.delete(key)}
   })()
  },[])
- const switchFolderTab=useCallback((windowKey:string,tabKey:string)=>{
+ const switchFolderTab=useCallback((windowKey:string,tabKey:string,keyboard=false)=>{
   if(routeLocks.current.has(windowKey))return
+  if(keyboard)queueFinderFocus({windowKey,tabKey})
   setWins(a=>a.map(w=>{if(w.key!==windowKey)return w;const tabs=folderTabs(w),target=tabs.find(t=>t.key===tabKey);return target&&availableFolder(target.id)?activateFolderTab(w,tabs,tabKey):w}))
- },[])
+ },[queueFinderFocus])
  const closeFolderTab=useCallback((windowKey:string,tabKey:string)=>{
   if(routeLocks.current.has(windowKey))return
+  const owner=latest.current.find(w=>w.key===windowKey),tabs=owner?folderTabs(owner):[],index=tabs.findIndex(t=>t.key===tabKey)
+  if(!owner||index<0||tabs.length<2)return
+  const remaining=tabs.filter(t=>t.key!==tabKey),active=owner.activeTab??tabs[0].key
+  queueFinderFocus({windowKey,tabKey:active===tabKey?remaining[Math.min(index,remaining.length-1)].key:active,removedTabKey:tabKey})
   setWins(a=>a.map(w=>{if(w.key!==windowKey)return w;const tabs=folderTabs(w),index=tabs.findIndex(t=>t.key===tabKey);if(index<0||tabs.length<2)return w;const remaining=tabs.filter(t=>t.key!==tabKey),active=w.activeTab??tabs[0].key;return activateFolderTab(w,remaining,active===tabKey?remaining[Math.min(index,remaining.length-1)].key:active)}))
-  requestAnimationFrame(()=>{const target=document.querySelector<HTMLElement>('.window.active .finder-tabs [aria-selected=true]')??document.querySelector<HTMLElement>('.window.active>header');target?.focus({preventScroll:true})})
- },[])
+ },[queueFinderFocus])
  const openFolderTab=useCallback((id:string,key?:string)=>{
   if(!availableFolder(id)){toast('This folder is no longer available.');return}
-  setDockOpen(false)
+  queueFinderFocus({entryId:id});setDockOpen(false)
   setWins(a=>{
    const host=key?a.find(w=>w.key===key&&!w.system&&availableFolder(w.id)):a.find(w=>!w.system&&folderTabs(w).some(t=>t.id===''))
    if(key&&!host){toast('This Finder window is no longer available.');return a}
@@ -546,8 +572,7 @@ function App(){
    const windowKey=crypto.randomUUID(),desktop={key:windowKey+'-folder',id:'',back:[],forward:[]},added={key:crypto.randomUUID(),id,back:[],forward:[]}
    return [...a,{key:windowKey,id,back:[],forward:[],min:false,z:++serial,p:initialPos('desktop',a.length),...(id?{tabs:[desktop,added],activeTab:added.key}:{})}]
   })
-  requestAnimationFrame(()=>{const target=document.querySelector<HTMLElement>('.window.active .finder-tabs [aria-selected=true]')??document.querySelector<HTMLElement>('.window.active:not([hidden])>header');target?.focus({preventScroll:true})})
- },[])
+ },[queueFinderFocus])
  const open=useCallback((id:string)=>{
   const target=resolveWindowTarget(id);if(!target){toast('This item is no longer available.');return}
   const owner=target.ownerId,childId=target.childId
@@ -869,7 +894,7 @@ function App(){
  <B cls="phone" label="Back" on={()=>backFromWindow(w,back)}><ChevronLeft/></B>
  <strong className="truncate">{w.system??(x?displayFileName(x):'Desktop')}</strong><B cls="phone phone-minimize" label="Minimize window" on={showDesktop}><Minus/></B><B cls="phone" label="Close window" on={()=>close(w.key)}><X/></B></header>
  <div className="panel">
- {tabs.length>1&&tabKey&&<FinderTabs tabs={tabs} active={tabKey} onSwitch={key=>switchFolderTab(w.key,key)} onClose={key=>closeFolderTab(w.key,key)}/>}
+ {tabs.length>1&&tabKey&&<FinderTabs tabs={tabs} active={tabKey} onSwitch={(key,keyboard)=>switchFolderTab(w.key,key,keyboard)} onClose={key=>closeFolderTab(w.key,key)}/>}
  {w.system==='Settings'?<SystemSettings onThemes={themes} onWallpapers={wallpapers} onBackup={backups} onDisplay={preferences} onInfo={()=>modal('Info',<SystemInfo/>)} onShortcuts={shortcuts} onSoftwareUpdate={softwareUpdate} onExportHtml={openWorkspaceHtmlExport}/>:w.system==='Trash'?<TrashWindow/>:w.system==='Favourites'?<FavouritesWindow onOpen={open}/>:w.system==='Shortcuts'?<div className="system-shortcuts-window"><ShortcutsContent/></div>:w.system==='Flowchart Documentation'?<LazyOutletBoundary label="Flowchart Documentation"><Suspense fallback={<p role="status">Opening documentation…</p>}><FlowchartDocumentation active={active} onUseExample={flowSource?useFlowExample:undefined}/></Suspense></LazyOutletBoundary>:<WindowContent key={w.id} id={w.id} standaloneNote={w.standaloneNote} noteEditRequest={w.noteEditRequest} onOpenNoteWindow={openNoteWindow} onEditNote={editNoteInCollection} childId={w.childId} termPrefill={w.termPrefill} windowKey={w.key} flowActive={x?.type==='flowchart'&&active} collectionActive={isCollection(x?.type)&&active} back={back} forward={forward} onOpen={open} onOpenFolderTab={openFolderTab} folderTabPanel={tabs.length>1?tabKey:undefined} onNav={nav} onChild={onChild} onMinimize={minimize} {...callbacks}/>}</div>
  {!phone&&!w.p.max&&!w.p.snap&&resizeEdges.map(edge=>edge==='se'?<button key={edge} type="button" className="resize-handle resize-se" data-resize-edge={edge} aria-label="Resize window with arrow keys" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown" title="Resize window; arrow keys, Shift for fine adjustment" onPointerDown={e=>drag(e,w,edge)} onKeyDown={e=>resizeWithKeyboard(e,w)}/>:<div key={edge} className={'resize-handle resize-'+edge} data-resize-edge={edge} aria-hidden="true" onPointerDown={e=>drag(e,w,edge)}/>)}</section>
  })}{dividerPair&&<div className="split-window-divider" role="separator" tabIndex={0} aria-label="Resize split panes" aria-orientation="vertical" aria-controls={'window-'+dividerPair.left+' window-'+dividerPair.right} aria-valuemin={splitBoundaryBounds(viewport.width).min} aria-valuemax={splitBoundaryBounds(viewport.width).max} aria-valuenow={dividerX} aria-valuetext={dividerX+' pixels left, '+(viewport.width-dividerX)+' pixels right'} aria-keyshortcuts="ArrowLeft ArrowRight Home End" title="Drag to resize both panes; arrow keys adjust" style={{left:dividerX,zIndex:Math.max(...orderedVisible.slice(0,2).map(w=>w.z))+1}} onPointerDown={resizeSplit} onKeyDown={dividerKeyboard}/>}</div>

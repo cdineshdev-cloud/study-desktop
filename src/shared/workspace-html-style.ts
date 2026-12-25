@@ -112,7 +112,16 @@ html[data-notes-mode] .notes-html-badge{font-size:.72em;font-weight:700;border-r
 html[data-notes-mode] .notes-html-toc ol{padding-inline-start:1.6em;margin:.5em 0 0}
 html[data-notes-mode] .notes-html-toc li{padding:.3em 0;border-bottom:1px solid var(--line)}
 html[data-notes-mode] .notes-html-toc li:last-child{border-bottom:0}
-html[data-notes-mode] .notes-html-toc li > span{float:right;color:var(--muted);font-size:.78em;margin-inline-start:8px}
+html[data-notes-mode] .notes-html-toc-row{display:contents}
+html[data-notes-mode] .notes-html-toc-row > span{float:right;color:var(--muted);font-size:.78em;margin-inline-start:8px}
+/* Book navigation links are independent controls, not authored inline links.
+   Preserve numbered list and compact desktop layout; on touch give the
+   title its own full 44px row area and keep the chapter badge separate. */
+@media(pointer:coarse){
+ html[data-notes-mode] .notes-html-toc-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}
+ html[data-notes-mode] .notes-html-toc-row > a{display:block;min-width:44px;min-height:44px;padding-block:8px;overflow-wrap:anywhere}
+ html[data-notes-mode] .notes-html-toc-row > span{margin-inline-start:0}
+}
 html[data-notes-mode] .read-content .note-export-diagram{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--soft)}
 html[data-notes-mode] .read-content .linked-paper{border-radius:13px;border-inline-start-width:1px}
 html[data-notes-mode] .read-content .note-export-body>pre{background:#101b2b;color:#f5f7fb;border-color:#101b2b;border-radius:10px}
