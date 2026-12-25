@@ -1,13 +1,13 @@
 import {portableFixture,activateVerifiedFixture} from './portable-fixture-helper.mjs'
 import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 import assert from 'node:assert/strict'
-import {PDFDocument,PDFName,PDFRawStream,decodePDFRawStream} from 'pdf-lib'
+import {proveSemanticCollectionPdf} from './semantic-collection-pdf-proof.mjs'
 import {createServer} from 'node:http'
-import {readFile,stat,mkdir} from 'node:fs/promises'
+import {readFile,stat,mkdir,writeFile} from 'node:fs/promises'
 import {resolve,join,extname} from 'node:path'
 import {createRequire} from 'node:module'
 const require=createRequire(import.meta.url),{chromium}=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
-const dist=resolve(process.argv[2]||'dist'),prefix='/study-desktop/',mime={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.wasm':'application/wasm','.woff2':'font/woff2','.bin':'application/octet-stream'}
+const dist=resolve(process.argv[2]||'dist'),prefix='/study-desktop/',mime={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.wasm':'application/wasm','.woff2':'font/woff2','.ttf':'font/ttf','.bin':'application/octet-stream'}
 await stat(join(dist,'index.html'))
 const server=createServer(async(req,res)=>{try{const u=new URL(req.url,'http://localhost'),leaf=decodeURIComponent(u.pathname.slice(prefix.length))||'index.html';if(req.method!=='GET'||!u.pathname.startsWith(prefix)||leaf.includes('/')||leaf.includes('\\')||leaf==='.'||leaf==='..'){res.writeHead(404);return res.end('not found')}const data=await readFile(join(dist,leaf));res.writeHead(200,{'Content-Type':mime[extname(leaf)]||'application/octet-stream','Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});res.end(data)}catch{if(!res.headersSent)res.writeHead(404);res.end('not found')}})
 await new Promise((ok,bad)=>server.listen(0,'127.0.0.1',ok).once('error',bad))
@@ -52,14 +52,14 @@ async function proofDownload(page,download,format,full){
  assert.ok(download.suggestedFilename().endsWith('.'+format))
  if(format==='pdf'){
   assert.equal(bytes.subarray(0,5).toString(),'%PDF-')
-  const pdf=await PDFDocument.load(bytes);assert.equal(pdf.getPageCount(),1)
-  const images=pdf.context.enumerateIndirectObjects().map(([,v])=>v).filter(v=>v instanceof PDFRawStream&&v.dict.get(PDFName.of('Subtype'))?.toString()==='/Image'&&v.dict.get(PDFName.of('ColorSpace'))?.toString()==='/DeviceRGB')
-  assert.equal(images.length,1)
-  const w=Number(images[0].dict.get(PDFName.of('Width')).toString()),h=Number(images[0].dict.get(PDFName.of('Height')).toString())
-  const pixels=decodePDFRawStream(images[0]).decode()
-  return {bytes:bytes.length,pages:1,...pixelProof(pixels,w,h,3,full)}
+  const proof=await proveSemanticCollectionPdf(await download.path(),{required:['Own authored heading','தமிழ் Alpha sticky body','Sticky original image',...(full?['Second authored card body']:[])],forbidden:['NOT_FOR_EXPORT','Standalone','Linked note:','Colour:','Updated:','saved entries',...(!full?['Second authored card body']:[])],image:true,ink:'rgb(48,46,32)',paper:'rgb(255,214,229)',imageWidthRatio:[.36,.45],...(full?{hook:'rgb(213,233,255)'}:{})})
+  assert.equal(proof.pages,1)
+
+  if(process.env.STUDY_STICKY_EXPORT_SHOTS){await mkdir(process.env.STUDY_STICKY_EXPORT_SHOTS,{recursive:true});await writeFile(join(process.env.STUDY_STICKY_EXPORT_SHOTS,'sticky-'+page.viewportSize().width+'-'+(full?'full':'individual')+'.pdf'),bytes)}
+  return proof
  }
  assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a')
+ if(process.env.STUDY_STICKY_EXPORT_SHOTS){await mkdir(process.env.STUDY_STICKY_EXPORT_SHOTS,{recursive:true});await writeFile(join(process.env.STUDY_STICKY_EXPORT_SHOTS,'sticky-'+page.viewportSize().width+'-'+(full?'full':'individual')+'.png'),bytes)}
  const pixels=await page.evaluate(async base64=>{const bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:'image/png'}));const c=new OffscreenCanvas(bitmap.width,bitmap.height),ctx=c.getContext('2d');ctx.drawImage(bitmap,0,0);const data=ctx.getImageData(0,0,c.width,c.height).data;bitmap.close();return {width:c.width,height:c.height,data:Array.from(data)}},bytes.toString('base64'))
  return {bytes:bytes.length,...pixelProof(pixels.data,pixels.width,pixels.height,4,full)}
 }
@@ -79,7 +79,7 @@ try{
   const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser');await btn(backup,'Import Study Desktop backup').click();await (await chooser).setFiles(await portableFixture(fixture,'sticky-fixture.json'))
   await activateVerifiedFixture(page)
   await btn(page,'NOT_FOR_EXPORT_FILE.sticky — Sticky File').waitFor()
-  await page.evaluate(()=>{window.__cardContextEvents=[];document.addEventListener('contextmenu',event=>setTimeout(()=>window.__cardContextEvents.push({trusted:event.isTrusted,prevented:event.defaultPrevented}),0),true);window.__stickyCaptures=[];window.__printed=0;new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export')node.addEventListener('load',()=>{const d=node.contentDocument,a=d.querySelector('article.sticky-export');if(!a)return;node.contentWindow.print=()=>{window.__printed++};window.__stickyCaptures.push({text:a.textContent,rows:a.querySelectorAll(':scope>.sticky-export-card').length,styles:[...a.children].map(c=>{const s=c.ownerDocument.defaultView.getComputedStyle(c);return {bg:s.backgroundColor,ink:s.color,border:s.borderTopColor,radius:s.borderRadius}}),imageSrc:a.querySelector('img')?.src,metadata:a.querySelectorAll(':scope>header,:scope>h1,:scope>.meta,.collection-export-group,.collection-export-field').length,heading:a.querySelector('h2')?.textContent,images:a.querySelectorAll('img').length})},true)}).observe(document.body,{childList:true})})
+  await page.evaluate(()=>{window.__cardContextEvents=[];document.addEventListener('contextmenu',event=>setTimeout(()=>window.__cardContextEvents.push({trusted:event.isTrusted,prevented:event.defaultPrevented}),0),true);window.__stickyCaptures=[];window.__printed=0;new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export')node.addEventListener('study-export-ready',()=>{const d=node.contentDocument,a=d.querySelector('article.sticky-export');if(!a)return;node.contentWindow.print=()=>{window.__printed++};window.__stickyCaptures.push({text:a.textContent,rows:a.querySelectorAll(':scope>.sticky-export-card').length,styles:[...a.children].map(c=>{const s=c.ownerDocument.defaultView.getComputedStyle(c);return {bg:s.backgroundColor,ink:s.color,border:s.borderTopColor,radius:s.borderRadius}}),imageSrc:a.querySelector('img')?.src,metadata:a.querySelectorAll(':scope>header,:scope>h1,:scope>.meta,.collection-export-group,.collection-export-field').length,heading:a.querySelector('h2')?.textContent,images:a.querySelectorAll('img').length})},true)}).observe(document.body,{childList:true})})
   const tile=btn(page,'NOT_FOR_EXPORT_FILE.sticky — Sticky File');await tile.waitFor();if(touch)await tile.tap();else await tile.dblclick()
   const win=page.locator('.window.active:not([hidden])[data-entry-id="stickies"]');await win.waitFor()
   const original=await database(page),results=[]

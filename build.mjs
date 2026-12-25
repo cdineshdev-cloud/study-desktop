@@ -23,7 +23,7 @@ const imageLicenses=[
 ].map(([name,file])=>name+'\n'+fs.readFileSync(path.join('node_modules',file),'utf8')).join('\n\n')
 fs.writeFileSync('dist/image-codec-licenses.txt',imageLicenses)
 const pdfLicenses=[
- ['pdf-lib','pdf-lib/LICENSE.md'],['PDF standard fonts','@pdf-lib/standard-fonts/LICENSE.md'],
+ ['harfbuzzjs','harfbuzzjs/LICENSE'],['pdf-lib','pdf-lib/LICENSE.md'],['PDF standard fonts','@pdf-lib/standard-fonts/LICENSE.md'],
  ['UPNG','@pdf-lib/upng/LICENSE'],['pako','pako/LICENSE'],['tslib','tslib/LICENSE.txt'],
  ['html2canvas','html2canvas/LICENSE'],['base64-arraybuffer','base64-arraybuffer/LICENSE'],
  ['CSS line-break','css-line-break/LICENSE'],['Text segmentation','text-segmentation/LICENSE'],['utrie','utrie/LICENSE']
@@ -31,13 +31,17 @@ const pdfLicenses=[
 fs.writeFileSync('dist/visual-export-licenses.txt',pdfLicenses)
 
 
+fs.copyFileSync('node_modules/harfbuzzjs/dist/harfbuzz.wasm','dist/harfbuzz.wasm')
 console.log('Compiling styles...');
 execFileSync('node_modules/.bin/tailwindcss',['-i','src/styles/style.css','-o','dist/style.css','--content','./public/index.html,./src/**/*.{ts,tsx}','--minify'],{stdio:'inherit'})
 for(const name of fs.readdirSync('dist'))if(/^part-.*\.js$/.test(name))fs.unlinkSync('dist/'+name)
 console.log('Bundling application...');
 // Parser-blocking, self-hosted paint hint must load before styles and app JS.
 await build({entryPoints:['src/pwa/theme-bootstrap.ts'],outfile:'dist/theme-bootstrap.js',bundle:true,format:'iife',minify:true,target:'es2022',legalComments:'none'})
-const bundled=await build({metafile:true,entryPoints:{app:'src/app/main.tsx','flow-worker':'src/workers/flow-worker.ts','backup-worker':'src/workers/backup-worker.ts','opfs-writer-worker':'src/workers/opfs-writer-worker.ts','image-optimizer-worker':'src/workers/image-optimizer-worker.ts','body-index-worker':'src/storage/body-index.worker.mjs','pdf-note-worker':'src/workers/pdf-note-worker.ts'},outdir:'dist',minify:true,jsx:'automatic',bundle:true,format:'esm',splitting:true,chunkNames:'part-[hash]',target:'es2022',legalComments:'none'})
+const bundled=await build({metafile:true,entryPoints:{app:'src/app/main.tsx','flow-worker':'src/workers/flow-worker.ts','backup-worker':'src/workers/backup-worker.ts','opfs-writer-worker':'src/workers/opfs-writer-worker.ts','image-optimizer-worker':'src/workers/image-optimizer-worker.ts','body-index-worker':'src/storage/body-index.worker.mjs'},outdir:'dist',minify:true,jsx:'automatic',bundle:true,format:'esm',splitting:true,chunkNames:'part-[hash]',target:'es2022',legalComments:'none'})
+// Standalone lazy semantic PDF worker. Emscripten's Node-only branches
+// are never invoked in the browser worker; imports remain external.
+await build({entryPoints:['src/workers/semantic-pdf-worker.ts'],outfile:'dist/semantic-pdf-worker.js',bundle:true,minify:true,format:'esm',platform:'browser',target:'es2022',legalComments:'none',external:['module','node:module','fs','node:fs','path','node:path']})
 // Measure app's eager JS graph separately from lazy editor, Mermaid and backup assets.
 const eager=new Set()
 const visit=(file)=>{if(eager.has(file))return;eager.add(file);for(const imp of bundled.metafile.outputs[file]?.imports??[])if(!imp.external&&imp.kind==='import-statement'&&bundled.metafile.outputs[imp.path])visit(imp.path)}
@@ -53,7 +57,7 @@ const walk=(dir)=>fs.readdirSync(dir,{withFileTypes:true}).flatMap(entry=>{
  if(entry.name.startsWith('.'))return []
  return entry.isDirectory()?walk(child):entry.isFile()?[child]:[]
 })
-const shell=walk('dist').map(file=>path.relative('dist',file).split(path.sep).join('/')).filter(file=>file!=='sw.js'&&/\.(?:html|css|svg|js|mjs|png|jpe?g|gif|webp|avif|ico|webmanifest|wasm|woff2?|json|bin|txt)$/i.test(file)).sort().map(file=>{
+const shell=walk('dist').map(file=>path.relative('dist',file).split(path.sep).join('/')).filter(file=>file!=='sw.js'&&/\.(?:html|css|svg|js|mjs|png|jpe?g|gif|webp|avif|ico|webmanifest|wasm|woff2?|ttf|json|bin|txt)$/i.test(file)).sort().map(file=>{
  const bytes=fs.readFileSync(path.join('dist',file))
  return {path:'./'+file,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')}
 })

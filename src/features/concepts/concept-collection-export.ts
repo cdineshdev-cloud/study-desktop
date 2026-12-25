@@ -13,7 +13,10 @@ export async function buildConceptExportRow(row:Entry,{signal}:{signal:AbortSign
 export function appendConceptExportDetails(parent:HTMLElement,content:ConceptExportContent){
  for(const [value,style] of [[content.topic,'concept-export-topic'],[content.memory,'concept-export-memory'],[content.explanation,'concept-export-explanation']]){
   if(!value.trim())continue
-  const p=document.createElement('p');p.className=style;p.textContent=value;parent.append(p)
+  const p=document.createElement('p');p.className=style;p.textContent=value
+  if(style==='concept-export-topic')p.setAttribute('data-pdf-keep-next','')
+  if(style==='concept-export-memory')p.setAttribute('data-pdf-keep-together','')
+  parent.append(p)
  }
 }
 export const CONCEPT_EXPORT_STYLE=`
@@ -25,4 +28,8 @@ article.concept-export .concept-export-memory{border:1px solid var(--note-line,#
 article.concept-export .concept-export-explanation{margin:0 0 12px;white-space:pre-wrap}
 article.concept-export>.collection-export-heading{margin-bottom:23px}
 article.concept-export>h1{margin-bottom:13px}
+@media print{
+ article.concept-export>.collection-export-row{break-inside:avoid-page;page-break-inside:avoid;box-decoration-break:clone}
+ article.concept-export>.collection-export-row>h1,article.concept-export .concept-export-topic{break-after:avoid-page;page-break-after:avoid}
+}
 `

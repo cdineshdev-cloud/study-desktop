@@ -55,7 +55,7 @@ try{
  const click=async label=>{const b=await until(()=>{const el=button(label);return el&&!el.disabled&&el},label);b.click()}
  await click('Export collection');await until(()=>document.querySelector('dialog[open][aria-label="Export collection"]'),'format dialog')
  await click('Close dialog');await until(()=>!document.querySelector('dialog[open]'),'dialog closed');assert.equal(calls.length,0)
- await click('Export collection');await click('Export PDF');await until(()=>calls.length===1,'PDF transport');await until(()=>document.body.textContent.includes('Print / Save as PDF opened.'),'PDF completion')
+ await click('Export collection');await click('Export PDF');await until(()=>calls.length===1,'PDF transport');await until(()=>document.body.textContent.includes('PDF download prepared.'),'direct PDF completion');assert.ok(!document.body.textContent.includes('Print / Save as PDF opened.'),'Direct PDF is not Print')
  assert.equal(calls[0].owner,'full-file-id');assert.equal(calls[0].format,'pdf');assert.deepEqual(calls[0].builder,{id:'stub-child',title:'Test'})
  await click('Export collection');await click('Export PNG');await until(()=>calls.length===2,'PNG transport');assert.equal(button('Export collection').disabled,true);await click('Cancel export');await until(()=>document.body.textContent.includes('Export cancelled.'),'abort status');assert.equal(calls[1].signal.aborted,true);assert.equal(button('Export collection').disabled,false)
  m.mount('full-file-id',true);const compact=await until(()=>button('Export'),'compact icon');assert.equal(compact.textContent.trim(),'');assert.equal(compact.title,'Export');assert.ok(compact.querySelector('svg[aria-hidden="true"]'));assert.equal(button('Export collection'),null)

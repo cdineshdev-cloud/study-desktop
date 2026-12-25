@@ -1,0 +1,173 @@
+/** Local real-text PDF engine. HarfBuzz shapes complete script runs, then
+ * groups visible outline glyphs into logical Unicode clusters. Each cluster
+ * becomes a real Type3 vector glyph (Tj text operator + exact ToUnicode).
+ * There is no rasterized page, hidden duplicate text, or network font access. */
+import * as hb from 'harfbuzzjs'
+import {PDFDocument,PDFName,PDFHexString,drawSvgPath,rgb,beginText,endText,setFontAndSize,setTextMatrix,showText,setFillingColor,pushGraphicsState,popGraphicsState,concatTransformationMatrix,setLineJoin,LineCapStyle,LineJoinStyle,type PDFPage,type PDFRef} from 'pdf-lib'
+import type {SemanticPdfDocument,SemanticPdfFont,SemanticPdfPage,SemanticPdfText,SemanticPdfCommand,SemanticPdfPath,SemanticPdfImage} from './semantic-pdf-model'
+import {safePdfLinkUrl,MAX_PDF_LINKS_PER_PAGE} from './pdf-note-links'
+const PX=.75,MAX_PAGES=150,MAX_COMMANDS=100_000,MAX_TEXT=1_000_000,MAX_PATH=2_000_000,MAX_MEDIA=48*1024*1024,MAX_IMAGE=12*1024*1024,MAX_PIXELS=24_000_000,MAX_TOTAL_PIXELS=32_000_000,MAX_GLYPHS=5000,MAX_OUTLINE=32*1024*1024,MAX_BYTES=160*1024*1024,FONT_CAP=250,MAX_EFFECTIVE_COORD=10_000_000,MAX_AFFINE_SCALE=1000
+const num=(n:number)=>Number(n.toFixed(4)),hex=(n:number,width=2)=>n.toString(16).padStart(width,'0').toUpperCase()
+const assert=(ok:unknown,message:string)=>{if(!ok)throw Error(message)}
+const isNum=(x:unknown)=>typeof x==='number'&&Number.isFinite(x)
+const limited=(n:unknown,min:number,max:number,message='PDF geometry is out of bounds.')=>{assert(isNum(n)&&(n as number)>=min&&(n as number)<=max,message);return n as number}
+type RGBA={r:number;g:number;b:number;a:number}
+function color(value?:string):RGBA{
+ if(value==='transparent')return {r:0,g:0,b:0,a:0}
+ assert(typeof value==='string'&&value.length<=80,'Invalid PDF color.')
+ const s=value!.trim();let m=/^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(s)
+ if(m){const h=m[1].length<=4?[...m[1]].map(c=>c+c).join(''):m[1],p=h.match(/../g)!.map(v=>parseInt(v,16)/255);return {r:p[0],g:p[1],b:p[2],a:p[3]??1}}
+ m=/^rgba?\(([^)]+)\)$/i.exec(s);if(m){const p=m[1].split(/[,\s/]+/).filter(Boolean).map(Number);assert((p.length===3||p.length===4)&&p.slice(0,3).every(v=>isNum(v)&&v>=0&&v<=255)&&(p.length===3||isNum(p[3])&&p[3]>=0&&p[3]<=1),'Invalid PDF RGB color.');return {r:p[0]/255,g:p[1]/255,b:p[2]/255,a:p[3]??1}}
+ m=/^color\(srgb\s+([^)]+)\)$/i.exec(s);if(m){const p=m[1].split(/[\s/]+/).filter(Boolean).map(Number);assert((p.length===3||p.length===4)&&p.every(v=>isNum(v)&&v>=0&&v<=1),'Invalid PDF sRGB color.');return {r:p[0],g:p[1],b:p[2],a:p[3]??1}}
+ throw Error('Unsupported PDF color. Use a normalized RGB or hex color.')
+}
+const solid=(c:RGBA)=>rgb(c.r,c.g,c.b)
+const composite=(c:RGBA,b:RGBA):RGBA=>({r:c.r*c.a+b.r*(1-c.a),g:c.g*c.a+b.g*(1-c.a),b:c.b*c.a+b.b*(1-c.a),a:1})
+const white={r:1,g:1,b:1,a:1}
+type Matrix=readonly [number,number,number,number,number,number]
+const identity:Matrix=[1,0,0,1,0,0]
+function matrix(v?:Matrix):Matrix{if(v===undefined)return identity;assert(Array.isArray(v)&&v.length===6&&v.every(x=>isNum(x)&&Math.abs(x)<=100000),'Invalid PDF affine transform.');assert(v.slice(0,4).every(x=>Math.abs(x)<=MAX_AFFINE_SCALE),'PDF transform scale exceeds safe limits.');assert(Math.abs(v[0]*v[3]-v[1]*v[2])>=1e-9,'Singular PDF transform.');return v}
+const point=(m:Matrix,x:number,y:number)=>[m[0]*x+m[2]*y+m[4],m[1]*x+m[3]*y+m[5]] as const
+function pathChecked(d:string){assert(typeof d==='string'&&d.length>0&&d.length<=300_000&&/^\s*[Mm]/.test(d)&&/^[MmZzLlHhVvCcSsQqTtAa0-9eE+.,\-\s]+$/.test(d),'Unsupported or invalid PDF vector path.');for(const s of d.match(/[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g)??[])limited(Number(s),-1_000_000,1_000_000,'PDF path coordinate too large.');return d}
+function effectivePoint(m:Matrix,x:number,y:number){assert(isNum(x)&&isNum(y),'Invalid parsed PDF geometry.');const [xx,yy]=point(m,x,y);assert(isNum(xx)&&isNum(yy)&&Math.abs(xx)<=MAX_EFFECTIVE_COORD&&Math.abs(yy)<=MAX_EFFECTIVE_COORD,'Transformed PDF geometry exceeds safe coordinate bounds.')}
+/** Validate the actual absolute PDF path operators created by the same pinned
+ * library used for painting. This catches relative accumulation, reflected
+ * controls, arc-to-Bezier expansion and malformed numeric arguments, not only
+ * raw SVG tokens or the separate affine matrix. */
+function validateEffectivePath(d:string,m:Matrix){
+ const ops=drawSvgPath(d,{x:0,y:0,scale:1,borderWidth:0,color:undefined,borderColor:undefined})
+ assert(ops.length<=100_000,'PDF vector path has too many expanded operators.')
+ for(const op of ops){const tokens=op.toString().trim().split(/\s+/),kind=tokens.pop()!
+  if(!['m','l','c','v','y'].includes(kind))continue
+  const expected=kind==='m'||kind==='l'?2:kind==='c'?6:4;assert(tokens.length===expected,'Invalid parsed PDF path operator.')
+  for(let i=0;i<tokens.length;i+=2)effectivePoint(m,Number(tokens[i]),Number(tokens[i+1]))
+ }
+}
+function validateDoc(doc:SemanticPdfDocument){assert(doc&&typeof doc.title==='string'&&doc.title.length<=1000&&Array.isArray(doc.pages)&&doc.pages.length>=1&&doc.pages.length<=MAX_PAGES,'PDF document exceeds supported page limits.');let commands=0,text=0,path=0,media=0;for(const p of doc.pages){limited(p.width,100,3000);limited(p.height,100,4000);color(p.background);assert(Array.isArray(p.commands),'PDF page has invalid geometry commands.');commands+=p.commands.length;for(const c of p.commands){assert(c&&typeof c.kind==='string','Invalid PDF command.');if(c.kind==='text'){assert(typeof c.text==='string'&&c.text.length<=16000,'One PDF text run is too long.');text+=c.text.length}else if(c.kind==='path'){path+=pathChecked(c.d).length}else if(c.kind==='image'){assert(c.bytes instanceof Uint8Array&&c.bytes.byteLength<=MAX_IMAGE,'PDF attachment is too large.');media+=c.bytes.byteLength}}}assert(commands<=MAX_COMMANDS&&text<=MAX_TEXT&&path<=MAX_PATH&&media<=MAX_MEDIA,'PDF exceeds safe text/vector/media limits. Split the document. Nothing was exported.')}
+type Script='ta'|'latin'
+const segmenter=new Intl.Segmenter('ta',{granularity:'grapheme'})
+const fonts=['regular','bold','italic','boldItalic','mono'] as const
+function scriptRuns(text:string){const out:{script:Script;text:string}[]=[];for(const {segment}of segmenter.segment(text)){const script:Script=/[\u0b80-\u0bff]/u.test(segment)?'ta':'latin';const prior=out.at(-1);if(prior?.script===script)prior.text+=segment;else out.push({script,text:segment})}return out}
+type ShapedGlyph={gid:number;xAdvance:number;yAdvance:number;xOffset:number;yOffset:number}
+type Glyph={logical:string;width:number;box:[number,number,number,number];paths:string;id:number;part:number}
+type FontBank={glyphs:Glyph[];byKey:Map<string,Glyph>;ref?:PDFRef}
+function unicodeHex(text:string){return Array.from({length:text.length},(_,i)=>hex(text.charCodeAt(i),4)).join('')}
+function glyphPath(font:hb.Font,gid:number,dx:number,dy:number,slant:number){let x=0,y=0,sx=0,sy=0;const out:string[]=[];const pair=(a:number,b:number)=>`${num(a+dx+slant*(b+dy))} ${num(b+dy)}`;for(const {type,values:v}of font.glyphToJson(gid)){if(type==='M'){[x,y]=v;sx=x;sy=y;out.push(`${pair(x,y)} m`)}else if(type==='L'){[x,y]=v;out.push(`${pair(x,y)} l`)}else if(type==='C'){out.push(`${pair(v[0],v[1])} ${pair(v[2],v[3])} ${pair(v[4],v[5])} c`);[x,y]=v.slice(4)}else if(type==='Q'){const [cx,cy,ex,ey]=v;out.push(`${pair(x+2*(cx-x)/3,y+2*(cy-y)/3)} ${pair(ex+2*(cx-ex)/3,ey+2*(cy-ey)/3)} ${pair(ex,ey)} c`);x=ex;y=ey}else if(type==='Z'){out.push('h');x=sx;y=sy}else throw Error('Unsupported outline command.')}return out.length?out.join('\n')+'\nf':''}
+class Shaper{
+ readonly banks:FontBank[]=[];private fontCache=new Map<string,Promise<hb.Font>>();private unique=0;private outlines=0;private lastBank=0
+ private primaryKey(style:SemanticPdfFont,script:Script){assert(fonts.includes(style),'Invalid semantic PDF font.');const family=script==='ta'?'tamil':'latin',variant=style==='bold'||style==='boldItalic'?'bold':script==='latin'&&style==='mono'?'mono':'regular';return family+'-'+variant}
+ private async font(key:string){let f=this.fontCache.get(key);if(!f){f=(async()=>{const url=new URL(`./semantic-${key}.ttf`,import.meta.url),r=await fetch(url);if(!r.ok)throw Error('The local selectable PDF font is unavailable. Prepare offline assets and retry.');const bytes=await r.arrayBuffer();assert(bytes.byteLength>0&&bytes.byteLength<2_000_000,'Invalid local PDF font.');const font=new hb.Font(new hb.Face(new hb.Blob(bytes)));font.setScale(1000,1000);return font})();this.fontCache.set(key,f)}return f}
+ /** Choose a fallback only when the whole grapheme is absent from the
+  * preferred Latin face. Never split Tamil shaping runs or existing Latin
+  * ligatures. Symbol glyphs are genuine local outlines, not raster emoji. */
+ private async fontRuns(text:string,style:SemanticPdfFont,script:Script){
+  const key=this.primaryKey(style,script),primary=await this.font(key)
+  if(script==='ta')return [{text,key,font:primary}]
+  const supports=(font:hb.Font,segment:string)=>[...segment].every(ch=>ch==='\uFE0E'||!!font.nominalGlyph(ch.codePointAt(0)!))
+  if(supports(primary,text)&&!/[\uFE0F\u200D]/u.test(text))return [{text,key,font:primary}]
+  const out:{text:string;key:string;font:hb.Font}[]=[]
+  for(const {segment}of segmenter.segment(text)){
+   assert(!/[\uFE0F\u200D]/u.test(segment),'This emoji presentation is not supported by the local vector PDF fonts. No partial export was produced.')
+   let selected=primary,selectedKey=key
+   if(!supports(primary,segment)){
+    let found=false
+    for(const fallback of ['latin-mono','math-regular','symbols-regular']){
+     if(fallback===key)continue
+     const candidate=await this.font(fallback)
+     if(supports(candidate,segment)){selected=candidate;selectedKey=fallback;found=true;break}
+    }
+    assert(found,'A saved character is unavailable in the local Tamil/English and study-symbol PDF fonts. No partial export was produced.')
+   }
+   const prior=out.at(-1);if(prior?.key===selectedKey)prior.text+=segment;else out.push({text:segment,key:selectedKey,font:selected})
+  }
+  return out
+ }
+ private make(font:hb.Font,logical:string,glyphs:ShapedGlyph[],slant:number){let x=0,y=0,box:[number,number,number,number]=[Infinity,Infinity,-Infinity,-Infinity],paths:string[]=[];for(const q of glyphs){const dx=x+q.xOffset,dy=y+q.yOffset,e=font.glyphExtents(q.gid);if(e&&e.width&&e.height){const l=dx+e.xBearing,r=l+e.width,t=dy+e.yBearing,b=t+e.height;box=[Math.min(box[0],l+Math.min(slant*b,slant*t)),Math.min(box[1],b),Math.max(box[2],r+Math.max(slant*b,slant*t)),Math.max(box[3],t)]}const path=glyphPath(font,q.gid,dx,dy,slant);if(path)paths.push(path);x+=q.xAdvance;y+=q.yAdvance}if(!Number.isFinite(box[0]))box=[0,0,0,0];assert(x>=0&&x<=100000,'Invalid shaped glyph advance.');return {logical,width:x,box,paths:paths.join('\n')}}
+ async shape(text:string,style:SemanticPdfFont,lineBreak=false){assert(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(text)&&!/[\r\n]/.test(text),'Text contains an unsupported control character or unlaid line break.');assert(!/[\u0590-\u08ff]/u.test(text),'RTL shaping is not supported by this export yet; no corrupted text was exported.');const specs:{key:string;make:()=>Omit<Glyph,'id'|'part'>;logical:string}[]=[]
+  for(const piece of text.split(/(\t)/u)){if(!piece)continue;if(piece==='\t'){specs.push({key:'\0tab-'+style,logical:'\t',make:()=>({logical:'\t',width:style==='mono'?2400:1200,box:[0,0,0,0],paths:''})});continue}for(const scriptRun of scriptRuns(piece))for(const run of await this.fontRuns(scriptRun.text,style,scriptRun.script)){const font=run.font,b=new hb.Buffer();b.addText(run.text);b.guessSegmentProperties();hb.shape(font,b);const info=b.getGlyphInfos(),pos=b.getGlyphPositions(),groups:{start:number;glyphs:ShapedGlyph[]}[]=[];for(let i=0;i<info.length;i++){const {cluster,codepoint:gid}=info[i];assert(gid!==0,'A saved character is unavailable in the local Tamil/English PDF fonts. No partial export was produced.');let last=groups.at(-1);assert(!last||cluster>=last.start,'Unsupported logical text direction.');if(last?.start!==cluster){last={start:cluster,glyphs:[]};groups.push(last)}last.glyphs.push({gid,...pos[i]})}
+   // HB may split adjacent Tamil virama consonants into multiple glyph clusters.
+   // Combine their outlines in original visual position but map the full logical
+   // conjunct to one selectable glyph; this preserves extraction across viewers.
+   for(let i=0;i<groups.length-1;i++){const a=groups[i],b=groups[i+1],logical=run.text.slice(a.start,b.start),next=run.text.slice(b.start,groups[i+2]?.start??run.text.length);if(/்$/u.test(logical)&&/^[க-ஹ]/u.test(next)){a.glyphs.push(...b.glyphs);groups.splice(i+1,1);i--}}
+   for(let i=0;i<groups.length;i++){const g=groups[i],logical=run.text.slice(g.start,groups[i+1]?.start??run.text.length),slant=style==='italic'||style==='boldItalic'?.18:0;assert(logical.length>0&&logical.length<=64,'Unsupported oversized text cluster.');const key=JSON.stringify([run.key,style,logical,g.glyphs]);specs.push({key,logical,make:()=>this.make(font,logical,g.glyphs,slant)})}
+  }
+  }
+  // Keep trailing whitespace/punctuation in the preceding rendered cluster.
+  // Reader heuristics otherwise drop Type3 space glyphs in some larger subsets
+  // or insert spurious spaces between Tamil and Latin punctuation. This maps
+  // exactly the visible shaped glyphs and authored whitespace; no duplicate
+  // text is painted. Width and outlines remain unchanged.
+  for(let i=1;i<specs.length;i++){const next=specs[i],last=specs[i-1]
+   if(/^[ .,;:!?]+$/u.test(next.logical)&&!/^[ .,;:!?]+$/u.test(last.logical)&&last.logical.length+next.logical.length<=64){
+    const merged={key:JSON.stringify(['suffix',last.key,next.key]),logical:last.logical+next.logical,make:()=>{const a=last.make(),b=next.make();return {logical:a.logical+b.logical,width:a.width+b.width,box:[Math.min(a.box[0],b.box[0]+a.width),Math.min(a.box[1],b.box[1]),Math.max(a.box[2],b.box[2]+a.width),Math.max(a.box[3],b.box[3])] as [number,number,number,number],paths:a.paths+(b.paths?'\nq 1 0 0 1 '+a.width+' 0 cm\n'+b.paths+'\nQ':'')}}}
+    specs.splice(i-1,2,merged);i--
+   }
+  }
+  // Explicit authored/visual line boundary glyph represents actual whitespace,
+  // not hidden duplicate text. It preserves viewer extraction even where a
+  // PDF.js heuristic joins two adjacent Tamil line items.
+  if(lineBreak)specs.push({key:'\0line-boundary',logical:'\n',make:()=>({logical:'\n',width:0,box:[0,0,0,0],paths:''})})
+  const keys=[...new Set(specs.map(s=>s.key))];if(keys.length<=FONT_CAP){let best=-1,hits=-1;for(const [i,bank]of this.banks.entries()){const found=keys.filter(k=>bank.byKey.has(k)).length;if(bank.glyphs.length+keys.length-found<=FONT_CAP&&found>hits){best=i;hits=found}}if(best>=0)this.lastBank=best;else{this.lastBank=this.banks.length;this.banks.push({glyphs:[],byKey:new Map()})}}const result:Glyph[]=[];for(const spec of specs){let bank=this.banks[this.lastBank];if(!bank){bank={glyphs:[],byKey:new Map()};this.banks.push(bank)}let glyph=bank.byKey.get(spec.key);if(!glyph&&bank.glyphs.length>=FONT_CAP){this.lastBank=this.banks.length;bank={glyphs:[],byKey:new Map()};this.banks.push(bank);glyph=undefined}if(!glyph){assert(++this.unique<=MAX_GLYPHS,'PDF contains too many distinct shaped glyphs. Split the document.');const data=spec.make();this.outlines+=data.paths.length;assert(this.outlines<=MAX_OUTLINE,'PDF glyph outlines exceed the safe limit.');glyph={...data,id:bank.glyphs.length+1,part:this.lastBank};bank.glyphs.push(glyph);bank.byKey.set(spec.key,glyph)}result.push(glyph)}return result
+ }
+ embed(doc:PDFDocument){const ctx=doc.context;for(const [bankIndex,bank]of this.banks.entries()){const chars=ctx.obj({}),names:PDFName[]=[],widths:number[]=[],map:string[]=[];let bb=[0,0,0,0];for(const g of bank.glyphs){const name=PDFName.of('g'+g.id);names.push(name);widths.push(g.width);bb=[Math.min(bb[0],g.box[0]),Math.min(bb[1],g.box[1]),Math.max(bb[2],g.box[2]),Math.max(bb[3],g.box[3])];chars.set(name,ctx.register(ctx.flateStream(`${g.width} 0 ${g.box.map(num).join(' ')} d1\n${g.paths}`)));map.push(`<${hex(g.id)}> <${unicodeHex(g.logical)}>`)}
+  let cmap='/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /StudyClusterMap def\n/CMapType 2 def\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\n';for(let i=0;i<map.length;i+=100)cmap+=`${Math.min(100,map.length-i)} beginbfchar\n${map.slice(i,i+100).join('\n')}\nendbfchar\n`;cmap+='endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend'
+  const fontName='StudyCluster'+bankIndex,descriptor=ctx.register(ctx.obj({Type:'FontDescriptor',FontName:fontName,Flags:4,FontBBox:bb.map(num),ItalicAngle:0,Ascent:900,Descent:-350,CapHeight:720,StemV:80,MissingWidth:500}));bank.ref=ctx.register(ctx.obj({Type:'Font',Subtype:'Type3',Name:fontName,FontDescriptor:descriptor,FontBBox:bb.map(num),FontMatrix:[.001,0,0,.001,0,0],CharProcs:chars,Encoding:{Type:'Encoding',Differences:[1,...names]},FirstChar:1,LastChar:bank.glyphs.length,Widths:widths,Resources:{},ToUnicode:ctx.register(ctx.flateStream(cmap))}))
+ }}
+}
+function imageDimensions(c:SemanticPdfImage){const b=c.bytes;if(c.mime==='image/png'){assert(b.length>=24&&[137,80,78,71,13,10,26,10].every((v,i)=>b[i]===v),'Invalid local PNG attachment.');const v=new DataView(b.buffer,b.byteOffset,b.byteLength);return [v.getUint32(16),v.getUint32(20)]}assert(c.mime==='image/jpeg'&&b.length>4&&b[0]===255&&b[1]===216,'Invalid local JPEG attachment.');for(let i=2;i+4<b.length;){if(b[i++]!==255)throw Error('Invalid JPEG marker.');while(b[i]===255)i++;const marker=b[i++];if(marker===217||marker===218)break;const len=b[i]*256+b[i+1];assert(len>=2&&i+len<=b.length,'Invalid JPEG segment.');if([192,193,194,195,197,198,199,201,202,203,205,206,207].includes(marker)){assert(len>=7,'Invalid JPEG dimensions.');return [b[i+5]*256+b[i+6],b[i+3]*256+b[i+4]]}i+=len}throw Error('JPEG dimensions unavailable.')}
+/** Reject animated/malformed PNG and validate bounded inflated scanlines
+ * before pdf-lib/UPNG sees any compressed attachment. Browser-normalized
+ * attachments are ordinary static, 8-bit, non-interlaced PNGs. */
+async function validateStaticPng(c:SemanticPdfImage,width:number,height:number){
+ const b=c.bytes,d=new DataView(b.buffer,b.byteOffset,b.byteLength),chunks:Uint8Array<ArrayBuffer>[]=[],safeParts:Uint8Array[]=[b.subarray(0,8)];let offset=8,depth=0,channels=0,ctype=-1,sawHeader=false,sawData=false,sawEnd=false,afterData=false,count=0,paletteEntries=0,sawTransparency=false
+ while(offset<b.length){
+  assert(++count<=4096&&offset+12<=b.length,'Malformed PNG chunk header.');const length=d.getUint32(offset),kind=String.fromCharCode(...b.subarray(offset+4,offset+8)),start=offset+8,end=start+length
+  assert(length<=MAX_IMAGE&&end+4<=b.length&&/^[A-Za-z]{4}$/.test(kind),'Malformed PNG chunk length.')
+  assert(!['acTL','fcTL','fdAT'].includes(kind),'Animated PNG attachments must be normalized before PDF export.')
+  if(!sawHeader){assert(kind==='IHDR'&&length===13,'Malformed PNG IHDR.');sawHeader=true;depth=b[start+8];ctype=b[start+9];channels=({0:1,2:3,3:1,4:2,6:4} as Record<number,number>)[ctype];assert(depth===8&&!!channels&&b[start+10]===0&&b[start+11]===0&&b[start+12]===0,'Unsupported PNG encoding. Normalize the attachment before export.')}
+  else if(kind==='IHDR')throw Error('Duplicate PNG header.')
+  else if(kind==='IDAT'){assert(!afterData,'Nonconsecutive PNG image data.');assert(ctype!==3||paletteEntries>0,'Indexed PNG missing its palette.');sawData=true;chunks.push(new Uint8Array(b.subarray(start,end)))}
+  else if(kind==='IEND'){assert(length===0&&sawData&&end+4===b.length,'Malformed PNG end.');sawEnd=true;safeParts.push(b.subarray(offset,end+4));break}
+  else if(kind==='PLTE'){assert(!sawData&&!paletteEntries&&!sawTransparency&&ctype!==0&&ctype!==4&&length>=3&&length<=768&&length%3===0,'Malformed PNG palette.');paletteEntries=length/3}
+  else if(kind==='tRNS'){assert(!sawData&&!sawTransparency&&(ctype===0&&length===2||ctype===2&&length===6||ctype===3&&paletteEntries>0&&length>=1&&length<=paletteEntries),'Malformed PNG transparency.');sawTransparency=true}
+  else{if(sawData)afterData=true;assert(kind[0]===kind[0].toLowerCase(),'Unsupported critical PNG chunk.')}
+  // UPNG parses ancillary metadata even if the PDF does not need it.
+  // Drop every non-rendering chunk (including tEXt/iTXt/hIST/iCCP):
+  // malformed metadata cannot reach its unbounded NUL scanners.
+  if(['IHDR','PLTE','tRNS','IDAT'].includes(kind))safeParts.push(b.subarray(offset,end+4))
+  offset=end+4
+ }
+ assert(sawHeader&&sawData&&sawEnd,'Incomplete PNG image.')
+ assert(typeof DecompressionStream==='function','Local bounded PNG decompression is not supported. No PDF was exported.')
+ const expected=(width*channels+1)*height,reader=new Blob(chunks).stream().pipeThrough(new DecompressionStream('deflate')).getReader();let total=0
+ try{while(true){const {value,done}=await reader.read();if(done)break;total+=value.byteLength;assert(total<=expected,'PNG inflated beyond its declared dimensions.')}assert(total===expected,'PNG scanline count does not match dimensions.')}finally{await reader.cancel().catch(()=>{});reader.releaseLock()}
+ const sanitized=new Uint8Array(safeParts.reduce((n,p)=>n+p.length,0));let write=0;for(const part of safeParts){sanitized.set(part,write);write+=part.length}return sanitized
+}
+function boxGeometry(p:SemanticPdfPage,x:number,y:number,w:number,h:number){limited(x,-1,p.width+1);limited(y,-1,p.height+1);limited(w,0,p.width+1);limited(h,0,p.height+1);assert(x+w<=p.width+1&&y+h<=p.height+1,'PDF content extends outside its measured page. Nothing was clipped.')}
+function addLink(doc:PDFDocument,page:PDFPage,p:SemanticPdfPage,c:SemanticPdfText,m:Matrix,x:number,w:number){if(!c.link)return;const uri=safePdfLinkUrl(c.link);assert(uri,'Unsafe or invalid export hyperlink.');const points=[point(m,x,c.y-c.size),point(m,x+w,c.y-c.size),point(m,x,c.y+c.size*.3),point(m,x+w,c.y+c.size*.3)],xs=points.map(a=>a[0]),ys=points.map(a=>a[1]),rect=[Math.max(0,Math.min(...xs))*PX,(p.height-Math.min(p.height,Math.max(...ys)))*PX,Math.min(p.width,Math.max(...xs))*PX,(p.height-Math.max(0,Math.min(...ys)))*PX];assert(rect[2]>rect[0]&&rect[3]>rect[1],'Hyperlink rectangle is outside the PDF page.');const annots=page.node.Annots();assert(!annots||annots.size()<MAX_PDF_LINKS_PER_PAGE,'Too many hyperlinks on a PDF page.');const encoded=Array.from(new TextEncoder().encode(uri),b=>hex(b)).join(''),ref=doc.context.register(doc.context.obj({Type:'Annot',Subtype:'Link',Rect:rect,Border:[0,0,0],A:{Type:'Action',S:'URI',URI:PDFHexString.of(encoded)}}));page.node.addAnnot(ref)}
+function textPaint(doc:PDFDocument,page:PDFPage,p:SemanticPdfPage,c:SemanticPdfText,glyphs:Glyph[],shaper:Shaper,bg:RGBA){if(!glyphs.length)return;limited(c.x,c.transform?-1e6:-1,c.transform?1e6:p.width+1);limited(c.y,c.transform?-1e6:-1,c.transform?1e6:p.height+1);limited(c.size,4,300);const m=matrix(c.transform),ink=composite(color(c.color),bg),natural=glyphs.reduce((n,g)=>n+g.width,0)*c.size/1000,w=c.width===undefined?natural:limited(c.width,0,p.width*2),fit=natural&&w?limited(w/natural,.25,4,'Measured PDF text differs too much from its local font. No cropped text was exported.'):1,x=c.x-(c.align==='center'?w/2:c.align==='right'?w:0);assert(c.align===undefined||['left','center','right'].includes(c.align),'Invalid text alignment.');const origin=point(m,x,c.y),[a,b,d,e]=[m[0],m[1],m[2],m[3]];if(!c.transform){assert(x>=-1&&x+w<=p.width+2&&c.y>=0&&c.y<=p.height+1,'Text is outside its measured PDF page. Nothing was clipped.')}else{const transformed=[point(m,x,c.y),point(m,x+w,c.y)];assert(transformed.every(([xx,yy])=>xx>=-2&&xx<=p.width+2&&yy>=-2&&yy<=p.height+2),'Transformed text baseline is outside its measured PDF page. Nothing was clipped.')}
+ let glyphOffset=0;for(const g of glyphs){for(const xx of [g.box[0],g.box[2]])for(const yy of [g.box[1],g.box[3]])effectivePoint(m,x+(glyphOffset+xx)*c.size*fit/1000,c.y-yy*c.size/1000);glyphOffset+=g.width}
+ page.pushOperators(pushGraphicsState(),setFillingColor(solid(ink)),beginText(),setTextMatrix(a*fit,-b*fit,-d,e,origin[0]*PX,(p.height-origin[1])*PX));let part=-1,run='';const flush=()=>{if(run){page.pushOperators(showText(PDFHexString.of(run)));run=''}};for(const glyph of glyphs){if(glyph.part!==part){flush();part=glyph.part;const name=PDFName.of('StudyType'+part),ref=shaper.banks[part].ref;assert(ref,'Missing semantic PDF font.');page.node.setFontDictionary(name,ref!);page.pushOperators(setFontAndSize(name,c.size*PX))}run+=hex(glyph.id)}flush();page.pushOperators(endText(),popGraphicsState());const underline=(offset:number)=>{const s=point(m,x,c.y+offset),t=point(m,x+w,c.y+offset);page.drawLine({start:{x:s[0]*PX,y:(p.height-s[1])*PX},end:{x:t[0]*PX,y:(p.height-t[1])*PX},thickness:Math.max(.4,c.size*.05)*PX,color:solid(ink)})};if(w>0&&c.underline)underline(c.size*.12);if(w>0&&c.strike)underline(-c.size*.32);if(w>0)addLink(doc,page,p,c,m,x,w)
+}
+function paintPath(page:PDFPage,p:SemanticPdfPage,c:SemanticPdfPath){const d=pathChecked(c.d),m=matrix(c.transform);validateEffectivePath(d,m);const f=c.fill===undefined?undefined:color(c.fill),s=c.stroke===undefined?undefined:color(c.stroke),stroke=s?limited(c.strokeWidth??1,0,100):0;assert((f&&f.a>0)||(s&&s.a>0&&stroke>0),'Empty PDF vector paint.');const cap={butt:LineCapStyle.Butt,round:LineCapStyle.Round,square:LineCapStyle.Projecting}[c.lineCap??'butt'],join={miter:LineJoinStyle.Miter,round:LineJoinStyle.Round,bevel:LineJoinStyle.Bevel}[c.lineJoin??'miter'];assert(cap!==undefined&&join!==undefined,'Invalid PDF vector stroke.');const dash=c.dash?.map(v=>limited(v,0,10000));assert(!dash||dash.length<=32&&dash.some(v=>v>0),'Invalid PDF dash pattern.');const phase=limited(c.dashPhase??0,0,10000);page.pushOperators(pushGraphicsState(),concatTransformationMatrix(m[0]*PX,-m[1]*PX,-m[2]*PX,m[3]*PX,m[4]*PX,(p.height-m[5])*PX),setLineJoin(join));page.drawSvgPath(d,{x:0,y:0,scale:1,color:f&&f.a>0?solid(f):undefined,opacity:f?.a,borderColor:s&&s.a>0&&stroke>0?solid(s):undefined,borderOpacity:s?.a,borderWidth:stroke,borderLineCap:cap,borderDashArray:dash,borderDashPhase:phase});page.pushOperators(popGraphicsState())}
+function paintRect(page:PDFPage,p:SemanticPdfPage,c:Extract<SemanticPdfCommand,{kind:'rect'}>){boxGeometry(p,c.x,c.y,c.width,c.height);const f=c.fill===undefined?undefined:color(c.fill),s=c.stroke===undefined?undefined:color(c.stroke),r=limited(c.radius??0,0,Math.min(c.width,c.height)/2),stroke=s?limited(c.strokeWidth??1,0,100):0;if(c.width===0||c.height===0||!(f?.a||s?.a&&stroke))return;if(r){const {x,y,width:w,height:h}=c;paintPath(page,p,{kind:'path',d:`M${x+r} ${y}H${x+w-r}Q${x+w} ${y} ${x+w} ${y+r}V${y+h-r}Q${x+w} ${y+h} ${x+w-r} ${y+h}H${x+r}Q${x} ${y+h} ${x} ${y+h-r}V${y+r}Q${x} ${y} ${x+r} ${y}Z`,fill:c.fill,stroke:c.stroke,strokeWidth:stroke});return}page.drawRectangle({x:c.x*PX,y:(p.height-c.y-c.height)*PX,width:c.width*PX,height:c.height*PX,color:f&&f.a>0?solid(f):undefined,opacity:f?.a,borderColor:s&&s.a>0&&stroke>0?solid(s):undefined,borderOpacity:s?.a,borderWidth:stroke})}
+export async function assembleSemanticPdf(input:SemanticPdfDocument):Promise<Uint8Array>{
+ validateDoc(input)
+ // Validate all unique image headers and decoded pixel budget before any
+ // decompression or PDF allocation. Compressible PNGs cannot evade this bound.
+ const mediaKeys=new Map<SemanticPdfImage,string>(),uniqueMedia=new Set<string>();let totalPixels=0
+ for(const p of input.pages)for(const c of p.commands)if(c.kind==='image'){
+  const [width,height]=imageDimensions(c);assert(width>0&&height>0&&width*height<=MAX_PIXELS,'Local PDF image exceeds safe dimensions.')
+  const key=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new Uint8Array(c.bytes))),b=>hex(b)).join('')
+  mediaKeys.set(c,key);if(!uniqueMedia.has(key)){totalPixels+=width*height;assert(totalPixels<=MAX_TOTAL_PIXELS,'PDF decoded images exceed the safe pixel budget. Split the document. Nothing was exported.');uniqueMedia.add(key)}
+ }
+ const verifiedMedia=new Set<string>(),safePngBytes=new Map<string,Uint8Array>();for(const p of input.pages)for(const c of p.commands)if(c.kind==='image'){const key=mediaKeys.get(c)!;if(!verifiedMedia.has(key)){if(c.mime==='image/png'){const [w,h]=imageDimensions(c);safePngBytes.set(key,await validateStaticPng(c,w,h))}verifiedMedia.add(key)}}
+ const shaper=new Shaper(),glyphPages=new Map<SemanticPdfText,Glyph[]>(),doc=await PDFDocument.create();doc.setTitle(input.title);doc.setProducer('Study Desktop');doc.setSubject('Selectable text and vector PDF export');
+ // Shape before drawing to build immutable font subsets. Each subset uses at
+ // most 250 distinct one-byte CIDs. Page text references the actual glyphs.
+ for(const page of input.pages)for(const c of page.commands)if(c.kind==='text'){glyphPages.set(c,await shaper.shape(c.text,c.font,!!c.lineBreak))}
+ shaper.embed(doc)
+ const imageCache=new Map<string,Awaited<ReturnType<PDFDocument['embedPng']>>>()
+ for(const p of input.pages){const page=doc.addPage([p.width*PX,p.height*PX]),bg=composite(color(p.background),white);page.drawRectangle({x:0,y:0,width:p.width*PX,height:p.height*PX,color:solid(bg)});for(const c of p.commands){switch(c.kind){case 'text':textPaint(doc,page,p,c,glyphPages.get(c)!,shaper,bg);break;case 'rect':paintRect(page,p,c);break;case 'line':{const col=color(c.color);for(const n of [c.x1,c.x2])limited(n,0,p.width+1);for(const n of [c.y1,c.y2])limited(n,0,p.height+1);page.drawLine({start:{x:c.x1*PX,y:(p.height-c.y1)*PX},end:{x:c.x2*PX,y:(p.height-c.y2)*PX},thickness:limited(c.width,.05,100)*PX,color:solid(col),opacity:col.a});break}case 'path':paintPath(page,p,c);break;case 'image':{boxGeometry(p,c.x,c.y,c.width,c.height);const key=mediaKeys.get(c)!;let image=imageCache.get(key);if(!image){image=c.mime==='image/png'?await doc.embedPng(safePngBytes.get(key)!):await doc.embedJpg(c.bytes);imageCache.set(key,image)}page.drawImage(image,{x:c.x*PX,y:(p.height-c.y-c.height)*PX,width:c.width*PX,height:c.height*PX});break}default:throw Error('Unknown PDF geometry command.')}}}
+ const bytes=await doc.save({addDefaultPage:false,objectsPerTick:20});assert(bytes.length<=MAX_BYTES,'Selectable PDF exceeds the safe download limit. Split the document.');return bytes
+}
