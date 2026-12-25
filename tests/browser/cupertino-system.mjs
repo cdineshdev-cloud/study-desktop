@@ -80,7 +80,7 @@ try{
  await page.waitForFunction(()=>!document.documentElement.classList.contains('dark'))
  const systemLightFormatRatio=await pressedFormatContrast(page,'System (light)')
  const results=[]
- for(const [name,width] of [['Dark',320],['Focus',390],['Light',320],['Retro',390],['Sketch',320],['Notebook',390],['Index Cards',320]]){
+ for(const [name,width] of [['Dark',320],['Focus',390],['Light',320],['Retro',390],['Sketch',320],['Notebook',390],['Index Cards',320],['Sepia',390]]){
   await page.setViewportSize({width,height:780});await theme(page,name)
   await action(page,'New Folder');const dialog=page.locator('dialog[open]'),input=dialog.locator('input[name=name]')
   // Field fill and keyboard focus must keep a genuine visible boundary.
@@ -158,6 +158,8 @@ try{
   results.push({name,width,formatRatio,systemLightFormatRatio,systemDarkFormatRatio,fieldRatio,buttonRatio,switchOnRatio,switchOffRatio,switchBorderRatio,requiredTextRatio,requiredMemoryRatio,destructiveRatio,systemDarkDangerRatio,finderChromeHeight:chromeHeight,compactFinder:true,opaqueContrast:true,tamil:true})
  }
  // Index Cards has original paper details and retained manual Terms workflow.
+ // Explicitly select it rather than relying on the preceding theme-loop order.
+ await theme(page,'Index Cards');await page.waitForFunction(()=>document.documentElement.dataset.theme==='Index Cards')
  await create(page,'Terms File (.terms)','Index QA');const terms=active(page);await terms.waitFor()
  await btn(terms,'Add term').click();const term=page.getByRole('dialog',{name:'Add term'})
  await term.getByRole('textbox',{name:'Text',exact:true}).fill('தமிழ் வினா');await term.getByRole('textbox',{name:'Memory Trick',exact:true}).fill('தமிழ் நினைவு')

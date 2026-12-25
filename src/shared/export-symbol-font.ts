@@ -1,6 +1,9 @@
 /** Existing self-hosted, licensed study PDF subsets reused only in isolated
  * exports. No global app font or remote font lookup. */
 const specs=[
+ // Same exported Math family, disjoint Unicode range; existing CSS stacks
+ // automatically use this face in offline HTML, diagram text and PNG.
+ {file:'semantic-science-regular.ttf',bytes:11968,sha:'cb6c9a518139a12dc14e83c8709601cd34ca518c35be680558c35faae1d139f6',family:'Study Export Math',range:'U+2070-209C',match:/[\u2070-\u209C]/u,sample:'₆⁶'},
  {file:'semantic-math-regular.ttf',bytes:64792,sha:'d3f61f27c231bba09a95843bf915c594bebb30587230061e4d29805c102ae1f6',family:'Study Export Math',range:'U+00B1,U+00D7,U+00F7,U+2190-22FF,U+27C0-27EF,U+2900-2BFF',match:/[±×÷\u2190-\u22FF\u27C0-\u27EF\u2900-\u2BFF]/u,sample:'↗↘'},
  {file:'semantic-symbols-regular.ttf',bytes:45396,sha:'963f877027159f88115b36d788d2c1b26a3db7e239cd1610eecf3ac49bc4e126',family:'Study Export Symbols',range:'U+25A0-27BF,U+1F512-1F513',match:/[\u25A0-\u27BF\u{1F512}-\u{1F513}]/u,sample:'✓🔒'}
 ] as const

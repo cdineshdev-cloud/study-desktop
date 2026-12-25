@@ -3,7 +3,7 @@
 const HINT_KEY='study-desktop.theme-paint.v1'
 const colors={
  Light:'#f4f7fc',Dark:'#202839',Focus:'#252523',Retro:'#fff4dc',
- Sketch:'#fafaf9',Notebook:'#f7edda','Index Cards':'#f4eee1','Glassmorphism Light':'#edf5fb','Glassmorphism Dark':'#20364d','Bubble Glass':'#fff3e5'
+ Sketch:'#fafaf9',Notebook:'#f7edda','Index Cards':'#f4eee1','Glassmorphism Light':'#edf5fb','Glassmorphism Dark':'#20364d','Bubble Glass':'#fff3e5',Sepia:'#eee1cb'
 } as const
 export type ChromeTheme=keyof typeof colors|'System'
 export function normalizeChromeTheme(value:unknown):ChromeTheme{

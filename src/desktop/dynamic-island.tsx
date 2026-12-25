@@ -1,5 +1,6 @@
 import {currentSafeInsets} from './safe-area'
 import {IslandIdleFace} from './island-idle-face'
+import {IslandFullscreenControl} from './island-fullscreen-control'
 import {FocusBreakOverlay} from '../features/focus/focus-break-overlay'
 import React,{memo,useEffect,useLayoutEffect,useId,useRef,useState,useSyncExternalStore} from 'react'
 import {Clock,Pause,Play,RotateCcw,Save,Download,Upload,Image,ChevronRight} from 'lucide-react'
@@ -111,7 +112,7 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
  },[timer.deadline,timer.mode])
  useEffect(()=>{if(!expanded)return
   const pointer=(event:PointerEvent)=>{if(event.target instanceof Node&&!host.current?.contains(event.target))setExpanded(false)}
-  const key=(event:KeyboardEvent)=>{if(event.key==='Escape'&&host.current?.contains(document.activeElement)){event.preventDefault();event.stopPropagation();setExpanded(false);trigger.current?.focus({preventScroll:true})}}
+  const key=(event:KeyboardEvent)=>{if(event.key==='Escape'&&host.current?.contains(document.activeElement)){if(document.fullscreenElement===document.documentElement){if(event.isTrusted&&typeof document.exitFullscreen==='function')void document.exitFullscreen().catch(()=>{})}else{event.preventDefault();event.stopPropagation()}setExpanded(false);trigger.current?.focus({preventScroll:true})}}
   window.addEventListener('pointerdown',pointer);window.addEventListener('keydown',key,true);return()=>{window.removeEventListener('pointerdown',pointer);window.removeEventListener('keydown',key,true)}
  },[expanded])
  const rows:Row[]=[...manual.map(r=>({key:'manual:'+r.ownerId,ownerId:r.ownerId,name:r.name,childName:r.childName,saving:r.saving,manual:true})),...legacy.filter(r=>!manual.some(m=>m.ownerId===r.id)).map(r=>({key:'legacy:'+r.id,ownerId:r.id,name:r.name,saving:r.saving,manual:false}))]
@@ -175,6 +176,7 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
     })}</ul>:<p>No unsaved files.</p>}
     {feedback&&<p role="status">{feedback}</p>}
    </section>
+   <IslandFullscreenControl/>
    <button type="button" role="switch" aria-label="Idle animation" aria-checked={idleAnimation} className="island-idle-toggle" title="On enables cat reactions; app Reduce motion always pauses them." onClick={changeIdleAnimation}><span>Idle animation</span><span className="island-idle-toggle-state" aria-hidden="true">{idleAnimation?'On':'Off'}<span className="island-idle-switch"/></span></button>
   </section>}
   {running&&timer.mode==='break'&&<FocusBreakOverlay left={left} onStop={stopBreak}/>}

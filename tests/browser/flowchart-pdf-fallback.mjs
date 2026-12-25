@@ -1,3 +1,5 @@
+import {chooseNotesExport} from './notes-export-sheet-helper.mjs'
+import {chooseVisualFormat} from './visual-export-sheet-helper.mjs'
 /** Native actual PDF/PNG download gate for the two valid Mermaid families
  * with unsupported vector blend/transparency. Text outside those diagrams
  * stays genuinely selectable. Synthetic disposable browser origin only. */
@@ -61,19 +63,19 @@ try{
   const dialog=page.getByRole('dialog',{name:'Download diagram preview'})
   for(const [name,key] of [['Gantt தமிழ்','gantt'],['Sankey தமிழ்','sankey']]){
    const card=win.locator('.collection-flow-card').filter({hasText:name});await card.scrollIntoViewIfNeeded();if(!await card.locator('img.flowchart-diagram').count())await tap(btn(card,'Preview '+name));console.log('CARD',width,name);await card.locator('img.flowchart-diagram').waitFor().catch(async e=>{console.log('PREVIEW_ERROR',await page.locator('body').innerText());throw e})
-   await download(key+'-pdf',async()=>{await tap(btn(card,'Download preview '+name));await tap(btn(dialog,'Export PDF'))},true,[name,'Mermaid source',key==='gantt'?sourceA.replace(/\s+/g,' '):sourceB.replace(/\s+/g,' ')],1,[name==='Gantt தமிழ்'?'sankey-beta':'dateFormat',name==='Gantt தமிழ்'?'Sankey தமிழ்':'Gantt தமிழ்'])
-   await download(key+'-png',async()=>{await tap(btn(card,'Download preview '+name));await tap(btn(dialog,'Export PNG'))},false,[],0)
+   await download(key+'-pdf',async()=>{await tap(btn(card,'Download preview '+name));await chooseVisualFormat(dialog,'pdf')},true,[name,'Mermaid source',key==='gantt'?sourceA.replace(/\s+/g,' '):sourceB.replace(/\s+/g,' ')],1,[name==='Gantt தமிழ்'?'sankey-beta':'dateFormat',name==='Gantt தமிழ்'?'Sankey தமிழ்':'Gantt தமிழ்'])
+   await download(key+'-png',async()=>{await tap(btn(card,'Download preview '+name));await chooseVisualFormat(dialog,'png')},false,[],0)
    if(key==='gantt'){
     assert.ok(await page.evaluate(()=>window.__primaryWithImage)>=1,'Primary foreignObject must include hydrated actual Gantt source')
     for(const mode of ['first','both']){
      await page.evaluate(mode=>{window.__dropGanttImage=mode;window.__dropCount=0},mode)
-     await download('gantt-forced-'+mode+'-png',async()=>{await tap(btn(card,'Download preview '+name));await tap(btn(dialog,'Export PNG'))},false,[],0)
+     await download('gantt-forced-'+mode+'-png',async()=>{await tap(btn(card,'Download preview '+name));await chooseVisualFormat(dialog,'png')},false,[],0)
      const counters=await page.evaluate(()=>{window.__dropGanttImage='';return {dropped:window.__dropCount,encodings:window.__primaryWithImage}})
      assert.ok(mode==='first'?counters.dropped===1&&counters.encodings>=2:counters.dropped>=2,'Damaged primary encodings did not recover: '+JSON.stringify(counters))
     }
    }
   }
-  await download('full',async()=>{await tap(btn(win,'Export'));await tap(btn(page.getByRole('dialog',{name:'Export collection'}),'Export PDF'))},true,['Gantt தமிழ்','Sankey தமிழ்','Mermaid source',sourceA.replace(/\s+/g,' '),sourceB.replace(/\s+/g,' ')],2,[])
+  await download('full',async()=>{await tap(btn(win,'Export'));await chooseVisualFormat(page.getByRole('dialog',{name:'Export collection'}),'pdf')},true,['Gantt தமிழ்','Sankey தமிழ்','Mermaid source',sourceA.replace(/\s+/g,' '),sourceB.replace(/\s+/g,' ')],2,[])
   // Independent app-entry fault injection: mutate only a synthetic export
   // worker's valid result, never the saved source, preview, or live data.
   await page.evaluate(()=>{
@@ -92,14 +94,14 @@ try{
   for(const [poison,message] of [['remote','unsupported active or image element'],['malformed','Invalid saved diagram path operands']]){
    await page.evaluate(mode=>{window.__diagramPoison=mode;window.__poisonedWorker=0;window.__diagramWarnings=[]},poison)
    let unexpected=0;const listen=()=>unexpected++;page.on('download',listen)
-   await tap(btn(win,'Export'));await tap(btn(page.getByRole('dialog',{name:'Export collection'}),'Export PDF'))
+   await tap(btn(win,'Export'));await chooseVisualFormat(page.getByRole('dialog',{name:'Export collection'}),'pdf')
    await page.waitForFunction(message=>window.__poisonedWorker>0&&document.body.textContent.includes(message),message)
    await page.waitForTimeout(300);page.off('download',listen);assert.equal(unexpected,0,poison+' malformed/unsafe worker SVG generated a download');assert.deepEqual(await page.evaluate(()=>window.__diagramWarnings),[])
   }
   await page.evaluate(()=>{window.__diagramPoison=''})
   await tap(btn(win,'Close window'));await win.waitFor({state:'detached'})
   win=await openFile('Linked fallback.notes — Notes File')
-  await download('linked',async()=>{await tap(btn(win,'Export'));await tap(btn(page.getByRole('dialog',{name:'Export collection'}),'Export PDF'))},true,['Related note தமிழ்','Saved related body தமிழ்','Gantt தமிழ்'],1,['dateFormat','Mermaid source'])
+  await download('linked',async()=>{await chooseNotesExport(page,win,'book','pdf')},true,['Related note தமிழ்','Saved related body தமிழ்','Gantt தமிழ்'],1,['dateFormat','Mermaid source'])
   assert.deepEqual(await snapshot(),before);assert.deepEqual(errors,[]);assert.deepEqual(offsite,[]);console.log('FLOWCHART_PDF_FALLBACK_NATIVE '+JSON.stringify({width,theme,offline:true,result,unsafeAndMalformedRefused:true,unchanged:true}))
   await context.close()
  }

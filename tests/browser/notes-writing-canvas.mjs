@@ -86,7 +86,7 @@ try{
   assert.equal(await win.locator('.notes-reader-heading button').count(),0);assert.equal(await win.locator('.notes-reader-disclosure').count(),0)
   await win.locator('.notes-reader-heading h1').click();assert.equal(await win.locator('.notes-reader-heading h1').innerText(),'QA note')
   await win.locator('.notes-reader-body .rich').waitFor();assert.ok(await win.locator('.notes-reader-body').isVisible())
-  assert.ok(await btn(win,'Download note PDF').isEnabled()&&await btn(win,'Save note as PNG').isEnabled());assert.ok(await win.getByRole('region',{name:'Linked sticky notes'}).isVisible())
+  assert.equal(await btn(win,'Export').count(),0);for(const format of ['PDF','PNG','HTML'])assert.ok(await btn(win,'Save as '+format).isEnabled());assert.ok(await win.getByRole('region',{name:'Linked sticky notes'}).isVisible())
   console.log('PASS_NOTES_COMPACT_READER '+JSON.stringify({viewport:v,readerGeo}))
   await page.screenshot({path:join(dir,'notes-reader-'+v.width+'.png')})
   // Wave4 reading-scale remains visually meaningful in the reader and preview.

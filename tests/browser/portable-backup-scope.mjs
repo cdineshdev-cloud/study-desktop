@@ -13,7 +13,7 @@ const server=createServer(async(req,res)=>{try{const u=new URL(req.url,'http://l
 await new Promise((ok,bad)=>server.listen(0,'127.0.0.1',ok).once('error',bad));const url='http://127.0.0.1:'+server.address().port+prefix
 const btn=(s,n)=>s.getByRole('button',{name:n,exact:true})
 const canonical={size:74,gap:12,opacity:94,reduce:false,view:'grid',sort:'Manual'},sourceControls={size:99,gap:28,opacity:85,reduce:true,view:'list',sort:'Name'},targetControls={size:52,gap:8,opacity:97,reduce:false,view:'grid',sort:'Kind'}
-const sourceAppearance={theme:'Retro',wall:'Blue Glass',custom:'custom-wall'}
+const sourceAppearance={theme:process.env.STUDY_SCOPE_THEME||'Retro',wall:'Blue Glass',custom:'custom-wall'}
 const sourcePositions=[{id:'desktop',x:9,y:11,w:333,h:444,max:false},{id:'note',x:20,y:30,w:350,h:450,max:false,snap:'right'}]
 let browser,context;const errors=[],offOrigin=[]
 try{
@@ -45,6 +45,6 @@ try{
  const staged=await snapshot(stagedName);assert.deepEqual(staged.prefs,{id:'prefs',...sourceAppearance,...canonical,migrated:true});assert.deepEqual(staged.positions,[]);assert.deepEqual(staged.entries,destination.entries);assert.deepEqual(staged.assets,destination.assets)
  await restore.getByRole('textbox',{name:'Confirm verified backup replacement'}).fill('REPLACE');const nav=page.waitForEvent('framenavigated',{predicate:f=>f===page.mainFrame()});await btn(restore,'Replace with verified backup').click();await nav;await ready();assert.equal(await activeName(),stagedName)
  const restored=await snapshot(stagedName);assert.deepEqual(restored.prefs,{id:'prefs',...sourceAppearance,...targetControls,migrated:true});assert.deepEqual(restored.positions,[]);assert.deepEqual(restored.entries,destination.entries);assert.deepEqual(restored.assets,destination.assets);assert.ok(restored.assets.every(a=>a.bytes===source.asset))
- assert.deepEqual(await snapshot('study-desktop'),destination);assert.deepEqual(destination.positions,sourcePositions);assert.ok(await page.evaluate(()=>document.documentElement.dataset.theme==='Retro'&&document.body.style.backgroundImage.includes('blue-glass.svg')))
+ assert.deepEqual(await snapshot('study-desktop'),destination);assert.deepEqual(destination.positions,sourcePositions);assert.ok(await page.evaluate(theme=>document.documentElement.dataset.theme===theme&&document.body.style.backgroundImage.includes('blue-glass.svg'),sourceAppearance.theme))
  assert.deepEqual(errors,[]);assert.deepEqual(offOrigin,[]);console.log('PORTABLE_SCOPE_NATIVE_PASS '+JSON.stringify({archiveBytes:archive.length,offline:true,sourceAppearance,canonicalExportControls:canonical,destinationControlsKept:targetControls,oldWindowGeometryNotArchived:true,oldDatabaseUnchanged:true,customAndStudyBytesExact:true}))
 }finally{await context?.close();await browser?.close();server.closeAllConnections?.();await new Promise(ok=>server.close(ok))}

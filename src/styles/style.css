@@ -15,7 +15,7 @@
  --ink:#17243a;--sub:#59677a;--glass:#f4f7fcef;--sheet:#fff;--base:#fff;--line:#152e5026;--soft:#e9eff6;--active:#dceaff;--blue:#1463cd;--red:#ae2636;--edge:#ffffffa3;
  --shadow:0 14px 40px #07163745,0 2px 5px #0002;--radius:16px;
  --icon-size:74px;--grid-gap:12px;--window-opacity:.94;
- --safe-top:env(safe-area-inset-top,0px);--safe-bottom:env(safe-area-inset-bottom,0px);
+ --safe-top-hardware:env(safe-area-inset-top,0px);--safe-top:var(--safe-top-hardware);--safe-bottom:env(safe-area-inset-bottom,0px);
  --safe-left:env(safe-area-inset-left,0px);--safe-right:env(safe-area-inset-right,0px);
  --dock-space:64px;
  /* Original web tokens inspired by Cupertino hierarchy, not a native clone.
@@ -26,6 +26,25 @@
  --ui-floating-shadow:0 5px 16px #07163730,0 1px 2px #00112524;
  font-synthesis:none;
 }
+/* A phone can report zero cutout inset in immersive fullscreen. Keep a
+   conservative centre-camera clearance in that real fullscreen mode only;
+   never add it onto a larger reported hardware inset. */
+ :root:fullscreen{--safe-top:max(var(--safe-top-hardware),28px)}
+@media(max-width:650px) and (pointer:coarse) and (orientation:portrait){
+ :root:fullscreen{--safe-top:max(var(--safe-top-hardware),32px)}
+}
+/* True fullscreen only: a slim themed band with unoccupied centre notch
+   clearance. No fake OS indicators or extra normal-mode desktop chrome. */
+.fullscreen-status-band{position:fixed;z-index:24001;inset:0 0 auto;height:var(--safe-top);min-height:0;display:grid;grid-template-columns:minmax(0,1fr) min(112px,34vw) minmax(0,1fr);column-gap:4px;align-items:center;padding:0 calc(8px + var(--safe-right)) 0 calc(8px + var(--safe-left));background:var(--study-system-bar,#f4f7fc);color:var(--ink);border-bottom:1px solid var(--line);pointer-events:none;user-select:none;font-size:clamp(10px,3vw,12px);line-height:1;white-space:nowrap;font-variant-numeric:tabular-nums;}
+.fullscreen-status-date{grid-column:1;justify-self:start;max-width:100%}
+.fullscreen-status-clock{grid-column:3;justify-self:end;max-width:100%}
+:root:fullscreen body::before{display:none}
+@media(min-width:651px) and (min-height:481px),(min-width:651px) and (pointer:fine){
+ :root:fullscreen #windows{position:absolute;inset:var(--safe-top) 0 0;pointer-events:none}
+ :root:fullscreen #windows>.window,:root:fullscreen #windows>.split-window-divider{pointer-events:auto}
+ :root:fullscreen #windows>.split-window-divider{top:var(--safe-top)}
+}
+@media(forced-colors:active){.fullscreen-status-band{background:Canvas;color:CanvasText;border-color:CanvasText}}
 @supports(color:color-mix(in srgb,black,white)){
  :root{--ui-chrome:color-mix(in srgb,var(--sheet) 72%,var(--soft));--ui-field:color-mix(in srgb,var(--base) 92%,var(--soft));--ui-field-border:color-mix(in srgb,var(--sub) 84%,var(--sheet))}
 }
@@ -1206,10 +1225,10 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .sticky-collection-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(175px,100%),1fr));gap:9px;align-items:start}
 .sticky-collection-paper,.sticky-collection-colours button{color:#302e20;background:var(--sticky-paper,#fff3aa)}
 .sticky-collection-paper{overflow:hidden;min-width:0;border:1px solid #68532340;border-radius:8px;box-shadow:0 2px 7px #07163719}
-.sticky-collection-hit{width:100%;display:flex;flex-direction:column;align-items:flex-start;text-align:left;justify-content:flex-start;min-height:90px;max-height:190px;overflow:hidden;padding:10px 11px;gap:5px;color:inherit;border-radius:0;background:transparent;font-size:.9rem;font-weight:400;overflow-wrap:anywhere}
-.sticky-collection-hit:not(:disabled):hover{background:#ffffff30}
+.sticky-collection-hit{width:100%;display:flex;flex-direction:column;align-items:flex-start;text-align:left;justify-content:flex-start;min-height:90px;max-height:190px;overflow:auto;padding:10px 11px;gap:5px;color:inherit;border-radius:0;background:transparent;font-size:.9rem;font-weight:400;overflow-wrap:anywhere}
+.sticky-collection-hit{cursor:text}
 .sticky-collection-hit>strong{font-size:.91rem;max-width:100%;overflow-wrap:anywhere}
-.sticky-collection-hit>div{width:100%;min-width:0;overflow:hidden;white-space:pre-wrap;line-height:1.45;text-align:left}
+.sticky-collection-hit>div{width:100%;min-width:0;flex-shrink:0;overflow-wrap:anywhere;white-space:pre-wrap;line-height:1.45;text-align:left}
 .sticky-collection-hit p{margin:0 0 4px}
 .sticky-collection-hit mark,.sticky-collection-editor mark{color:#272218;background:#ffdb63}
 .sticky-collection-card-actions{justify-content:flex-end;gap:1px;padding:1px 5px;border-top:1px solid #68532324}
@@ -2418,7 +2437,7 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
 /* Rotate only the visible study face; controls continue to receive input. */
 .flashcard-motion-face{transform-origin:center center;backface-visibility:hidden}
 .collection-turn-face{min-width:0;flex:1;border-radius:8px;background:color-mix(in srgb,var(--sheet) 83%,var(--active));padding:5px 8px}
-@media(prefers-reduced-motion:reduce){.flashcard-motion-face{transform:none!important}}
+@media(prefers-reduced-motion:reduce){:root:not([data-flashcard-motion=always]) .flashcard-motion-face{transform:none!important}}
 :root.reduce-motion .flashcard-motion-face,:root[data-reduce-motion=true] .flashcard-motion-face{transform:none!important}
 /* Notes: one continuous writing page; compact, touch-safe document chrome.
    Only the Notes collection's visual layer is changed. All authored rich
@@ -2595,7 +2614,11 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
  .notes-collection .notes-page-heading {padding-block:12px 6px}
  .notes-collection .notes-title-input {font-size:1.55rem}
  .notes-collection .notes-topic-field>input {font-size:1rem;min-height:44px}
- .notes-collection .notes-detail-toolbar>.row {justify-content:flex-start}
+ /* Keep the back/read-scale controls together on phones. The independent
+    export group, edit and trash can wrap without an extra nested row. */
+ .notes-collection .notes-detail-toolbar>.row {display:contents}
+ .notes-collection .notes-detail-toolbar>.row>.notes-export-button {min-width:0}
+ .notes-collection .notes-detail-toolbar>.row>.notes-export-button>.row {gap:4px}
 }
 
 /* Preserve Wave4 reader-scale state in both reader and draft preview after
@@ -3934,3 +3957,61 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
 
 /* Read-only HTML export progress uses the same theme materials and native controls. */
 .html-export-controls{display:grid;gap:10px;min-width:0}.html-export-controls p{margin:0;overflow-wrap:anywhere}.html-export-progress{display:grid;gap:5px;min-width:0}.html-export-progress progress{width:100%;accent-color:var(--blue)}
+
+/* Sepia: quiet warm paper and dark brown ink, separate from the existing
+   Retro, Notebook and Glass materials. Wallpaper and saved content remain
+   untouched; original file-type artwork stays recognizable. */
+:root[data-theme="Sepia" i]{
+ color-scheme:light;
+ --ink:#382b20;--sub:#6b5340;--glass:#eee1cbf2;--sheet:#fff5e2;--base:#fff9ec;
+ --line:#94795d55;--soft:#efe2cc;--active:#e6d1af;--blue:#1458a9;--red:#9b3038;--edge:#c7b297;
+ --ui-chrome:#f1e3cd;--ui-field:#fff9ec;--ui-field-border:#8e765c;--ui-divider:#c7b297;
+ --shadow:0 14px 34px #3b2a1940,0 2px 5px #33241720;--ui-floating-shadow:0 6px 18px #3b2a1933,0 1px 4px #33241720;
+ --notes-link-blue:#1458a9;
+ --island-surface:#eee1cb;--island-panel-surface:#fff5e2;--island-ink:#382b20;--island-muted:#6b5340;
+ --island-edge:#8e765c;--island-hover:#e6d1af;--island-field:#efe2cc;
+ --island-accent:#1458a9;--island-on-accent:#fff;--island-accent-hover:#104584;--island-focus:#1458a9;
+}
+:root[data-theme="Sepia" i] .primary,:root[data-theme="Sepia" i] .primary:not(:disabled):hover{background:var(--blue);color:#fff}
+:root[data-theme="Sepia" i] .danger,:root[data-theme="Sepia" i] .danger:not(:disabled):hover{background:var(--red);color:#fff}
+:root[data-theme="Sepia" i] dialog::backdrop{background:#39271f65}
+:root[data-theme="Sepia" i] :is(.notes-reader-body,.editor-surface){background:var(--sheet)}
+:root[data-theme="Sepia" i] :is(.term-card,.collection-concept-card,.collection-flow-card,.notes-card){border-color:var(--ui-divider);box-shadow:0 2px 8px #39271f0f}
+:root[data-theme="Sepia" i] .term-card-head{background:#eddfc5}
+:root[data-theme="Sepia" i] .term-paper{background:#fff8e8}
+:root[data-theme="Sepia" i] .term-paper-back{background:#efe2cc}
+.theme-thumb[data-theme-preview="Sepia"]{--mini-bg:#eee1cb;--mini-card:#fff5e2;--mini-ink:#382b20;--mini-accent:#1458a9}
+/* The original light cat silhouette needs a contrasting home. Only Sepia's
+   desktop idle face uses a deep warm capsule; normal status/expanded surfaces
+   keep the Sepia theme and the existing phone black notch remains unchanged. */
+@media(min-width:651px) and (min-height:481px){
+ :root[data-theme="Sepia" i] .dynamic-island.idle:not(.expanded) .island-pill:has(>.island-idle-cat){background:#3e2e24;border-color:#725943;color:#fff5e2}
+ :root[data-theme="Sepia" i] .dynamic-island.idle:not(.expanded) .island-pill:has(>.island-idle-cat):not(:disabled):hover{background:#4b3729;color:#fff5e2}
+}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more){
+ :root[data-theme="Sepia" i] .window,:root[data-theme="Sepia" i] .window>.panel,:root[data-theme="Sepia" i] #dock-shell:has(>#dock:not([hidden])){background:var(--sheet)}
+ :root[data-theme="Sepia" i]{--ui-divider:var(--sub);--ui-field-border:var(--sub)}
+}
+@media(forced-colors:active){
+ :root[data-theme="Sepia" i]{--ink:CanvasText;--sub:CanvasText;--sheet:Canvas;--base:Canvas;--glass:Canvas;--soft:Canvas;--active:Highlight;--blue:LinkText;--red:CanvasText;--line:CanvasText;--edge:CanvasText;--ui-chrome:Canvas;--ui-field:Canvas;--ui-field-border:CanvasText;--ui-divider:CanvasText;--notes-link-blue:LinkText;--island-surface:Canvas;--island-panel-surface:Canvas;--island-ink:CanvasText;--island-muted:CanvasText;--island-edge:CanvasText;--island-hover:Canvas;--island-field:Canvas;--island-accent:Highlight;--island-on-accent:HighlightText;--island-accent-hover:Highlight;--island-focus:Highlight}
+ :root[data-theme="Sepia" i] :is(.primary,.danger){background:Highlight;color:HighlightText}
+ :root[data-theme="Sepia" i] :is(.term-card-head,.term-paper,.term-paper-back){background:Canvas;color:CanvasText}
+ :root[data-theme="Sepia" i] .dynamic-island.idle:not(.expanded) .island-pill:has(>.island-idle-cat){background:Canvas;color:CanvasText;border-color:CanvasText}
+}
+/* Compact Native-inspired Notes Save sheet; the real Print dialog remains system-owned. */
+.notes-export-dialog{width:min(390px,calc(100vw - 24px));max-width:calc(100vw - 24px)}
+.notes-export-sheet{display:grid;gap:8px}
+.notes-export-field{display:grid;grid-template-columns:65px minmax(0,1fr);align-items:center;gap:10px;font-weight:600}
+.notes-export-field select{min-width:0;width:100%;min-height:36px;border-radius:9px}
+.notes-export-hint{font-size:12px;line-height:1.4;color:var(--muted);margin:0 0 5px}
+.notes-export-footer,.notes-export-actions{display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap}
+.notes-export-footer{margin-top:8px;padding-top:10px;border-top:1px solid var(--line)}
+.notes-export-actions{margin-left:auto;justify-content:flex-end}
+.notes-export-button{display:flex;align-items:center;gap:4px;min-width:0;flex-wrap:wrap}
+.notes-export-status{max-width:min(190px,100%);font-size:11px;overflow-wrap:anywhere}
+@media(pointer:coarse){.notes-export-field select,.notes-export-footer button{min-height:44px}.notes-export-button>.collection-export-icon{min-width:44px;min-height:44px}}
+
+/* Committed learning text uses the browser's normal selection/context
+   behavior; desktop icons, window chrome and controls remain nonselectable. */
+:is(.rich,.term-details,.term-card h3,.term-trick-only,.collection-concept-card .collection-memory,.collection-prewrap,.collection-turn-face h3,.collection-extra,.sticky-collection-hit,.notes-reader-heading,.notes-linked-paper>strong,.collection-source-excerpt,.collection-code,.flow-collection-detail .collection-list-header h2,.collection-flow-card>h3,[data-study-readable]){user-select:text;-webkit-user-select:text;-webkit-touch-callout:default;cursor:text}
+:is(.rich,.term-details,.term-card h3,.term-trick-only,.collection-concept-card .collection-memory,.collection-prewrap,.collection-turn-face h3,.collection-extra,.sticky-collection-hit,.notes-reader-heading,.notes-linked-paper>strong,.collection-source-excerpt,.collection-code,.flow-collection-detail .collection-list-header h2,.collection-flow-card>h3,[data-study-readable]) :is(button,[role=button]){user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:pointer}

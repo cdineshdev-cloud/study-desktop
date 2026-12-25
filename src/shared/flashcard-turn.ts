@@ -1,4 +1,5 @@
-import {useLayoutEffect,useRef,useState} from 'react'
+import {useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react'
+import {flashcardMotionAllowed,flashcardServerMotion,subscribeFlashcardMotion} from './flashcard-motion-preference'
 
 /**
  * Two short transform-only halves around a single mounted face. Swap content
@@ -7,11 +8,11 @@ import {useLayoutEffect,useRef,useState} from 'react'
  * half-turn before it can publish the wrong face.
  */
 export function useFlashcardTurn(requested:boolean,enabled:boolean){
- const [shown,setShown]=useState(requested&&enabled)
+ const [shown,setShown]=useState(requested&&enabled),motionAllowed=useSyncExternalStore(subscribeFlashcardMotion,flashcardMotionAllowed,flashcardServerMotion)
  const face=useRef<HTMLDivElement>(null),incoming=useRef(false)
  useLayoutEffect(()=>{
-  const el=face.current,target=requested&&enabled,root=document.documentElement
-  const reduced=root.classList.contains('reduce-motion')||root.dataset.reduceMotion==='true'||window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  const el=face.current,target=requested&&enabled
+  const reduced=!motionAllowed||!flashcardMotionAllowed()
   if(!enabled||!el||reduced||typeof el.animate!=='function'){
    incoming.current=false
    if(shown!==target)setShown(target)
@@ -39,6 +40,6 @@ export function useFlashcardTurn(requested:boolean,enabled:boolean){
    if(shown!==target)setShown(target)
   }
   return()=>{active=false;animation?.cancel()}
- },[requested,enabled,shown])
+ },[requested,enabled,shown,motionAllowed])
  return {face,shown}
 }

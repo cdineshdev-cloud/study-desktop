@@ -2,7 +2,7 @@ export type OfflinePreparation='preparing'|'ready'|'not-ready'|'update-waiting'|
 let current:OfflinePreparation='preparing'
 let activeRevision:string|undefined
 let manualCheck:undefined|(()=>Promise<string>)
-type UpdateGuard={blocked:()=>string|undefined;recovery:()=>Promise<string|undefined>;isCurrent:()=>boolean;mode?:'close-only'|'reload'}
+type UpdateGuard={blocked:()=>string|undefined;recovery:()=>Promise<string|undefined>;isCurrent:()=>boolean;mode?:'close-only'|'close-window'|'reload';onSafeToClose?:()=>void}
 let waitingCheck:undefined|(()=>Promise<string|undefined>)
 let safeReload:undefined|((guard:UpdateGuard)=>Promise<string>)
 const closeToUpdate='Save your work, close every Study Desktop tab and installed app window, then reopen online. A waiting update cannot be activated safely by reloading this tab.'
@@ -123,10 +123,20 @@ export function prepareOffline(){
   // A waiting release never activates through this route: the browser cannot
   // atomically guarantee that another old client does not open before its
   // activation. The supported path is close-all/reopen, including old workers.
-  if(waiting)return 'This window is safe to close. '+closeToUpdate
+  if(waiting){
+   guard.onSafeToClose?.()
+   if(guard.mode==='close-window'){
+    // Closing is an explicit second user action, checked afresh above. This
+    // may work for a script-opened window, but normal browser/PWA windows
+    // can refuse it. Never claim an OS close or activate the worker ourselves.
+    try{window.close()}catch{/* browser denied script closure */}
+    return 'If Study Desktop is still open, the browser did not close it. Close it manually, then reopen online.'
+   }
+   return 'This window is safe to close. Close Study Desktop, then reopen online.'
+  }
   // Checking whether to close is deliberately read-only. If the waiting
   // state changed while that review was open, never turn it into a reload.
-  if(guard.mode==='close-only')return 'No waiting update remains. Close this dialog to continue. You can choose Restart separately.'
+  if(guard.mode==='close-only'||guard.mode==='close-window')return 'No waiting update remains. Close this dialog to continue. You can choose Restart separately.'
   if(reg.active!==worker||controller!==worker||!activeRevision||expected!==versionPrefix+activeRevision)return 'The active release changed. Check again.'
   // Reload only the user-selected current document. No controllerchange
   // reloads, no content saves, no cache/data deletion, no worker activation.
@@ -140,12 +150,12 @@ export function prepareOffline(){
  const online=()=>{if(!registration)register();else{inspect();checkUpdate()}}
  const visible=()=>{if(document.visibilityState==='visible'){inspect();checkUpdate()}}
  serviceWorker.addEventListener('controllerchange',controllerChange)
- window.addEventListener('online',online);window.addEventListener('focus',visible);document.addEventListener('visibilitychange',visible)
+ window.addEventListener('online',online);window.addEventListener('focus',visible);window.addEventListener('pageshow',visible);document.addEventListener('visibilitychange',visible)
  inspect();register()
  void serviceWorker.ready.then(()=>{if(!disposed)observe()}).catch(()=>{})
  return()=>{
   disposed=true;++sequence;clean();if(manualCheck===requestManual)manualCheck=undefined;if(waitingCheck===readWaiting)waitingCheck=undefined;if(safeReload===reloadSafely)safeReload=undefined;registration?.removeEventListener('updatefound',observe)
   for(const worker of observed)worker.removeEventListener('statechange',workerState)
-  serviceWorker.removeEventListener('controllerchange',controllerChange);window.removeEventListener('online',online);window.removeEventListener('focus',visible);document.removeEventListener('visibilitychange',visible)
+  serviceWorker.removeEventListener('controllerchange',controllerChange);window.removeEventListener('online',online);window.removeEventListener('focus',visible);window.removeEventListener('pageshow',visible);document.removeEventListener('visibilitychange',visible)
  }
 }

@@ -90,7 +90,8 @@ async function assertIslandThemes(page,pill){
   ['Retro','light','#fff3de','#fff9e8','#f8cc69'],
   ['Sketch','light','#f4f4f2','#fff','#202020'],
   ['Notebook','light','#f7edda','#fffdf4','#995125'],
-  ['Index Cards','light','#f4eee1','#fffdf4','#31588c']
+  ['Index Cards','light','#f4eee1','#fffdf4','#31588c'],
+  ['Sepia','light','#eee1cb','#fff5e2','#1458a9']
  ]
  const rgb=value=>value.match(/\d+/g)?.slice(0,3).map(Number)||[]
  const expected=value=>{let h=value.slice(1);if(h.length===3)h=[...h].map(c=>c+c).join('');return [0,2,4].map(i=>parseInt(h.slice(i,i+2),16))}
@@ -121,7 +122,7 @@ async function assertIslandThemes(page,pill){
   assert.equal(surfaceToken.toLowerCase(),surface,name+' capsule palette')
   const ratios=[ratio(styles.pill.fg,styles.surface.bg),ratio(styles.surface.fg,styles.surface.bg),ratio(styles.muted.fg,styles.surface.bg),ratio(styles.start.fg,styles.start.bg),ratio(styles.active.fg,styles.active.bg),ratio(styles.count.fg,styles.count.bg)]
   assert.ok(Math.min(...ratios)>=4.5,name+' themed Island contrast '+JSON.stringify({styles,ratios}))
-  if(['Retro','Dark','Notebook'].includes(name))await islandScreenshot(page,'390-theme-'+name.toLowerCase())
+  if(['Retro','Dark','Notebook','Sepia'].includes(name))await islandScreenshot(page,'390-theme-'+name.toLowerCase())
   console.log('ISLAND_THEME_VERIFIED '+JSON.stringify({name,scheme,minimumTextContrast:Math.min(...ratios),styles}))
   await pill.tap();await panel.waitFor({state:'hidden'})
  }

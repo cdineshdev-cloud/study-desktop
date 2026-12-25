@@ -10,7 +10,8 @@ const fallback:Record<string,Omit<ReadingNoteTheme,'link'>>={
  retro:{paper:'#fff3de',ink:'#322421',muted:'#6f534c',soft:'#f5e0c8',line:'#c4ad98',accent:'#8f2a58'},
  sketch:{paper:'#ffffff',ink:'#202020',muted:'#565656',soft:'#eaeaea',line:'#bdbdbd',accent:'#171717'},
  notebook:{paper:'#fffdf4',ink:'#29364d',muted:'#635f55',soft:'#e5eef3',line:'#bec5c5',accent:'#995125'},
- 'index cards':{paper:'#fffdf4',ink:'#243652',muted:'#4f5d70',soft:'#e5edf7',line:'#b4bdc5',accent:'#31588c'}
+ 'index cards':{paper:'#fffdf4',ink:'#243652',muted:'#4f5d70',soft:'#e5edf7',line:'#b4bdc5',accent:'#31588c'},
+ sepia:{paper:'#fff5e2',ink:'#382b20',muted:'#6b5340',soft:'#efe2cc',line:'#c7b297',accent:'#1458a9'}
 }
 function parse(value:string):Colour|undefined{
  const v=value.trim(),h=/^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(v)
@@ -39,7 +40,7 @@ export function applyReadingNoteTheme(article:HTMLElement,theme:ReadingNoteTheme
  for(const [key,value] of Object.entries(theme))if(/^#[0-9a-f]{6}$/i.test(value))article.style.setProperty('--note-'+key,value)
  return article
 }
-export function noteExportPaper(article:HTMLElement){const value=article.style.getPropertyValue('--note-paper');return article.classList.contains('note-export-themed')&&/^#[0-9a-f]{6}$/i.test(value)?value:'#ffffff'}
+export function noteExportPaper(article:HTMLElement){const value=article.style.getPropertyValue(article.classList.contains('note-export-book-layout')?'--note-outer':'--note-paper');return article.classList.contains('note-export-themed')&&/^#[0-9a-f]{6}$/i.test(value)?value:'#ffffff'}
 /** Dark paper alone is not proof of rendered text. Require both expected
  * opaque paper and contrasting heading ink, allowing antialias/readback noise. */
 export function visibleReadingNoteInk(data:Uint8ClampedArray,paperHex:string,inkHex:string){

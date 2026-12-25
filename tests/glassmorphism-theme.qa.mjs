@@ -54,7 +54,7 @@ try{
  mod=await import(pathToFileURL(target).href);await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'ready');await mod.setPrefs()
  const before=await mod.db.preferences.get('prefs'),wall=document.body.style.backgroundImage,entries=await mod.db.entries.count(),assets=await mod.db.assets.count()
  assert.equal(before.theme,'System')
- let form=await appearance();assert.deepEqual([...form.querySelectorAll('input[name=theme]')].map(x=>x.value),['System','Light','Dark','Focus','Retro','Sketch','Notebook','Index Cards','Glassmorphism Light','Glassmorphism Dark','Bubble Glass'])
+ let form=await appearance();assert.deepEqual([...form.querySelectorAll('input[name=theme]')].map(x=>x.value),['System','Light','Dark','Focus','Retro','Sketch','Notebook','Index Cards','Glassmorphism Light','Glassmorphism Dark','Bubble Glass','Sepia'])
 
  select(form,selectedTheme);assert.deepEqual(await mod.db.preferences.get('prefs'),before);assert.equal(document.documentElement.dataset.theme,'System')
  await click('Cancel',form);await until(()=>!form.isConnected,'canceled');assert.deepEqual(await mod.db.preferences.get('prefs'),before)

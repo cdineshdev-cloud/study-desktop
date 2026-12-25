@@ -82,14 +82,14 @@ try{
   const search=await collectionSearchDOM(document,'Search terms',until);setValue(search,'Only needle');await until(()=>cards().length===1&&cards()[0].textContent.includes('Only needle'),'active filter one result')
   const mode=document.querySelector('[role=switch][aria-label="Flashcard mode"]');mode.click();await until(()=>cards()[0]?.classList.contains('term-flash'),'flash mode')
   await click('Tap here to flip Only needle தமிழ்');await until(()=>cards()[0]?.classList.contains('term-flipped'),'answer displayed')
-  await click('Export');await until(()=>document.querySelector('dialog[open]')?.textContent.includes('every saved item'),'full file export action')
-  const menu=document.querySelector('dialog[open]');assert.ok(button('Export PDF',menu));assert.ok(button('Export PNG',menu))
+  await click('Export');await until(()=>document.querySelector('dialog[open]')?.textContent.toLowerCase().includes('every saved item'),'full file export action')
+  const menu=document.querySelector('dialog[open]');assert.deepEqual([...menu.querySelectorAll('select[aria-label="Export format"] option')].map(x=>x.value),['pdf','png','html']);assert.ok(button('Save export',menu));assert.ok(button('Print',menu))
   // Actual shared immutable snapshot API rather than viewport, DOM card IDs,
   // a mocked traversal, or constructing rows from the current search result.
   const snap=await module.snapshotCollectionExportRows(owner.id),saved=Array.isArray(snap)?snap:snap.rows
   assert.equal(saved.length,35);assert.ok(saved.every(r=>r.parentId===owner.id&&!r.trash))
   const output=await Promise.all(saved.map(r=>module.buildTermExportRow(r,{signal:new AbortController().signal})))
-  assert.equal(output.length,35);for(const row of output){const original=rows.find(r=>r.id===row.id);assert.ok(original);assert.equal(row.title,original.name);assert.equal(row.group,undefined);assert.equal(row.fields.some(f=>['Text','Date'].includes(f.label)),false);assert.equal(row.fields.find(f=>f.label==='Meaning').value,original.answer);assert.equal(row.fields.find(f=>f.label==='Memory Trick').value,original.trick);assert.equal(row.richHtml,original.html)}
+  assert.equal(output.length,35);for(const row of output){const original=rows.find(r=>r.id===row.id);assert.ok(original);assert.equal(row.title,original.name);assert.equal(row.group,'Export Terms');assert.equal(row.termCategory,true);assert.equal(row.fields.some(f=>['Text','Date'].includes(f.label)),false);assert.equal(row.fields.find(f=>f.label==='Meaning').value,original.answer);assert.equal(row.fields.find(f=>f.label==='Memory Trick').value,original.trick);assert.equal(row.richHtml,original.html)}
   const prepared=await module.prepareCollectionExport(owner.id,{buildRow:module.buildTermExportRow})
   assert.equal(prepared.rows,35);assert.equal(prepared.article.querySelectorAll('.collection-export-row').length,35)
   assert.equal(prepared.article.querySelectorAll('.collection-export-group,.collection-export-heading,.meta').length,0);assert.equal(prepared.article.querySelectorAll('.term-export-card').length,35);assert.doesNotMatch(prepared.article.textContent,/Date:|Text:|saved entries|Full file/)

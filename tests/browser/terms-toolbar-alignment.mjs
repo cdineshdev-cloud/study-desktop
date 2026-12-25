@@ -1,3 +1,4 @@
+import {chooseVisualFormat} from './visual-export-sheet-helper.mjs'
 /** Native actual Terms and Flowcharts toolbars: compact leading search, trailing actions,
  * separate right-aligned Flashcard toggle, normal/maximized/split and touch. */
 import assert from 'node:assert/strict'
@@ -152,7 +153,7 @@ async function noteStickyCheck(page,touch,width,kind){
  await page.waitForFunction(({id,sticky})=>{const w=document.querySelector('.window[data-entry-id='+JSON.stringify(id)+']'),cards=w?.querySelectorAll(sticky?'.sticky-collection-paper':'.notes-card');return cards?.length===1&&cards[0].textContent.includes('Alpha')},{id,sticky})
  await actionGeometry(win,selector,addName,kind+' expanded '+width,touch,{search:true,expanded:true})
  await btn(win,'Clear '+searchName.toLowerCase()).click();await input.press('Escape');await actionGeometry(win,selector,addName,kind+' collapsed again '+width,touch,{search:true})
- await btn(win,'Export').click();const exportDialog=page.getByRole('dialog',{name:'Export collection'});await exportDialog.waitFor();await btn(exportDialog,'Close dialog').click();await exportDialog.waitFor({state:'hidden'})
+ await btn(win,'Export').click();const exportDialog=page.getByRole('dialog',{name:sticky?'Export collection':'Export Notes',exact:true});await exportDialog.waitFor();assert.equal(await exportDialog.getByRole('combobox',{name:'Export format'}).inputValue(),'pdf');if(!sticky)assert.equal(await exportDialog.getByRole('combobox',{name:'Export scope'}).inputValue(),'book');await btn(exportDialog,'Cancel').click();await exportDialog.waitFor({state:'hidden'})
  const max=btn(win,'Maximize / restore window');if(await max.isVisible()){await max.click();await win.locator(':scope.maximized').waitFor();await actionGeometry(win,selector,addName,kind+' maximized '+width,touch,{search:true});await max.click();await win.locator(':scope.maximized').waitFor({state:'detached'})}
 }
 const browser=await chromium.launch({headless:true})
@@ -166,7 +167,7 @@ try{
   const toggle=win.getByRole('switch',{name:'Flashcard mode'});await toggle.click();assert.equal(await toggle.isChecked(),true);await toggle.click();assert.equal(await toggle.isChecked(),false)
   await btn(win,'Add term').click();const addDialog=page.getByRole('dialog',{name:'Add term'});await addDialog.waitFor();await btn(addDialog,'Cancel').click();await addDialog.waitFor({state:'hidden'})
   if(width===1280||width===390){
-   await btn(win,'Export').click();const exportDialog=page.getByRole('dialog',{name:'Export collection'});await exportDialog.waitFor();const dl=page.waitForEvent('download',{timeout:120000});await btn(exportDialog,'Export PNG').click();const file=await dl;assert.equal((await readFile(await file.path())).subarray(0,8).toString('hex'),'89504e470d0a1a0a')
+   await btn(win,'Export').click();const exportDialog=page.getByRole('dialog',{name:'Export collection'});await exportDialog.waitFor();const dl=page.waitForEvent('download',{timeout:120000});await chooseVisualFormat(exportDialog,'png');const file=await dl;assert.equal((await readFile(await file.path())).subarray(0,8).toString('hex'),'89504e470d0a1a0a')
    await page.waitForFunction(()=>document.querySelector('.window[data-entry-id="terms"] .term-toolbar small[role="status"]')?.textContent.includes('PNG export prepared.'))
    await geometry(win,'after actual export '+width,touch,{withStatus:true})
    assert.deepEqual(await snapshot(page),initial)
@@ -188,7 +189,7 @@ try{
   }
   if(width===390){
    await win.locator('header button[aria-label="Close window"]:visible').click();await win.waitFor({state:'detached'})
-   for(const theme of ['System','Light','Dark','Focus','Retro','Sketch','Notebook','Index Cards','Glassmorphism Light','Glassmorphism Dark','Bubble Glass']){
+   for(const theme of ['System','Light','Dark','Focus','Retro','Sketch','Notebook','Index Cards','Glassmorphism Light','Glassmorphism Dark','Bubble Glass','Sepia']){
     await openDesktopActions(page);await openSettingsTile(page,'Themes')
     const d=page.getByRole('dialog',{name:'Themes'}),radio=d.getByRole('radio',{name:theme+' theme',exact:true})
     if(theme==='Glassmorphism'&&await radio.count()===0){await btn(d,'Close dialog').click();await d.waitFor({state:'hidden'});await closeSettingsWindow(page);continue}

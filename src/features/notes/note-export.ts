@@ -1,3 +1,4 @@
+import {NOTES_BOOK_EXPORT_STYLE} from './notes-book-style'
 /** User-triggered local document export. No remote resources, scripts or new
  * persistence; the saved note remains the input. */
 import {CONCEPT_EXPORT_STYLE} from '../concepts/concept-collection-export'
@@ -7,8 +8,10 @@ import {tamilExportFontCss} from '../../shared/tamil-font'
 import {exportSymbolFontCss,loadExportSymbolFaces} from '../../shared/export-symbol-font'
 import {PNG_MARKER_SIZE,visiblePngMarker,visiblePngInk,preservesVisualImagePixels} from './png-render-validation'
 import {LINKED_FLOWCHART_SELECTOR,savedFlowchart,renderLinkedFlowchart} from '../flowcharts/linked-flowchart'
+import {diagramPalette} from '../flowcharts/diagram-theme'
 import {showPaperTitle} from '../sticky/sticky-text'
-import {stickyExportAppearance} from '../../shared/sticky-visual-export'
+import {stickyExportAppearance,STICKY_VISUAL_EXPORT_STYLE,visibleStickyCardInk} from '../../shared/sticky-visual-export'
+import {FLOWCHART_VISUAL_EXPORT_STYLE} from '../flowcharts/flowchart-visual-export-style'
 import {applyReadingNoteTheme,noteExportPaper,visibleReadingNoteInk,type ReadingNoteTheme} from './note-export-theme'
 import {safePdfLinkUrl,MAX_PDF_LINKS_PER_PAGE,type VisualPdfLink} from '../../shared/pdf-note-links'
 import {preflightLocalExportImages,assertDecodedExportImage} from './export-image-limits'
@@ -102,7 +105,7 @@ article.note-export-themed input[type=checkbox]{accent-color:var(--note-accent)}
  .linked-paper{break-inside:auto}
  body{print-color-adjust:exact;-webkit-print-color-adjust:exact}
 }
-`+TERM_VISUAL_EXPORT_STYLE
+`+TERM_VISUAL_EXPORT_STYLE+NOTES_BOOK_EXPORT_STYLE+STICKY_VISUAL_EXPORT_STYLE+FLOWCHART_VISUAL_EXPORT_STYLE
 const CSS_PROPS=['color','background-color','font-size','font-weight','font-style','text-decoration','text-align','margin-left','font-family','white-space'] as const
 const safeFile=(name:string,ext:string)=>(name.trim().replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g,'_').slice(0,120)||'Note')+'.'+ext
 function bounded<T>(p:Promise<T>,message:string,ms=15000){let alarm:ReturnType<typeof setTimeout>;return Promise.race([p,new Promise<never>((_,reject)=>{alarm=setTimeout(()=>reject(Error(message)),ms)})]).finally(()=>clearTimeout(alarm!))}
@@ -140,12 +143,12 @@ export async function prepareNoteExport(entry:Entry,linked:readonly Entry[]=[],s
   if(figure.matches(LINKED_FLOWCHART_SELECTOR)){
    const id=figure.getAttribute('data-flowchart')||'',row=savedFlowchart(id)
    let diagram
-   if(row)try{diagram=await renderLinkedFlowchart(row.answer??'',signal)}catch{signal.throwIfAborted()}
+   if(row)try{diagram=await renderLinkedFlowchart(row.answer??'',signal,readingTheme?diagramPalette(readingTheme):undefined)}catch{signal.throwIfAborted()}
    if(row!==savedFlowchart(id))throw Error('A linked flowchart changed during export. Retry using the saved diagram.')
    if(row&&diagram){
     if(++images>MAX_IMAGES||(total+=new TextEncoder().encode(diagram.svg).length)>MAX_IMAGE_BYTES)throw Error('Too many or too-large images for visual export. Export a workspace backup instead.')
     const image=document.createElement('img');image.alt=title(row)+' diagram';image.dataset.exportSource='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(diagram.svg);image.style.width='100%';image.style.height='auto'
-    const label=document.createElement('figcaption');label.textContent=readingTheme?title(row):'Linked flowchart: '+title(row);figure.replaceChildren(image,label)
+    const label=document.createElement('figcaption');label.textContent=readingTheme?title(row):'Linked flowchart: '+title(row);figure.replaceChildren(image,label);if(readingTheme&&entry.type==='note')figure.classList.add('note-export-diagram')
    }else{nonVisual++;figure.replaceChildren(makeLabel(row?'Linked flowchart preview unavailable: '+title(row):'Linked flowchart unavailable.'))}
    for(const attr of Array.from(figure.attributes))if(attr.name.startsWith('data-'))figure.removeAttribute(attr.name)
    continue
@@ -220,6 +223,7 @@ export async function printNotePdf(entry:Entry,stillCurrent=()=>true,linked:read
  * foreignObject. Only the already isolated, sanitized, self-contained article
  * is passed in. A fallback must prove visible heading and local image pixels. */
 function hasHeadingInk(data:Uint8ClampedArray,article:HTMLElement){
+ if(article.classList.contains('sticky-export')&&!article.querySelector('.sticky-export-header'))return visibleStickyCardInk(data,article)
  return article.classList.contains('note-export-themed')?visibleReadingNoteInk(data,noteExportPaper(article),article.style.getPropertyValue('--note-ink')):visiblePngInk(data)
 }
 function verifyVisualImagePixels(article:HTMLElement,result:HTMLCanvasElement,offsetY=0,scale=1){
@@ -228,17 +232,26 @@ function verifyVisualImagePixels(article:HTMLElement,result:HTMLCanvasElement,of
  // or diagrams, while allowing ordinary rasterization/readback differences.
   const originalBounds=article.getBoundingClientRect(),images=Array.from(article.querySelectorAll('img')),height=result.height/scale-offsetY
   if(!images.length)return
-  const reference=document.createElement('canvas'),rendered=document.createElement('canvas')
-  const rg=reference.getContext('2d'),gg=rendered.getContext('2d');if(!rg||!gg)throw Error('Cannot verify local image pixels.')
+  const reference=document.createElement('canvas'),rendered=document.createElement('canvas'),sourceRaster=document.createElement('canvas')
+  const rg=reference.getContext('2d'),gg=rendered.getContext('2d'),sg=sourceRaster.getContext('2d');if(!rg||!gg||!sg)throw Error('Cannot verify local image pixels.')
   try{for(const img of images){
    const b=img.getBoundingClientRect(),x=b.left-originalBounds.left,y=b.top-originalBounds.top,w=b.width,h=b.height
    if(w<1||h<1||x<-.25||y<-.25||x+w>WIDTH+.25||y+h>height+.25)throw Error('Visual PNG could clip a local image.')
    const sw=Math.min(256,Math.max(16,Math.ceil(w))),sh=Math.min(256,Math.max(16,Math.ceil(h)))
    reference.width=rendered.width=sw;reference.height=rendered.height=sh
-   rg.drawImage(img,0,0,sw,sh);gg.drawImage(result,x*scale,(y+offsetY)*scale,w*scale,h*scale,0,0,sw,sh)
+   if(img.src.startsWith('data:image/svg+xml')){
+    // SVG antialiasing depends on raster density. Sample its source at the
+    // same output density before reducing both reference and result, rather
+    // than comparing a direct thumbnail against a Retina raster. Keep the
+    // temporary proof canvas bounded; the existing pixel gates are unchanged.
+    const proofScale=Math.min(scale,Math.sqrt(4_000_000/(w*h)));let rw=Math.max(1,Math.ceil(w*proofScale)),rh=Math.max(1,Math.ceil(h*proofScale))
+    if(rw*rh>4_000_000){rw=Math.max(1,Math.floor(w*proofScale));rh=Math.max(1,Math.floor(h*proofScale))}
+    sourceRaster.width=rw;sourceRaster.height=rh;sg.drawImage(img,0,0,rw,rh);rg.drawImage(sourceRaster,0,0,sw,sh)
+   }else rg.drawImage(img,0,0,sw,sh)
+   gg.drawImage(result,x*scale,(y+offsetY)*scale,w*scale,h*scale,0,0,sw,sh)
    const a=rg.getImageData(0,0,sw,sh).data,bits=gg.getImageData(0,0,sw,sh).data
    if(!preservesVisualImagePixels(a,bits,sw,sh))throw Error('Visual PNG did not preserve a local image or diagram.')
-  }}finally{reference.width=reference.height=rendered.width=rendered.height=0}
+  }}finally{reference.width=reference.height=rendered.width=rendered.height=sourceRaster.width=sourceRaster.height=0}
 }
 async function renderRichArticleFallback(article:HTMLElement,height:number,scale:number,stillCurrent:()=>boolean){
  const doc=article.ownerDocument,images=Array.from(article.querySelectorAll('img'))

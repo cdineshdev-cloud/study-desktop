@@ -1,6 +1,7 @@
 import React,{useState} from 'react'
-import {Grid2X2,MoveHorizontal,PanelsTopLeft,Accessibility,CloudDownload,ChevronRight} from 'lucide-react'
+import {Grid2X2,MoveHorizontal,PanelsTopLeft,Accessibility,Rotate3D,CloudDownload,ChevronRight} from 'lucide-react'
 import {prefs} from '../storage/store'
+import {flashcardMotionOverride} from '../shared/flashcard-motion-preference'
 import OfflinePreparationStatus,{useOfflinePreparation} from '../pwa/offline-status'
 
 type RangeSettings={name:'size'|'gap'|'opacity';label:string;min:number;max:number;value:number;unit:'px'|'%';onChange:(value:number)=>void;icon:React.ReactNode;low:string;high:string}
@@ -19,9 +20,9 @@ function DisplayRange({name,label,min,max,value,unit,onChange,icon,low,high}:Ran
  * Offline UI reads the verified PWA state; it never downloads or restarts
  * automatically and does not alter the app's backup/storage contract. */
 export default function DisplayOfflinePanel({onSoftwareUpdate}:{onSoftwareUpdate:()=>void}){
- const [size,setSize]=useState(prefs.size),[gap,setGap]=useState(prefs.gap),[opacity,setOpacity]=useState(prefs.opacity),[reduce,setReduce]=useState(prefs.reduce)
+ const [size,setSize]=useState(prefs.size),[gap,setGap]=useState(prefs.gap),[opacity,setOpacity]=useState(prefs.opacity),[reduce,setReduce]=useState(prefs.reduce),[rotate,setRotate]=useState(flashcardMotionOverride)
  const state=useOfflinePreparation()
- const changed=size!==prefs.size||gap!==prefs.gap||opacity!==prefs.opacity||reduce!==prefs.reduce
+ const changed=size!==prefs.size||gap!==prefs.gap||opacity!==prefs.opacity||reduce!==prefs.reduce||rotate!==flashcardMotionOverride()
  const status={ready:'Ready offline',preparing:'Preparing','update-waiting':'Update ready','not-ready':'Not verified',unsupported:'Unavailable'}[state]
  return <div className="display-offline-settings">
   <section aria-labelledby="display-desktop-heading" className="display-setting-section">
@@ -40,6 +41,12 @@ export default function DisplayOfflinePanel({onSoftwareUpdate}:{onSoftwareUpdate
      <span className="display-motion-copy"><strong>Reduce motion</strong><small>Limit interface animations.</small></span>
      <input type="checkbox" name="reduce" aria-label="Reduce motion" checked={reduce} onChange={e=>setReduce(e.target.checked)}/>
     </label>
+    <label className="display-setting-row display-reduce-row">
+     <span aria-hidden="true" className="display-setting-icon"><Rotate3D/></span>
+     <span className="display-motion-copy"><strong>Always rotate flashcards</strong><small>{reduce?'Paused by Reduce motion. Turn it off to rotate cards.':'Animate Terms and Concepts even when your system requests reduced motion. Other animations are unchanged.'}</small></span>
+     <input type="checkbox" name="flashcardMotion" aria-label="Always rotate flashcards" checked={rotate} onChange={e=>setRotate(e.target.checked)} aria-describedby="flashcard-motion-local"/>
+    </label>
+    <small id="flashcard-motion-local" className="display-update-help muted">This device only. Reduce motion always takes priority.</small>
    </div>
   </section>
   <section aria-labelledby="display-offline-heading" className="display-setting-section">

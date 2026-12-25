@@ -77,7 +77,7 @@ try{
   assert.deepEqual(await snapshot(page),data)
   await closeInfo(page,dialog)
   if(width===390){
-   const themes=['System','Dark','Focus','Retro','Sketch','Notebook','Index Cards','Glassmorphism Light','Glassmorphism Dark','Bubble Glass']
+   const themes=['System','Dark','Focus','Retro','Sketch','Notebook','Index Cards','Glassmorphism Light','Glassmorphism Dark','Bubble Glass','Sepia']
    for(const theme of themes){
     await openDesktopActions(page);await openSettingsTile(page,'Themes')
     const d=page.getByRole('dialog',{name:'Themes'}),radio=d.getByRole('radio',{name:theme+' theme',exact:true})
