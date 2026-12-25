@@ -89,10 +89,13 @@ function activateFolderTab(w:Win,tabs:FolderTab[],key:string):Win{
  const tab=tabs.find(t=>t.key===key);if(!tab)return w
  return {...w,id:tab.id,back:tab.back,forward:tab.forward,childId:undefined,termPrefill:undefined,tabs,activeTab:key}
 }
-function findOpenOwner(wins:Win[],id:string,exclude?:string){
- for(const w of wins){if(w.system||w.key===exclude)continue
-  if(w.id===id)return {w,tab:undefined}
-  const tab=folderTabs(w).find(t=>t.id===id);if(tab)return {w,tab:tab.key}
+function findOpenOwner(wins:Win[],id:string,excludeActiveWindow?:string){
+ for(const w of wins){if(w.system)continue
+  if(w.key!==excludeActiveWindow&&w.id===id)return {w,tab:undefined}
+  // Navigating a Finder's active route does not exclude its inactive tabs.
+  // Every folder has one logical owner across all windows and tabs.
+  const active=w.activeTab??w.key+'-folder'
+  const tab=folderTabs(w).find(t=>t.id===id&&(w.key!==excludeActiveWindow||t.key!==active));if(tab)return {w,tab:tab.key}
  }
  return undefined
 }
@@ -535,11 +538,15 @@ function App(){
    const host=key?a.find(w=>w.key===key&&!w.system&&availableFolder(w.id)):a.find(w=>!w.system&&folderTabs(w).some(t=>t.id===''))
    if(key&&!host){toast('This Finder window is no longer available.');return a}
    if(host&&routeLocks.current.has(host.key))return a
-   if(host){const tabs=folderTabs(host),existing=tabs.find(t=>t.id===id),added=existing??{key:crypto.randomUUID(),id,back:[],forward:[]};return a.map(w=>w.key===host.key?{...activateFolderTab(w,existing?tabs:[...tabs,added],added.key),min:false,z:++serial}:w)}
+   // A new-tab request is still an open request. Reuse an existing owner
+   // even when that folder lives in a different Finder window or tab.
+   const existing=findOpenOwner(a,id)
+   if(existing){if(routeLocks.current.has(existing.w.key))return a;return a.map(w=>w.key===existing.w.key?{...(existing.tab?activateFolderTab(w,folderTabs(w),existing.tab):w),min:false,z:++serial}:w)}
+   if(host){const tabs=folderTabs(host),added={key:crypto.randomUUID(),id,back:[],forward:[]};return a.map(w=>w.key===host.key?{...activateFolderTab(w,[...tabs,added],added.key),min:false,z:++serial}:w)}
    const windowKey=crypto.randomUUID(),desktop={key:windowKey+'-folder',id:'',back:[],forward:[]},added={key:crypto.randomUUID(),id,back:[],forward:[]}
-   return [...a,{key:windowKey,id,back:[],forward:[],min:false,z:++serial,p:initialPos('desktop',a.length),tabs:[desktop,added],activeTab:added.key}]
+   return [...a,{key:windowKey,id,back:[],forward:[],min:false,z:++serial,p:initialPos('desktop',a.length),...(id?{tabs:[desktop,added],activeTab:added.key}:{})}]
   })
-  requestAnimationFrame(()=>document.querySelector<HTMLElement>('.window.active .finder-tabs [aria-selected=true]')?.focus({preventScroll:true}))
+  requestAnimationFrame(()=>{const target=document.querySelector<HTMLElement>('.window.active .finder-tabs [aria-selected=true]')??document.querySelector<HTMLElement>('.window.active:not([hidden])>header');target?.focus({preventScroll:true})})
  },[])
  const open=useCallback((id:string)=>{
   const target=resolveWindowTarget(id);if(!target){toast('This item is no longer available.');return}
@@ -600,14 +607,23 @@ function App(){
   if(!availableFolder(destination)){toast('This folder is no longer available.');return}
   void flushWindow(current).then(allowed=>{if(!allowed||!sameWindow(current))return;setDockOpen(false)
   const existing=findOpenOwner(latest.current,destination,key)
-  // One document/folder per open window: a history destination already
-  // open elsewhere must raise and focus that window rather than silently doing nothing.
+  // One logical owner across windows and tabs. A history/direct
+  // destination already open switches to that owner and preserves the
+  // originating route and the destination tab's history.
   if(existing){if(existing.tab)switchFolderTab(existing.w.key,existing.tab);raise(existing.w.key);focusActiveWindow();return}
-  setWins(a=>a.map(w=>{
-   if(w.key!==key||w.id===destination)return w
-   const backIndex=historyIndex(w.back),forwardIndex=historyIndex(w.forward)
-   return {...w,id:destination,childId:undefined,back:kind==='back'?w.back.slice(0,backIndex):[...w.back,w.id],forward:kind==='forward'?w.forward.slice(0,forwardIndex):kind==='back'?[...w.forward,w.id]:[]}
-  }))}).catch(()=>toast('Save failed. Retry before changing files.'))
+  setWins(a=>{
+   const source=a.find(w=>w.key===key)
+   if(!source||source.id!==current.id||source.activeTab!==current.activeTab||source.childId!==current.childId||!availableFolder(destination))return a
+   // React may have queued another open after the ref lookup above.
+   // Recheck within the same state update before claiming a folder.
+   const owner=findOpenOwner(a,destination,key)
+   if(owner){if(routeLocks.current.has(owner.w.key))return a;return a.map(w=>w.key===owner.w.key?{...(owner.tab?activateFolderTab(w,folderTabs(w),owner.tab):w),min:false,z:++serial}:w)}
+   return a.map(w=>{
+    if(w.key!==key||w.id===destination)return w
+    const backIndex=historyIndex(w.back),forwardIndex=historyIndex(w.forward)
+    return {...w,id:destination,childId:undefined,back:kind==='back'?w.back.slice(0,backIndex):[...w.back,w.id],forward:kind==='forward'?w.forward.slice(0,forwardIndex):kind==='back'?[...w.forward,w.id]:[]}
+   })
+  })}).catch(()=>toast('Save failed. Retry before changing files.'))
  },[phone,showDesktop,raise,focusActiveWindow,switchFolderTab])
  const close=(key:string)=>{
   if(document.querySelector('[data-win="'+key+'"] [data-attachment-busy]')){toast('Wait for the attachment to finish.');return}

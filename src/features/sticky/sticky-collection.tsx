@@ -95,7 +95,11 @@ export default function StickyCollection({id,childId,onOpenChild,onOpenFile,acti
  const [editorReady,setEditorReady]=useState(false),[attachmentBusy,setAttachmentBusy]=useState(false)
  const editorFocusOrigin=useRef<Element|null>(null),activeEditorRef=useRef(active);activeEditorRef.current=active
  const onEditorReady=(value:boolean)=>{readyRef.current=value;setEditorReady(value);if(value){const origin=editorFocusOrigin.current;editorFocusOrigin.current=null;const focused=document.activeElement;if((!focused||focused===document.body||focused===origin||!focused.isConnected)&&formRef.current&&activeEditorRef.current&&!formRoot.current?.closest('[hidden],[inert]'))formRoot.current?.querySelector<HTMLElement>('.sticky-collection-editor[contenteditable=true]')?.focus({preventScroll:true})}}
- const onAttachmentBusy=(value:boolean)=>{attachmentBusyRef.current=value;setAttachmentBusy(value)}
+ const onAttachmentBusy=(value:boolean)=>{attachmentBusyRef.current=value;setAttachmentBusy(value)
+  // Hold the owner while staged image ingestion is active, even if its
+  // initially clean rich content has not yet changed.
+  if(value)markDraftPending(id);else if(!dirtyRef.current)markDraftSaved(id)
+ }
  const formRoot=useRef<HTMLFormElement>(null),readHtml=useRef<(()=>string)|undefined>(undefined),normalizedInitial=useRef<string|undefined>(undefined)
  const bindEditorSnapshot=(reader:(()=>string)|undefined)=>{readHtml.current=reader;normalizedInitial.current=reader?.()}
  const recovery=useCollectionRecovery(id),blockedRecovery=!recovery.ready||!!recovery.offer||recovery.busy

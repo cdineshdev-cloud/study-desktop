@@ -2785,6 +2785,8 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
 .finder-window>.finder-list .file-tile>.file-name-with-extension{justify-content:flex-start;flex:0 1 auto}
 .finder-window>.finder-list .file-tile>small{max-width:min(34%,180px);overflow:hidden;text-overflow:ellipsis;flex:0 1 auto}
 .file-name-with-extension>.file-name-stem{display:block;min-width:0;max-width:100%;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;overflow-wrap:normal}
+.finder-window>.finder-grid .file-name-with-extension>.file-name-stem{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere;text-align:center}
+@media(max-width:360px),(max-height:360px) and (pointer:coarse){.finder-window>.finder-grid .file-name-with-extension>.file-name-stem{-webkit-line-clamp:3}}
 .file-name-with-extension>.file-name-suffix{display:block;flex:0 0 auto;white-space:nowrap;overflow-wrap:normal;font-weight:inherit}
 #desktop #files .file-name-with-extension>.file-name-suffix,
 .finder-window>.finder-grid .file-name-with-extension>.file-name-suffix{font-size:.9em}

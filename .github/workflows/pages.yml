@@ -309,6 +309,22 @@ jobs:
           for width in 1280 320; do
             STUDY_WIDTH="$width" STUDY_SAMPLE_OUTPUT="$RUNNER_TEMP/visual-export-sheet-$width" STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/visual-export-sheet.mjs dist
           done
+      - name: Native pending attachment blocks destructive window trash
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 6
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/attachment-window-trash-guard.mjs dist
+      - name: Native fullscreen status clock follows device timezone changes
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/fullscreen-timezone.mjs dist
+      - name: Native linked Mermaid mixed-case imported content snapshot safety
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/linked-flowchart-case-export.mjs dist
+      - name: Native Finder filename readability in mobile and desktop grid
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 6
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/finder-grid-filename-wrap.mjs dist
       - name: Native linked Mermaid theme contrast and exact exported media
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 8

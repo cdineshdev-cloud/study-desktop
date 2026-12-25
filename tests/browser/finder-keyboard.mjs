@@ -160,6 +160,12 @@ async function keyboardFinderItems(page,scope,phone){
  await showWindow('Finder keyboard QA');await parentActive()
  assert.equal(await child.getAttribute('data-entry-id'),betaId)
  assert.equal(await page.locator('[data-win]').count(),2)
+ // A different new-tab request for an already open folder must reuse its
+ // one existing window rather than silently create a duplicate owner.
+ if(phone){const action=btn(scope,'Actions for Finder QA Beta');await action.focus();await action.tap()}else{await beta.focus();await page.keyboard.press('Shift+F10')}
+ await wait(menu);const duplicateTab=menu.getByRole('menuitem',{name:'Open in New Tab',exact:true});if(phone)await duplicateTab.tap();else await duplicateTab.press('Enter')
+ await wait(activeId(betaId));assert.equal(await activeId(betaId).getAttribute('data-win'),childKey,'Open in New Tab must raise the already open separate owner')
+ assert.equal(await scope.getByRole('tablist',{name:'Open folder tabs'}).count(),0,'Existing owner must not be duplicated as a tab')
  await showWindow('Finder QA Beta');await wait(activeId(betaId))
  assert.equal(await activeId(betaId).getAttribute('data-win'),childKey)
  const closeChild=btn(child.locator(':scope > header'),'Close window')
@@ -191,6 +197,14 @@ async function keyboardFinderItems(page,scope,phone){
  await tabs.waitFor();assert.equal(await betaTab.getAttribute('aria-selected'),'true');assert.equal(await tabs.getByRole('tab').count(),2)
  if(phone){const t=await betaTab.boundingBox(),c=await tabs.getByRole('button',{name:'Close tab Finder QA Beta'}).boundingBox();assert.ok(t&&c&&t.width>=44&&t.height>=44&&c.width>=44&&c.height>=44);await parentTab.tap()}else{await betaTab.focus();await betaTab.press('ArrowLeft')}
  await parentActive();assert.equal(await parentTab.getAttribute('aria-selected'),'true')
+ // Normal open of a sibling already in an inactive tab must switch to
+ // that tab, preserving the original parent tab and its history.
+ if(phone)await beta.tap();else await beta.dblclick()
+ await wait(activeId(betaId));assert.equal(await activeId(betaId).getAttribute('data-win'),key)
+ assert.equal(await tabs.getByRole('tab').count(),2);assert.equal(await parentTab.count(),1,'Opening existing sibling tab must preserve original parent')
+ assert.equal(await betaTab.getAttribute('aria-selected'),'true')
+ if(phone)await parentTab.tap();else await parentTab.click()
+ await parentActive()
  const closeTab=tabs.getByRole('button',{name:'Close tab Finder QA Beta'});if(phone)await closeTab.tap();else await closeTab.click();await tabs.waitFor({state:'detached'});assert.equal(await page.locator('[data-win]').count(),1);await parentActive()
  console.log('PASS native folder tab same-window switch/close and independent window identity')
  assert.deepEqual(await stored(),before,'nested navigation and separate window must not mutate the folder records')
@@ -418,7 +432,7 @@ async function nativeTrashFocus(page,scope){
 let browser,context
 try{
  browser=await chromium.launch({headless:true})
- for(const mode of ['desktop','phone','phone-small','desktop-site-touch']){
+ for(const mode of (process.env.STUDY_FINDER_MODES?.split('|')??['desktop','phone','phone-small','desktop-site-touch'])){
   const phone=mode.startsWith('phone'),touch=mode!=='desktop'
   context=await browser.newContext({viewport:phone?{width:mode==='phone-small'?320:390,height:844}:touch?{width:980,height:844}:{width:1280,height:800},isMobile:touch,hasTouch:touch,deviceScaleFactor:touch?2:1,reducedMotion:'reduce',serviceWorkers:'allow'})
   const page=await context.newPage(),errors=[],unexpectedRequests=[];page.setDefaultTimeout(30000)
