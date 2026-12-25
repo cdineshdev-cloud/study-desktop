@@ -206,6 +206,44 @@ async function keyboardFinderItems(page,scope,phone){
  if(phone)await parentTab.tap();else await parentTab.click()
  await parentActive()
  const closeTab=tabs.getByRole('button',{name:'Close tab Finder QA Beta'});if(phone)await closeTab.tap();else await closeTab.click();await tabs.waitFor({state:'detached'});assert.equal(await page.locator('[data-win]').count(),1);await parentActive()
+ // Deterministic delayed-frame regression, independent of actual
+ // machine paint scheduling. Hold only the old Finder-tab focus callbacks;
+ // ordinary frames, window routing, and trusted keyboard input stay real.
+ {
+  const failures=[],evidence=[],search=btn(scope,'Search folder'),header=scope.locator(':scope > header')
+  const hold=async kind=>page.evaluate(kind=>{
+   const original=window.requestAnimationFrame,held=[]
+   window.requestAnimationFrame=function(callback){const source=String(callback),wanted=kind==='arrow'?source.includes('finder-tab-'):source.includes('.window.active .finder-tabs');if(wanted){held.push(callback);return original.call(window,()=>{})}return original.call(window,callback)}
+   window.__releaseFinderTabFocus=()=>{window.requestAnimationFrame=original;delete window.__releaseFinderTabFocus;for(const callback of held)callback(performance.now());return held.length}
+  },kind)
+  const release=()=>page.evaluate(()=>window.__releaseFinderTabFocus?.()??0)
+  const expectedFocus=async(loc,label)=>{await loc.waitFor();await page.waitForFunction(el=>document.activeElement===el,await loc.elementHandle());assert.ok(await focused(loc),label)}
+  const stale=async(label,kind,action,committed)=>{
+   await hold(kind)
+   let released=false
+   try{
+    await action();await committed();await search.focus();assert.ok(await focused(search),'The newer real Finder Search focus must be acquired')
+    const held=await release();released=true;const retained=await focused(search),actual=await page.evaluate(()=>({aria:document.activeElement?.getAttribute('aria-label'),id:document.activeElement?.id,className:document.activeElement?.className}))
+    const result={phone,label,held,retained,actual};evidence.push(result);console.log('FINDER_TAB_STALE_FOCUS '+JSON.stringify(result));if(!retained)failures.push(result)
+   }finally{if(!released)await release()}
+  }
+  const newBetaTab=async()=>{await beta.focus();await page.keyboard.press('Shift+F10');await menu.waitFor({state:'visible'});await menu.getByRole('menuitem',{name:'Open in New Tab',exact:true}).press('Enter');await activeId(betaId).waitFor();assert.equal(await tabs.getByRole('tab').count(),2);assert.equal(await activeId(betaId).getAttribute('data-win'),key)}
+  const chooseParent=async()=>{await betaTab.focus();await betaTab.press('ArrowLeft');await parentActive();assert.equal(await parentTab.getAttribute('aria-selected'),'true')}
+  const closeBeta=async()=>{const control=btn(tabs,'Close tab Finder QA Beta');await control.focus();await control.press('Enter');await tabs.waitFor({state:'detached'});await parentActive();assert.equal(await page.locator('[data-win]').count(),1)}
+  // Ordinary keyboard open/arrow focus lands on selected owner, without any
+  // intervening focus request; closing last peer lands on surviving header.
+  await newBetaTab();await expectedFocus(betaTab,'Ordinary tab open focuses selected tab')
+  await chooseParent();await expectedFocus(parentTab,'Ordinary arrow switch focuses selected tab')
+  await stale('arrow-to-inactive','arrow',async()=>{await parentTab.focus();await parentTab.press('ArrowRight')},async()=>{await activeId(betaId).waitFor();assert.equal(await betaTab.getAttribute('aria-selected'),'true')})
+  await chooseParent();await expectedFocus(parentTab,'Ordinary arrow switch remains usable after newer focus')
+  await stale('close-inactive','open-close',closeBeta,async()=>{await tabs.waitFor({state:'detached'});await parentActive()})
+  await stale('open-new-tab','open-close',newBetaTab,async()=>{await activeId(betaId).waitFor();assert.equal(await betaTab.getAttribute('aria-selected'),'true')})
+  await chooseParent();await expectedFocus(parentTab,'Ordinary selected tab focus survives new-tab race')
+  await closeBeta();await expectedFocus(header,'Ordinary final close focuses surviving Finder header')
+  assert.deepEqual(await stored(),before,'Delayed tab focus must preserve exact saved folders');assert.equal(await page.locator('[data-win]').count(),1);assert.equal(await scope.getAttribute('data-entry-id'),parentId)
+  assert.deepEqual(failures,[],'Old Finder-tab focus steals a newer real control focus: '+JSON.stringify(evidence))
+  console.log('FINDER_TAB_FOCUS_NATIVE_PASS '+JSON.stringify({phone,evidence,recordsUnchanged:true,oneWindow:true}))
+ }
  console.log('PASS native folder tab same-window switch/close and independent window identity')
  assert.deepEqual(await stored(),before,'nested navigation and separate window must not mutate the folder records')
  console.log('PASS native nested folder same-window navigation, separate child window, Dock restoration and exact child close')

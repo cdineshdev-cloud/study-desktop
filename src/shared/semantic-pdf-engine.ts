@@ -173,7 +173,26 @@ function textPaint(doc:PDFDocument,page:PDFPage,p:SemanticPdfPage,c:SemanticPdfT
  page.pushOperators(pushGraphicsState(),setFillingColor(solid(ink)),beginText(),setTextMatrix(a*fit,-b*fit,-d,e,origin[0]*PX,(p.height-origin[1])*PX));let part=-1,run='';const flush=()=>{if(run){page.pushOperators(showText(PDFHexString.of(run)));run=''}};for(const glyph of glyphs){if(glyph.part!==part){flush();part=glyph.part;const name=PDFName.of('StudyType'+part),ref=shaper.banks[part].ref;assert(ref,'Missing semantic PDF font.');page.node.setFontDictionary(name,ref!);page.pushOperators(setFontAndSize(name,c.size*PX))}run+=hex(glyph.id)}flush();page.pushOperators(endText(),popGraphicsState());const underline=(offset:number)=>{const s=point(m,x,c.y+offset),t=point(m,x+w,c.y+offset);page.drawLine({start:{x:s[0]*PX,y:(p.height-s[1])*PX},end:{x:t[0]*PX,y:(p.height-t[1])*PX},thickness:Math.max(.4,c.size*.05)*PX,color:solid(ink)})};if(w>0&&c.underline)underline(c.size*.12);if(w>0&&c.strike)underline(-c.size*.32);if(w>0)addLink(doc,page,p,c,m,x,w)
 }
 function paintPath(page:PDFPage,p:SemanticPdfPage,c:SemanticPdfPath){const d=pathChecked(c.d),m=matrix(c.transform);validateEffectivePath(d,m);const f=c.fill===undefined?undefined:color(c.fill),s=c.stroke===undefined?undefined:color(c.stroke),stroke=s?limited(c.strokeWidth??1,0,100):0;assert((f&&f.a>0)||(s&&s.a>0&&stroke>0),'Empty PDF vector paint.');const cap={butt:LineCapStyle.Butt,round:LineCapStyle.Round,square:LineCapStyle.Projecting}[c.lineCap??'butt'],join={miter:LineJoinStyle.Miter,round:LineJoinStyle.Round,bevel:LineJoinStyle.Bevel}[c.lineJoin??'miter'];assert(cap!==undefined&&join!==undefined,'Invalid PDF vector stroke.');const dash=c.dash?.map(v=>limited(v,0,10000));assert(!dash||dash.length<=32&&dash.some(v=>v>0),'Invalid PDF dash pattern.');const phase=limited(c.dashPhase??0,0,10000);page.pushOperators(pushGraphicsState(),concatTransformationMatrix(m[0]*PX,-m[1]*PX,-m[2]*PX,m[3]*PX,m[4]*PX,(p.height-m[5])*PX),setLineJoin(join));page.drawSvgPath(d,{x:0,y:0,scale:1,color:f&&f.a>0?solid(f):undefined,opacity:f?.a,borderColor:s&&s.a>0&&stroke>0?solid(s):undefined,borderOpacity:s?.a,borderWidth:stroke,borderLineCap:cap,borderDashArray:dash,borderDashPhase:phase});page.pushOperators(popGraphicsState())}
-function paintRect(page:PDFPage,p:SemanticPdfPage,c:Extract<SemanticPdfCommand,{kind:'rect'}>){boxGeometry(p,c.x,c.y,c.width,c.height);const f=c.fill===undefined?undefined:color(c.fill),s=c.stroke===undefined?undefined:color(c.stroke),r=limited(c.radius??0,0,Math.min(c.width,c.height)/2),stroke=s?limited(c.strokeWidth??1,0,100):0;if(c.width===0||c.height===0||!(f?.a||s?.a&&stroke))return;if(r){const {x,y,width:w,height:h}=c;paintPath(page,p,{kind:'path',d:`M${x+r} ${y}H${x+w-r}Q${x+w} ${y} ${x+w} ${y+r}V${y+h-r}Q${x+w} ${y+h} ${x+w-r} ${y+h}H${x+r}Q${x} ${y+h} ${x} ${y+h-r}V${y+r}Q${x} ${y} ${x+r} ${y}Z`,fill:c.fill,stroke:c.stroke,strokeWidth:stroke});return}page.drawRectangle({x:c.x*PX,y:(p.height-c.y-c.height)*PX,width:c.width*PX,height:c.height*PX,color:f&&f.a>0?solid(f):undefined,opacity:f?.a,borderColor:s&&s.a>0&&stroke>0?solid(s):undefined,borderOpacity:s?.a,borderWidth:stroke})}
+function paintRect(page:PDFPage,p:SemanticPdfPage,c:Extract<SemanticPdfCommand,{kind:'rect'}>){
+ boxGeometry(p,c.x,c.y,c.width,c.height)
+ const f=c.fill===undefined?undefined:color(c.fill),s=c.stroke===undefined?undefined:color(c.stroke),r=limited(c.radius??0,0,Math.min(c.width,c.height)/2),stroke=s?limited(c.strokeWidth??1,0,100):0
+ const accent=c.leftAccent
+ if(accent!==undefined){assert(!!s&&stroke>0&&stroke<=4&&r>0,'Invalid rounded PDF emphasis geometry.');const width=limited(accent.width,0,16);assert(width>stroke,'Invalid rounded PDF emphasis width.');assert(color(accent.color).a>0,'Invalid rounded PDF emphasis color.')}
+ if(c.width===0||c.height===0||!(f?.a||s?.a&&stroke))return
+ if(r){
+  const {x,y,width:w,height:h}=c
+  paintPath(page,p,{kind:'path',d:`M${x+r} ${y}H${x+w-r}Q${x+w} ${y} ${x+w} ${y+r}V${y+h-r}Q${x+w} ${y+h} ${x+w-r} ${y+h}H${x+r}Q${x} ${y+h} ${x} ${y+h-r}V${y+r}Q${x} ${y} ${x+r} ${y}Z`,fill:c.fill,stroke:c.stroke,strokeWidth:stroke})
+  if(accent){
+   // Construct only controlled in-bounds geometry after pagination.
+   // A short clipped fragment may have a smaller radius; scale its
+   // stripe accordingly rather than creating an inverted inner curve.
+   const aw=Math.min(accent.width,r),thin=Math.min(stroke,aw)
+   paintPath(page,p,{kind:'path',d:`M${x+r} ${y}Q${x} ${y} ${x} ${y+r}V${y+h-r}Q${x} ${y+h} ${x+r} ${y+h}L${x+r} ${y+h-thin}Q${x+aw} ${y+h-thin} ${x+aw} ${y+h-r}V${y+r}Q${x+aw} ${y+thin} ${x+r} ${y+thin}Z`,fill:accent.color})
+  }
+  return
+ }
+ page.drawRectangle({x:c.x*PX,y:(p.height-c.y-c.height)*PX,width:c.width*PX,height:c.height*PX,color:f&&f.a>0?solid(f):undefined,opacity:f?.a,borderColor:s&&s.a>0&&stroke>0?solid(s):undefined,borderOpacity:s?.a,borderWidth:stroke})
+}
 export async function assembleSemanticPdf(input:SemanticPdfDocument):Promise<Uint8Array>{
  validateDoc(input)
  // Validate all unique image headers and decoded pixel budget before any

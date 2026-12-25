@@ -209,6 +209,13 @@ export async function compilePreparedPdfArticle(article:HTMLElement,title:string
    const borderStyles=['top','right','bottom','left'].map(e=>s.getPropertyValue('border-'+e+'-style'))
    const uniform=radius>0&&widths[0]>0&&widths.every(v=>v===widths[0])&&colours.every(v=>v===colours[0])&&!!colours[0]&&borderStyles.every(v=>v==='solid')
    if(uniform){push({command:{kind:'rect',...b,...(fill&&fill!==parentBg?{fill}:{}),stroke:colours[0],strokeWidth:widths[0],radius},box:b,paint:true});return}
+   // The generated Memory Trick callouts have a rounded, thin ring and
+   // a thicker, differently colored left edge. Keep one bounded rect for
+   // pagination. The vector painter curves the accent around both corners.
+   const cornerRadii=[s.borderTopLeftRadius,s.borderTopRightRadius,s.borderBottomRightRadius,s.borderBottomLeftRadius]
+   const accent=radius>0&&cornerRadii.every(v=>/^\d+(?:\.\d+)?px$/.test(v)&&v===cornerRadii[0])&&el.matches('.term-export-memory,.concept-export-memory')&&widths[0]>0&&widths[0]<=4&&widths[1]===widths[0]&&widths[2]===widths[0]&&widths[3]>widths[0]&&widths[3]<=16&&!!colours[0]&&colours[1]===colours[0]&&colours[2]===colours[0]&&!!colours[3]&&colours[3]!==colours[0]&&borderStyles.every(v=>v==='solid')
+   if(accent){push({command:{kind:'rect',...b,...(fill&&fill!==parentBg?{fill}:{}),stroke:colours[0],strokeWidth:widths[0],radius,leftAccent:{color:colours[3]!,width:widths[3]}},box:b,paint:true});return}
+
    if(fill&&fill!==parentBg){push({command:{kind:'rect',...b,fill,radius},box:b,paint:true})}
    const edges=[['Top',b.x,b.y,b.x+b.width,b.y],['Right',b.x+b.width,b.y,b.x+b.width,b.y+b.height],['Bottom',b.x,b.y+b.height,b.x+b.width,b.y+b.height],['Left',b.x,b.y,b.x,b.y+b.height]] as const
    for(const [edge,x1,y1,x2,y2] of edges){const width=parseFloat(s.getPropertyValue('border-'+edge.toLowerCase()+'-width')),paint=color(s.getPropertyValue('border-'+edge.toLowerCase()+'-color'),parentBg);if(width>0&&paint&&s.getPropertyValue('border-'+edge.toLowerCase()+'-style')!=='none')push({command:{kind:'line',x1,y1,x2,y2,color:paint,width},box:{x:Math.min(x1,x2),y:Math.min(y1,y2),width:Math.abs(x2-x1),height:Math.abs(y2-y1)},paint:true})}
