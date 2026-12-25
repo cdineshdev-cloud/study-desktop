@@ -117,7 +117,7 @@ export default function NotesCollection({id,childId,onOpenChild,onOpenFile,onOpe
   try{const mod=await import('../../shared/collection-export');if(!current())return
    const result=await mod.exportReadingNoteVisual(row,linked,kind,current)
    if(!current()||!result)return
-   setExportStatus(kind==='pdf'?'PDF downloaded. Links are clickable.':(result.pages>1?'PNG sheets ZIP downloaded.':'PNG downloaded.')+' Links are visual only.')
+   setExportStatus(kind==='pdf'?'PDF downloaded. Text is selectable and links are clickable.'+('warnings' in result&&Array.isArray(result.warnings)&&result.warnings.length?' '+result.warnings.join(' '):''):(result.pages>1?'PNG sheets ZIP downloaded.':'PNG downloaded.')+' Links are visual only.')
   }catch(e){if(current())setExportStatus(e instanceof Error?e.message:'Unable to export this note.')}
   finally{exporting.current=false;if(live.current)setExportBusy(false)}
  }
@@ -334,7 +334,7 @@ export function StandaloneNoteWindow({id,onOpenFile,onOpenCollection,onEdit}:{id
  const exportOne=async(kind:'pdf'|'png')=>{
   if(!row||running.current)return;running.current=true;setBusy(true);setStatus('')
   const saved=row,related=linked.slice(),current=()=>{const actual=linkedStickyRows(id);return live.current&&get(id)===saved&&!trashed(id)&&actual.length===related.length&&actual.every((x,i)=>x===related[i])}
-  try{const mod=await import('../../shared/collection-export');if(!current())return;const result=await mod.exportReadingNoteVisual(saved,related,kind,current);if(result&&current())setStatus(kind==='pdf'?'PDF downloaded. Links are clickable.':(result.pages>1?'PNG sheets ZIP downloaded.':'PNG downloaded.')+' Links are visual only.')}
+  try{const mod=await import('../../shared/collection-export');if(!current())return;const result=await mod.exportReadingNoteVisual(saved,related,kind,current);if(result&&current())setStatus(kind==='pdf'?'PDF downloaded. Text is selectable and links are clickable.'+('warnings' in result&&Array.isArray(result.warnings)&&result.warnings.length?' '+result.warnings.join(' '):''):(result.pages>1?'PNG sheets ZIP downloaded.':'PNG downloaded.')+' Links are visual only.')}
   catch(e){if(current())setStatus(e instanceof Error?e.message:'Unable to export this note.')}
   finally{running.current=false;if(live.current)setBusy(false)}
  }

@@ -1,14 +1,12 @@
 /** Full committed collection visual export. Never serializes a viewport or writes data. */
-import {type Entry,get,kids,trashed,unsaved,title,linkedStickyRows,linkedNote,stickyLinkedNoteId,isCollection,collectionItemKind,STICKY_LABEL} from '../storage/store'
+import {type Entry,get,kids,trashed,unsaved,title,toast,linkedStickyRows,linkedNote,stickyLinkedNoteId,isCollection,collectionItemKind,STICKY_LABEL} from '../storage/store'
 import {getCollectionDraftActionsSnapshot,displayFileName,displayPath} from '../desktop/collection-routing'
 import {prepareNoteExport,printPreparedArticle,encodePreparedPng,measurePreparedArticle,downloadVisualBlob,VISUAL_EXPORT_MAX_HEIGHT} from '../features/notes/note-export'
 import {sanitizeDiagram} from '../features/flowcharts/mermaid-svg'
 import {linkedFlowchartIds,savedFlowchart} from '../features/flowcharts/linked-flowchart'
 import {captureTermExportAppearance,termExportArticle,termExportCard} from '../features/terms/term-visual-export'
 import {stickyExportArticle,stickyExportCard,stickyExportAppearance} from './sticky-visual-export'
-import {createPdfNoteClient} from './pdf-note-worker-client'
 import {captureReadingNoteTheme,applyReadingNoteTheme} from '../features/notes/note-export-theme'
-import type {VisualPdfLink} from './pdf-note-links'
 import {appendConceptExportDetails,type ConceptExportContent} from '../features/concepts/concept-collection-export'
 import type {RawDiagram} from '../features/flowcharts/mermaid-policy'
 
@@ -103,7 +101,7 @@ export async function prepareCollectionExport(ownerId:string,{buildRow,signal=ne
     const d=sanitizeDiagram(row.diagram.raw),bytes=new TextEncoder().encode(d.svg).length
     if(imageBytes+bytes>MAX_MEDIA_BYTES)throw Error('Too many image bytes for a safe full-file export; use a workspace backup or split this file.')
     images++;imageBytes+=bytes
-    const img=el('img');img.alt=row.title+' diagram';img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(d.svg);img.style.width='100%';img.style.height='auto';block.append(img)
+    const img=el('img');img.alt=row.title+' diagram';img.dataset.exportSource='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(d.svg);img.style.width='100%';img.style.height='auto';block.append(img)
    }
    else block.append(el('p',row.diagram.warning||'Diagram unavailable; original source preserved.','file-label'))
   }
@@ -212,9 +210,8 @@ async function exportNotesVisualZip(ownerId:string,format:'png'|'pdf',{signal=ne
  if(!snap.rows.length)throw Error('This file has no saved notes to export.')
  if(snap.rows.length>MAX_SHEETS)throw Error('Too many notes for a safe visual ZIP. Split the collection or use full-file PDF.')
  const valid=()=>!signal.aborted&&snap.stillCurrent(),files:NamedVisual[]=[],used=new Set<string>(),readingTheme=captureReadingNoteTheme()
- const pdf=format==='pdf'?createPdfNoteClient(signal):undefined
- let bytes=0,images=0,imageBytes=0,htmlBytes=0,pageCount=0
- try{for(const [index,row] of snap.rows.entries()){
+ let bytes=0,images=0,imageBytes=0,htmlBytes=0,pageCount=0;const warnings=new Set<string>()
+ for(const [index,row] of snap.rows.entries()){
   assertCurrent(signal,snap.stillCurrent);onProgress?.(index+1,snap.rows.length)
   const linked=snap.linked.get(row.id)??[]
   htmlBytes+=(row.html?.length??0)+row.name.length+linked.reduce((n,x)=>n+(x.html?.length??0)+x.name.length,0)
@@ -223,46 +220,57 @@ async function exportNotesVisualZip(ownerId:string,format:'png'|'pdf',{signal=ne
   images+=prepared.images;imageBytes+=prepared.imageBytes
   if(images>MAX_IMAGES||imageBytes>MAX_MEDIA_BYTES)throw Error('Too many image bytes for a safe full-file export; use a workspace backup or split this file.')
   if(prepared.nonVisual)throw Error('Export stopped: '+(prepared.article.querySelector('.file-label')?.textContent||'A linked attachment is unavailable')+'. Restore the attachment first; no partial export was produced.')
-  const pages=await notePngPages(prepared.article,signal,snap.stillCurrent,pdf?1100:VISUAL_EXPORT_MAX_HEIGHT,!!pdf)
-  pageCount+=pages.length;if(pageCount>MAX_SHEETS)throw Error('Too many visual pages. Split the collection or use full-file PDF.')
-  if(pdf)await pdf.begin(title(row))
-  for(const [i,page] of pages.entries()){
-   assertCurrent(signal,snap.stillCurrent)
-   let links:readonly VisualPdfLink[]=[]
-   const png=await encodePreparedPng(page,valid,pdf?value=>{links=value}:undefined);if(!png)throw Error('Export cancelled or changed.')
-   if(pdf){await pdf.page(await png.arrayBuffer(),links);assertCurrent(signal,snap.stillCurrent)}else{files.push({name:uniqueNotePngName(title(row),i+1,pages.length,used),blob:png});bytes+=png.size}
-   if(files.length>MAX_SHEETS||bytes>MAX_ZIP_BYTES)throw Error('Too many visual files or bytes. Split the collection or use full-file PDF.')
+  if(format==='pdf'){
+   const result=await prepareSelectablePdfBlob(prepared.article,title(row),signal,snap.stillCurrent)
+   for(const warning of result.warnings)warnings.add(warning)
+   pageCount+=result.pages;if(pageCount>MAX_SHEETS)throw Error('Too many individual PDF pages. Split the collection.')
+   files.push({name:uniqueNoteFileName(title(row),1,1,used,'pdf'),blob:result.blob});bytes+=result.blob.size
+  }else{
+   const pages=await notePngPages(prepared.article,signal,snap.stillCurrent,VISUAL_EXPORT_MAX_HEIGHT,false)
+   pageCount+=pages.length;if(pageCount>MAX_SHEETS)throw Error('Too many visual pages. Split the collection or use full-file PDF.')
+   for(const [i,page] of pages.entries()){
+    assertCurrent(signal,snap.stillCurrent);const png=await encodePreparedPng(page,valid);if(!png)throw Error('Export cancelled or changed.')
+    files.push({name:uniqueNotePngName(title(row),i+1,pages.length,used),blob:png});bytes+=png.size
+   }
   }
-  if(pdf){
-   assertCurrent(signal,snap.stillCurrent)
-   const data=await pdf.finish(),blob=new Blob([data],{type:'application/pdf'})
-   files.push({name:uniqueNoteFileName(title(row),1,1,used,'pdf'),blob});bytes+=blob.size
-   if(bytes>MAX_ZIP_BYTES)throw Error('Individual PDFs are too large for one ZIP. Split the collection.')
-  }
+  if(files.length>MAX_SHEETS||bytes>MAX_ZIP_BYTES)throw Error('Too many visual files or bytes. Split the collection or use full-file PDF.')
  }
  const zip=await zipNamedVisuals(files);assertCurrent(signal,snap.stillCurrent)
  downloadVisualBlob(zip,fileName(displayFileName(snap.owner)+'-individual-'+format.toUpperCase(),'zip'))
- return {notes:snap.rows.length,files:files.length,bytes:zip.size}
- }finally{pdf?.dispose()}
+ if(warnings.size)toast([...warnings].join(' '))
+ return {notes:snap.rows.length,files:files.length,bytes:zip.size,warnings:[...warnings]}
 }
-/** Notes-only direct local download. Every sheet uses the same captured
- * reading palette and actual link fragment rectangles for PDF URI annotations. */
+async function prepareSelectablePdfBlob(article:HTMLElement,name:string,signal:AbortSignal,stillCurrent:()=>boolean){
+ const [{compilePreparedPdfArticle},{renderSelectablePdf}]=await Promise.all([import('./semantic-pdf-dom'),import('./semantic-pdf-client')])
+ const warnings=new Set<string>();assertCurrent(signal,stillCurrent);const doc=await compilePreparedPdfArticle(article,name,signal,stillCurrent,message=>warnings.add(message))
+ assertCurrent(signal,stillCurrent);const result=await renderSelectablePdf(doc,signal);assertCurrent(signal,stillCurrent)
+ const bytes=new Uint8Array(result.byteLength);bytes.set(result)
+ if(bytes.length<16||new TextDecoder().decode(bytes.subarray(0,5))!=='%PDF-'||!new TextDecoder().decode(bytes.subarray(Math.max(0,bytes.length-16))).includes('%%EOF'))throw Error('Selectable PDF generation failed. Nothing was downloaded.')
+ return {blob:new Blob([bytes],{type:'application/pdf'}),pages:doc.pages.length,warnings:[...warnings]}
+}
+/** Shared direct PDF download, not print UI or PNG-page assembly. */
+export async function exportSelectablePreparedArticle(article:HTMLElement,name:string,signal:AbortSignal,stillCurrent:()=>boolean){
+ const result=await prepareSelectablePdfBlob(article,name,signal,stillCurrent)
+ assertCurrent(signal,stillCurrent);downloadVisualBlob(result.blob,fileName(name,'pdf'));if(result.warnings.length)toast(result.warnings.join(' '));return {nonVisual:0,pages:result.pages,warnings:result.warnings}
+}
+/** PNG sheets remain image downloads; direct PDF callers should pass the
+ * complete original prepared article to exportSelectablePreparedArticle. */
 export async function exportReadingPages(pages:readonly HTMLElement[],name:string,format:'pdf'|'png',signal:AbortSignal,stillCurrent:()=>boolean){
  if(!pages.length||pages.length>MAX_SHEETS)throw Error('Too many note pages. Split the Notes file or use printable PDF.')
- const valid=()=>!signal.aborted&&stillCurrent(),pdf=format==='pdf'?createPdfNoteClient(signal):undefined,sheets:Blob[]=[];let bytes=0
- try{
-  if(pdf)await pdf.begin(name.slice(0,1000))
-  for(const page of pages){
-   assertCurrent(signal,stillCurrent);let links:readonly VisualPdfLink[]=[]
-   const png=await encodePreparedPng(page,valid,pdf?value=>{links=value}:undefined);if(!png)throw Error('Export cancelled or changed.')
-   if(pdf){await pdf.page(await png.arrayBuffer(),links);assertCurrent(signal,stillCurrent)}else{sheets.push(png);bytes+=png.size;if(bytes>MAX_ZIP_BYTES)throw Error('Too many PNG sheet bytes. Split the Notes file.')}
-  }
-  assertCurrent(signal,stillCurrent)
-  if(pdf){const data=await pdf.finish();assertCurrent(signal,stillCurrent);downloadVisualBlob(new Blob([data],{type:'application/pdf'}),fileName(name,'pdf'))}
-  else if(sheets.length===1)downloadVisualBlob(sheets[0],fileName(name,'png'))
-  else{const zip=await zipPngSheets(sheets,name);assertCurrent(signal,stillCurrent);downloadVisualBlob(zip,fileName(name+'-PNG-sheets','zip'))}
-  return {nonVisual:0,pages:pages.length}
- }finally{pdf?.dispose()}
+ if(format==='pdf'){
+  const article=pages[0].cloneNode(false) as HTMLElement
+  for(const page of pages)article.append(...Array.from(page.childNodes,node=>node.cloneNode(true)))
+  return exportSelectablePreparedArticle(article,name,signal,stillCurrent)
+ }
+ const valid=()=>!signal.aborted&&stillCurrent(),sheets:Blob[]=[];let bytes=0
+ for(const page of pages){
+  assertCurrent(signal,stillCurrent);const png=await encodePreparedPng(page,valid);if(!png)throw Error('Export cancelled or changed.')
+  sheets.push(png);bytes+=png.size;if(bytes>MAX_ZIP_BYTES)throw Error('Too many PNG sheet bytes. Split the Notes file.')
+ }
+ assertCurrent(signal,stillCurrent)
+ if(sheets.length===1)downloadVisualBlob(sheets[0],fileName(name,'png'))
+ else{const zip=await zipPngSheets(sheets,name);assertCurrent(signal,stillCurrent);downloadVisualBlob(zip,fileName(name+'-PNG-sheets','zip'))}
+ return {nonVisual:0,pages:pages.length}
 }
 export async function exportReadingNoteVisual(entry:Entry,linked:readonly Entry[],format:'pdf'|'png',stillCurrent=()=>true,signal=new AbortController().signal){
  const diagramIds=[...new Set([entry,...linked].flatMap(row=>linkedFlowchartIds(row.html??'')))],snapshot=signature(diagramIds.map(id=>[id,savedFlowchart(id)??null]))
@@ -270,11 +278,13 @@ export async function exportReadingNoteVisual(entry:Entry,linked:readonly Entry[
  assertCurrent(signal,valid)
  const prepared=await prepareNoteExport(entry,linked,signal,captureReadingNoteTheme());assertCurrent(signal,valid)
  if(prepared.nonVisual)throw Error('A saved note attachment or linked diagram is unavailable. Restore it first; nothing was downloaded.')
- const pages=await notePngPages(prepared.article,signal,valid,format==='pdf'?1100:VISUAL_EXPORT_MAX_HEIGHT,format==='pdf')
+ if(format==='pdf')return exportSelectablePreparedArticle(prepared.article,title(entry),signal,valid)
+ const pages=await notePngPages(prepared.article,signal,valid,VISUAL_EXPORT_MAX_HEIGHT,false)
  return exportReadingPages(pages,title(entry),format,signal,valid)
 }
 export async function exportReadingCollectionArticle(article:HTMLElement,name:string,format:'pdf'|'png',signal:AbortSignal,stillCurrent:()=>boolean){
- const max=format==='pdf'?1100:VISUAL_EXPORT_MAX_HEIGHT,layout=await measurePreparedArticle(article);assertCurrent(signal,stillCurrent)
+ if(format==='pdf')return exportSelectablePreparedArticle(article,name,signal,stillCurrent)
+ const max=VISUAL_EXPORT_MAX_HEIGHT,layout=await measurePreparedArticle(article);assertCurrent(signal,stillCurrent)
  if(layout.height<=max)return exportReadingPages([article],name,format,signal,stillCurrent)
  const notes=Array.from(article.children)
  if(layout.blocks.length!==notes.length)throw Error('Notes collection layout mismatch.')
@@ -287,7 +297,7 @@ export async function exportReadingCollectionArticle(article:HTMLElement,name:st
   if(h>limit){
    flush()
    const one=article.cloneNode(false) as HTMLElement;one.append(...Array.from(note.children,n=>n.cloneNode(true)))
-   pages.push(...await notePngPages(one,signal,stillCurrent,max,format==='pdf'))
+   pages.push(...await notePngPages(one,signal,stillCurrent,max,false))
   }else{
    if(page.children.length&&used+h>limit)flush()
    page.append(note.cloneNode(true));used+=h
@@ -333,33 +343,31 @@ async function stickyVisualPages(article:HTMLElement,signal:AbortSignal,stillCur
  if(!pages.length||pages.length>MAX_SHEETS)throw Error('Too many Sticky visual pages. Split the collection.')
  return pages
 }
-/** Direct local image-based PDF or PNG download; no browser print dialog for
- * Sticky files. PDF pages reuse the tested local PNG renderer and worker. */
+/** Sticky direct PDF uses the shared semantic document renderer. PNG
+ * stays on the existing separately tested image-sheet path. */
 export async function exportStickyArticleVisual(article:HTMLElement,name:string,format:'pdf'|'png',signal:AbortSignal,stillCurrent:()=>boolean){
- const valid=()=>!signal.aborted&&stillCurrent(),pages=await stickyVisualPages(article,signal,stillCurrent,format==='pdf'?1100:VISUAL_EXPORT_MAX_HEIGHT)
- const pdf=format==='pdf'?createPdfNoteClient(signal):undefined,sheets:Blob[]=[];let bytes=0
+ if(format==='pdf')return exportSelectablePreparedArticle(article,name,signal,stillCurrent)
+ const valid=()=>!signal.aborted&&stillCurrent(),pages=await stickyVisualPages(article,signal,stillCurrent,VISUAL_EXPORT_MAX_HEIGHT)
+ const sheets:Blob[]=[];let bytes=0
  try{
-  if(pdf)await pdf.begin('Sticky notes')
   for(const page of pages){assertCurrent(signal,stillCurrent);const png=await encodePreparedPng(page,valid);if(!png)throw Error('Export cancelled or changed.')
-   if(pdf){await pdf.page(await png.arrayBuffer());assertCurrent(signal,stillCurrent)}
-   else{sheets.push(png);bytes+=png.size;if(bytes>MAX_ZIP_BYTES)throw Error('Too many PNG sheet bytes. Split the collection.')}
+   sheets.push(png);bytes+=png.size;if(bytes>MAX_ZIP_BYTES)throw Error('Too many PNG sheet bytes. Split the collection.')
   }
   assertCurrent(signal,stillCurrent)
-  if(pdf){const data=await pdf.finish();assertCurrent(signal,stillCurrent);downloadVisualBlob(new Blob([data],{type:'application/pdf'}),fileName(name,'pdf'))}
-  else if(sheets.length===1)downloadVisualBlob(sheets[0],fileName(name,'png'))
+  if(sheets.length===1)downloadVisualBlob(sheets[0],fileName(name,'png'))
   else{const zip=await zipPngSheets(sheets,name);assertCurrent(signal,stillCurrent);downloadVisualBlob(zip,fileName(name+'-PNG-sheets','zip'))}
  }catch(error){
   if(error instanceof Error&&/Print \/ Save as PDF/.test(error.message))throw Error('The complete Sticky content could not be rendered safely. Nothing was downloaded. Split the content into smaller cards or retry in a supported browser.')
   throw error
- }finally{pdf?.dispose()}
+ }
 }
 export async function exportCollectionVisual(ownerId:string,format:'pdf'|'png'|'print',options:{buildRow:CollectionExportBuilder;signal?:AbortSignal}){
  const p=await prepareCollectionExport(ownerId,options),valid=()=>!p.signal.aborted&&p.stillCurrent();assertCurrent(p.signal,p.stillCurrent)
  if(format==='print'){if(!p.notes&&!p.concept&&!p.terms)throw Error('Printable export is only available for Notes, Terms and Concepts collections.');if(!await printPreparedArticle(p.article,valid))throw Error('Export cancelled or changed.');return}
+ if(format==='pdf')return exportSelectablePreparedArticle(p.article,p.name,p.signal,p.stillCurrent)
  if(p.notes||p.concept)return exportReadingCollectionArticle(p.article,p.name,format,p.signal,p.stillCurrent)
  if(p.terms){const {termVisualPages}=await import('../features/terms/term-export-pages');return exportReadingPages(await termVisualPages(p.article,format,p.signal,p.stillCurrent),p.name,format,p.signal,p.stillCurrent)}
  if(p.sticky)return exportStickyArticleVisual(p.article,p.name,format,p.signal,p.stillCurrent)
- if(format==='pdf'){if(!await printPreparedArticle(p.article,valid))throw Error('Export cancelled or changed.');return}
  const layout=await measurePreparedArticle(p.article);assertCurrent(p.signal,p.stillCurrent)
  if(layout.height<=VISUAL_EXPORT_MAX_HEIGHT){const png=await encodePreparedPng(p.article,valid);if(!png)throw Error('Export cancelled or changed.');assertCurrent(p.signal,p.stillCurrent);downloadVisualBlob(png,fileName(p.name,'png'));return}
  // Individually measured full row blocks, never crop content. Pack under a

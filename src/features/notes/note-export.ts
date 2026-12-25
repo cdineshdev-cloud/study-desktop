@@ -4,17 +4,19 @@ import {CONCEPT_EXPORT_STYLE} from '../concepts/concept-collection-export'
 import {type Entry,clean,db,link,title} from '../../storage/store'
 import {rasterMime} from '../../shared/common'
 import {tamilExportFontCss} from '../../shared/tamil-font'
-import {PNG_MARKER_SIZE,visiblePngMarker,visiblePngInk} from './png-render-validation'
+import {exportSymbolFontCss,loadExportSymbolFaces} from '../../shared/export-symbol-font'
+import {PNG_MARKER_SIZE,visiblePngMarker,visiblePngInk,preservesVisualImagePixels} from './png-render-validation'
 import {LINKED_FLOWCHART_SELECTOR,savedFlowchart,renderLinkedFlowchart} from '../flowcharts/linked-flowchart'
 import {showPaperTitle} from '../sticky/sticky-text'
 import {applyReadingNoteTheme,noteExportPaper,visibleReadingNoteInk,type ReadingNoteTheme} from './note-export-theme'
 import {safePdfLinkUrl,MAX_PDF_LINKS_PER_PAGE,type VisualPdfLink} from '../../shared/pdf-note-links'
+import {preflightLocalExportImages,assertDecodedExportImage} from './export-image-limits'
 import {TERM_VISUAL_EXPORT_STYLE} from '../terms/term-visual-export-style'
 const WIDTH=800,MAX_HEIGHT=12000,MAX_PIXELS=12_000_000,MAX_HTML=1_000_000,MAX_IMAGES=80,MAX_IMAGE_BYTES=12*1024*1024
 export const VISUAL_EXPORT_STYLE=`
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;background:#fff;color:#20232a}
-article{display:flow-root;width:100%;padding:40px 48px;font:11pt/1.55 "Study Desktop Tamil",system-ui,-apple-system,"Segoe UI","Noto Sans Tamil",sans-serif;overflow-wrap:anywhere;background:#fff;color:#20232a}
+article{display:flow-root;width:100%;padding:40px 48px;font:11pt/1.55 "Study Desktop Tamil","Study Export Math","Study Export Symbols",system-ui,-apple-system,"Segoe UI","Noto Sans Tamil",sans-serif;overflow-wrap:anywhere;background:#fff;color:#20232a}
 article h1,article h2,article h3,article h4,article h5,article h6{font-weight:650;line-height:1.35;margin:1.15em 0 .42em;break-after:avoid;page-break-after:avoid}
 article h1{font-size:18pt}article h2{font-size:15pt}article h3{font-size:12.5pt}article h4,article h5,article h6{font-size:11pt}
 article>h1,.collection-export-heading>h1{font-size:23pt;line-height:1.2;letter-spacing:-.02em;font-weight:750;color:#182130;margin:0 0 6px}
@@ -28,8 +30,8 @@ ul[data-type="taskList"] li{display:flex;gap:.45em;align-items:baseline}
 ul[data-type="taskList"] li>div{flex:1;min-width:0}
 input[type=checkbox]{margin:0 5px 0 0;vertical-align:baseline;accent-color:#415b76}
 label{display:inline}hr{border:0;border-top:1px solid #d5dce3;margin:1.2em 0}
-code{font: .93em "Study Desktop Tamil",ui-monospace,monospace;background:#f2f4f6;border-radius:3px;padding:.08em .24em}
-pre{background:#f5f6f8;border:1px solid #d5dce3;border-radius:5px;padding:11px 12px;margin:.8em 0;white-space:pre-wrap;overflow-wrap:anywhere;font:10pt/1.5 "Study Desktop Tamil",ui-monospace,monospace;tab-size:4;break-inside:auto}
+code{font: .93em "Study Desktop Tamil","Study Export Math","Study Export Symbols",ui-monospace,monospace;background:#f2f4f6;border-radius:3px;padding:.08em .24em}
+pre{background:#f5f6f8;border:1px solid #d5dce3;border-radius:5px;padding:11px 12px;margin:.8em 0;white-space:pre-wrap;overflow-wrap:anywhere;font:10pt/1.5 "Study Desktop Tamil","Study Export Math","Study Export Symbols",ui-monospace,monospace;tab-size:4;break-inside:auto}
 pre code{font:inherit;background:none;padding:0}
 blockquote{border-inline-start:3px solid #9caab5;background:#f8f9fb;padding:.3em .9em;margin:.8em 0;color:#415265}
 table{border-collapse:collapse;max-width:100%;width:100%;table-layout:fixed;margin:.8em 0 1em;font-size:10.5pt}
@@ -134,7 +136,7 @@ export async function prepareNoteExport(entry:Entry,linked:readonly Entry[]=[],s
    if(row!==savedFlowchart(id))throw Error('A linked flowchart changed during export. Retry using the saved diagram.')
    if(row&&diagram){
     if(++images>MAX_IMAGES||(total+=new TextEncoder().encode(diagram.svg).length)>MAX_IMAGE_BYTES)throw Error('Too many or too-large images for visual export. Export a workspace backup instead.')
-    const image=document.createElement('img');image.alt=title(row)+' diagram';image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(diagram.svg);image.style.width='100%';image.style.height='auto'
+    const image=document.createElement('img');image.alt=title(row)+' diagram';image.dataset.exportSource='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(diagram.svg);image.style.width='100%';image.style.height='auto'
     const label=document.createElement('figcaption');label.textContent=readingTheme?title(row):'Linked flowchart: '+title(row);figure.replaceChildren(image,label)
    }else{nonVisual++;figure.replaceChildren(makeLabel(row?'Linked flowchart preview unavailable: '+title(row):'Linked flowchart unavailable.'))}
    for(const attr of Array.from(figure.attributes))if(attr.name.startsWith('data-'))figure.removeAttribute(attr.name)
@@ -146,7 +148,7 @@ export async function prepareNoteExport(entry:Entry,linked:readonly Entry[]=[],s
    const record=await db.assets.get(asset)
    if(media==='image'&&record&&/^image\/(png|jpeg|gif|webp|avif|bmp)$/.test(record.blob.type)&&await rasterMime(record.blob)===record.blob.type){
     if(++images>MAX_IMAGES||(total+=record.blob.size)>MAX_IMAGE_BYTES)throw Error('Too many or too-large images for visual export. Export a workspace backup instead.')
-    const image=document.createElement('img');image.alt=caption||record.name;image.src=await dataUrl(record.blob);image.style.width=Math.min(100,Math.max(15,Number(width)||90))+'%';figure.replaceChildren(image);figure.style.textAlign=align==='left'?'left':align==='right'?'right':'center'
+    const image=document.createElement('img');image.alt=caption||record.name;image.dataset.exportSource=await dataUrl(record.blob);image.style.width=Math.min(100,Math.max(15,Number(width)||90))+'%';if(width!==undefined&&Number.isFinite(Number(width))&&Number(width)>0)image.dataset.exportWidth='authored';figure.replaceChildren(image);figure.style.textAlign=align==='left'?'left':align==='right'?'right':'center'
     if(caption){const label=document.createElement('figcaption');label.textContent=caption;figure.append(label)}
    }else{nonVisual++;figure.replaceChildren(makeLabel((media==='image'?'Image unavailable: ':'Attachment: ')+(record?.name||name)))}
   }else if(src){nonVisual++;figure.replaceChildren(makeLabel((media||'Media')+': '+(link(src)||'Unavailable link')))}
@@ -156,26 +158,41 @@ export async function prepareNoteExport(entry:Entry,linked:readonly Entry[]=[],s
  return {article,images,nonVisual,imageBytes:total}
 }
 function docHtml(article:HTMLElement,style:string){return '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; font-src data:; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"><style>'+style+'</style></head><body>'+article.outerHTML+'</body></html>'}
-async function mountFrame(article:HTMLElement){
- const fontCss=await tamilExportFontCss(article.textContent??''),style=fontCss+VISUAL_EXPORT_STYLE+CONCEPT_EXPORT_STYLE
+export async function mountFrame(article:HTMLElement,width=WIDTH,extraCss='',signal?:AbortSignal,stillCurrent=()=>true){
+ const current=()=>{signal?.throwIfAborted();if(!stillCurrent())throw Error('Export cancelled or changed.')}
+ current()
+ // Preflight unique encoded headers before any iframe image loads; srcdoc
+ // with image URLs would otherwise start decoding all images concurrently.
+ const clone=article.cloneNode(true) as HTMLElement,images=Array.from(clone.querySelectorAll('img')),sources=images.map(img=>{if(img.hasAttribute('srcset'))throw Error('Unexpected export image source.');const src=img.dataset.exportSource??img.getAttribute('src');if(!src)throw Error('An export image is missing.');img.removeAttribute('src');img.removeAttribute('data-export-source');return src})
+ const preflight=await preflightLocalExportImages(sources,current);current()
+ const exportText=article.textContent??'', [fontCss,symbolCss]=await Promise.all([tamilExportFontCss(exportText),exportSymbolFontCss(exportText)]),style=fontCss+symbolCss+VISUAL_EXPORT_STYLE+CONCEPT_EXPORT_STYLE+extraCss;current()
  const frame=document.createElement('iframe');frame.setAttribute('sandbox','allow-same-origin allow-modals');frame.title='Local note export';frame.tabIndex=-1;frame.setAttribute('aria-hidden','true')
- Object.assign(frame.style,{position:'fixed',left:'-10000px',top:'0',width:WIDTH+'px',height:'800px',border:'0',pointerEvents:'none'})
+ Object.assign(frame.style,{position:'fixed',left:'-10000px',top:'0',width:width+'px',height:'800px',border:'0',pointerEvents:'none'})
  try{
-  await bounded(new Promise<void>((resolve,reject)=>{frame.onload=()=>resolve();frame.onerror=()=>reject(Error('Unable to open export document.'));frame.srcdoc=docHtml(article,style);document.body.append(frame)}),'Export layout timed out.')
-  const doc=frame.contentDocument;if(!doc||!frame.contentWindow)throw Error('This browser cannot prepare a local export.')
-  await bounded(Promise.all(Array.from(doc.images,img=>img.decode().then(()=>{if(img.naturalWidth*img.naturalHeight>24_000_000)throw Error('An image is too large for visual export.')}))),'Image decoding timed out.')
-  // Ensure the self-contained Tamil font actually loads before measuring or
-  // printing. Never silently render missing-glyph squares if decoding fails.
+  await bounded(new Promise<void>((resolve,reject)=>{frame.onload=()=>resolve();frame.onerror=()=>reject(Error('Unable to open export document.'));frame.srcdoc=docHtml(clone,style);document.body.append(frame)}),'Export layout timed out.')
+  current();const doc=frame.contentDocument;if(!doc||!frame.contentWindow)throw Error('This browser cannot prepare a local export.')
+  const staged=Array.from(doc.images);if(staged.length!==sources.length)throw Error('Export image count changed.')
+  // Strictly sequential decode avoids simultaneous huge decoded allocations.
+  // The validated aggregate bound applies to unique images retained in DOM.
+  for(const [i,img] of staged.entries()){
+   current();img.src=sources[i];await bounded(img.decode(),'Image decoding timed out.');current()
+   const expected=preflight.unique.get(sources[i]);if(!expected)throw Error('Image preflight missing.')
+   assertDecodedExportImage(img,expected)
+  }
   if(fontCss&&doc.fonts){
    const faces=await bounded(doc.fonts.load('400 16px "Study Desktop Tamil"','தமிழ்'),'Tamil export font timed out.',5000)
    if(!faces.length||faces.some(face=>face.status!=='loaded'))throw Error('Tamil export font could not load.')
   }
-  if(doc.fonts)await bounded(doc.fonts.ready,'Export fonts timed out.',5000)
+  if(doc.fonts){if(symbolCss)await bounded(loadExportSymbolFaces(doc.fonts,exportText),'Study symbol export font timed out.',5000);await bounded(doc.fonts.ready,'Export fonts timed out.',5000)}
+  current()
+  // All capture/print consumers see only the complete, validated document,
+  // not the earlier iframe load with deliberately absent image URLs.
+  frame.dispatchEvent(new Event('study-export-ready'))
   return {frame,style}
  }catch(error){frame.remove();throw error}
 }
 export async function printPreparedArticle(article:HTMLElement,stillCurrent=()=>true){
- const {frame}=await mountFrame(article)
+ const {frame}=await mountFrame(article,WIDTH,'',undefined,stillCurrent)
  if(!stillCurrent()){frame.remove();return null}
  const view=frame.contentWindow
  if(!view||typeof view.print!=='function'){frame.remove();throw Error('Printing is not available in this browser.')}
@@ -201,23 +218,18 @@ function verifyVisualImagePixels(article:HTMLElement,result:HTMLCanvasElement,of
  // Compare downsampled opaque source pixels to the rendered image region.
  // This catches primary or fallback renderers silently dropping local photos
  // or diagrams, while allowing ordinary rasterization/readback differences.
-  const originalBounds=article.getBoundingClientRect(),sampleSize=16,images=Array.from(article.querySelectorAll('img')),height=result.height-offsetY
+  const originalBounds=article.getBoundingClientRect(),images=Array.from(article.querySelectorAll('img')),height=result.height-offsetY
   if(!images.length)return
   const reference=document.createElement('canvas'),rendered=document.createElement('canvas')
-  reference.width=reference.height=rendered.width=rendered.height=sampleSize
   const rg=reference.getContext('2d'),gg=rendered.getContext('2d');if(!rg||!gg)throw Error('Cannot verify local image pixels.')
   try{for(const img of images){
    const b=img.getBoundingClientRect(),x=b.left-originalBounds.left,y=b.top-originalBounds.top,w=b.width,h=b.height
    if(w<1||h<1||x<-.25||y<-.25||x+w>WIDTH+.25||y+h>height+.25)throw Error('Visual PNG could clip a local image.')
-   rg.clearRect(0,0,sampleSize,sampleSize);gg.clearRect(0,0,sampleSize,sampleSize)
-   rg.drawImage(img,0,0,sampleSize,sampleSize);gg.drawImage(result,x,y+offsetY,w,h,0,0,sampleSize,sampleSize)
-   const a=rg.getImageData(0,0,sampleSize,sampleSize).data,bits=gg.getImageData(0,0,sampleSize,sampleSize).data
-   let opaque=0,matches=0,sum=0
-   for(let i=0;i<a.length;i+=4)if(a[i+3]>=240){
-    const delta=Math.max(Math.abs(a[i]-bits[i]),Math.abs(a[i+1]-bits[i+1]),Math.abs(a[i+2]-bits[i+2]))
-    opaque++;sum+=delta;if(delta<=45&&bits[i+3]>=224)matches++
-   }
-   if(opaque&&((matches/opaque)<.70||sum/opaque>32))throw Error('Visual PNG did not preserve a local image or diagram.')
+   const sw=Math.min(256,Math.max(16,Math.ceil(w))),sh=Math.min(256,Math.max(16,Math.ceil(h)))
+   reference.width=rendered.width=sw;reference.height=rendered.height=sh
+   rg.drawImage(img,0,0,sw,sh);gg.drawImage(result,x,y+offsetY,w,h,0,0,sw,sh)
+   const a=rg.getImageData(0,0,sw,sh).data,bits=gg.getImageData(0,0,sw,sh).data
+   if(!preservesVisualImagePixels(a,bits,sw,sh))throw Error('Visual PNG did not preserve a local image or diagram.')
   }}finally{reference.width=reference.height=rendered.width=rendered.height=0}
 }
 async function renderRichArticleFallback(article:HTMLElement,height:number,stillCurrent:()=>boolean){
@@ -226,8 +238,12 @@ async function renderRichArticleFallback(article:HTMLElement,height:number,still
  const {default:html2canvas}=await import('html2canvas')
  if(!stillCurrent())return null
  const fontCss=doc.fonts&&Array.from(doc.fonts).some(face=>face.family.includes('Study Desktop Tamil'))
+ // The fallback library's default canvas belongs to the app window, which
+ // cannot see the isolated export FontFaceSet. Create the canvas in the
+ // already validated export document; no global font registration.
+ const localCanvas=doc.createElement('canvas');localCanvas.width=WIDTH;localCanvas.height=height
  const task=html2canvas(article,{
-  foreignObjectRendering:false,backgroundColor:noteExportPaper(article),scale:1,width:WIDTH,height,x:0,y:0,
+  canvas:localCanvas,foreignObjectRendering:false,backgroundColor:noteExportPaper(article),scale:1,width:WIDTH,height,x:0,y:0,
   windowWidth:WIDTH,windowHeight:doc.defaultView?.innerHeight??800,scrollX:0,scrollY:0,
   logging:false,allowTaint:false,useCORS:false,imageTimeout:15000,removeContainer:true,
   onclone:async(clone,clonedArticle)=>{
@@ -238,13 +254,13 @@ async function renderRichArticleFallback(article:HTMLElement,height:number,still
     const fonts=await clone.fonts.load('400 16px "Study Desktop Tamil"','தமிழ்')
     if(!fonts.length||fonts.some(face=>face.status!=='loaded'))throw Error('Tamil font unavailable in PNG renderer.')
    }
-   if(clone.fonts)await clone.fonts.ready
+   if(clone.fonts){await loadExportSymbolFaces(clone.fonts,clonedArticle.textContent??'');await clone.fonts.ready}
    if(Math.abs(clonedArticle.getBoundingClientRect().height-article.getBoundingClientRect().height)>2)throw Error('PNG clone layout changed.')
   }
  })
  let result:HTMLCanvasElement|undefined
  try{result=await bounded(task,'Alternate rich PNG rendering timed out.',30000)}
- catch(error){void task.then(late=>{late.width=late.height=0},()=>{});throw error}
+ catch(error){void task.then(late=>{late.width=late.height=0},()=>{localCanvas.width=localCanvas.height=0});throw error}
  try{
   if(!stillCurrent()){result.width=result.height=0;return null}
   if(result.width!==WIDTH||result.height!==height)throw Error('Alternate PNG dimensions changed.')
@@ -274,7 +290,7 @@ function measuredPdfLinks(article:HTMLElement,height:number):VisualPdfLink[]{
  return links
 }
 export async function encodePreparedPng(preparedArticle:HTMLElement,stillCurrent=()=>true,capturePdfLinks?:(links:readonly VisualPdfLink[])=>void):Promise<Blob|null>{
- const {frame,style:css}=await mountFrame(preparedArticle)
+ const {frame,style:css}=await mountFrame(preparedArticle,WIDTH,'',undefined,stillCurrent)
  let canvas:HTMLCanvasElement|undefined,cropped:HTMLCanvasElement|undefined
  try{
   const article=frame.contentDocument?.querySelector('article');if(!article)throw Error('Export content is unavailable.')
@@ -288,7 +304,9 @@ export async function encodePreparedPng(preparedArticle:HTMLElement,stillCurrent
   const root=document.createElement('div');root.setAttribute('xmlns','http://www.w3.org/1999/xhtml');root.style.cssText='width:'+WIDTH+'px;background:'+noteExportPaper(preparedArticle)+';'
   const style=document.createElement('style');style.textContent=css
   const marker=document.createElement('div');marker.style.cssText='display:block;height:'+PNG_MARKER_SIZE+'px;width:'+PNG_MARKER_SIZE+'px;background:rgb(17,137,211)'
-  root.append(style,marker,preparedArticle.cloneNode(true))
+  // Serialize the hydrated, validated frame clone. Detached inputs deliberately
+  // have inert data-export-source attributes instead of src.
+  root.append(style,marker,article.cloneNode(true))
   const serialized=new XMLSerializer().serializeToString(root),renderHeight=height+PNG_MARKER_SIZE
   const svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+WIDTH+'" height="'+renderHeight+'" viewBox="0 0 '+WIDTH+' '+renderHeight+'"><foreignObject width="100%" height="100%">'+serialized+'</foreignObject></svg>'
   canvas=document.createElement('canvas');canvas.width=WIDTH;canvas.height=renderHeight;const ctx=canvas.getContext('2d');if(!ctx)throw Error('PNG export is unavailable in this browser.')

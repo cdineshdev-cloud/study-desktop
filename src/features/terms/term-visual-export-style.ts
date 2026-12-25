@@ -19,6 +19,10 @@ article.note-export-themed.term-export .term-export-head h3{font-size:14pt;line-
 .term-export-card figure{break-inside:avoid}
 @media print{
  article.note-export-themed.term-export{padding:0}
- .term-export-card{break-inside:auto;box-decoration-break:clone}
+ /* Keep a short study card intact; the browser may fragment genuinely long
+    cards at authored blocks rather than orphaning a short final field. */
+ .term-export-card{break-inside:avoid-page;page-break-inside:avoid;box-decoration-break:clone}
+ .term-export-head,.term-export-extra-label{break-after:avoid-page;page-break-after:avoid}
+ .term-export-field,.term-export-extra-block{break-inside:avoid-page;page-break-inside:avoid}
 }
 `

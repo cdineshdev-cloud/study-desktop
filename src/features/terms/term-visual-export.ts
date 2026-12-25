@@ -47,24 +47,24 @@ export function termExportArticle(appearance:TermExportAppearance){
 /** The sanitized prepared body is moved, not copied from the live card.
  * Explicit authored block boundaries remain available for long visual sheets. */
 export function termExportCard(row:CollectionExportRow,body:HTMLElement,appearance:TermExportAppearance){
- const card=el('section','collection-export-row term-export-card')
+ const card=el('section','collection-export-row term-export-card');card.setAttribute('data-pdf-keep-together','')
  Object.assign(card.style,appearance.card)
- const header=el('header','term-export-head');Object.assign(header.style,appearance.head);header.append(el('h3',undefined,row.title));card.append(header)
+ const header=el('header','term-export-head');header.setAttribute('data-pdf-keep-next','');Object.assign(header.style,appearance.head);header.append(el('h3',undefined,row.title));card.append(header)
  for(const f of row.fields??[]){
   if(!f.value.trim())continue
   const section=el('section',f.label==='Memory Trick'?'term-export-field term-export-memory term-study-group':'term-export-field term-study-group')
-  Object.assign(section.style,f.label==='Memory Trick'?appearance.memory:appearance.detail)
-  const label=el('small','term-export-label',f.label);label.style.color=appearance.label
+  section.setAttribute('data-pdf-keep-together','');Object.assign(section.style,f.label==='Memory Trick'?appearance.memory:appearance.detail)
+  const label=el('small','term-export-label',f.label);label.setAttribute('data-pdf-keep-next','');label.style.color=appearance.label
   section.append(label,el('p',undefined,f.value));card.append(section)
  }
  // Every meaningful authored Extra block is retained; do not infer or delete
  // dictionary labels, whitespace, images, links or formatting based on text.
  if(body.textContent?.trim()||body.querySelector('figure,img,table,hr,input')){
-  const label=el('small','term-export-label term-export-extra-label','Extra');label.style.color=appearance.label
+  const label=el('small','term-export-label term-export-extra-label','Extra');label.setAttribute('data-pdf-keep-next','');label.style.color=appearance.label
   card.append(label)
   for(const group of Array.from(groupTermExtraNodes(body).childNodes)){
    if(group.nodeType===Node.TEXT_NODE&&!group.textContent?.trim())continue
-   const block=el('div','term-export-extra-block');Object.assign(block.style,appearance.detail);block.append(group);card.append(block)
+   const block=el('div','term-export-extra-block');block.setAttribute('data-pdf-keep-together','');Object.assign(block.style,appearance.detail);block.append(group);card.append(block)
   }
  }
  return card

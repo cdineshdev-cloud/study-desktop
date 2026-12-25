@@ -70,7 +70,7 @@ export async function prepareSavedStudyCard(ownerId:string,row:Entry,buildRow:Co
   if(data.diagram.raw){
    const {sanitizeDiagram}=await import('../features/flowcharts/mermaid-svg');check()
    const diagram=sanitizeDiagram(data.diagram.raw),img=document.createElement('img')
-   img.alt=data.title+' diagram';img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(diagram.svg);img.style.width='100%';img.style.height='auto';body.append(img)
+   img.alt=data.title+' diagram';img.dataset.exportSource='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(diagram.svg);img.style.width='100%';img.style.height='auto';body.append(img)
   }else body.append(element('p',data.diagram.warning||'Diagram unavailable; original source preserved.'))
  }
  return {article:prepared.article,title:data.title,stillCurrent,check,sticky:false,terms:false}
@@ -80,10 +80,13 @@ export async function exportSavedStudyCard(ownerId:string,row:Entry,format:'pdf'
  try{
   const prepared=await prepareSavedStudyCard(ownerId,row,buildRow,signal)
   const {printPreparedArticle,encodePreparedPng,downloadVisualBlob,VISUAL_EXPORT_MAX_HEIGHT}=await import('../features/notes/note-export');prepared.check()
-  if(prepared.terms&&format!=='print'){const [{termVisualPages},{exportReadingPages}]=await Promise.all([import('../features/terms/term-export-pages'),import('./collection-export')]);prepared.check();await exportReadingPages(await termVisualPages(prepared.article,format,signal,prepared.stillCurrent),prepared.title,format,signal,prepared.stillCurrent);return}
+  // Direct PDF must compile the complete committed article once. PNG sheet
+  // pagination and native printing are separate explicit export actions.
+  if(format==='pdf'){const {exportSelectablePreparedArticle}=await import('./collection-export');prepared.check();await exportSelectablePreparedArticle(prepared.article,prepared.title,signal,prepared.stillCurrent);return}
+  if(prepared.terms&&format==='png'){const [{termVisualPages},{exportReadingPages}]=await Promise.all([import('../features/terms/term-export-pages'),import('./collection-export')]);prepared.check();await exportReadingPages(await termVisualPages(prepared.article,format,signal,prepared.stillCurrent),prepared.title,format,signal,prepared.stillCurrent);return}
   if(prepared.sticky){if(format==='print')throw Error('Selectable print is unavailable for Sticky cards.');const {exportStickyArticleVisual}=await import('./collection-export');prepared.check();await exportStickyArticleVisual(prepared.article,prepared.title,format,signal,prepared.stillCurrent);return}
-  if(prepared.article.classList.contains('concept-export')&&format!=='print'){const {notePngPages,exportReadingPages}=await import('./collection-export');prepared.check();const pages=await notePngPages(prepared.article,signal,prepared.stillCurrent,format==='pdf'?1100:VISUAL_EXPORT_MAX_HEIGHT,format==='pdf');await exportReadingPages(pages,prepared.title,format,signal,prepared.stillCurrent);return}
-  if(format==='pdf'||format==='print'){if(!await printPreparedArticle(prepared.article,prepared.stillCurrent))throw Error('Export cancelled or changed.');return}
+  if(prepared.article.classList.contains('concept-export')&&format==='png'){const {notePngPages,exportReadingPages}=await import('./collection-export');prepared.check();const pages=await notePngPages(prepared.article,signal,prepared.stillCurrent,VISUAL_EXPORT_MAX_HEIGHT,false);await exportReadingPages(pages,prepared.title,format,signal,prepared.stillCurrent);return}
+  if(format==='print'){if(!await printPreparedArticle(prepared.article,prepared.stillCurrent))throw Error('Export cancelled or changed.');return}
   const blob=await encodePreparedPng(prepared.article,prepared.stillCurrent)
   if(!blob)throw Error('Export cancelled or changed.')
   prepared.check();downloadVisualBlob(blob,fileName(prepared.title))

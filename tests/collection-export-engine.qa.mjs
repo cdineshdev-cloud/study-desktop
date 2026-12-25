@@ -114,7 +114,7 @@ try{
   const cards=[...full.article.children];assert.ok(cards.every(c=>c.classList.contains('sticky-export-card')))
   assert.equal(cards[0].style.backgroundColor,'rgb(195, 234, 231)');assert.equal(cards[1].style.backgroundColor,'rgb(245, 197, 215)');assert.ok(cards.every(c=>c.style.borderRadius==='8px'));assert.ok(cards.every(c=>!c.hasAttribute('data-colour')))
   assert.equal(cards[0].querySelector('h2').textContent,'Authored heading தமிழ்');assert.equal(cards[0].querySelector('strong').textContent,'bold text');assert.equal(cards[0].querySelector('em').textContent,'italic')
-  assert.equal(cards[0].querySelector('img').src,'data:image/png;base64,'+bytes.toString('base64'))
+  assert.equal(cards[0].querySelector('img').dataset.exportSource,'data:image/png;base64,'+bytes.toString('base64'))
   assert.doesNotMatch(full.article.textContent,/DO NOT PRINT|saved entries|Full file|Linked note:|Colour:|Updated:/)
   const single=await module.prepareSavedStudyCard(owner.id,module.get(a.id),builder)
   assert.equal(single.article.className,'sticky-export');assert.equal(single.article.children.length,1);assert.equal(single.article.firstElementChild.outerHTML,cards[0].outerHTML)

@@ -175,7 +175,7 @@ await submit(dlg,'Cancel');await until(()=>!document.querySelector('dialog[open]
  assert.match(nr.querySelector('.notes-linked-paper').textContent,/Ordinary imported figure/)
  const visual=await m.prepareNoteExport({...s.get(uiNote.id),html:'<figure><p>Note ordinary figure</p></figure>'},s.linkedStickyRows(uiNote.id))
  assert.match(visual.article.textContent,/Note ordinary figure/);assert.match(visual.article.textContent,/Ordinary imported figure/)
- assert.equal(visual.images,1);assert.equal(visual.nonVisual,0);assert.equal(visual.article.querySelector('img').src,'data:image/png;base64,'+Buffer.from(await importedImage.blob.arrayBuffer()).toString('base64'))
+ assert.equal(visual.images,1);assert.equal(visual.nonVisual,0);assert.equal(visual.article.querySelector('img').dataset.exportSource,'data:image/png;base64,'+Buffer.from(await importedImage.blob.arrayBuffer()).toString('base64'))
  await s.patch(uiSticky.id,{html:uiSticky.html})
  console.log('PASS imported ordinary figures retained and linked local image rendered/exported exact bytes')
 

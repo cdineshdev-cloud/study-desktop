@@ -53,6 +53,7 @@ jobs:
         run: |
           npm ci --prefix qa/browser
           qa/browser/node_modules/.bin/playwright install --with-deps chromium
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
       - name: Real browser offline regression
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 15
@@ -286,6 +287,10 @@ jobs:
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 12
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/terms-themed-export.mjs dist
+      - name: Native saved study symbols in direct and forced alternate PNG
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_TERMS_THEMES=Light STUDY_TERMS_FORCE_PNG_FALLBACK=1 STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/terms-themed-export.mjs dist
       - name: Native Concepts clean themed direct exports and long pages
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 12
@@ -294,10 +299,30 @@ jobs:
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/flowchart-preview-export.mjs dist
+      - name: Native complex Flowchart PDFs and actual diagram PNG media integrity
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/flowchart-pdf-fallback.mjs dist
       - name: Native saved Sticky and Flowchart context actions
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/sticky-flow-card-menu.mjs dist
+      - name: Native real Mermaid vector diagram compiler and complexity guards
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/semantic-pdf-svg.mjs
+      - name: Native real selectable Tamil PDF worker and malformed image refusal
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/semantic-pdf-engine.mjs dist
+      - name: Native PDF DOM preflight, cancellation and bounded image decoding
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/semantic-pdf-dom-limits.mjs dist
+      - name: Native linked complex diagrams preserve selectable Notes and warn about image-only labels
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/notes-semantic-fallback.mjs dist
       - name: Native direct Sticky body-only styled PDF and PNG export
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
@@ -378,6 +403,7 @@ jobs:
         run: |
           npm ci --prefix qa/browser
           qa/browser/node_modules/.bin/playwright install --with-deps chromium
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
       - name: Public live exact-byte and offline cold restart gate
         env:
           STUDY_LIVE_BASE_URL: ${{ needs.deploy.outputs.page_url }}
