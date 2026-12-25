@@ -45,7 +45,7 @@ try{
  const image=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=32;c.height=32;const g=c.getContext('2d');g.fillStyle='#f02040';g.fillRect(0,0,32,32);return c.toDataURL('image/png').split(',')[1]})
  const choose=page.waitForEvent('filechooser');await btn(page,'Insert image').click();await (await choose).setFiles({name:'fixture-red.png',mimeType:'image/png',buffer:Buffer.from(image,'base64')});await page.getByRole('dialog',{name:'Insert image',exact:true}).getByRole('button',{name:'Save',exact:true}).click()
  await page.waitForFunction(()=>document.querySelector('.editor.tiptap figure[data-asset]')||document.querySelector('.editor.tiptap figure .row'))
- await btn(page,'Save note').click();await btn(page,'Export').waitFor()
+ await btn(page,'Save note').click();await btn(page,'Save as PDF').waitFor()
  // Intercept native print only, inspect isolated self-contained frame. This
  // tests the actual application preparation but not physical printer dialogs.
  await page.evaluate(()=>{window.__printCapture=null;new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export'){node.addEventListener('study-export-ready',()=>{node.contentWindow.print=()=>{const doc=node.contentDocument;const tamil=Array.from(doc.querySelectorAll('p')).find(p=>p.textContent==='தமிழ்மொழி வாழ்க'),range=doc.createRange();range.selectNodeContents(tamil);const r=range.getBoundingClientRect();window.__printCapture={text:doc.body.textContent,images:[...doc.images].map(i=>({src:i.src,naturalWidth:i.naturalWidth})),bold:!!doc.querySelector('strong'),table:!!doc.querySelector('table'),csp:doc.querySelector('meta[http-equiv="Content-Security-Policy"]').content,html:doc.documentElement.outerHTML,fontCheck:doc.fonts.check('400 16px "Study Desktop Tamil"','தமிழ்'),fontLoaded:[...doc.fonts].map(f=>({family:f.family,status:f.status,weight:f.weight})),tamilRect:{x:r.x,y:r.y,width:r.width,height:r.height}};node.contentWindow.dispatchEvent(new Event('afterprint'))}},true)}}).observe(document.body,{childList:true})})
@@ -104,7 +104,7 @@ try{
    return image
   }
  })
- await page.getByText('Print dialog opened.',{exact:false}).waitFor()
+ await page.getByText('Print dialog opened.',{exact:false}).waitFor();await btn(page,'Open note தமிழ் Study').click()
  const dl=page.waitForEvent('download');await chooseNotesExport(page,page,'note','png')
  const downloaded=await dl,bytes=await readFile(await downloaded.path());assert.ok(downloaded.suggestedFilename().endsWith('.png'));assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');verifyPngDensity(bytes);assert.ok(bytes.readUInt32BE(20)>200)
  // Confirm visibly rendered red local image and dark text, not a blank PNG.

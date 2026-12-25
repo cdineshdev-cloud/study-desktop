@@ -158,6 +158,8 @@ try{
   results.push({name,width,formatRatio,systemLightFormatRatio,systemDarkFormatRatio,fieldRatio,buttonRatio,switchOnRatio,switchOffRatio,switchBorderRatio,requiredTextRatio,requiredMemoryRatio,destructiveRatio,systemDarkDangerRatio,finderChromeHeight:chromeHeight,compactFinder:true,opaqueContrast:true,tamil:true})
  }
  // Index Cards has original paper details and retained manual Terms workflow.
+ // Explicitly select it rather than relying on the preceding theme-loop order.
+ await theme(page,'Index Cards');await page.waitForFunction(()=>document.documentElement.dataset.theme==='Index Cards')
  await create(page,'Terms File (.terms)','Index QA');const terms=active(page);await terms.waitFor()
  await btn(terms,'Add term').click();const term=page.getByRole('dialog',{name:'Add term'})
  await term.getByRole('textbox',{name:'Text',exact:true}).fill('தமிழ் வினா');await term.getByRole('textbox',{name:'Memory Trick',exact:true}).fill('தமிழ் நினைவு')

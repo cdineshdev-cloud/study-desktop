@@ -7,12 +7,12 @@ export async function termVisualPages(article:HTMLElement,format:'pdf'|'png',sig
  if(layout.height<=max)return [article]
  const rows=Array.from(article.children) as HTMLElement[]
  if(layout.blocks.length!==rows.length)throw Error('Terms export layout mismatch.')
- const limit=max-160,safe=VISUAL_EXPORT_MAX_HEIGHT-180,pages:HTMLElement[]=[]
+ const limit=max-190,safe=VISUAL_EXPORT_MAX_HEIGHT-210,pages:HTMLElement[]=[]
  let page=article.cloneNode(false) as HTMLElement,used=0
  const flush=()=>{if(page.children.length){pages.push(page);page=article.cloneNode(false) as HTMLElement;used=0}}
  function append(node:HTMLElement,height:number){if(page.children.length&&used+height>limit)flush();page.append(node.cloneNode(true));used+=height}
  for(const [i,row] of rows.entries()){
-  check();const r=layout.blocks[i],height=Math.ceil(r.bottom-r.top)+24
+  check();const r=layout.blocks[i],height=Math.ceil(r.bottom-r.top)+28
   if(height<=limit){append(row,height);continue}
   flush()
   const clone=row.cloneNode(true) as HTMLElement
@@ -39,12 +39,12 @@ export async function termVisualPages(article:HTMLElement,format:'pdf'|'png',sig
    }
   }
   let card=row.cloneNode(false) as HTMLElement,cardHeight=0
-  const flushCard=()=>{if(card.children.length){append(card,cardHeight+32);card=row.cloneNode(false) as HTMLElement;cardHeight=0}}
+  const flushCard=()=>{if(card.children.length){append(card,cardHeight+68);card=row.cloneNode(false) as HTMLElement;cardHeight=0}}
   for(const unit of units){
    if(unit.height>safe)throw Error('One Terms content block is too large for a safe visual export. Nothing was cropped; divide the block into smaller paragraphs.')
-   if(card.children.length&&cardHeight+unit.height>limit-32)flushCard()
+   if(card.children.length&&cardHeight+unit.height>limit-68)flushCard()
    card.append(unit.node.cloneNode(true));cardHeight+=unit.height
-   if(cardHeight>limit-32)flushCard()
+   if(cardHeight>limit-68)flushCard()
   }flushCard();flush()
  }
  flush()

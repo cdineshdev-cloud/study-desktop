@@ -19,6 +19,7 @@ const stickyHtml='<p><strong>தமிழ் Alpha sticky body</strong></p><figu
 let browser,context
 async function tapOrClick(l,touch){if(touch)await l.tap();else await l.click()}
 async function openCardMenu(page,card,touch){
+ const handle=card.locator('button[aria-label^="Edit "],button[aria-label^="Open "]').first();if(await handle.count())card=handle
  if(touch){
   await card.scrollIntoViewIfNeeded();const box=await card.boundingBox();assert.ok(box)
   const cdp=await page.context().newCDPSession(page)

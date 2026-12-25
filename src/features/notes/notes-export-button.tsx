@@ -6,12 +6,12 @@ import {runHtmlExport} from '../../shared/html-export-action'
 import type {CollectionExportBuilder} from '../../shared/collection-export'
 type Scope='note'|'book'|'individual'
 type Format='pdf'|'png'|'html'
-function ExportSheet({note,close,start}:{note?:Entry;close:()=>void;start:(scope:Scope,format:Format|'print')=>void}){
- const [scope,setScope]=useState<Scope>(note?'note':'book'),[format,setFormat]=useState<Format>('pdf')
+function ExportSheet({close,start}:{close:()=>void;start:(scope:Scope,format:Format|'print')=>void}){
+ const [scope,setScope]=useState<Scope>('book'),[format,setFormat]=useState<Format>('pdf')
  const chooseScope=(next:Scope)=>{setScope(next);if(next==='individual'&&format==='html')setFormat('pdf')}
  return <div className="notes-export-sheet">
-  <label className="notes-export-field"><span>Export</span><select aria-label="Export scope" value={scope} onChange={e=>chooseScope(e.currentTarget.value as Scope)}>{note&&<option value="note">This Note</option>}<option value="book">All Notes (Book)</option><option value="individual">Individual Files (ZIP)</option></select></label>
-  <p className="notes-export-hint">{scope==='note'?'Only this saved note.':scope==='book'?'All saved notes in one continuous book.':'One named file per saved note, in a ZIP.'}</p>
+  <label className="notes-export-field"><span>Export</span><select aria-label="Export scope" value={scope} onChange={e=>chooseScope(e.currentTarget.value as Scope)}><option value="book">All Notes (Book)</option><option value="individual">Individual Files (ZIP)</option></select></label>
+  <p className="notes-export-hint">{scope==='book'?'All saved notes in one continuous book.':'One named file per saved note, in a ZIP.'}</p>
   <label className="notes-export-field"><span>Format</span><select aria-label="Export format" value={format} onChange={e=>setFormat(e.currentTarget.value as Format)}><option value="pdf">PDF</option><option value="png">PNG</option>{scope!=='individual'&&<option value="html">HTML</option>}</select></label>
   <p className="notes-export-hint">{format==='pdf'?'Selectable text and clickable links.':format==='png'?'Crisp image; very long exports use numbered sheets.':'Offline, read-only document.'}</p>
   <p className="notes-export-hint">Saved content only, including linked notes and diagrams.</p>
@@ -23,7 +23,7 @@ export function NotesExportButton({ownerId,note,buildRow,disabled=false}:{ownerI
  const [busy,setBusy]=useState(false),[status,setStatus]=useState(''),request=useRef<AbortController|null>(null),active=useRef(true),identity=useRef(note?.id),route=ownerId+'\0'+(note?.id??''),routeRef=useRef(route);identity.current=note?.id;routeRef.current=route
  useEffect(()=>{active.current=true;setBusy(false);setStatus('');return()=>{active.current=false;request.current?.abort();request.current=null}},[ownerId,note?.id])
  async function start(scope:Scope,format:Format|'print'){
-  if(request.current||disabled||!active.current||routeRef.current!==route)return
+  if(request.current||disabled||!active.current||routeRef.current!==route||(note?scope!=='note'||format==='print':scope==='note'))return
   const controller=new AbortController(),signal=controller.signal;request.current=controller;setBusy(true);setStatus('Preparing saved notes…')
   const valid=()=>active.current&&routeRef.current===route&&request.current===controller&&!signal.aborted
   try{
@@ -49,6 +49,6 @@ export function NotesExportButton({ownerId,note,buildRow,disabled=false}:{ownerI
   }catch(error){if(active.current&&request.current===controller)setStatus(signal.aborted?'Export cancelled.':error instanceof Error?error.message:'Unable to export notes.')}
   finally{if(request.current===controller){request.current=null;setBusy(false)}}
  }
- const choose=()=>modal('Export Notes',close=><ExportSheet note={note} close={close} start={(scope,format)=>void start(scope,format)}/>,undefined,undefined,false,'notes-export-dialog')
- return <div className="notes-export-button"><B label="Export" cls="collection-export-icon" disabled={busy||disabled} on={choose}><Download size={18} aria-hidden="true"/></B>{busy&&<B label="Cancel export" on={()=>request.current?.abort()}><X size={16}/></B>}{status&&<small role="status" className="notes-export-status muted">{status}</small>}</div>
+ const choose=()=>modal('Export Notes',close=><ExportSheet close={close} start={(scope,format)=>void start(scope,format)}/>,undefined,undefined,false,'notes-export-dialog')
+ return <div className="notes-export-button">{note?<div className="row" role="group" aria-label="Export this note">{(['pdf','png','html'] as const).map(format=><B key={format} label={'Save as '+format.toUpperCase()} disabled={busy||disabled} on={()=>void start('note',format)}>{format.toUpperCase()}</B>)}</div>:<B label="Export" cls="collection-export-icon" disabled={busy||disabled} on={choose}><Download size={18} aria-hidden="true"/></B>}{busy&&<B label="Cancel export" on={()=>request.current?.abort()}><X size={16}/></B>}{status&&<small role="status" className="notes-export-status muted">{status}</small>}</div>
 }

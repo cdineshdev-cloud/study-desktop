@@ -283,6 +283,14 @@ jobs:
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/app-groups.mjs dist
+      - name: Native selectable reading text and real clipboard across learning types
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/read-text-selection.mjs dist
+      - name: Native reference Terms PDF PNG and HTML visual evidence
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_TERMS_THEMES=Light STUDY_TERMS_EXPORT_SHOTS="$RUNNER_TEMP/terms-reference" STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/terms-reference-visual.mjs dist
       - name: Native saved Terms and Concepts context actions
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5

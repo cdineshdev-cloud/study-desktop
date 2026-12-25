@@ -4,6 +4,7 @@ import React,{useEffect,useRef,useState} from 'react'
 import {get,items,trashed,norm} from '../storage/store'
 import {modal,field} from '../shared/common'
 import {displayPath} from './collection-routing'
+import {readableTextTarget,hasReadableSelection} from '../shared/readable-text'
 import {actionWidth,actionHeight,selectionActionPosition,type ActionRect} from './selection-terms-position'
 type SelectionInfo={text:string;folder:string;source:HTMLElement;x:number;y:number;bounds:ActionRect}
 function sourceWindow(node:Node|null){
@@ -45,9 +46,9 @@ export default function SelectionTerms({onOpen}:{onOpen:(id:string,text:string)=
  const assign=(value:SelectionInfo|null)=>{current.current=value;setPicked(value)}
  useEffect(()=>{
   let frame=0
-  const changed=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{if(document.activeElement===button.current&&current.current)return;if(document.querySelector('dialog[open]')){assign(null);return}const s=selection();assign(s);setContext(false)})}
-  const right=(e:MouseEvent)=>{if(document.querySelector('dialog[open]'))return;const s=selection();if(!s||!s.source.contains(e.target as Node))return;e.preventDefault();e.stopPropagation();assign({...s,x:e.clientX,y:e.clientY});setContext(true);requestAnimationFrame(()=>button.current?.focus({preventScroll:true}))}
-  const key=(e:KeyboardEvent)=>{if(e.key==='Escape'&&current.current){assign(null);setContext(false);return}if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){const s=selection();if(s&&!document.querySelector('dialog[open]')){e.preventDefault();assign(s);setContext(true);requestAnimationFrame(()=>button.current?.focus({preventScroll:true}))}}}
+  const changed=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{if(document.activeElement===button.current&&current.current)return;if(document.querySelector('dialog[open],.app-context-menu[role=menu]')){assign(null);return}const s=selection();assign(s);setContext(false)})}
+  const right=(e:MouseEvent)=>{if(document.querySelector('dialog[open]')||readableTextTarget(e.target)||hasReadableSelection())return;const s=selection();if(!s||!s.source.contains(e.target as Node))return;e.preventDefault();e.stopPropagation();assign({...s,x:e.clientX,y:e.clientY});setContext(true);requestAnimationFrame(()=>button.current?.focus({preventScroll:true}))}
+  const key=(e:KeyboardEvent)=>{if(e.key==='Escape'&&current.current){assign(null);setContext(false);return}if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){if(hasReadableSelection())return;const s=selection();if(s&&!document.querySelector('dialog[open]')){e.preventDefault();assign(s);setContext(true);requestAnimationFrame(()=>button.current?.focus({preventScroll:true}))}}}
   const down=(e:PointerEvent)=>{if(!button.current?.contains(e.target as Node)){assign(null);setContext(false)}}
   document.addEventListener('selectionchange',changed);document.addEventListener('contextmenu',right,true);document.addEventListener('keydown',key);document.addEventListener('pointerdown',down,true)
   window.addEventListener('resize',changed);document.addEventListener('scroll',changed,true)

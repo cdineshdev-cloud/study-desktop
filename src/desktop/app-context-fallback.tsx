@@ -7,6 +7,7 @@ import {Clipboard,Copy,Scissors,Check,RotateCcw,Search,Plus,Download,Minus,Maxim
 import {clipboard,copyText} from './clipboard'
 import {initialOverlayStyle,placeFixedOverlay} from './safe-area'
 import {toast} from '../storage/store'
+import {readableTextTarget,hasReadableSelection,readableSelectionAtPoint,readWordAtPoint} from '../shared/readable-text'
 
 type Action={label:string;icon?:React.ReactNode;run:()=>unknown}
 type Request={x:number;y:number;label:string;actions:Action[];anchor:HTMLElement;portal:HTMLElement;restore?:()=>boolean;touch?:boolean}
@@ -147,6 +148,8 @@ export default function AppContextFallback(){
   // then steals focus and retargets the pending activation click.
   const activationControl='button,a[href],[role=button],input[type=button],input[type=submit],input[type=reset]'
   let touchActivation:{id:number;control:Element;start:number;end?:number}|undefined
+  let readHold:{id:number;target:HTMLElement;x:number;y:number;start:number;epoch:number}|undefined,readTimer=0,epoch=0
+  const clearReadHold=()=>{epoch++;readHold=undefined;if(readTimer){window.clearTimeout(readTimer);readTimer=0}}
   const trackPointer=(e:PointerEvent)=>{
    if(!e.isTrusted)return
    const control=e.pointerType==='touch'&&e.isPrimary!==false&&e.button===0&&e.target instanceof Element?e.target.closest(activationControl):null
@@ -168,26 +171,52 @@ export default function AppContextFallback(){
   const context=(e:MouseEvent)=>{
    if(e.defaultPrevented||!(e.target instanceof HTMLElement||e.target instanceof SVGElement)||!ownSurface(e.target))return
    const target=e.target instanceof HTMLElement?e.target:e.target.closest<HTMLElement>('button,[role=button]')??e.target.parentElement;if(!target)return
+   if(readableTextTarget(target)){clearHold();clearReadHold();if(current.current)close(false);return}
    e.preventDefault();clearHold();if(accidentalTouchContext(e,target)||performance.now()<trailing.current||handledMenu())return
    route(target,e.clientX,e.clientY,(e as PointerEvent).pointerType==='touch')
   }
-  const keys=(e:KeyboardEvent)=>{if(current.current&&e.key==='Escape'&&!e.defaultPrevented){e.preventDefault();e.stopPropagation();close(true);return}if(e.defaultPrevented||e.key!=='ContextMenu'&&!(e.shiftKey&&e.key==='F10')||!(e.target instanceof HTMLElement)||!ownSurface(e.target)||handledMenu())return
+  const keys=(e:KeyboardEvent)=>{if(current.current&&e.key==='Escape'&&!e.defaultPrevented){e.preventDefault();e.stopPropagation();close(true);return}if(e.defaultPrevented||e.key!=='ContextMenu'&&!(e.shiftKey&&e.key==='F10')||!(e.target instanceof HTMLElement)||!ownSurface(e.target)||handledMenu()||readableTextTarget(e.target)||(e.target===document.body||e.target===document.documentElement)&&hasReadableSelection())return
    e.preventDefault();const r=e.target.getBoundingClientRect();route(e.target,r.left,r.bottom)
   }
   const down=(e:PointerEvent)=>{
-   trailing.current=0;clearHold()
-   if(e.pointerType!=='touch'||e.button!==0||e.isPrimary===false||!(e.target instanceof HTMLElement)||!ownSurface(e.target)||handledMenu())return
+   trailing.current=0;clearHold();clearReadHold()
+   if(e.isTrusted&&e.pointerType==='touch'&&e.button===0&&e.isPrimary!==false&&e.target instanceof HTMLElement&&ownSurface(e.target)&&readableTextTarget(e.target)&&!e.target.closest('a[href]')&&!handledMenu()){readHold={id:e.pointerId,target:e.target,x:e.clientX,y:e.clientY,start:performance.now(),epoch};return}
+   if(e.pointerType!=='touch'||e.button!==0||e.isPrimary===false||!(e.target instanceof HTMLElement)||!ownSurface(e.target)||handledMenu()||readableTextTarget(e.target))return
    // Existing app-specific long-press handlers own their surfaces. Editable
    // areas keep browser touch selection/caret gestures (no synthetic timer).
    if(e.target.closest(editableSelector+',a,button,[role=button],#files,.finder-item,.finder-grid,.finder-list,.dock-window,.notes-card,.term-card,.collection-concept-card,.collection-flow-card,.sticky-collection-paper,.selection-terms-action'))return
    const target=e.target,x=e.clientX,y=e.clientY,id=e.pointerId
    hold.current={id,x,y,timer:window.setTimeout(()=>{if(hold.current?.id!==id||!target.isConnected||handledMenu())return;hold.current=null;trailing.current=performance.now()+1000;route(target,x,y,true)},550)}
   }
-  const move=(e:PointerEvent)=>{const h=hold.current;if(h?.id===e.pointerId&&Math.hypot(e.clientX-h.x,e.clientY-h.y)>10)clearHold()}
+  const move=(e:PointerEvent)=>{const h=hold.current;if(h?.id===e.pointerId&&Math.hypot(e.clientX-h.x,e.clientY-h.y)>10)clearHold();if(readHold?.id===e.pointerId&&Math.hypot(e.clientX-readHold.x,e.clientY-readHold.y)>10)clearReadHold()}
+  const cancel=()=>{clearHold();clearReadHold()}
+  const up=(e:PointerEvent)=>{
+   clearHold();const h=readHold;readHold=undefined
+   if(!h||h.id!==e.pointerId||!e.isTrusted||performance.now()-h.start<600||Math.hypot(e.clientX-h.x,e.clientY-h.y)>10||readableSelectionAtPoint(h.x,h.y))return
+   // The compatibility click may be retargeted to a nearby control (e.g.
+   // Flowchart <summary>) before the delayed native-selection check. This
+   // same held gesture must not close or activate it. A fresh press resets.
+   trailing.current=performance.now()+1000
+   // Do not interfere with native selection/context handles. Only a browser
+   // that completed the trusted hold with neither gets this explicit copy menu.
+   readTimer=window.setTimeout(()=>{
+    readTimer=0
+    if(epoch!==h.epoch||!h.target.isConnected||readableSelectionAtPoint(h.x,h.y)||handledMenu()||!readableTextTarget(h.target))return
+    const hit=document.elementFromPoint(h.x,h.y);if(!hit||!h.target.contains(hit))return
+    const result=readWordAtPoint(h.target,h.x,h.y);if(!result)return
+    const {range,word,block,blockText}=result,portal=h.target.closest<HTMLDialogElement>('dialog[open]')??document.body
+    const restore=()=>{if(!range.startContainer.isConnected||!readableTextTarget(range.startContainer))return false;const selection=window.getSelection();if(!selection)return false;selection.removeAllRanges();selection.addRange(range);return selection.toString()===word}
+    if(!restore())return
+    const actions:Action[]=[{label:'Copy',icon:<Copy/>,run:()=>{if(restore())return copySelected(word)}}]
+    if(blockText.trim()&&blockText!==word&&blockText.length<=65536)actions.push({label:'Copy text block',icon:<Copy/>,run:()=>{if(block.isConnected&&readableTextTarget(block)&&block.innerText===blockText)return copySelected(blockText)}})
+    trailing.current=performance.now()+1000 // trailing compatibility click cannot choose Copy
+    show({x:h.x,y:h.y,label:'Selected text',actions,anchor:h.target,portal,restore,touch:true})
+   },110)
+  }
   const click=(e:MouseEvent)=>{if(e.detail!==0&&performance.now()<trailing.current){e.preventDefault();e.stopImmediatePropagation();trailing.current=0}}
   document.addEventListener('pointerdown',trackPointer,true);document.addEventListener('pointerup',trackEnd,true);document.addEventListener('pointercancel',trackEnd,true);document.addEventListener('keydown',trackKeyboard,true)
-  document.addEventListener('contextmenu',context);document.addEventListener('keydown',keys);document.addEventListener('pointerdown',down);document.addEventListener('pointermove',move);document.addEventListener('pointerup',clearHold);document.addEventListener('pointercancel',clearHold);document.addEventListener('click',click,true)
-  return()=>{clearHold();document.removeEventListener('pointerdown',trackPointer,true);document.removeEventListener('pointerup',trackEnd,true);document.removeEventListener('pointercancel',trackEnd,true);document.removeEventListener('keydown',trackKeyboard,true);document.removeEventListener('contextmenu',context);document.removeEventListener('keydown',keys);document.removeEventListener('pointerdown',down);document.removeEventListener('pointermove',move);document.removeEventListener('pointerup',clearHold);document.removeEventListener('pointercancel',clearHold);document.removeEventListener('click',click,true)}
+  document.addEventListener('contextmenu',context);document.addEventListener('keydown',keys);document.addEventListener('pointerdown',down);document.addEventListener('pointermove',move);document.addEventListener('pointerup',up);document.addEventListener('pointercancel',cancel);document.addEventListener('scroll',clearReadHold,true);document.addEventListener('click',click,true)
+  return()=>{cancel();document.removeEventListener('pointerdown',trackPointer,true);document.removeEventListener('pointerup',trackEnd,true);document.removeEventListener('pointercancel',trackEnd,true);document.removeEventListener('keydown',trackKeyboard,true);document.removeEventListener('contextmenu',context);document.removeEventListener('keydown',keys);document.removeEventListener('pointerdown',down);document.removeEventListener('pointermove',move);document.removeEventListener('pointerup',up);document.removeEventListener('pointercancel',cancel);document.removeEventListener('scroll',clearReadHold,true);document.removeEventListener('click',click,true)}
  },[])
  useLayoutEffect(()=>{if(!request||!menu.current)return;placeFixedOverlay(menu.current,(r,b)=>({x:request.x,y:request.y+r.height>b.bottom?request.y-r.height:request.y}));menu.current.querySelector<HTMLElement>('button')?.focus({preventScroll:true})},[request])
  useEffect(()=>{if(!request)return;const outside=(e:PointerEvent)=>{if(e.target instanceof Node&&!menu.current?.contains(e.target)&&!shield.current?.contains(e.target))close(false)};const resize=()=>close(true)

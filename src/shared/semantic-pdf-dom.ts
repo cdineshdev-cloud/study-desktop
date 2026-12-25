@@ -7,7 +7,7 @@ import {safePdfLinkUrl} from './pdf-note-links'
 import type {SemanticPdfCommand,SemanticPdfDocument,SemanticPdfPage} from './semantic-pdf-model'
 import {compileSvgPdfCommands,rasterizeTrustedPdfDiagram} from './semantic-pdf-svg'
 import {EXPORT_IMAGE_MAX_TOTAL_PIXELS} from '../features/notes/export-image-limits'
-const WIDTH=793.7,HEIGHT=1122.5,TOP=40,BOTTOM=40,CAP=HEIGHT-TOP-BOTTOM
+const WIDTH=793.7,HEIGHT=1122.5,TOP=40,BOTTOM=40
 const MAX_PAGES=150,MAX_COMMANDS=100_000,MAX_TEXT=1_000_000,MAX_MEDIA=48*1024*1024,MAX_PIXELS=24_000_000
 const PDF_CSS=`
 article{width:100%;overflow-wrap:anywhere}
@@ -44,13 +44,13 @@ function intervalUnion(intervals:Interval[]){
  for(const x of sorted){const last=out.at(-1);if(last&&x.from<last.to-.2)last.to=Math.max(last.to,x.to);else out.push({...x})}
  return out
 }
-function pageCuts(height:number,intervals:Interval[]){
+function pageCuts(height:number,intervals:Interval[],pageHeight=HEIGHT){
  const out:Interval[]=[],protectedRuns=intervalUnion(intervals),epsilon=.25
  // Keep natural article top padding for page one. Every later page gets
  // the same page margins instead of repeated title/topic or a blank page.
  let start=0
  while(start<height-epsilon){
-  const capacity=out.length?CAP:HEIGHT-BOTTOM,end=Math.min(height,start+capacity)
+  const capacity=out.length?pageHeight-TOP-BOTTOM:pageHeight-BOTTOM,end=Math.min(height,start+capacity)
   if(end>=height-epsilon){out.push({from:start,to:height});break}
   let cut=end
   const hit=protectedRuns.find(x=>x.from<cut-epsilon&&x.to>cut+epsilon)
@@ -126,7 +126,10 @@ async function boundedLayoutArticle(article:HTMLElement,signal:AbortSignal,valid
 export async function compilePreparedPdfArticle(article:HTMLElement,title:string,signal:AbortSignal,stillCurrent:()=>boolean,onWarning?:(message:string)=>void):Promise<SemanticPdfDocument>{
  ensure(signal,stillCurrent)
  const layoutArticle=await boundedLayoutArticle(article,signal,stillCurrent)
- const {frame}=await mountFrame(layoutArticle,WIDTH,PDF_CSS,signal,stillCurrent)
+ // Wide authored flowcharts request a consistent landscape sheet only;
+ // every other route retains existing adaptive portrait geometry.
+ const landscape=layoutArticle.classList.contains('flowchart-export')&&layoutArticle.dataset.exportLandscape==='true',pageWidth=landscape?HEIGHT:WIDTH,pageHeight=landscape?WIDTH:HEIGHT,capacity=pageHeight-TOP-BOTTOM
+ const {frame}=await mountFrame(layoutArticle,pageWidth,PDF_CSS,signal,stillCurrent)
  try{
   ensure(signal,stillCurrent)
   const doc=frame.contentDocument!,view=frame.contentWindow!,root=doc.querySelector<HTMLElement>('article');if(!root)throw Error('Prepared PDF article unavailable.')
@@ -141,7 +144,7 @@ export async function compilePreparedPdfArticle(article:HTMLElement,title:string
   }
   if((root.textContent?.length??0)>MAX_TEXT)throw Error('Too much text for a safe PDF. Split the collection.')
   const origin=root.getBoundingClientRect(),height=Math.ceil(origin.height)
-  if(!finite(height)||height<=0||height>HEIGHT*MAX_PAGES)throw Error('Prepared article is too large for a safe PDF.')
+  if(!finite(height)||height<=0||height>pageHeight*MAX_PAGES)throw Error('Prepared article is too large for a safe PDF.')
   const box=(r:DOMRect|DOMRectReadOnly):Box=>({x:r.left-origin.left,y:r.top-origin.top,width:r.width,height:r.height})
   const initial=color(view.getComputedStyle(root).backgroundColor)??'#ffffff',items:Item[]=[],intervals:Interval[]=[]
   let mediaBytes=0,decodedRasterPixels=0,textCount=0,steps=0,lastYield=performance.now()
@@ -261,13 +264,13 @@ export async function compilePreparedPdfArticle(article:HTMLElement,title:string
    if(['SCRIPT','STYLE','IFRAME','OBJECT','EMBED','VIDEO','AUDIO'].includes(el.tagName))throw Error('Unsafe prepared PDF element.')
    drawBox(el,b)
    if(el.tagName==='LI')marker(el,b)
-   if(el.tagName==='FIGURE'&&b.height<=CAP)addProtection(b)
-   if(el.tagName==='TR'&&b.height<=CAP)addProtection(b)
-   if((el.hasAttribute('data-pdf-keep-together')||el.matches('.term-export-card,.collection-export-row,.sticky-export-card,.linked-paper'))&&b.height<=CAP)addProtection(b)
+   if(el.tagName==='FIGURE'&&b.height<=capacity)addProtection(b)
+   if(el.tagName==='TR'&&b.height<=capacity)addProtection(b)
+   if((el.hasAttribute('data-pdf-keep-together')||el.matches('.term-export-card,.collection-export-row,.sticky-export-card,.linked-paper,.note-export-card,.note-export-toc'))&&b.height<=capacity)addProtection(b)
    if(el.hasAttribute('data-pdf-keep-next')||el.matches('h1,h2,h3,h4,h5,h6,.term-export-label,.note-export-topic')){
     let next=el.nextElementSibling
     if(!next)next=el.parentElement?.nextElementSibling??null
-    if(next){const n=box(next.getBoundingClientRect()),to=Math.min(bottom(n),n.y+Math.max(30,parseFloat(style(next).lineHeight)||30));if(to>b.y&&to-b.y<=CAP)intervals.push({from:b.y,to})}
+    if(next){const n=box(next.getBoundingClientRect()),to=Math.min(bottom(n),n.y+Math.max(30,parseFloat(style(next).lineHeight)||30));if(to>b.y&&to-b.y<=capacity)intervals.push({from:b.y,to})}
    }
    for(const child of Array.from(el.childNodes))await walk(child)
   }
@@ -282,7 +285,7 @@ export async function compilePreparedPdfArticle(article:HTMLElement,title:string
    const item=texts[i],next=texts[i+1]
    if(item.command.kind==='text')item.command.lineBreak=!next||item.group!==next.group||next.box.y>bottom(item.box)-2||next.box.y<item.box.y-3
   }
-  const cuts=pageCuts(height,intervals),buckets=cuts.map(()=>[] as C[]);let emitted=0
+  const cuts=pageCuts(height,intervals,pageHeight),buckets=cuts.map(()=>[] as C[]);let emitted=0
   const pushPage=(index:number,c:C)=>{buckets[index].push(c);if(++emitted>MAX_COMMANDS)throw Error('Too much paginated PDF content. Split the collection.')}
   // Assign in original paint/DOM order. Binary-search the first intersecting
   // page and visit only spanned pages, not all 150 × all 100k commands.
@@ -316,17 +319,28 @@ export async function compilePreparedPdfArticle(article:HTMLElement,title:string
    }
   }
   await checkpoint(true)
-  const pages:SemanticPdfPage[]=buckets.filter(commands=>commands.some(x=>x.kind==='text'||x.kind==='image'||x.kind==='path')).map(commands=>({width:WIDTH,height:HEIGHT,background:initial,commands}))
+  const pageIndices=new Map<number,number>(),pages:SemanticPdfPage[]=[]
+  for(const [index,commands] of buckets.entries())if(commands.some(x=>x.kind==='text'||x.kind==='image'||x.kind==='path')){pageIndices.set(index,pages.length);pages.push({width:pageWidth,height:pageHeight,background:initial,commands})}
+  // Only the generated Notes collection headings may create PDF outlines;
+  // authored rich HTML is never interpreted as navigation instructions.
+  const bookmarks:Array<{title:string;page:number;y:number}>=[]
+  if(root.matches('article.note-export-themed.note-export-book-layout.note-export-book')){
+   for(const heading of root.querySelectorAll<HTMLElement>(':scope>section.note-export-card>h1[data-pdf-bookmark]')){
+    const name=heading.textContent?.trim(),bounds=box(heading.getBoundingClientRect());if(!name||!okay(bounds))continue
+    const index=firstPage(bounds.y),page=pageIndices.get(index);if(page===undefined||!cuts[index])continue
+    bookmarks.push({title:name.slice(0,500),page,y:Math.max(0,Math.min(pageHeight,bounds.y-cuts[index].from+(index?TOP:0)))})
+   }
+  }
   if(!pages.length)throw Error('This document has no exportable content.')
   // Short, direct study PDFs need not include a huge blank tail. Keep A4
   // width; only a single measured page below the standard page height is
   // fitted to the last painted content plus a comfortable bottom gutter.
   // Long/multipage exports and the separate native Print path remain A4.
-  if(cuts.length===1&&pages.length===1){
+  if(!landscape&&!root.matches('.note-export-book,.concept-export-collection')&&cuts.length===1&&pages.length===1){
    const lastPaint=items.reduce((max,item)=>Math.max(max,bottom(item.box)),0)
-   const fitted=Math.min(HEIGHT,Math.max(320,Math.ceil(height),Math.ceil(lastPaint+28)))
+   const fitted=Math.min(pageHeight,Math.max(320,Math.ceil(height),Math.ceil(lastPaint+28)))
    pages[0]={...pages[0],height:fitted}
   }
-  ensure(signal,stillCurrent);return {title:title.slice(0,1000),pages}
+  ensure(signal,stillCurrent);return {title:title.slice(0,1000),pages,...(bookmarks.length?{bookmarks}:{})}
  }finally{frame.remove()}
 }

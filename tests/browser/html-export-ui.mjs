@@ -27,7 +27,7 @@ const cases=[
 async function inspectDownload(page,download,required,forbidden,name){
  assert.equal(await download.failure(),null);assert.match(download.suggestedFilename(),/\.html$/i)
  const bytes=await readFile(await download.path()),html=bytes.toString('utf8');assert.match(html,/<!doctype html>/i)
- const text=await page.evaluate(html=>new DOMParser().parseFromString(html,'text/html').body.textContent,html)
+ const proof=await page.evaluate(html=>{const doc=new DOMParser().parseFromString(html,'text/html');return {text:doc.body.textContent,scope:doc.documentElement.dataset.scopeMode??'',tabs:doc.querySelectorAll('.reader-tabs').length,search:doc.querySelectorAll('#reader-search').length,file:doc.querySelectorAll('#reader-file').length}},html);const text=proof.text;const workspace=name.includes('-workspace-');assert.equal(proof.scope==='',workspace);assert.deepEqual([proof.tabs,proof.search,proof.file],workspace?[1,1,1]:[0,0,0])
  for(const r of required)assert.ok(text.includes(r),name+' missing '+r)
  for(const f of forbidden)assert.ok(!text.includes(f),name+' leaked '+f)
  assert.ok(!/contenteditable\s*=\s*["']?true/i.test(html),'HTML must not be editable')
@@ -35,6 +35,7 @@ async function inspectDownload(page,download,required,forbidden,name){
  return bytes.length
 }
 async function openCardMenu(page,card,touch){
+ const handle=card.locator('button[aria-label^="Edit "],button[aria-label^="Open "]').first();if(await handle.count())card=handle
  if(!touch){await card.click({button:'right'});return}
  await card.scrollIntoViewIfNeeded();const box=await card.boundingBox();assert.ok(box);const cdp=await page.context().newCDPSession(page)
  try{await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:box.x+box.width/2,y:box.y+Math.min(box.height/2,22)}]});await page.locator('.collection-card-context-menu[role=menu]').waitFor();await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})}finally{await cdp.detach()}
@@ -60,7 +61,7 @@ try{
    let event=page.waitForEvent('download');if(c.id==='notes')await chooseNotesExport(page,win,'book','html');else{await btn(win,'Export').click();await chooseVisualFormat(page.getByRole('dialog',{name:'Export collection'}),'html')};const full=await inspectDownload(page,await event,[c.card,c.sibling,c.content],[],width+'-'+c.id+'-collection');await win.getByRole('status').filter({hasText:/HTML download prepared/i}).waitFor()
    const card=c.locator(win);await card.waitFor();await openCardMenu(page,card,touch);const menu=page.getByRole('menu',{name:'Actions for '+c.card,exact:true});await menu.waitFor();const action=menu.getByRole('menuitem',{name:'Save as HTML',exact:true});event=page.waitForEvent('download');if(touch)await action.tap();else await action.click()
    const htmlDialog=page.getByRole('dialog',{name:'Save as HTML',exact:true});await htmlDialog.waitFor();const selected=await inspectDownload(page,await event,[c.card,c.content],[c.sibling],width+'-'+c.id+'-item');await htmlDialog.getByRole('status').filter({hasText:/HTML download prepared/i}).waitFor();await btn(htmlDialog,'Close dialog').click();await htmlDialog.waitFor({state:'detached'})
-   if(c.id==='notes'){await card.click();await btn(win,'Export').waitFor();event=page.waitForEvent('download');await chooseNotesExport(page,win,'note','html');await inspectDownload(page,await event,[c.card,c.content],[c.sibling],width+'-note-reader');await win.getByRole('status').filter({hasText:/HTML download prepared/i}).waitFor()}
+   if(c.id==='notes'){await card.click();await btn(win,'Save as HTML').waitFor();event=page.waitForEvent('download');await chooseNotesExport(page,win,'note','html');await inspectDownload(page,await event,[c.card,c.content],[c.sibling],width+'-note-reader');await win.getByRole('status').filter({hasText:/HTML download prepared/i}).waitFor()}
    if(c.id==='flows'){await btn(win,'Open Flow Alpha').click();await btn(win,'Export flowchart').waitFor();event=page.waitForEvent('download');await btn(win,'Export flowchart').click();await chooseVisualFormat(page.getByRole('dialog',{name:'Download diagram preview'}),'html');await inspectDownload(page,await event,[c.card,c.content],[c.sibling],width+'-flow-detail');await win.getByRole('status').filter({hasText:/HTML download prepared/i}).waitFor()}
    await win.locator('header button[aria-label="Close window"]:visible').click();await win.waitFor({state:'detached'});results.push({id:c.id,full,selected})
   }

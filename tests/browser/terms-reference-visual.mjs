@@ -1,0 +1,70 @@
+import {chooseVisualFormat} from './visual-export-sheet-helper.mjs'
+import {collectionSearch} from '../collection-search-helper.mjs'
+import assert from 'node:assert/strict'
+import {verifyPngDensity} from './png-density-proof.mjs'
+import {proveSemanticCollectionPdf} from './semantic-collection-pdf-proof.mjs'
+import {createServer} from 'node:http'
+import {readFile,stat,mkdir} from 'node:fs/promises'
+import {pathToFileURL} from 'node:url'
+import {execFileSync} from 'node:child_process'
+import {resolve,join,extname} from 'node:path'
+import {createRequire} from 'node:module'
+const require=createRequire(import.meta.url),{chromium}=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
+const dist=resolve(process.argv[2]||'dist'),prefix='/study-desktop/',mime={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.wasm':'application/wasm','.woff2':'font/woff2','.ttf':'font/ttf','.bin':'application/octet-stream'}
+await stat(join(dist,'index.html'))
+const server=createServer(async(req,res)=>{try{const u=new URL(req.url,'http://localhost'),leaf=decodeURIComponent(u.pathname.slice(prefix.length))||'index.html';if(req.method!=='GET'||!u.pathname.startsWith(prefix)||leaf.includes('/')||leaf.includes('\\')||leaf==='.'||leaf==='..'){res.writeHead(404);return res.end('not found')}const data=await readFile(join(dist,leaf));res.writeHead(200,{'Content-Type':mime[extname(leaf)]||'application/octet-stream','Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});res.end(data)}catch{if(!res.headersSent)res.writeHead(404);res.end('not found')}})
+await new Promise((ok,bad)=>server.listen(0,'127.0.0.1',ok).once('error',bad))
+const url='http://127.0.0.1:'+server.address().port+prefix,btn=(s,name)=>s.getByRole('button',{name,exact:true})
+const menu=page=>page.locator('.collection-card-context-menu[role=menu]')
+let browser,context
+async function tapOrClick(l,touch){if(touch)await l.tap();else await l.click()}
+async function openCardMenu(page,card,touch){
+ if(touch){
+  await card.scrollIntoViewIfNeeded();const box=await card.boundingBox();assert.ok(box)
+  const cdp=await page.context().newCDPSession(page)
+  try{await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:box.x+box.width/2,y:box.y+Math.min(box.height/2,16)}]});await menu(page).waitFor({state:'visible'});await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})}finally{await cdp.detach()}
+  await page.waitForTimeout(150);assert.ok(await menu(page).isVisible(),'Long press activated or dismissed item on release')
+ }else{await card.click({button:'right',position:{x:15,y:15}});await menu(page).waitFor({state:'visible'});await page.waitForFunction(()=>window.__cardContextEvents.some(x=>x.trusted&&x.prevented))}
+ return menu(page)
+}
+async function choose(page,name,touch){await tapOrClick(menu(page).getByRole('menuitem',{name,exact:true}),touch);await menu(page).waitFor({state:'detached'})}
+async function database(page){
+ return page.evaluate(async()=>{const pointer=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null');const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(pointer?.active.name||'study-desktop');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Unexpected database creation'))}})
+ try{const results=await Promise.all(['entries','assets'].map(n=>new Promise((resolve,reject)=>{const req=db.transaction(n,'readonly').objectStore(n).getAll();req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})))
+ return {entries:results[0],assets:await Promise.all(results[1].map(async a=>({id:a.id,bytes:a.blob.size,sha256:Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await a.blob.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('')})))}}finally{db.close()}})
+}
+async function waitForDatabase(page,fn){for(let n=0;n<120;n++){const data=await database(page);if(fn(data))return data;await page.waitForTimeout(100)}throw Error('Expected committed rows were not found')}
+
+const themeCases=process.env.STUDY_TERMS_THEMES?.split('|')??['Light','Dark','Focus','Retro','Sketch','Notebook','Index Cards','System','Glassmorphism Light','Glassmorphism Dark','Bubble Glass','Sepia']
+const html='<p><strong>Tamil:</strong> என்ட்ரோபி — வெப்ப இயக்கவியல் ஒழுங்கின்மை அளவு</p><p><strong>Tamil Explanation:</strong> ஒரு மூடிய அமைப்பில் உள்ள துகள்களின் ஒழுங்கின்மையின் அளவு.</p><pre><code>dS = dQ_rev / T | S = k_B · ln(W)</code></pre><p><strong>SI Unit:</strong> J / K</p>' 
+async function preparePage(page,theme,large=false){
+ await page.goto(url);await page.locator('#desktop .finder-desktop').waitFor()
+ await page.waitForFunction(()=>document.documentElement.dataset.studyOffline==='ready'&&!!navigator.serviceWorker.controller,undefined,{timeout:120000})
+ await page.context().setOffline(true)
+ const offline=await page.reload();assert.ok(offline?.ok()&&offline.fromServiceWorker())
+ const stamp=1700000000000,row=(id,parentId,type,name,fields={})=>({id,parentId,type,name,updated:stamp,order:stamp,...fields})
+ const rows=[row('terms','','deck','Thermodynamics'),row('term-a','terms','card','Entropy',{answer:'A measure of unavailable thermal energy or microscopic disorder within a system.',trick:'Entropy rises when disorder increases.',html,updated:stamp+2}),row('term-b','terms','card','Second saved title',{answer:'Second meaning',trick:'Second trick',html:'<p>Second Extra detail</p>'})]
+ if(large){rows.push(row('single-long','','deck','Single Long Terms'),row('single-long-card','single-long','card','Very long Tamil card',{answer:'Exact long meaning',trick:'Exact long memory',html:'<h3>Examples</h3>'+Array.from({length:85},(_,i)=>'<p>குறிப்பு long card '+i+'</p>').join('')}));rows.push(row('long','','deck','Large Terms'));for(let i=0;i<32;i++)rows.push(row('long-'+i,'long','card','Long term '+i,{updated:stamp+i,answer:'Meaning '+i,trick:'Memory '+i,html:'<p><strong>Examples:</strong> '+i+'</p>'+Array.from({length:16},(_,j)=>'<p>தமிழ் long detail '+i+' / '+j+'</p>').join('')}))}
+ await page.evaluate(async({theme,rows})=>{const pointer=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null'),db=await new Promise((ok,bad)=>{const r=indexedDB.open(pointer?.active.name||'study-desktop');r.onsuccess=()=>ok(r.result);r.onerror=()=>bad(r.error);r.onupgradeneeded=()=>{r.transaction.abort();bad(Error('Unexpected creation'))}}),c=document.createElement('canvas');c.width=c.height=32;c.getContext('2d').fillStyle='#f02040';c.getContext('2d').fillRect(0,0,32,32);const blob=await new Promise(ok=>c.toBlob(ok,'image/png'))
+ try{await new Promise((ok,bad)=>{const tx=db.transaction(['entries','assets','preferences'],'readwrite'),pref=tx.objectStore('preferences');const r=pref.get('prefs');r.onsuccess=()=>pref.put({...r.result,theme});rows.forEach(x=>tx.objectStore('entries').put(x));tx.objectStore('assets').put({id:'red',name:'red.png',blob});tx.oncomplete=ok;tx.onabort=()=>bad(tx.error);tx.onerror=()=>bad(tx.error)})}finally{db.close()}},{theme,rows})
+ await page.reload();await page.waitForFunction(t=>document.documentElement.dataset.theme===t,theme)
+ await page.evaluate(()=>{window.__cardContextEvents=[];document.addEventListener('contextmenu',event=>setTimeout(()=>window.__cardContextEvents.push({trusted:event.isTrusted,prevented:event.defaultPrevented}),0),true);window.__termsCaptures=[];window.__printed=0;new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node instanceof HTMLIFrameElement&&node.title==='Local note export')node.addEventListener('study-export-ready',()=>{const d=node.contentDocument,a=d.querySelector('article.term-export');if(!a)return;node.contentWindow.print=()=>{window.__printed++;node.contentWindow.dispatchEvent(new Event('afterprint'))};const glyphs=[],origin=a.getBoundingClientRect(),walk=d.createTreeWalker(a,NodeFilter.SHOW_TEXT);while(walk.nextNode()){const t=walk.currentNode;for(const ch of ['↗','↘']){const at=t.data.indexOf(ch);if(at<0)continue;const range=d.createRange();range.setStart(t,at);range.setEnd(t,at+1);const r=range.getBoundingClientRect();glyphs.push({ch,x:r.x-origin.x,y:r.y-origin.y,w:r.width,h:r.height,ink:d.defaultView.getComputedStyle(t.parentElement).color})}}window.__termsCaptures.push({glyphs,text:a.textContent,canvas:d.defaultView.getComputedStyle(a).backgroundColor,rows:[...a.querySelectorAll(':scope>.term-export-card')].map(c=>({name:c.querySelector('h3')?.textContent??null,pill:c.querySelector('.term-export-pill')?.textContent,pillBg:c.querySelector('.term-export-pill')?d.defaultView.getComputedStyle(c.querySelector('.term-export-pill')).backgroundColor:null,pillInk:c.querySelector('.term-export-pill')?d.defaultView.getComputedStyle(c.querySelector('.term-export-pill')).color:null,text:c.textContent,bg:c.ownerDocument.defaultView.getComputedStyle(c).backgroundColor,gradient:c.ownerDocument.defaultView.getComputedStyle(c).backgroundImage,radius:c.ownerDocument.defaultView.getComputedStyle(c).borderTopLeftRadius,memory:c.querySelector('.term-export-memory')?c.ownerDocument.defaultView.getComputedStyle(c.querySelector('.term-export-memory')).backgroundColor:null,ink:c.ownerDocument.defaultView.getComputedStyle(c).color,groups:c.querySelectorAll('.term-study-group').length})),metadata:a.querySelectorAll(':scope>header,:scope>h1,:scope>.meta,.collection-export-group').length,images:a.querySelectorAll('img').length,links:[...a.querySelectorAll('a[href]')].map(x=>x.getAttribute('href')),height:a.getBoundingClientRect().height})},true)}).observe(document.body,{childList:true})})
+}
+
+const out=resolve(process.env.STUDY_TERMS_EXPORT_SHOTS||'../study-pr54-terms-entropy-artifacts');await mkdir(out,{recursive:true})
+try{
+ browser=await chromium.launch({headless:true});context=await browser.newContext({viewport:{width:1280,height:800},acceptDownloads:true,reducedMotion:'reduce'});const page=await context.newPage();page.setDefaultTimeout(90000);await preparePage(page,'Light');await btn(page,'Thermodynamics.terms — Terms File').dblclick();const win=page.locator('.window.active:not([hidden])[data-entry-id="terms"]'),card=win.locator('[data-card-id="term-a"]');await card.waitFor();const before=await database(page);await win.getByRole('switch',{name:'Flashcard mode'}).check();console.log('ENTROPY_PREPARED')
+ for(const [format,name] of [['pdf','Save as PDF'],['png','Save as PNG'],['html','Save as HTML']]){
+  console.log('ENTROPY_OPEN_MENU',format);await openCardMenu(page,card.locator('.term-paper'),false);console.log('ENTROPY_CHOOSE',format);const event=page.waitForEvent('download',{timeout:35000});event.catch(()=>{});await choose(page,name,false);const dl=await event.catch(async e=>{console.log('EXPORT_FAILED',format,await page.locator('#toast').innerText(),await page.locator('.window.active').innerText(),await page.evaluate(()=>window.__termsCaptures));throw e});assert.equal(dl.suggestedFilename().endsWith('.'+format),true);const file=join(out,'entropy.'+format);await dl.saveAs(file)
+  if(format==='pdf'){
+   const t=execFileSync('pdftotext',['-raw',file,'-'],{encoding:'utf8'}).replace(/\s+/g,' ');for(const expected of ['Thermodynamics · Term Card','Entropy','என்ட்ரோபி — வெப்ப இயக்கவியல் ஒழுங்கின்மை அளவு','A measure of unavailable thermal energy or microscopic disorder within a system.','ஒரு மூடிய அமைப்பில் உள்ள துகள்களின் ஒழுங்கின்மையின் அளவு.','Entropy rises when disorder increases.','dS = dQ_rev / T | S = k_B · ln(W)','J / K'])assert.ok(t.includes(expected),expected+' missing from '+t);assert.ok(!t.includes('Second saved title'))
+   console.log('ENTROPY_TRUE_PDF',t,execFileSync('pdffonts',[file],{encoding:'utf8'}));execFileSync('pdftoppm',['-f','1','-singlefile','-png','-scale-to','1000',file,join(out,'entropy-pdf')])
+  }else if(format==='png'){verifyPngDensity(await readFile(file));console.log('ENTROPY_PNG', (await stat(file)).size)}
+  else{
+    const reader=await context.newPage();const requests=[];reader.on('request',r=>{if(/^https?:/.test(r.url()))requests.push(r.url())});await reader.goto(pathToFileURL(file).href);await reader.waitForFunction(()=>document.documentElement.dataset.readerReady==='true');assert.equal(await reader.locator('.reader-tabs').count(),0);assert.equal(await reader.locator('#reader-search').count(),0);const row=reader.locator('.read-card[data-kind=terms]');await row.waitFor();assert.equal(await row.locator('.term-export-head h3').textContent(),'Entropy');assert.equal(await row.locator('.term-export-pill').textContent(),'Thermodynamics · Term Card');assert.match(await row.locator('.term-export-subtitle').textContent(),/என்ட்ரோபி/);assert.equal(await row.locator('.term-export-formula-pair').count(),1)
+    const geo=()=>row.evaluate(el=>{const p=el.querySelector('.term-export-meaning-pair'),[a,b]=p.children;return {a:a.getBoundingClientRect().toJSON(),b:b.getBoundingClientRect().toJSON(),card:getComputedStyle(el).backgroundColor,width:document.documentElement.scrollWidth,viewport:innerWidth}})
+    const desktop=await geo();assert.ok(Math.abs(desktop.a.y-desktop.b.y)<4&&desktop.b.x>desktop.a.x);assert.equal(desktop.card,'rgb(255, 255, 255)');await reader.screenshot({path:join(out,'entropy-html-desktop.png'),fullPage:true});await reader.setViewportSize({width:390,height:844});const mobile=await geo();assert.ok(mobile.b.y>=mobile.a.bottom);assert.equal(mobile.width,mobile.viewport);await reader.screenshot({path:join(out,'entropy-html-mobile.png'),fullPage:true});assert.deepEqual(requests,[]);console.log('ENTROPY_HTML',JSON.stringify({desktop,mobile,requests}));await reader.close()
+  }
+ }
+ assert.deepEqual(await database(page),before);console.log('ENTROPY_NATIVE_ALL_PASS')
+}finally{await context?.close();await browser?.close();server.closeAllConnections?.();await new Promise(ok=>server.close(ok))}

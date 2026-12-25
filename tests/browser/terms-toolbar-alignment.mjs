@@ -153,7 +153,7 @@ async function noteStickyCheck(page,touch,width,kind){
  await page.waitForFunction(({id,sticky})=>{const w=document.querySelector('.window[data-entry-id='+JSON.stringify(id)+']'),cards=w?.querySelectorAll(sticky?'.sticky-collection-paper':'.notes-card');return cards?.length===1&&cards[0].textContent.includes('Alpha')},{id,sticky})
  await actionGeometry(win,selector,addName,kind+' expanded '+width,touch,{search:true,expanded:true})
  await btn(win,'Clear '+searchName.toLowerCase()).click();await input.press('Escape');await actionGeometry(win,selector,addName,kind+' collapsed again '+width,touch,{search:true})
- await btn(win,'Export').click();const exportDialog=page.getByRole('dialog',{name:'Export collection'});await exportDialog.waitFor();await btn(exportDialog,'Close dialog').click();await exportDialog.waitFor({state:'hidden'})
+ await btn(win,'Export').click();const exportDialog=page.getByRole('dialog',{name:sticky?'Export collection':'Export Notes',exact:true});await exportDialog.waitFor();assert.equal(await exportDialog.getByRole('combobox',{name:'Export format'}).inputValue(),'pdf');if(!sticky)assert.equal(await exportDialog.getByRole('combobox',{name:'Export scope'}).inputValue(),'book');await btn(exportDialog,'Cancel').click();await exportDialog.waitFor({state:'hidden'})
  const max=btn(win,'Maximize / restore window');if(await max.isVisible()){await max.click();await win.locator(':scope.maximized').waitFor();await actionGeometry(win,selector,addName,kind+' maximized '+width,touch,{search:true});await max.click();await win.locator(':scope.maximized').waitFor({state:'detached'})}
 }
 const browser=await chromium.launch({headless:true})

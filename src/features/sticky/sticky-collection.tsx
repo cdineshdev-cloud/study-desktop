@@ -32,7 +32,7 @@ function hasStickyContent(html:string){
  const t=document.createElement('template');t.innerHTML=html
  return !!textOf(html).trim()||!!t.content.querySelector('figure[data-asset],figure[data-src],figure[data-flowchart]')
 }
-// Compact passive preview inside the card button. Do not nest media action
+// Compact passive selectable preview. Do not mount media action
 // buttons or open external sources as part of rendering a paper card.
 function StickyPaperPreview({html}:{html:string}){
  const host=useRef<HTMLDivElement>(null)
@@ -231,7 +231,7 @@ export default function StickyCollection({id,childId,onOpenChild,onOpenFile,acti
  
  <div className="scroll sticky-collection-scroll" aria-busy={searching}>{error&&<p role="alert">{error}<B label="Return to sticky list" on={finish}>Back</B></p>}
  {searching?<p className="muted" role="status">Searching sticky notes…</p>:!filtered.length?<div className="empty"><StickyNote/><p>{query?'No matching sticky notes.':'No sticky notes yet.'}</p></div>:<>{[...groups].map(([key,group])=><section key={key} className="sticky-linked-group"><div className="row sticky-linked-group-heading"><div><strong>{group.note?title(group.note):group.linked?'Linked note unavailable':'Standalone sticky notes'}</strong>{group.note&&<small className="sticky-linked-destination" title={displayPath(group.note.parentId)}><Link2 size={13} aria-hidden="true"/> Linked · {displayPath(group.note.parentId)}</small>}</div>{group.note&&<B label={'Open linked note '+title(group.note)} disabled={!onOpenFile} on={()=>onOpenFile?.(group.note!.id)}><ExternalLink size={14}/>Open note</B>}</div><div className="sticky-collection-grid">{group.entries.map(x=><article key={x.id} data-sticky-id={x.id} className="sticky-collection-paper" data-colour={colour(x.color)} tabIndex={-1} aria-label={title(x)} {...context.cardProps(x)}>
-  <button type="button" className="sticky-collection-hit" aria-label={'Edit sticky: '+title(x)} disabled={blockedRecovery} onClick={()=>open(x)}>{showPaperTitle(x)&&<strong>{title(x)}</strong>}<StickyPaperPreview html={x.html||''}/></button>
-  <div className="row sticky-collection-card-actions"><B label={'Duplicate '+title(x)} disabled={blockedRecovery||busy} on={()=>duplicate(x)}><Copy/></B><B label={'Move '+title(x)+' to Trash'} disabled={blockedRecovery||busy} on={()=>trash(x)}><Trash2/></B></div></article>)}</div></section>)}</>}
+  <div className="sticky-collection-hit" data-study-readable>{showPaperTitle(x)&&<strong>{title(x)}</strong>}<StickyPaperPreview html={x.html||''}/></div>
+  <div className="row sticky-collection-card-actions"><B label={'Edit sticky: '+title(x)} disabled={blockedRecovery} on={()=>open(x)}><Edit3/></B><B label={'Duplicate '+title(x)} disabled={blockedRecovery||busy} on={()=>duplicate(x)}><Copy/></B><B label={'Move '+title(x)+' to Trash'} disabled={blockedRecovery||busy} on={()=>trash(x)}><Trash2/></B></div></article>)}</div></section>)}</>}
  </div>{last>0&&<div className="row sticky-collection-pages"><B label="Previous sticky page" disabled={p===0} on={()=>setPage(p-1)}><ChevronLeft/></B><span>Page {p+1} of {last+1}</span><B label="Next sticky page" disabled={p===last} on={()=>setPage(p+1)}><ChevronRight/></B></div>}{context.menu}</section>
 }

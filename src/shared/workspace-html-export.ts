@@ -8,8 +8,10 @@ import {appGroupScope,readAppGroups,appGroupEvent} from '../desktop/app-groups-s
 import {prepareNoteExport,downloadVisualBlob} from '../features/notes/note-export'
 import {captureReadingNoteTheme} from '../features/notes/note-export-theme'
 import {buildTermExportRow} from '../features/terms/term-export'
-import {buildConceptExportRow,appendConceptExportDetails} from '../features/concepts/concept-collection-export'
+import {termExportCard,captureTermExportAppearance} from '../features/terms/term-visual-export'
+import {buildConceptExportRow,arrangeConceptPanels} from '../features/concepts/concept-collection-export'
 import {renderForExport} from '../features/flowcharts/flowchart-collection-export'
+import {stickySavedTitle,stickyWideBody} from './sticky-visual-export'
 import {diagramPalette} from '../features/flowcharts/diagram-theme'
 import {renderStudyHtmlDocument,type StudyHtmlKind,type StudyHtmlSection,type StudyHtmlLocation,type StudyHtmlModel} from './workspace-html-renderer'
 
@@ -179,7 +181,7 @@ function snapshotScoped(scope:Exclude<Scope,{kind:'workspace'}>):Snapshot{
   if(row.fileId===entry.id){reservePath(prefixUnits+displayFileName(entry).length);locations.push(location(entry,prefix))}
   rows.push(row)
  }
- return measurePlan({title:scope.kind==='collection'?displayFileName(entry):title(entry),rows,locations})
+ return measurePlan({title:title(entry),rows,locations})
 }
 const el=<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;return node}
 function field(body:HTMLElement,label:string,value:string,term=false){
@@ -196,22 +198,21 @@ async function prepareItem(row:PlannedItem,theme:ReturnType<typeof captureReadin
  const article=el('article');let extraImages=0,extraMedia=0
  if(row.kind==='terms'){
   const data=await buildTermExportRow(entry,{signal});check()
-  for(const f of data.fields??[])field(article,f.label,f.value,true)
-  if(body.childNodes.length)article.append(body)
+  article.append(termExportCard(data,body,captureTermExportAppearance()))
  }else if(row.kind==='concepts'){
   const data=await buildConceptExportRow(entry,{signal});check()
-  if(data.concept)appendConceptExportDetails(article,{...data.concept,topic:''})
+  if(data.concept)arrangeConceptPanels(article,body,{...data.concept,topic:''})
   if(body.childNodes.length)article.append(body)
  }else if(row.kind==='flowcharts'){
   const source=entry.answer??''
   const diagram=await renderForExport(source,signal,diagramPalette(theme));check()
-  const figure=el('figure'),image=el('img');image.alt=title(entry)+' diagram';image.dataset.exportSource='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(diagram.svg);figure.append(image);article.append(figure)
-  const code=el('code',source),pre=el('pre');pre.append(code);article.append(el('h3','Source code'),pre)
+  const figure=el('figure'),image=el('img');image.alt=title(entry)+' diagram';image.dataset.exportSource='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(diagram.svg);figure.className='flow-export-diagram';figure.append(image);article.append(figure)
+  const code=el('code',source),pre=el('pre'),sourcePanel=el('section');sourcePanel.className='flow-export-code';pre.append(code);sourcePanel.append(el('h3','Mermaid source'),pre);article.append(sourcePanel)
   field(article,'Memory Trick',entry.trick??'');if(body.childNodes.length)article.append(body)
   extraImages=1;extraMedia=new TextEncoder().encode(diagram.svg).length
  }else article.append(body)
- const topic=row.kind==='sticky'||row.kind==='terms'?undefined:entry.label
- const section:StudyHtmlSection={id:entry.id,kind:row.kind,title:title(entry),fileId:row.fileId,fileName:row.fileName,breadcrumb:row.breadcrumb,article,...(topic?{topic}:{}),...(row.kind==='sticky'&&entry.color?{color:entry.color}:{})}
+ const topic=row.kind==='sticky'||row.kind==='terms'?undefined:row.kind==='flowcharts'?entry.label?.trim()||'Flowchart':entry.label
+ const section:StudyHtmlSection={id:entry.id,kind:row.kind,title:title(entry),fileId:row.fileId,fileName:row.fileName,breadcrumb:row.breadcrumb,article,hasLinkedSticky:row.linked.length>0,...(row.kind==='terms'?{hideTitle:true,wide:true}:{}),...(topic?{topic}:{}),...(row.kind==='sticky'?{...(entry.color?{color:entry.color}:{}),hideTitle:!stickySavedTitle(entry),wide:stickyWideBody(body)}:{})}
  return {section,images:prepared.images+extraImages,bytes:prepared.imageBytes+extraMedia}
 }
 async function execute(scope:Scope,options:HtmlExportOptions={}):Promise<{items:number;bytes:number}>{
@@ -232,7 +233,7 @@ async function execute(scope:Scope,options:HtmlExportOptions={}):Promise<{items:
    if(sections.length%8===0)await new Promise<void>(resolve=>setTimeout(resolve,0))
   }
   held.check()
-  const model:StudyHtmlModel={title:snapshot.title,sections,locations:snapshot.locations,theme:{name:held.themeName,...theme}}
+  const model:StudyHtmlModel={title:snapshot.title,sections,locations:snapshot.locations,theme:{name:held.themeName,...theme},...(scope.kind!=='workspace'?{scopeMode:scope.kind==='item'?'single' as const:'collection' as const}:{}),...(scope.kind!=='workspace'&&sections.length>0&&sections.every(s=>s.kind==='notes')?{notesMode:scope.kind==='collection'?'book' as const:'single' as const}:{})}
   const blob=await renderStudyHtmlDocument(model,signal,held.stillCurrent);held.check()
   if(blob.type!=='text/html'&&!blob.type.startsWith('text/html;')||!blob.size||blob.size>MAX_HTML_BLOB)throw failure('The standalone HTML is invalid or exceeds the safe download limit.')
   downloadVisualBlob(blob,safeName(snapshot.title))

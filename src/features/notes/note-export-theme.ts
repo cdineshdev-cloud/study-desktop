@@ -40,7 +40,7 @@ export function applyReadingNoteTheme(article:HTMLElement,theme:ReadingNoteTheme
  for(const [key,value] of Object.entries(theme))if(/^#[0-9a-f]{6}$/i.test(value))article.style.setProperty('--note-'+key,value)
  return article
 }
-export function noteExportPaper(article:HTMLElement){const value=article.style.getPropertyValue('--note-paper');return article.classList.contains('note-export-themed')&&/^#[0-9a-f]{6}$/i.test(value)?value:'#ffffff'}
+export function noteExportPaper(article:HTMLElement){const value=article.style.getPropertyValue(article.classList.contains('note-export-book-layout')?'--note-outer':'--note-paper');return article.classList.contains('note-export-themed')&&/^#[0-9a-f]{6}$/i.test(value)?value:'#ffffff'}
 /** Dark paper alone is not proof of rendered text. Require both expected
  * opaque paper and contrasting heading ink, allowing antialias/readback noise. */
 export function visibleReadingNoteInk(data:Uint8ClampedArray,paperHex:string,inkHex:string){

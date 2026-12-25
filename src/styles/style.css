@@ -1225,10 +1225,10 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .sticky-collection-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(175px,100%),1fr));gap:9px;align-items:start}
 .sticky-collection-paper,.sticky-collection-colours button{color:#302e20;background:var(--sticky-paper,#fff3aa)}
 .sticky-collection-paper{overflow:hidden;min-width:0;border:1px solid #68532340;border-radius:8px;box-shadow:0 2px 7px #07163719}
-.sticky-collection-hit{width:100%;display:flex;flex-direction:column;align-items:flex-start;text-align:left;justify-content:flex-start;min-height:90px;max-height:190px;overflow:hidden;padding:10px 11px;gap:5px;color:inherit;border-radius:0;background:transparent;font-size:.9rem;font-weight:400;overflow-wrap:anywhere}
-.sticky-collection-hit:not(:disabled):hover{background:#ffffff30}
+.sticky-collection-hit{width:100%;display:flex;flex-direction:column;align-items:flex-start;text-align:left;justify-content:flex-start;min-height:90px;max-height:190px;overflow:auto;padding:10px 11px;gap:5px;color:inherit;border-radius:0;background:transparent;font-size:.9rem;font-weight:400;overflow-wrap:anywhere}
+.sticky-collection-hit{cursor:text}
 .sticky-collection-hit>strong{font-size:.91rem;max-width:100%;overflow-wrap:anywhere}
-.sticky-collection-hit>div{width:100%;min-width:0;overflow:hidden;white-space:pre-wrap;line-height:1.45;text-align:left}
+.sticky-collection-hit>div{width:100%;min-width:0;flex-shrink:0;overflow-wrap:anywhere;white-space:pre-wrap;line-height:1.45;text-align:left}
 .sticky-collection-hit p{margin:0 0 4px}
 .sticky-collection-hit mark,.sticky-collection-editor mark{color:#272218;background:#ffdb63}
 .sticky-collection-card-actions{justify-content:flex-end;gap:1px;padding:1px 5px;border-top:1px solid #68532324}
@@ -2614,7 +2614,11 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
  .notes-collection .notes-page-heading {padding-block:12px 6px}
  .notes-collection .notes-title-input {font-size:1.55rem}
  .notes-collection .notes-topic-field>input {font-size:1rem;min-height:44px}
- .notes-collection .notes-detail-toolbar>.row {justify-content:flex-start}
+ /* Keep the back/read-scale controls together on phones. The independent
+    export group, edit and trash can wrap without an extra nested row. */
+ .notes-collection .notes-detail-toolbar>.row {display:contents}
+ .notes-collection .notes-detail-toolbar>.row>.notes-export-button {min-width:0}
+ .notes-collection .notes-detail-toolbar>.row>.notes-export-button>.row {gap:4px}
 }
 
 /* Preserve Wave4 reader-scale state in both reader and draft preview after
@@ -4006,3 +4010,8 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
 .notes-export-button{display:flex;align-items:center;gap:4px;min-width:0;flex-wrap:wrap}
 .notes-export-status{max-width:min(190px,100%);font-size:11px;overflow-wrap:anywhere}
 @media(pointer:coarse){.notes-export-field select,.notes-export-footer button{min-height:44px}.notes-export-button>.collection-export-icon{min-width:44px;min-height:44px}}
+
+/* Committed learning text uses the browser's normal selection/context
+   behavior; desktop icons, window chrome and controls remain nonselectable. */
+:is(.rich,.term-details,.term-card h3,.term-trick-only,.collection-concept-card .collection-memory,.collection-prewrap,.collection-turn-face h3,.collection-extra,.sticky-collection-hit,.notes-reader-heading,.notes-linked-paper>strong,.collection-source-excerpt,.collection-code,.flow-collection-detail .collection-list-header h2,.collection-flow-card>h3,[data-study-readable]){user-select:text;-webkit-user-select:text;-webkit-touch-callout:default;cursor:text}
+:is(.rich,.term-details,.term-card h3,.term-trick-only,.collection-concept-card .collection-memory,.collection-prewrap,.collection-turn-face h3,.collection-extra,.sticky-collection-hit,.notes-reader-heading,.notes-linked-paper>strong,.collection-source-excerpt,.collection-code,.flow-collection-detail .collection-list-header h2,.collection-flow-card>h3,[data-study-readable]) :is(button,[role=button]){user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:pointer}

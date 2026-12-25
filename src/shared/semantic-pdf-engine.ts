@@ -43,7 +43,7 @@ function validateEffectivePath(d:string,m:Matrix){
   for(let i=0;i<tokens.length;i+=2)effectivePoint(m,Number(tokens[i]),Number(tokens[i+1]))
  }
 }
-function validateDoc(doc:SemanticPdfDocument){assert(doc&&typeof doc.title==='string'&&doc.title.length<=1000&&Array.isArray(doc.pages)&&doc.pages.length>=1&&doc.pages.length<=MAX_PAGES,'PDF document exceeds supported page limits.');let commands=0,text=0,path=0,media=0;for(const p of doc.pages){limited(p.width,100,3000);limited(p.height,100,4000);color(p.background);assert(Array.isArray(p.commands),'PDF page has invalid geometry commands.');commands+=p.commands.length;for(const c of p.commands){assert(c&&typeof c.kind==='string','Invalid PDF command.');if(c.kind==='text'){assert(typeof c.text==='string'&&c.text.length<=16000,'One PDF text run is too long.');text+=c.text.length}else if(c.kind==='path'){path+=pathChecked(c.d).length}else if(c.kind==='image'){assert(c.bytes instanceof Uint8Array&&c.bytes.byteLength<=MAX_IMAGE,'PDF attachment is too large.');media+=c.bytes.byteLength}}}assert(commands<=MAX_COMMANDS&&text<=MAX_TEXT&&path<=MAX_PATH&&media<=MAX_MEDIA,'PDF exceeds safe text/vector/media limits. Split the document. Nothing was exported.')}
+function validateDoc(doc:SemanticPdfDocument){assert(doc&&typeof doc.title==='string'&&doc.title.length<=1000&&Array.isArray(doc.pages)&&doc.pages.length>=1&&doc.pages.length<=MAX_PAGES,'PDF document exceeds supported page limits.');let commands=0,text=0,path=0,media=0;if(doc.bookmarks!==undefined){assert(Array.isArray(doc.bookmarks)&&doc.bookmarks.length<=5000,'Too many PDF bookmarks.');for(const b of doc.bookmarks){assert(typeof b.title==='string'&&b.title.length>0&&b.title.length<=500&&Number.isInteger(b.page)&&b.page>=0&&b.page<doc.pages.length,'Invalid PDF bookmark.');limited(b.y,0,doc.pages[b.page].height+1)}}for(const p of doc.pages){limited(p.width,100,3000);limited(p.height,100,4000);color(p.background);assert(Array.isArray(p.commands),'PDF page has invalid geometry commands.');commands+=p.commands.length;for(const c of p.commands){assert(c&&typeof c.kind==='string','Invalid PDF command.');if(c.kind==='text'){assert(typeof c.text==='string'&&c.text.length<=16000,'One PDF text run is too long.');text+=c.text.length}else if(c.kind==='path'){path+=pathChecked(c.d).length}else if(c.kind==='image'){assert(c.bytes instanceof Uint8Array&&c.bytes.byteLength<=MAX_IMAGE,'PDF attachment is too large.');media+=c.bytes.byteLength}}}assert(commands<=MAX_COMMANDS&&text<=MAX_TEXT&&path<=MAX_PATH&&media<=MAX_MEDIA,'PDF exceeds safe text/vector/media limits. Split the document. Nothing was exported.')}
 type Script='ta'|'latin'
 const segmenter=new Intl.Segmenter('ta',{granularity:'grapheme'})
 const fonts=['regular','bold','italic','boldItalic','mono'] as const
@@ -71,7 +71,7 @@ class Shaper{
    let selected=primary,selectedKey=key
    if(!supports(primary,segment)){
     let found=false
-    for(const fallback of ['latin-mono','math-regular','symbols-regular']){
+    for(const fallback of ['latin-mono','math-regular','symbols-regular','science-regular']){
      if(fallback===key)continue
      const candidate=await this.font(fallback)
      if(supports(candidate,segment)){selected=candidate;selectedKey=fallback;found=true;break}
@@ -169,5 +169,11 @@ export async function assembleSemanticPdf(input:SemanticPdfDocument):Promise<Uin
  shaper.embed(doc)
  const imageCache=new Map<string,Awaited<ReturnType<PDFDocument['embedPng']>>>()
  for(const p of input.pages){const page=doc.addPage([p.width*PX,p.height*PX]),bg=composite(color(p.background),white);page.drawRectangle({x:0,y:0,width:p.width*PX,height:p.height*PX,color:solid(bg)});for(const c of p.commands){switch(c.kind){case 'text':textPaint(doc,page,p,c,glyphPages.get(c)!,shaper,bg);break;case 'rect':paintRect(page,p,c);break;case 'line':{const col=color(c.color);for(const n of [c.x1,c.x2])limited(n,0,p.width+1);for(const n of [c.y1,c.y2])limited(n,0,p.height+1);page.drawLine({start:{x:c.x1*PX,y:(p.height-c.y1)*PX},end:{x:c.x2*PX,y:(p.height-c.y2)*PX},thickness:limited(c.width,.05,100)*PX,color:solid(col),opacity:col.a});break}case 'path':paintPath(page,p,c);break;case 'image':{boxGeometry(p,c.x,c.y,c.width,c.height);const key=mediaKeys.get(c)!;let image=imageCache.get(key);if(!image){image=c.mime==='image/png'?await doc.embedPng(safePngBytes.get(key)!):await doc.embedJpg(c.bytes);imageCache.set(key,image)}page.drawImage(image,{x:c.x*PX,y:(p.height-c.y-c.height)*PX,width:c.width*PX,height:c.height*PX});break}default:throw Error('Unknown PDF geometry command.')}}}
+ // Flat native PDF outline destinations for generated Notes chapters.
+ // UTF-16 hex titles are inert document strings, not actions or code.
+ if(input.bookmarks?.length){const ctx=doc.context,outline=ctx.nextRef(),refs=input.bookmarks.map(()=>ctx.nextRef()),pages=doc.getPages()
+  for(const [i,b] of input.bookmarks.entries()){const page=pages[b.page],top=Math.max(0,Math.min(page.getHeight(),page.getHeight()-b.y*PX));ctx.assign(refs[i],ctx.obj({Title:PDFHexString.fromText(b.title),Parent:outline,Dest:[page.ref,PDFName.of('XYZ'),null,top,null],...(i?{Prev:refs[i-1]}:{}),...(i+1<refs.length?{Next:refs[i+1]}:{})}))}
+  ctx.assign(outline,ctx.obj({Type:'Outlines',First:refs[0],Last:refs[refs.length-1],Count:refs.length}));doc.catalog.set(PDFName.of('Outlines'),outline)
+ }
  const bytes=await doc.save({addDefaultPage:false,objectsPerTick:20});assert(bytes.length<=MAX_BYTES,'Selectable PDF exceeds the safe download limit. Split the document.');return bytes
 }

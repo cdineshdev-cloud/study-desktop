@@ -10,4 +10,5 @@ export type SemanticPdfImage={kind:'image';x:number;y:number;width:number;height
 export type SemanticPdfPath={kind:'path';d:string;transform?:readonly [number,number,number,number,number,number];fill?:string;stroke?:string;strokeWidth?:number;dash?:readonly number[];dashPhase?:number;lineCap?:'butt'|'round'|'square';lineJoin?:'miter'|'round'|'bevel'}
 export type SemanticPdfCommand=SemanticPdfText|SemanticPdfRect|SemanticPdfLine|SemanticPdfImage|SemanticPdfPath
 export type SemanticPdfPage={width:number;height:number;background:string;commands:readonly SemanticPdfCommand[]}
-export type SemanticPdfDocument={title:string;pages:readonly SemanticPdfPage[]}
+export type SemanticPdfBookmark={title:string;page:number;y:number}
+export type SemanticPdfDocument={title:string;pages:readonly SemanticPdfPage[];bookmarks?:readonly SemanticPdfBookmark[]}

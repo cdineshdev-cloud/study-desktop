@@ -19,7 +19,7 @@ async function theme(page,name){
  await openDesktopActions(page);await openSettingsTile(page,'Themes')
  const d=page.getByRole('dialog',{name:'Themes'});await d.waitFor()
  assert.deepEqual(await d.locator('input[name=theme]').evaluateAll(inputs=>inputs.map(x=>x.value)),['System','Light','Dark','Focus','Retro','Sketch','Notebook','Index Cards','Glassmorphism Light','Glassmorphism Dark','Bubble Glass','Sepia'])
- const preview=d.locator('[data-theme-preview='+JSON.stringify(name==='System'?'Glassmorphism Dark':name)+']');assert.match(await preview.evaluate(el=>getComputedStyle(el).backgroundImage),/radial-gradient/)
+ const preview=d.locator('[data-theme-preview='+JSON.stringify(name==='System'?'Glassmorphism Dark':name)+']');if(name==='Sepia'){const paint=await preview.evaluate(el=>({paper:getComputedStyle(el).getPropertyValue('--mini-bg').trim(),card:getComputedStyle(el).getPropertyValue('--mini-card').trim()}));assert.deepEqual(paint,{paper:'#eee1cb',card:'#fff5e2'})}else assert.match(await preview.evaluate(el=>getComputedStyle(el).backgroundImage),/radial-gradient/)
  if(name!=='System')await shot(page,name.replace(' ','-')+'-gallery-'+page.viewportSize().width)
  await d.getByRole('radio',{name:name+' theme',exact:true}).check();await btn(d,'Apply').click();await d.waitFor({state:'hidden'});await page.waitForFunction(n=>document.documentElement.dataset.theme===n,name)
  await closeSettingsWindow(page)
@@ -95,11 +95,11 @@ let browser,context
 try{
  browser=await chromium.launch({headless:true})
  for(const chosen of (process.env.STUDY_GLASS_THEME?[process.env.STUDY_GLASS_THEME]:['Glassmorphism Light','Glassmorphism Dark','Bubble Glass','Sepia']))for(const width of [320,390,820,1280]){
-  const touch=width!==1280;context=await browser.newContext({viewport:{width,height:width===820?1180:800},isMobile:touch,hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'allow'})
+  const glassTheme=chosen==='Glassmorphism Light'||chosen==='Glassmorphism Dark',chrome=chosen==='Glassmorphism Dark'?'#20364d':chosen==='Glassmorphism Light'?'#edf5fb':chosen==='Sepia'?'#eee1cb':'#fff3e5';const touch=width!==1280;context=await browser.newContext({viewport:{width,height:width===820?1180:800},isMobile:touch,hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'allow'})
   const page=await context.newPage();page.setDefaultTimeout(45000);const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(url);await ready(page)
   const wallpaper=await page.evaluate(()=>document.body.style.backgroundImage)
   await theme(page,chosen)
-  assert.equal(await page.evaluate(()=>document.body.style.backgroundImage),wallpaper);assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'),chosen==='Glassmorphism Dark'?'#20364d':chosen==='Glassmorphism Light'?'#edf5fb':'#fff3e5')
+  assert.equal(await page.evaluate(()=>document.body.style.backgroundImage),wallpaper);assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'),chrome)
   await create(page,page,'Folder','Glass folder')
   if(chosen==='Bubble Glass'){
    const icon=btn(page,'Glass folder — Folder').locator('.fileicon')
@@ -112,11 +112,11 @@ try{
   await openTile(page,'Glass folder — Folder',touch);let win=await named(page,'Glass folder')
   if(width===820||width===1280){const b=btn(win,'Maximize / restore window');if(width===820)await b.click()}
   const glass=await windowGlass(win),supports=await page.evaluate(()=>CSS.supports('backdrop-filter','blur(1px)'))
-  if(chosen!=='Bubble Glass'&&supports&&(!touch||width<=650)){assert.equal(glass.blur,touch?'blur(10px)':'blur(20px)');assert.equal(glass.content,'""')}
+  if(glassTheme&&supports&&(!touch||width<=650)){assert.equal(glass.blur,touch?'blur(10px)':'blur(20px)');assert.equal(glass.content,'""')}
   else assert.equal(glass.blur,'none')
   // Bound contrast against both worst-case wallpaper colors, not just a
   // pleasing default image. The actual computed tint/foreground are used.
-  const bleed=chosen!=='Bubble Glass'?await wallpaperBleed(page,win):null
+  const bleed=glassTheme?await wallpaperBleed(page,win):null
   const title=win.locator(':scope>header>strong'),titleDark=await contrast(title),titleLight=await contrast(title,[255,255,255,255])
   assert.ok(titleDark.text>=4.5&&titleLight.text>=4.5,JSON.stringify({titleDark,titleLight,glass}))
   const footer=win.locator('.finder-window>footer'),statusDark=await contrast(footer),statusLight=await contrast(footer,[255,255,255,255]);assert.ok(statusDark.text>=4.5&&statusLight.text>=4.5)
@@ -141,16 +141,16 @@ try{
   const note=win.locator('.notes-reader-body'),n=await contrast(note);assert.ok(n.text>=4.5,JSON.stringify(n));if(width===390||width===1280)await shot(page,chosen.replace(' ','-')+'-notes-reader-'+width)
   // Required fallback for users who request less transparency/high contrast.
   await page.emulateMedia({contrast:'more'});assert.ok(await page.evaluate(()=>matchMedia('(prefers-contrast: more)').matches))
-  const reduced=await windowGlass(win);if(chosen!=='Bubble Glass')assert.equal(reduced.op,'none');assert.equal(reduced.blur,'none');assert.equal(reduced.bg,chosen==='Glassmorphism Dark'?'rgb(32, 54, 77)':chosen==='Glassmorphism Light'?'rgb(237, 245, 251)':'rgb(255, 244, 232)')
+  const reduced=await windowGlass(win);if(glassTheme)assert.equal(reduced.op,'none');if(chosen==='Sepia')assert.ok(reduced.op==='none'||reduced.content==='none');assert.equal(reduced.blur,'none');if(chosen==='Sepia'){const readable=await contrast(note);assert.ok(readable.text>=4.5,JSON.stringify(readable))}else assert.equal(reduced.bg,chosen==='Glassmorphism Dark'?'rgb(32, 54, 77)':chosen==='Glassmorphism Light'?'rgb(237, 245, 251)':'rgb(255, 244, 232)')
   await page.emulateMedia({contrast:'no-preference'})
   const cdp=await context.newCDPSession(page);await cdp.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-transparency',value:'reduce'}]})
   const transparencySupported=await page.evaluate(()=>matchMedia('(prefers-reduced-transparency: reduce)').matches)
-  if(transparencySupported){const v=await windowGlass(win);if(chosen!=='Bubble Glass')assert.equal(v.op,'none');assert.equal(v.bg,chosen==='Glassmorphism Dark'?'rgb(32, 54, 77)':chosen==='Glassmorphism Light'?'rgb(237, 245, 251)':'rgb(255, 244, 232)')}
+  if(transparencySupported){const v=await windowGlass(win);if(glassTheme)assert.equal(v.op,'none');if(chosen==='Sepia')assert.ok(v.op==='none'||v.content==='none');if(chosen==='Sepia'){assert.equal(v.blur,'none');const readable=await contrast(note);assert.ok(readable.text>=4.5,JSON.stringify(readable))}else assert.equal(v.bg,chosen==='Glassmorphism Dark'?'rgb(32, 54, 77)':chosen==='Glassmorphism Light'?'rgb(237, 245, 251)':'rgb(255, 244, 232)')}
   await cdp.send('Emulation.setEmulatedMedia',{features:[]})
-  await page.emulateMedia({forcedColors:'active'});const forced=await windowGlass(win);if(chosen!=='Bubble Glass')assert.equal(forced.op,'none');assert.equal(forced.blur,'none');await page.emulateMedia({forcedColors:'none'})
+  await page.emulateMedia({forcedColors:'active'});const forced=await windowGlass(win);if(glassTheme)assert.equal(forced.op,'none');if(chosen==='Sepia')assert.ok(forced.op==='none'||forced.content==='none');assert.equal(forced.blur,'none');await page.emulateMedia({forcedColors:'none'})
   await close(win);win=await named(page,'Glass folder');await close(win)
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
-  await page.reload();await ready(page);assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),chosen);assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'),chosen==='Glassmorphism Dark'?'#20364d':chosen==='Glassmorphism Light'?'#edf5fb':'#fff3e5')
+  await page.reload();await ready(page);assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),chosen);assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'),chrome)
   await theme(page,'System');assert.equal(await page.evaluate(()=>document.body.style.backgroundImage),wallpaper);assert.deepEqual(errors,[])
   console.log('GLASS_THEME_NATIVE '+JSON.stringify({chosen,width,touch,glass,bleed,titleDark:titleDark.text,titleLight:titleLight.text,statusDark:statusDark.text,fieldText:f.text,fieldBoundary:f.boundary,searchBoundary:border.boundary,primary:primary.text,front:frontContrast.text,back:backContrast.text,notes:n.text,contrastMore:true,reducedTransparency:transparencySupported,forcedColors:true,wallpaperPreserved:true,restored:true}))
   await context.close();context=undefined

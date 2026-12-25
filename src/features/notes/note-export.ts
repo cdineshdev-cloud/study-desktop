@@ -1,3 +1,4 @@
+import {NOTES_BOOK_EXPORT_STYLE} from './notes-book-style'
 /** User-triggered local document export. No remote resources, scripts or new
  * persistence; the saved note remains the input. */
 import {CONCEPT_EXPORT_STYLE} from '../concepts/concept-collection-export'
@@ -9,7 +10,8 @@ import {PNG_MARKER_SIZE,visiblePngMarker,visiblePngInk,preservesVisualImagePixel
 import {LINKED_FLOWCHART_SELECTOR,savedFlowchart,renderLinkedFlowchart} from '../flowcharts/linked-flowchart'
 import {diagramPalette} from '../flowcharts/diagram-theme'
 import {showPaperTitle} from '../sticky/sticky-text'
-import {stickyExportAppearance} from '../../shared/sticky-visual-export'
+import {stickyExportAppearance,STICKY_VISUAL_EXPORT_STYLE,visibleStickyCardInk} from '../../shared/sticky-visual-export'
+import {FLOWCHART_VISUAL_EXPORT_STYLE} from '../flowcharts/flowchart-visual-export-style'
 import {applyReadingNoteTheme,noteExportPaper,visibleReadingNoteInk,type ReadingNoteTheme} from './note-export-theme'
 import {safePdfLinkUrl,MAX_PDF_LINKS_PER_PAGE,type VisualPdfLink} from '../../shared/pdf-note-links'
 import {preflightLocalExportImages,assertDecodedExportImage} from './export-image-limits'
@@ -103,7 +105,7 @@ article.note-export-themed input[type=checkbox]{accent-color:var(--note-accent)}
  .linked-paper{break-inside:auto}
  body{print-color-adjust:exact;-webkit-print-color-adjust:exact}
 }
-`+TERM_VISUAL_EXPORT_STYLE
+`+TERM_VISUAL_EXPORT_STYLE+NOTES_BOOK_EXPORT_STYLE+STICKY_VISUAL_EXPORT_STYLE+FLOWCHART_VISUAL_EXPORT_STYLE
 const CSS_PROPS=['color','background-color','font-size','font-weight','font-style','text-decoration','text-align','margin-left','font-family','white-space'] as const
 const safeFile=(name:string,ext:string)=>(name.trim().replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g,'_').slice(0,120)||'Note')+'.'+ext
 function bounded<T>(p:Promise<T>,message:string,ms=15000){let alarm:ReturnType<typeof setTimeout>;return Promise.race([p,new Promise<never>((_,reject)=>{alarm=setTimeout(()=>reject(Error(message)),ms)})]).finally(()=>clearTimeout(alarm!))}
@@ -146,7 +148,7 @@ export async function prepareNoteExport(entry:Entry,linked:readonly Entry[]=[],s
    if(row&&diagram){
     if(++images>MAX_IMAGES||(total+=new TextEncoder().encode(diagram.svg).length)>MAX_IMAGE_BYTES)throw Error('Too many or too-large images for visual export. Export a workspace backup instead.')
     const image=document.createElement('img');image.alt=title(row)+' diagram';image.dataset.exportSource='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(diagram.svg);image.style.width='100%';image.style.height='auto'
-    const label=document.createElement('figcaption');label.textContent=readingTheme?title(row):'Linked flowchart: '+title(row);figure.replaceChildren(image,label)
+    const label=document.createElement('figcaption');label.textContent=readingTheme?title(row):'Linked flowchart: '+title(row);figure.replaceChildren(image,label);if(readingTheme&&entry.type==='note')figure.classList.add('note-export-diagram')
    }else{nonVisual++;figure.replaceChildren(makeLabel(row?'Linked flowchart preview unavailable: '+title(row):'Linked flowchart unavailable.'))}
    for(const attr of Array.from(figure.attributes))if(attr.name.startsWith('data-'))figure.removeAttribute(attr.name)
    continue
@@ -221,6 +223,7 @@ export async function printNotePdf(entry:Entry,stillCurrent=()=>true,linked:read
  * foreignObject. Only the already isolated, sanitized, self-contained article
  * is passed in. A fallback must prove visible heading and local image pixels. */
 function hasHeadingInk(data:Uint8ClampedArray,article:HTMLElement){
+ if(article.classList.contains('sticky-export')&&!article.querySelector('.sticky-export-header'))return visibleStickyCardInk(data,article)
  return article.classList.contains('note-export-themed')?visibleReadingNoteInk(data,noteExportPaper(article),article.style.getPropertyValue('--note-ink')):visiblePngInk(data)
 }
 function verifyVisualImagePixels(article:HTMLElement,result:HTMLCanvasElement,offsetY=0,scale=1){

@@ -46,7 +46,7 @@ try{
   },rows)
   await context.setOffline(true);assert.ok((await page.reload()).fromServiceWorker());const desktop=page.locator('#desktop'),tile=btn(desktop,'Synthetic PDF fixture.notes — Notes File');if(touch)await tile.tap();else await tile.dblclick()
   const win=page.locator('.window.active:not([hidden])[data-entry-id="notes"]'),card=btn(win,'Open note தமிழ் Study');await card.waitFor();if(touch)await card.tap();else await card.click()
-  await btn(win,'Export').waitFor()
+  await btn(win,'Save as PDF').waitFor()
   // Print remains a separate route; this gate never intercepts or invokes it.
   const click=(scope,label)=>btn(scope,label).click()
   async function download(label,path,collection=false){const ev=page.waitForEvent('download',{timeout:60000});await chooseNotesExport(page,win,collection?(label==='Export individual PDF ZIP'?'individual':'book'):'note','pdf');const d=await ev;await d.saveAs(path);console.log('DOWNLOAD '+JSON.stringify({path,name:d.suggestedFilename(),bytes:(await stat(path)).size}))}
@@ -57,7 +57,7 @@ try{
   const zipPath=join(out,device+'-fallback-individual.zip');await download('Export individual PDF ZIP',zipPath,true)
   const zip=await readFile(zipPath),end=zip.length-22;assert.equal(zip.readUInt32LE(end),0x06054b50);assert.equal(zip.readUInt16LE(end+10),2);let central=zip.readUInt32LE(end+16)
   for(let i=0;i<2;i++){assert.equal(zip.readUInt32LE(central),0x02014b50);const n=zip.readUInt16LE(central+28),local=zip.readUInt32LE(central+42),name=new TextDecoder('utf-8',{fatal:true}).decode(zip.subarray(central+46,central+46+n)),ln=zip.readUInt16LE(local+26),len=zip.readUInt32LE(local+18);assert.equal(zip.readUInt32LE(local),0x04034b50);assert.equal(zip.readUInt16LE(local+8),0);assert.equal(n,ln);assert.equal(name,i===0?'தமிழ் Study.pdf':'Second note.pdf');const memberPath=join(out,device+'-zip-'+i+'.pdf');await writeFile(memberPath,zip.subarray(local+30+n,local+30+n+len))
-   if(i===0)await auditPdf(memberPath,false);else{const member=await PDFDocument.load(await readFile(memberPath));assert.equal(member.getPageCount(),1);assert.equal(member.context.enumerateIndirectObjects().filter(([,o])=>o instanceof PDFRawStream&&o.dict.get(PDFName.of('Subtype'))?.toString()==='/Image').length,0);assert.equal(normalize(run('pdftotext',['-enc','UTF-8',memberPath,'-'])),'Second note Second saved note content exact');run('pdftoppm',['-f','1','-l','1','-r','90','-png',memberPath,memberPath+'-render'])}central+=46+n
+   if(i===0)await auditPdf(memberPath,false);else{const member=await PDFDocument.load(await readFile(memberPath));assert.equal(member.getPageCount(),1);assert.equal(member.context.enumerateIndirectObjects().filter(([,o])=>o instanceof PDFRawStream&&o.dict.get(PDFName.of('Subtype'))?.toString()==='/Image').length,0);assert.equal(normalize(run('pdftotext',['-enc','UTF-8',memberPath,'-'])),'SINGLE NOTE Second note Second saved note content exact');run('pdftoppm',['-f','1','-l','1','-r','90','-png',memberPath,memberPath+'-render'])}central+=46+n
   }assert.equal(central,end)
   await win.getByText('Individual selectable PDF ZIP prepared. '+warning,{exact:true}).waitFor();console.log('ZIP_FALLBACK_WARNING_VISIBLE')
   assert.deepEqual(offOrigin,[]);assert.deepEqual(errors,[])
