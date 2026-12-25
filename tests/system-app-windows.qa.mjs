@@ -46,7 +46,7 @@ try{
  await build({stdin:{contents:"export * from './src/storage/store';export const startApp=()=>import('./src/app/main')",resolveDir:checkout,loader:'tsx',sourcefile:'system-window.qa.ts'},platform:'node',format:'esm',bundle:true,outfile:target,logLevel:'error'})
  m=await import(pathToFileURL(target).href);await m.startApp()
  const launcher=await until(()=>document.querySelector('#desktop .desktop-system-shortcuts'),'system apps')
- const names=['Trash','Settings','Shortcuts','Flowchart Documentation','Favourites']
+ const names=['Trash','Settings','Shortcuts','Flowchart Documentation','Favourites','Pod']
  assert.deepEqual([...launcher.querySelectorAll('button')].map(b=>b.getAttribute('aria-label')),names)
  for(const name of names)assert.equal(shortcut(name).querySelector('svg[data-system-art]')?.getAttribute('data-system-art'),name,'Distinct original system artwork')
  assert.equal(await m.db.entries.count(),0);const positionsBefore=await m.db.positions.count()
@@ -67,7 +67,7 @@ try{
  }
  if(phone&&document.querySelector('#dock[hidden]'))click(document.querySelector('#dock-trigger'))
  const dock=await until(()=>document.querySelector('#dock:not([hidden])'),'open windows Dock')
- assert.equal(dock.querySelectorAll('.dock-window').length,5)
+ assert.equal(dock.querySelectorAll('.dock-window').length,6)
  assert.deepEqual([...dock.querySelectorAll('svg[data-system-art]')].map(s=>s.getAttribute('data-system-art')),names)
  const gradientIds=[...document.querySelectorAll('svg[data-system-art] defs [id]')].map(s=>s.id)
  assert.equal(new Set(gradientIds).size,gradientIds.length,'Desktop/Dock gradient IDs must not collide')
@@ -137,5 +137,5 @@ try{
  await until(()=>trashWin.textContent.includes('No items in Trash.'),'empty state');assert.equal(empty.disabled,true)
  console.log('PASS Empty Trash confirmation, cancel, stale/live rejection, transaction rollback, nested purge, live files unchanged')
 
- console.log('PASS five distinct real system windows, no duplicates, Dock, minimize, close, no persistent synthetic entries/positions at '+width+'px')
+ console.log('PASS six distinct real system windows, no duplicates, Dock, minimize, close, no persistent synthetic entries/positions at '+width+'px')
 }finally{m?.db.close();dom.window.close();await rm(dir,{recursive:true,force:true})}

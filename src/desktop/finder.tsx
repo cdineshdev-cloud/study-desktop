@@ -17,7 +17,7 @@ import {displayFileName,displayPath,collectionInputName,displayKindName} from '.
 import {fileNameParts,FileNameParts} from './file-name-label'
 import {type Entry,type Kind,type StudyChange,names,isCollection,collectionExtensions,nameTaken,items,prefs,get,kids,chain,path,tree,topIds,trashed,transfer,validParent,fresh,norm,title,uniqueName,put,setPrefs,toast,changed,match} from '../storage/store'
 
-export type FinderProps={id:string,onOpen:(id:string)=>void,onOpenTab?:(id:string)=>void,folderTabPanel?:string,onBack?:()=>void,onForward?:()=>void,canBack?:boolean,canForward?:boolean,onNavigate:(id:string)=>void,desktop?:boolean,onTrash?:()=>void,onFavourites?:()=>void,onSettings?:()=>void,onShortcuts?:()=>void,onFlowDocumentation?:()=>void,onAppearance?:()=>void,onSoftwareUpdate?:()=>void,onThemes?:()=>void,onWallpapers?:()=>void,onBackup?:()=>void,onSpotlight?:()=>void}
+export type FinderProps={id:string,onOpen:(id:string)=>void,onOpenTab?:(id:string)=>void,folderTabPanel?:string,onBack?:()=>void,onForward?:()=>void,canBack?:boolean,canForward?:boolean,onNavigate:(id:string)=>void,desktop?:boolean,onTrash?:()=>void,onFavourites?:()=>void,onPod?:()=>void,onSettings?:()=>void,onShortcuts?:()=>void,onFlowDocumentation?:()=>void,onAppearance?:()=>void,onSoftwareUpdate?:()=>void,onThemes?:()=>void,onWallpapers?:()=>void,onBackup?:()=>void,onSpotlight?:()=>void}
 type Action={label:string,run?:()=>unknown,submenu?:Action[],icon?:React.ReactNode,disabled?:boolean,danger?:boolean,group?:string}
 let dragged:string[]=[]
 let dragCancelled=false
@@ -122,7 +122,7 @@ function DesktopCreationHint({empty}:{empty:boolean}){
  },[])
  return <p id="desktop-creation-help" className={empty?'desktop-creation-hint':'sr-only'}>{touch?'Touch and hold the desktop to create files or search.':<>Right-click the desktop to create files or search.<span>Keyboard: Shift+F10 for actions; Ctrl or Command+K to search; Ctrl or Command+Shift+N for a folder.</span></>}</p>
 }
-function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,canForward,onNavigate,desktop=false,onTrash,onFavourites,onSettings,onShortcuts,onFlowDocumentation,onAppearance,onSoftwareUpdate,onThemes,onWallpapers,onBackup,onSpotlight}:FinderProps){
+function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,canForward,onNavigate,desktop=false,onTrash,onFavourites,onPod,onSettings,onShortcuts,onFlowDocumentation,onAppearance,onSoftwareUpdate,onThemes,onWallpapers,onBackup,onSpotlight}:FinderProps){
  const installAvailability=useInstallAvailability()
  const groupLaunchers={onOpen,systems:{Settings:onSettings,Trash:onTrash,Shortcuts:onShortcuts,'Flowchart Documentation':onFlowDocumentation,Favourites:onFavourites}}
  const [rev,setRev]=useState(0),[,setClipboardRev]=useState(0)
@@ -677,12 +677,13 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
    <footer>{searching?'Searching…':filtered.length+' '+(filtered.length===1?'item':'items')}{ids.length>0?' · '+ids.length+' selected':''}</footer>
   </>}
   {touchGhost&&createPortal(<div ref={ghostRef} className="desktop-icon-drag-ghost" aria-hidden style={{transform:'translate3d('+touchGhost.x+'px,'+touchGhost.y+'px,0)'}}><Icon x={touchGhost.entry}/><span>{displayFileName(touchGhost.entry)}</span></div>,document.body)}
-  {desktop&&(onTrash||onSettings||onShortcuts||onFlowDocumentation||onFavourites)&&<div className="desktop-system-shortcuts" role="group" aria-label="System applications">
+  {desktop&&(onTrash||onSettings||onShortcuts||onFlowDocumentation||onFavourites||onPod)&&<div className="desktop-system-shortcuts" role="group" aria-label="System applications">
    {onTrash&&<button className="desktop-trash-shortcut" type="button" aria-label="Trash" title="Open Trash" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onTrash()}}><span className="desktop-trash-art" aria-hidden="true"><SystemAppIcon kind="Trash"/></span><span>Trash</span></button>}
    {onSettings&&<button className="desktop-settings-shortcut" type="button" aria-label="Settings" title="Open Settings" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onSettings()}}><span className="desktop-settings-art" aria-hidden="true"><SystemAppIcon kind="Settings"/></span><span>Settings</span></button>}
    {onShortcuts&&<button className="desktop-shortcuts-shortcut" type="button" aria-label="Shortcuts" title="Open Shortcuts" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onShortcuts()}}><span className="desktop-shortcuts-art" aria-hidden="true"><SystemAppIcon kind="Shortcuts"/></span><span>Shortcuts</span></button>}
    {onFlowDocumentation&&<button className="desktop-flowchart-documentation-shortcut" type="button" aria-label="Flowchart Documentation" title="Open Flowchart Documentation" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onFlowDocumentation()}}><span className="desktop-flowchart-documentation-art" aria-hidden="true"><SystemAppIcon kind="Flowchart Documentation"/></span><span className="desktop-flowchart-shortcut-label">Flowchart<br/>Docs</span></button>}
    {onFavourites&&<button className="desktop-favourites-shortcut" type="button" aria-label="Favourites" title="Open Favourites" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onFavourites()}}><span className="desktop-favourites-art" aria-hidden="true"><SystemAppIcon kind="Favourites"/></span><span>Favourites</span></button>}
+   {onPod&&<button className="desktop-pod-shortcut" type="button" aria-label="Pod" title="Open Pod" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onPod()}}><span className="desktop-pod-art" aria-hidden="true"><SystemAppIcon kind="Pod"/></span><span>Pod</span></button>}
   </div>}
   {menuUI}
  </div>

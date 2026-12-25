@@ -13,7 +13,7 @@ assert.equal(manifest.git.deploymentEnabled.main,true)
 assert.equal(manifest.git.deploymentEnabled['*'],false)
 console.log('PASS wildcard and service-worker configured header contract')
 const csp=index.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/)?.[1]
-assert.ok(csp);assert.match(csp,/connect-src 'self' https:\/\/api\.dictionaryapi\.dev https:\/\/en\.wiktionary\.org;/);assert.match(csp,/default-src 'self'/);assert.match(csp,/script-src 'self' 'wasm-unsafe-eval'/);assert.match(csp,/frame-src https:\/\/www.youtube-nocookie.com/);assert.match(csp,/object-src 'none'/);assert.doesNotMatch(csp,/frame-ancestors/)
+assert.ok(csp);assert.match(csp,/connect-src 'self' https:\/\/api\.dictionaryapi\.dev https:\/\/en\.wiktionary\.org;/);assert.match(csp,/default-src 'self'/);assert.match(csp,/script-src 'self' 'wasm-unsafe-eval'/);assert.match(csp,/frame-src https:\/\/www\.youtube-nocookie\.com https:\/\/dc-podcast-streaming-app\.vercel\.app;/);assert.match(csp,/object-src 'none'/);assert.doesNotMatch(csp,/frame-ancestors/)
 console.log('PASS embedded CSP keeps narrow dictionary origins, frame-ancestors exclusively HTTP')
 const server=createServer((req,res)=>{const leaf=req.url==='/sw.js'?'sw.js':'index.html';res.writeHead(200,{'Content-Type':leaf==='sw.js'?'application/javascript':'text/html; charset=utf-8',...vercelFixtureHeaders(leaf)});res.end(leaf==='sw.js'?'/* synthetic worker */':index)})
 await new Promise((ok,bad)=>server.listen(0,'127.0.0.1',ok).once('error',bad))

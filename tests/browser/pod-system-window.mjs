@@ -1,0 +1,54 @@
+/** Actual cross-origin native window lifecycle, completely synthetic frame. */
+import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
+import {resolve,join,extname} from 'node:path'
+import {createRequire} from 'node:module'
+import {openDesktopActions} from '../desktop-actions-helper.mjs'
+const require=createRequire(import.meta.url),{chromium}=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
+const dist=resolve(process.argv[2]||'dist'),parent='https://project-8bwkj.vercel.app',pod='https://dc-podcast-streaming-app.vercel.app',pages='https://cdineshdev-cloud.github.io',path='/embed/study-desktop'
+const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.wasm':'application/wasm','.woff2':'font/woff2','.json':'application/json'}
+const child=`<!doctype html><html><body><button id="play">Play synthetic fixture</button><script>
+window.hellos=0;window.token=Math.random();window.allowReady=false;window.emit=()=>parent.postMessage({type:'study-desktop-pod-ready',v:1},${JSON.stringify(parent)});
+window.addEventListener('message',e=>{if(e.origin!==${JSON.stringify(parent)}||e.source!==parent)return;if(JSON.stringify(e.data)===JSON.stringify({type:'study-desktop-pod-hello',v:1})){hellos++;if(allowReady)emit()}});
+document.getElementById('play').onclick=()=>{window.played=true;parent.postMessage({type:'study-desktop-pod-state',v:1,playing:true,loading:false,failed:false,hasTrack:true,title:'Synthetic fixture',canPrevious:false,canNext:false,canSeek:true,elapsedSeconds:0,durationSeconds:20},${JSON.stringify(parent)})}
+</script></body></html>`
+let requests=0
+async function routes(context,host){await context.route('**/*',async route=>{const u=new URL(route.request().url());if(u.origin===host){let leaf=decodeURIComponent(u.pathname);if(host===pages)leaf=leaf.replace(/^\/study-desktop\/?/,'/');leaf=leaf.slice(1)||'index.html';if(leaf.includes('..'))return route.abort();try{return await route.fulfill({body:await readFile(join(dist,leaf)),contentType:mime[extname(leaf)]||'application/octet-stream'})}catch{return route.fulfill({status:404,body:'not found'})}}if(u.origin===pod&&u.pathname===path){requests++;return route.fulfill({contentType:'text/html',body:child})}return route.abort()})}
+const snapshot=page=>page.evaluate(async()=>{const pointer=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null'),db=await new Promise((ok,bad)=>{const q=indexedDB.open(pointer?.active.name||'study-desktop');q.onsuccess=()=>ok(q.result);q.onerror=()=>bad(q.error)});try{return await Promise.all(['entries','positions','assets'].map(name=>new Promise((ok,bad)=>{const q=db.transaction(name,'readonly').objectStore(name).getAll();q.onsuccess=()=>ok(q.result);q.onerror=()=>bad(q.error)})))}finally{db.close()}})
+const browser=await chromium.launch({headless:true})
+try{
+ for(const width of [320,390,1280]){
+  const touch=width<500,ctx=await browser.newContext({viewport:{width,height:780},hasTouch:touch,isMobile:touch,serviceWorkers:'block'});await routes(ctx,parent)
+  const page=await ctx.newPage();try{await page.goto(parent+'/');const desktop=page.locator('#desktop .finder-desktop[role="region"]');await desktop.waitFor();const initial=await snapshot(page),before=requests
+  if(width===1280){
+   // Preserve the existing v1 device-local App Groups contract. Pod is an
+   // independent system window, not a new shortcut member that old releases
+   // could reject when rolling back.
+   await openDesktopActions(page);await page.getByRole('menuitem',{name:'Create App Group',exact:true}).click()
+   const create=page.getByRole('dialog',{name:'Create App Group',exact:true});await create.waitFor();assert.equal(await create.getByRole('checkbox',{name:'Pod',exact:true}).count(),0)
+   await create.getByRole('textbox',{name:'App Group name'}).fill('Existing v1 shortcut fixture');await create.getByRole('checkbox',{name:'Settings',exact:true}).check();await create.getByRole('button',{name:'Create App Group',exact:true}).click();await create.waitFor({state:'hidden'})
+   const group=desktop.getByRole('button',{name:'Open App Group Existing v1 shortcut fixture'});await group.waitFor();await group.click();const popup=page.getByRole('dialog',{name:'App Groups',exact:true});await popup.waitFor();await popup.getByRole('button',{name:'Open Settings',exact:true}).waitFor();assert.equal(await popup.getByRole('button',{name:'Open Pod',exact:true}).count(),0);await popup.getByRole('button',{name:'Close dialog',exact:true}).click();await popup.waitFor({state:'hidden'})
+   const groupData=await page.evaluate(()=>JSON.parse(localStorage.getItem('study.desktop.app-groups.v1:study-desktop')));assert.equal(groupData.version,1);assert.deepEqual(groupData.groups.map(g=>g.shortcuts),[['system:Settings']]);assert.deepEqual(await snapshot(page),initial);assert.equal(requests,before);console.log('PASS existing App Groups v1 unchanged; Pod not in groups')
+  }
+  const icon=desktop.getByRole('button',{name:'Pod',exact:true}),box=await icon.boundingBox();assert.ok(box.width>=44&&box.height>=44&&box.x>=0&&box.x+box.width<=width)
+  const activate=l=>touch?l.tap():l.click()
+  assert.equal(requests,before);await activate(icon)
+  const win=page.locator('[data-system-window="Pod"]'),iframe=win.locator('iframe'),shell=win.locator('.pod-system-window');await iframe.waitFor({state:'attached'})
+  assert.equal(await iframe.getAttribute('src'),pod+path);assert.equal(await iframe.getAttribute('sandbox'),'allow-scripts allow-same-origin');assert.equal(await iframe.getAttribute('referrerpolicy'),'no-referrer')
+  const frame=await (await iframe.elementHandle()).contentFrame();await frame.waitForFunction(()=>hellos>0)
+  await page.evaluate(origin=>{const f=document.querySelector('iframe');window.dispatchEvent(new MessageEvent('message',{origin:'https://wrong.example',source:f.contentWindow,data:{type:'study-desktop-pod-ready',v:1}}));window.dispatchEvent(new MessageEvent('message',{origin,source:window,data:{type:'study-desktop-pod-ready',v:1}}))},pod)
+  await frame.evaluate(()=>{parent.postMessage({type:'study-desktop-pod-ready',v:2},'https://project-8bwkj.vercel.app');parent.postMessage({type:'study-desktop-pod-ready',v:1,url:'https://evil.example'},'https://project-8bwkj.vercel.app')})
+  await page.waitForTimeout(200);assert.equal(await shell.getAttribute('data-connected'),'false')
+  await frame.evaluate(()=>{window.allowReady=true});await shell.locator('iframe').waitFor({state:'visible'});assert.equal(await shell.getAttribute('data-connected'),'true');assert.equal(requests,before+1)
+  const identity=await frame.evaluate(()=>token);await frame.getByRole('button',{name:'Play synthetic fixture'}).click();assert.equal(await frame.evaluate(()=>played),true)
+  const header=win.locator(':scope > header');await activate(header.getByRole('button',{name:'Minimize window',exact:true}).filter({visible:true}));await win.waitFor({state:'hidden'});assert.equal(await iframe.count(),1)
+  await activate(icon);await win.waitFor({state:'visible'});assert.equal(await page.locator('[data-system-window="Pod"]').count(),1);assert.equal(await frame.evaluate(()=>token),identity);assert.equal(requests,before+1)
+  assert.doesNotMatch(await page.locator('.island-pill').getAttribute('aria-label')||'',/Pod/i)
+  await activate(header.getByRole('button',{name:'Close window',exact:true}).filter({visible:true}));await win.waitFor({state:'detached'});assert.equal(await iframe.count(),0);assert.deepEqual(await snapshot(page),initial)
+  await activate(icon);await iframe.waitFor({state:'attached'});assert.equal(requests,before+2);const newFrame=await(await iframe.elementHandle()).contentFrame();await newFrame.waitForFunction(()=>hellos>0);assert.notEqual(await newFrame.evaluate(()=>token),identity)
+  await ctx.setOffline(true);await win.getByText('Pod requires an internet connection.').waitFor();assert.equal(await iframe.count(),0);assert.equal(await win.getByRole('link',{name:'Open Pod separately'}).getAttribute('href'),pod+'/')
+  console.log('PASS native Pod system window',width,'lazy exact frame, invalid readiness refused, same frame minimized, cleanup, DB unchanged')
+  }finally{await ctx.close()}
+ }
+ const before=requests,ctx=await browser.newContext({viewport:{width:1280,height:780},serviceWorkers:'block'});await routes(ctx,pages);const page=await ctx.newPage();await page.goto(pages+'/study-desktop/');await page.locator('#desktop').getByRole('button',{name:'Pod',exact:true}).click();const win=page.locator('[data-system-window="Pod"]');await win.getByText('Pod in Study Desktop is available on the primary Study Desktop site only.').waitFor();assert.equal(await win.locator('iframe').count(),0);assert.equal(requests,before);assert.equal(await win.getByRole('link',{name:'Open Pod separately'}).getAttribute('href'),pod+'/');await ctx.close();console.log('PASS Pages fallback no frame/network')
+}finally{await browser.close()}
