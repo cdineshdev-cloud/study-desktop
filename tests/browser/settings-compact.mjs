@@ -44,11 +44,11 @@ try{
   assert.equal(await win.getAttribute('aria-label'),'Settings')
   assert.ok(await win.evaluate(el=>el.classList.contains('active')))
   const grid=win.locator('.system-settings-grid'),tiles=await grid.locator('button').all()
-  assert.equal(tiles.length,6)
+  assert.equal(tiles.length,7)
   const tileBoxes=await Promise.all(tiles.map(bounds)),gridBounds=await bounds(grid),rows=[...new Set(tileBoxes.map(t=>Math.round(t.y)))]
   assert.ok(tileBoxes.every(t=>t.width>=44&&t.height>=44),'Minimum touch targets')
   if(!baseline){
-   assert.equal(rows.length,2);assert.equal(tileBoxes.filter(t=>Math.round(t.y)===rows[0]).length,3);assert.equal(tileBoxes.filter(t=>Math.round(t.y)===rows[1]).length,3)
+   assert.equal(rows.length,touch?3:2);assert.deepEqual(rows.map(y=>tileBoxes.filter(t=>Math.round(t.y)===y).length),touch?[3,3,1]:[4,3])
    const geometry=()=>win.locator('.system-settings').evaluate(el=>({scrollWidth:el.scrollWidth,clientWidth:el.clientWidth,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight,labels:[...el.querySelectorAll('.system-settings-label')].map(n=>({label:n.textContent,height:n.getBoundingClientRect().height,width:n.getBoundingClientRect().width}))}))
    const initial=await geometry();console.log('SETTINGS_INITIAL_GEOMETRY '+JSON.stringify({width,height,...initial}))
    assert.ok(initial.scrollWidth<=initial.clientWidth&&initial.scrollHeight<=initial.clientHeight,'Settings initial grid should fit without scrolling at target sizes')

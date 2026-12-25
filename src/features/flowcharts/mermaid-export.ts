@@ -15,7 +15,7 @@ function visibleDiagram(canvas:HTMLCanvasElement){
  }finally{sample.width=sample.height=0}
 }
 export async function rasterizeDiagramPng(raw:RawDiagram,stillCurrent:()=>boolean=()=>true,paper?:string,targetWidth=0){
- const diagram=sanitizeDiagram(raw),scale=Math.max(1,Number.isFinite(targetWidth)?Math.min(1408,targetWidth)/diagram.width:1),{width,height}=pngDimensions(diagram.width*scale,diagram.height*scale),canvas=document.createElement('canvas');canvas.width=width;canvas.height=height
+ const diagram=sanitizeDiagram(raw),scale=Math.max(1,Number.isFinite(targetWidth)?Math.min(2112,targetWidth)/diagram.width:1),{width,height}=pngDimensions(diagram.width*scale,diagram.height*scale),canvas=document.createElement('canvas');canvas.width=width;canvas.height=height
  const context=canvas.getContext('2d');if(!context)throw Error('PNG export is not available in this browser.')
  const svg=new Blob([diagram.svg],{type:'image/svg+xml;charset=utf-8'}),url=URL.createObjectURL(svg)
  try{

@@ -53,15 +53,15 @@ try{
     result.push({label,bytes:bytes.length,pages:doc.getPageCount(),text,images,warning:true})
    }else{assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');const image=await page.evaluate(async s=>{const bm=await createImageBitmap(new Blob([Uint8Array.from(atob(s),c=>c.charCodeAt(0))],{type:'image/png'})),cv=new OffscreenCanvas(bm.width,bm.height),g=cv.getContext('2d');g.drawImage(bm,0,0);const p=g.getImageData(0,0,cv.width,cv.height).data;let n=0;for(let i=4;i<p.length;i+=4)if(Math.max(Math.abs(p[i]-p[0]),Math.abs(p[i+1]-p[1]),Math.abs(p[i+2]-p[2]))>20)n++
     const proof=window.__diagramProof;if(!proof||!proof.width||!proof.height)throw Error('No validated diagram source layout for independent PNG proof.')
-    const ref=new Image();ref.src=proof.source;await ref.decode();const sample=64,a=new OffscreenCanvas(sample,sample),b=new OffscreenCanvas(sample,sample),ar=a.getContext('2d'),br=b.getContext('2d');ar.drawImage(ref,0,0,sample,sample);br.drawImage(bm,proof.x,proof.y,proof.width,proof.height,0,0,sample,sample)
+    const ref=new Image();ref.src=proof.source;await ref.decode();const sample=64,a=new OffscreenCanvas(sample,sample),b=new OffscreenCanvas(sample,sample),ar=a.getContext('2d'),br=b.getContext('2d');const scale=bm.width/800;const target=new OffscreenCanvas(Math.max(1,Math.round(proof.width*scale)),Math.max(1,Math.round(proof.height*scale)));target.getContext('2d').drawImage(ref,0,0,target.width,target.height);ar.drawImage(target,0,0,sample,sample);br.drawImage(bm,proof.x*scale,proof.y*scale,proof.width*scale,proof.height*scale,0,0,sample,sample);target.width=target.height=0
     const expected=ar.getImageData(0,0,sample,sample).data,actual=br.getImageData(0,0,sample,sample).data,paper=[expected[0],expected[1],expected[2]];let foreground=0,matched=0
     for(let i=0;i<expected.length;i+=4){if(expected[i+3]<240)continue;const divergence=Math.max(...paper.map((v,k)=>Math.abs(v-expected[i+k])));if(divergence<12)continue;foreground++;const delta=Math.max(Math.abs(expected[i]-actual[i]),Math.abs(expected[i+1]-actual[i+1]),Math.abs(expected[i+2]-actual[i+2]));if(delta<=Math.max(10,Math.min(28,divergence*.55)))matched++}
-    bm.close();return {width:cv.width,height:cv.height,varied:n,foreground,matched}},bytes.toString('base64'));assert.ok(image.varied>100&&image.foreground>=8&&image.matched/image.foreground>=.72,'Actual PNG diagram visual content missing/changed: '+JSON.stringify(image));assert.deepEqual(await page.evaluate(()=>window.__diagramWarnings),[]);result.push({label,bytes:bytes.length,image})}
+    bm.close();return {width:cv.width,height:cv.height,varied:n,foreground,matched}},bytes.toString('base64'));assert.equal(image.width,2400,'Short diagram PNG is actual 3x');assert.ok(image.varied>100&&image.foreground>=8&&image.matched/image.foreground>=.72,'Actual PNG diagram visual content missing/changed: '+JSON.stringify(image));assert.deepEqual(await page.evaluate(()=>window.__diagramWarnings),[]);result.push({label,bytes:bytes.length,image})}
   }
   const dialog=page.getByRole('dialog',{name:'Download diagram preview'})
   for(const [name,key] of [['Gantt தமிழ்','gantt'],['Sankey தமிழ்','sankey']]){
    const card=win.locator('.collection-flow-card').filter({hasText:name});await card.scrollIntoViewIfNeeded();if(!await card.locator('img.flowchart-diagram').count())await tap(btn(card,'Preview '+name));console.log('CARD',width,name);await card.locator('img.flowchart-diagram').waitFor().catch(async e=>{console.log('PREVIEW_ERROR',await page.locator('body').innerText());throw e})
-   await download(key+'-pdf',async()=>{await tap(btn(card,'Download preview '+name));await tap(btn(dialog,'Export PDF'))},true,[name],1,['gantt\n title','sankey-beta',name==='Gantt தமிழ்'?'Sankey தமிழ்':'Gantt தமிழ்'])
+   await download(key+'-pdf',async()=>{await tap(btn(card,'Download preview '+name));await tap(btn(dialog,'Export PDF'))},true,[name,'Mermaid source',key==='gantt'?sourceA.replace(/\s+/g,' '):sourceB.replace(/\s+/g,' ')],1,[name==='Gantt தமிழ்'?'sankey-beta':'dateFormat',name==='Gantt தமிழ்'?'Sankey தமிழ்':'Gantt தமிழ்'])
    await download(key+'-png',async()=>{await tap(btn(card,'Download preview '+name));await tap(btn(dialog,'Export PNG'))},false,[],0)
    if(key==='gantt'){
     assert.ok(await page.evaluate(()=>window.__primaryWithImage)>=1,'Primary foreignObject must include hydrated actual Gantt source')
@@ -73,7 +73,7 @@ try{
     }
    }
   }
-  await download('full',async()=>{await tap(btn(win,'Export'));await tap(btn(page.getByRole('dialog',{name:'Export collection'}),'Export PDF'))},true,['Gantt தமிழ்','Sankey தமிழ்'],2,['sankey-beta','dateFormat'])
+  await download('full',async()=>{await tap(btn(win,'Export'));await tap(btn(page.getByRole('dialog',{name:'Export collection'}),'Export PDF'))},true,['Gantt தமிழ்','Sankey தமிழ்','Mermaid source',sourceA.replace(/\s+/g,' '),sourceB.replace(/\s+/g,' ')],2,[])
   // Independent app-entry fault injection: mutate only a synthetic export
   // worker's valid result, never the saved source, preview, or live data.
   await page.evaluate(()=>{
@@ -99,7 +99,7 @@ try{
   await page.evaluate(()=>{window.__diagramPoison=''})
   await tap(btn(win,'Close window'));await win.waitFor({state:'detached'})
   win=await openFile('Linked fallback.notes — Notes File')
-  await download('linked',async()=>{await tap(btn(win,'Export'));await tap(btn(page.getByRole('dialog',{name:'Export collection'}),'Export PDF'))},true,['Related note தமிழ்','Saved related body தமிழ்','Gantt தமிழ்'],1,['dateFormat'])
+  await download('linked',async()=>{await tap(btn(win,'Export'));await tap(btn(page.getByRole('dialog',{name:'Export collection'}),'Export PDF'))},true,['Related note தமிழ்','Saved related body தமிழ்','Gantt தமிழ்'],1,['dateFormat','Mermaid source'])
   assert.deepEqual(await snapshot(),before);assert.deepEqual(errors,[]);assert.deepEqual(offsite,[]);console.log('FLOWCHART_PDF_FALLBACK_NATIVE '+JSON.stringify({width,theme,offline:true,result,unsafeAndMalformedRefused:true,unchanged:true}))
   await context.close()
  }

@@ -1,5 +1,5 @@
 import type {ComponentType,SVGProps} from 'react'
-import {Clock3,Info,Keyboard,Monitor,Palette,Image as ImageIcon,RotateCcw,Wifi,RefreshCw,ChevronRight} from 'lucide-react'
+import {Clock3,Info,Keyboard,Monitor,Palette,Image as ImageIcon,RotateCcw,Wifi,RefreshCw,ChevronRight,FileCode2} from 'lucide-react'
 
 export interface SystemSettingsProps {
   onThemes:()=>void
@@ -9,8 +9,9 @@ export interface SystemSettingsProps {
   onInfo:()=>void
   onShortcuts:()=>void
   onSoftwareUpdate:()=>void
+  onExportHtml:()=>void
 }
-type SettingKey='themes'|'wallpapers'|'backup'|'info'|'shortcuts'|'display'
+type SettingKey='themes'|'wallpapers'|'backup'|'info'|'shortcuts'|'display'|'html'
 type SettingDefinition={key:SettingKey;label:string;action:keyof SystemSettingsProps;Icon:ComponentType<SVGProps<SVGSVGElement>>}
 const settings:readonly SettingDefinition[]=[
   {key:'themes',label:'Themes',action:'onThemes',Icon:Palette},
@@ -18,7 +19,8 @@ const settings:readonly SettingDefinition[]=[
   {key:'backup',label:'Backup & Restore',action:'onBackup',Icon:Clock3},
   {key:'info',label:'Info',action:'onInfo',Icon:Info},
   {key:'shortcuts',label:'Shortcuts',action:'onShortcuts',Icon:Keyboard},
-  {key:'display',label:'Display & Offline',action:'onDisplay',Icon:Monitor}
+  {key:'display',label:'Display & Offline',action:'onDisplay',Icon:Monitor},
+  {key:'html',label:'Export HTML',action:'onExportHtml',Icon:FileCode2}
 ]
 
 /** A real system window's content, not a file record or a context menu. */

@@ -1,6 +1,7 @@
 import {portableFixture,activateVerifiedFixture} from './portable-fixture-helper.mjs'
 import {openDesktopActions,openSettingsTile} from '../desktop-actions-helper.mjs'
 import assert from 'node:assert/strict'
+import {verifyPngDensity} from './png-density-proof.mjs'
 import {proveSemanticCollectionPdf} from './semantic-collection-pdf-proof.mjs'
 import {createServer} from 'node:http'
 import {readFile,stat,mkdir} from 'node:fs/promises'
@@ -41,12 +42,12 @@ async function exportOne(page,touch,card,name,other){
  const proof=await proveSemanticCollectionPdf(await pdfDownload.path(),sticky?{
   required:['தமிழ் Alpha sticky body','Sticky original image'],forbidden:[other,'Other sticky secret','Linked note:','Updated:','saved entries'],image:true,paper:'rgb(255,214,229)',imageWidthRatio:[.36,.45]
  }:{
-  required:['Alpha flow','தமிழ் Alpha flow','Unique diagram'],forbidden:[other,'Other Flow','Sibling','flowchart LR','saved entries'],image:false,ink:'rgb(29,35,47)'
+  required:['Alpha flow','தமிழ் Alpha flow','Unique diagram','Mermaid source',source],forbidden:[other,'Other Flow','Sibling','saved entries'],image:false,ink:'rgb(29,35,47)'
  })
  assert.equal(proof.pages,1);assert.equal(await page.evaluate(()=>window.__cardPrint),null)
 
  await openCardMenu(page,card,touch);const dl=page.waitForEvent('download');await choose(page,'Save PNG',touch)
- const download=await dl,png=await readFile(await download.path());assert.ok(download.suggestedFilename().endsWith('.png'));assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(png.readUInt32BE(16),800)
+ const download=await dl,png=await readFile(await download.path());assert.ok(download.suggestedFilename().endsWith('.png'));assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');verifyPngDensity(png)
  const ink=await page.evaluate(async(base64)=>{const img=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),c=>c.charCodeAt(0))],{type:'image/png'}));const canvas=new OffscreenCanvas(img.width,img.height),ctx=canvas.getContext('2d');ctx.drawImage(img,0,0);const b=ctx.getImageData(0,0,img.width,img.height).data;let dark=0,red=0,pink=0;for(let i=0;i<b.length;i+=4){if(b[i]<80&&b[i+1]<80&&b[i+2]<80)dark++;if(b[i]>200&&b[i+1]<80&&b[i+2]<110)red++;if(b[i]===255&&b[i+1]===214&&b[i+2]===229)pink++}img.close();return {dark,red,pink}},png.toString('base64'))
  assert.ok(ink.dark>100);if(name.includes('sticky'))assert.ok(ink.red>1000&&ink.pink>1000,'Selected Sticky image and saved pastel paper must render')
  console.log('INDIVIDUAL_CARD_EXPORT '+JSON.stringify({name,bytes:png.length,proof,ink,touch}))
@@ -73,7 +74,7 @@ try{
   // Sticky: long press/right-click must not enter editor; menu Edit is explicit.
   let win=await open('Sticky QA.sticky — Sticky File','stickies'),card=btn(win,'Edit sticky: Alpha sticky')
   await openCardMenu(page,card,touch);assert.equal(await win.getByRole('textbox',{name:'Sticky text'}).count(),0)
-  assert.deepEqual(await menu(page).getByRole('menuitem').allTextContents(),['Edit','Duplicate','Save PDF','Save PNG','Delete'])
+  assert.deepEqual(await menu(page).getByRole('menuitem').allTextContents(),['Edit','Duplicate','Save PDF','Save PNG','Save as HTML','Delete'])
   // The outside shield must swallow a tap on the underlying second card.
   const sibling=btn(win,'Edit sticky: Beta sibling sticky'),rect=await sibling.boundingBox(),menuRect=await menu(page).boundingBox();assert.ok(rect&&menuRect)
   const corners=[{x:rect.x+4,y:rect.y+4},{x:rect.x+rect.width-4,y:rect.y+4},{x:rect.x+4,y:rect.y+rect.height-4},{x:rect.x+rect.width-4,y:rect.y+rect.height-4}]

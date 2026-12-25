@@ -70,13 +70,15 @@ const closed=(shape:EyeShape)=>shape==='smile'||shape==='rest'||shape==='closed'
 /** Original decorative vector. One timeout per expression, not an animation
  * JavaScript loop or frame callback. Local eye transforms are CSS-only.
  * Mount only in the collapsed, genuinely idle
- * Island. Never update expressions in background tabs/reduced-motion mode. */
-export const IslandIdleFace=memo(function IslandIdleFace(){
+ * Island. Background/explicit app Reduce motion always pause. An explicit
+ * cat-only opt-in may change discrete expressions under OS reduced motion;
+ * CSS transitions and repeating movement remain disabled by the OS. */
+export const IslandIdleFace=memo(function IslandIdleFace({explicitMotion=false}:{explicitMotion?:boolean}={}){
  const [expression,setExpression]=useState<Expression>('calm'),[animated,setAnimated]=useState(false)
  useEffect(()=>{
   let timeout:number|undefined,index=0,stopped=false
   const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)')
-  const allowed=()=>!stopped&&document.visibilityState==='visible'&&!reduced?.matches&&!document.documentElement.classList.contains('reduce-motion')&&!hasActiveOperations()
+  const allowed=()=>!stopped&&document.visibilityState==='visible'&&(!reduced?.matches||explicitMotion)&&!document.documentElement.classList.contains('reduce-motion')&&!hasActiveOperations()
   const clear=()=>{if(timeout!==undefined)window.clearTimeout(timeout);timeout=undefined}
   const schedule=(duration:number)=>{
    clear()
@@ -101,7 +103,7 @@ export const IslandIdleFace=memo(function IslandIdleFace(){
   const observer=new MutationObserver(sync);observer.observe(document.documentElement,{attributes:true,attributeFilter:['class']})
   sync()
   return()=>{stopped=true;clear();observer.disconnect();unsubscribeActivity();document.removeEventListener('visibilitychange',sync);if(reduced?.removeEventListener)reduced.removeEventListener('change',sync);else reduced?.removeListener?.(sync)}
- },[])
+ },[explicitMotion])
  const face:FaceSpec=sequence.find(item=>item.expression===expression)??sequence[0]
  const eye=(side:'left'|'right',x:number,spec:EyeSpec,brow?:string)=><g key={side} transform={'translate('+x+' 18)'}>
   {brow&&<path d={brow} transform="translate(0 -1.2) scale(.42)" fill="none" stroke="var(--island-cat-pupil)" strokeWidth="2.6" strokeLinecap="round"/>}

@@ -1,5 +1,6 @@
 import {collectionSearch} from '../collection-search-helper.mjs'
 import assert from 'node:assert/strict'
+import {verifyPngDensity} from './png-density-proof.mjs'
 import {proveSemanticCollectionPdf} from './semantic-collection-pdf-proof.mjs'
 import {createServer} from 'node:http'
 import {readFile,stat,mkdir} from 'node:fs/promises'
@@ -57,21 +58,21 @@ function pixelsProof(pixels,channels,card,requireRed=true){const bg=rgb(card.bg)
  let inkCount=0,bgCount=0,red=0;for(let i=0;i<pixels.length;i+=channels){let r=pixels[i],g=pixels[i+1],b=pixels[i+2];if(Math.max(Math.abs(r-ink[0]),Math.abs(g-ink[1]),Math.abs(b-ink[2]))<=35)inkCount++;if(Math.max(Math.abs(r-bg[0]),Math.abs(g-bg[1]),Math.abs(b-bg[2]))<=25)bgCount++;if(r>200&&g<80&&b<110)red++}
  assert.ok(inkCount>100&&bgCount>500&&(!requireRed||red>300),JSON.stringify({inkCount,bgCount,red,card}));return {inkCount,bgCount,red}
 }
-async function pngPixels(page,bytes){return page.evaluate(async base64=>{const img=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:'image/png'}));const c=new OffscreenCanvas(img.width,img.height),g=c.getContext('2d');g.drawImage(img,0,0);const a=g.getImageData(0,0,c.width,c.height).data;const stride=4;let out=[];for(let i=0;i<a.length;i+=stride*4)out.push(a[i],a[i+1],a[i+2],a[i+3]);img.close();return {w:c.width,h:c.height,pixels:out}},bytes.toString('base64'))}
+async function pngPixels(page,bytes){return page.evaluate(async base64=>{const img=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:'image/png'}));const c=new OffscreenCanvas(img.width,img.height),g=c.getContext('2d');g.drawImage(img,0,0);const a=g.getImageData(0,0,c.width,c.height).data;const stride=4;let out=[];for(let i=0;i<a.length;i+=stride*4*(c.width/800)**2)out.push(a[i],a[i+1],a[i+2],a[i+3]);img.close();return {w:c.width,h:c.height,pixels:out}},bytes.toString('base64'))}
 /** Verify actual diagonal glyph strokes from the downloaded PNG. Bounds come
  * from the prepared layout, not fixed screen coordinates; rectangular tofu
  * has near-zero diagonal covariance, while ↗ and ↘ have opposite signs. */
 async function provePngGlyphs(page,bytes,glyphs,card){
  assert.equal(glyphs.length,2,'Missing exact prepared arrow ranges')
  const result=await page.evaluate(async({encoded,glyphs,bg})=>{const img=await createImageBitmap(new Blob([Uint8Array.from(atob(encoded),x=>x.charCodeAt(0))],{type:'image/png'})),c=new OffscreenCanvas(img.width,img.height),g=c.getContext('2d');g.drawImage(img,0,0);img.close();const rgb=value=>value.match(/\d+(?:\.\d+)?/g).slice(0,3).map(Number),background=rgb(bg)
- return glyphs.map(b=>{const fg=rgb(b.ink),x=Math.floor(b.x),y=Math.floor(b.y),w=Math.ceil(b.x+b.w)-x,h=Math.ceil(b.y+b.h)-y,a=g.getImageData(x,y,w,h).data,pts=[];for(let j=0;j<h;j++)for(let i=0;i<w;i++){const k=(j*w+i)*4,p=[a[k],a[k+1],a[k+2]],di=Math.hypot(...p.map((v,k)=>v-fg[k])),db=Math.hypot(...p.map((v,k)=>v-background[k]));if(di<db*.85)pts.push([i,j])}const avg=(i)=>pts.reduce((s,p)=>s+p[i],0)/pts.length,mx=avg(0),my=avg(1),xy=pts.reduce((s,p)=>s+(p[0]-mx)*(p[1]-my),0),xx=pts.reduce((s,p)=>s+(p[0]-mx)**2,0),yy=pts.reduce((s,p)=>s+(p[1]-my)**2,0);return {ch:b.ch,inkPixels:pts.length,correlation:xy/Math.sqrt(xx*yy),width:w,height:h}})
+ return glyphs.map(b=>{const fg=rgb(b.ink),s=c.width/800,x=Math.floor(b.x*s),y=Math.floor(b.y*s),w=Math.ceil((b.x+b.w)*s)-x,h=Math.ceil((b.y+b.h)*s)-y,a=g.getImageData(x,y,w,h).data,pts=[];for(let j=0;j<h;j++)for(let i=0;i<w;i++){const k=(j*w+i)*4,p=[a[k],a[k+1],a[k+2]],di=Math.hypot(...p.map((v,k)=>v-fg[k])),db=Math.hypot(...p.map((v,k)=>v-background[k]));if(di<db*.85)pts.push([i,j])}const avg=(i)=>pts.reduce((s,p)=>s+p[i],0)/pts.length,mx=avg(0),my=avg(1),xy=pts.reduce((s,p)=>s+(p[0]-mx)*(p[1]-my),0),xx=pts.reduce((s,p)=>s+(p[0]-mx)**2,0),yy=pts.reduce((s,p)=>s+(p[1]-my)**2,0);return {ch:b.ch,inkPixels:pts.length,correlation:xy/Math.sqrt(xx*yy),width:w,height:h}})
  },{encoded:bytes.toString('base64'),glyphs,bg:card.bg})
  for(const [i,r] of result.entries()){assert.ok(r.inkPixels>=5,'PNG arrow glyph missing: '+JSON.stringify(r));assert.ok(r.ch==='↗'?r.correlation<-.25:r.correlation>.25,'PNG diagonal arrow is tofu or wrong geometry: '+JSON.stringify(r))}
  return result
 }
 async function proof(page,download,format,card,full,glyphs){
  const bytes=await readFile(await download.path());assert.ok(download.suggestedFilename().endsWith('.'+format))
- if(format==='png'){assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');const a=await pngPixels(page,bytes);assert.equal(a.w,800);return {bytes:bytes.length,width:a.w,height:a.h,...pixelsProof(a.pixels,4,card),glyphProof:await provePngGlyphs(page,bytes,glyphs,card)}}
+ if(format==='png'){assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');const a=await pngPixels(page,bytes);verifyPngDensity(bytes);return {bytes:bytes.length,width:a.w,height:a.h,...pixelsProof(a.pixels,4,card),glyphProof:await provePngGlyphs(page,bytes,glyphs,card)}}
  const required=['Term தமிழ் Title','Meaning','தமிழ் meaning','Memory Trick','Memory unique hook','Definition: Definition detail தமிழ்','Examples: Example sentence','Synonyms','alpha, beta','Antonyms: gamma, delta','Original unlabelled free text','Saved link','Original red fixture','கெ கே கை கொ கோ கௌ க்ஷ ஸ்ரீ ங்க ண்டு','திருக்குறள்: அகர முதல எழுத்தெல்லாம்','Code: const count = 42; தமிழில்','தமிழ் குறிப்புகள் பொறியியல் கல்வி 123','தமிழ் + English ✓ ✔ ☑ ☐ ★ ⚠ ✗ ⚡','குறிப்பு → ← ↔ ⇒ ⇐ ⇔ ↗ ↘ ↕','கணிதம் ∞ ∑ ∫ √ ≠ ≥ ≤ ∈ ∉ × ÷ ±','Symbols: ● ○ • 🔒','Bold தமிழ் ✓ then English ⇒ confirmed','Code: x ≥ 1 → true','Price ₹500']
  const forbidden=['Date:','Text:','DO NOT PRINT FILE','saved entries','Full file']
  if(full)required.push('Second saved title','Second meaning','Second trick','Second Extra detail');else forbidden.push('Second saved title')
@@ -111,7 +112,7 @@ try{
    await btn(win,'Close window').click();await win.waitFor({state:'detached'});const long=btn(page,'Large Terms.terms — Terms File');await long.dblclick();const lw=page.locator('.window.active:not([hidden])[data-entry-id="long"]');await lw.waitFor()
    await page.evaluate(()=>window.__termsCaptures=[]);const event=page.waitForEvent('download');await btn(lw,'Export').click();await btn(page.getByRole('dialog',{name:'Export collection'}),'Export PNG').click()
    const dl=await event,bytes=await readFile(await dl.path());assert.ok(dl.suggestedFilename().endsWith('.zip'));let offset=0,count=0;const names=new Set()
-   while(bytes.readUInt32LE(offset)===0x04034b50){const size=bytes.readUInt32LE(offset+18),n=bytes.readUInt16LE(offset+26),extra=bytes.readUInt16LE(offset+28),start=offset+30+n+extra;const name=bytes.subarray(offset+30,offset+30+n).toString('utf8');assert.ok(!names.has(name));names.add(name);const png=bytes.subarray(start,start+size);assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(png.readUInt32BE(16),800);assert.ok(png.readUInt32BE(20)<=12000);count++;offset=start+size}
+   while(bytes.readUInt32LE(offset)===0x04034b50){const size=bytes.readUInt32LE(offset+18),n=bytes.readUInt16LE(offset+26),extra=bytes.readUInt16LE(offset+28),start=offset+30+n+extra;const name=bytes.subarray(offset+30,offset+30+n).toString('utf8');assert.ok(!names.has(name));names.add(name);const png=bytes.subarray(start,start+size);assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');verifyPngDensity(png);assert.ok(png.readUInt32BE(20)<=12000);count++;offset=start+size}
    const caps=await page.evaluate(()=>window.__termsCaptures),actual=caps.filter(c=>c.height<=12000&&c.rows.length>1)
    assert.ok(count>=2);const seen=new Set(actual.flatMap(c=>c.rows.map(r=>r.name).filter(Boolean)));for(let i=0;i<32;i++)assert.ok(seen.has('Long term '+i),'missing row '+i)
    console.log('TERMS_MULTISHEET_NATIVE '+JSON.stringify({count,bytes:bytes.length,rows:seen.size}))

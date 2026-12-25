@@ -118,6 +118,18 @@ try{
  await btn(panel,'Start timer').click();await btn(panel,'Pause timer').waitFor();await pill.click();assert.equal(await face.count(),0)
  await pill.click();await panel.waitFor();await btn(panel,'Pause timer').click();await btn(panel,'Resume timer').waitFor();await btn(panel,'Reset timer').click();assert.equal(await panel.locator('.island-time').innerText(),'25:00')
  await toggle.click();assert.equal(await toggle.getAttribute('aria-checked'),'true');await pill.click();await face.waitFor()
+ // Explicitly turning the mascot on is its own device-local preference.
+ // OS Reduce Motion still suppresses continuous CSS motion, but a deliberate
+ // cat opt-in may show discrete reactions on desktop, just as on mobile.
+ await page.emulateMedia({reducedMotion:'reduce'})
+ await page.waitForFunction(()=>document.querySelector('.island-idle-cat')?.dataset.motion==='running')
+ await page.waitForFunction(()=>document.querySelector('.island-idle-cat')?.dataset.expression!=='calm')
+ assert.equal(await face.evaluate(e=>e.getAnimations({subtree:true}).length),0)
+ await page.reload();await face.waitFor()
+ await page.waitForFunction(()=>document.querySelector('.island-idle-cat')?.dataset.motion==='running')
+ await page.waitForFunction(()=>document.querySelector('.island-idle-cat')?.dataset.expression!=='calm')
+ console.log('IDLE_EXPLICIT_DESKTOP_OS_REDUCE_VERIFIED')
+
  // Actual app Reduce Motion setting (independent of OS preference) must
  // freeze mood as well, without removing the idle switch.
  await openDesktopActions(page);await openSettingsTile(page,'Display & Offline')

@@ -8,6 +8,7 @@ import {collectDeckIds} from './deck-scale'
 import {TermEditor} from './term-editor'
 import {buildTermExportRow} from './term-export'
 import {groupedTermExtraHtml} from './term-extra-groups'
+import {HtmlItemExportButton,openItemHtmlExport} from '../../shared/html-export-action'
 import {CollectionExportButton} from '../../shared/collection-export-button'
 import {releaseRecoveryReservation} from '../../recovery/notes-recovery'
 import {useCollectionRecovery,CollectionRecoveryBanner,type RestoredCollectionDraft} from '../../recovery/collection-recovery'
@@ -22,19 +23,20 @@ const richContent=(s?:string)=>!!s&&(/<(?:figure|table|hr)\b/i.test(s)||s.replac
 const liveTerm=(key:string,id:string)=>{const x=get(key);return x?.type==='card'&&x.parentId===id&&!x.trash?x:undefined}
 const dateKey=(n:number)=>new Date(n).toDateString()
 const dateLabel=(n:number)=>new Date(n).toLocaleDateString(undefined,{dateStyle:'medium'})
-function Details({x}:{x:Entry}){
+function Details({x,htmlExport=false}:{x:Entry;htmlExport?:boolean}){
  const extra=React.useMemo(()=>x.html&&richContent(x.html)?groupedTermExtraHtml(x.html):[], [x.html])
  return <div className="term-details">
   {visibleText(x.answer)&&<section className="term-study-group"><small>Meaning</small><p>{x.answer}</p></section>}
   {visibleText(x.trick)&&<section className="term-memory term-study-group"><small>Memory Trick</small><p>{x.trick}</p></section>}
   {extra.length>0&&<section className="term-extra-details"><small>Extra</small><div className="term-extra-groups">{extra.map((html,i)=><div className="term-study-group" key={i}><Rich html={html}/></div>)}</div></section>}
   {!visibleText(x.name)||!visibleText(x.trick)?<small className="muted">Draft · Add Text and Memory Trick to complete this term.</small>:null}
+  {htmlExport&&<HtmlItemExportButton row={x}/>}
  </div>
 }
 const TermCard=React.memo(function TermCard({x,flash,flipped,onFlip,onEdit,onMore,cardMenu,editDisabled=false}:{x:Entry,flash:boolean,flipped:boolean,editDisabled?:boolean,onFlip:(id:string)=>void,onEdit:(id:string)=>void,onMore:(x:Entry)=>void,cardMenu:React.HTMLAttributes<HTMLElement>}){
  const name=title(x),complete=visibleText(x.name)&&visibleText(x.trick)
  const turn=useFlashcardTurn(flipped,flash),shown=turn.shown
- const info=()=>modal(name,<Details x={x}/>,undefined,undefined,false,'term-info-dialog')
+ const info=()=>modal(name,<Details x={x} htmlExport/>,undefined,undefined,false,'term-info-dialog')
  return <article data-card-id={x.id} className={'term-card'+(flash?' term-flash':'')+(shown&&flash?' term-flipped':'')} {...cardMenu} tabIndex={0} aria-label={name+' term'}>
   {!flash?<><div className="term-card-head"><h3>{name}</h3><div className="term-card-actions"><B label={'Pronounce '+name} disabled={!visibleText(x.name)} on={e=>pronounceLocal(x.name,e.currentTarget)}><Volume2/></B><B label={'Edit '+name} disabled={editDisabled} on={()=>onEdit(x.id)}><Edit3/></B><B label={'More actions for '+name} on={()=>onMore(x)}><MoreHorizontal/></B></div></div><Details x={x}/></>:
     <><div ref={turn.face} className={'term-paper flashcard-motion-face'+(shown?' term-paper-back':'')} data-side={shown?'answer':'question'} id={'term-face-'+x.id}>
@@ -92,13 +94,14 @@ export default function Deck({id,childId,onOpenChild,active=true,onMinimize,term
  const actions=(x:Entry):CollectionCardAction[]=>{
   const disabled=busy||blockedRecovery||!!childId
   return [
-   {label:'Open details',icon:<Eye/>,disabled,run:()=>{const current=assertSavedStudyCard(id,x);modal(title(current),<Details x={current}/>,undefined,undefined,false,'term-info-dialog')}},
+   {label:'Open details',icon:<Eye/>,disabled,run:()=>{const current=assertSavedStudyCard(id,x);modal(title(current),<Details x={current} htmlExport/>,undefined,undefined,false,'term-info-dialog')}},
    {label:'Edit term',icon:<Edit3/>,disabled,run:()=>{assertSavedStudyCard(id,x);routeTerm(x.id)}},
    {label:'Pronounce',icon:<Volume2/>,disabled:disabled||!visibleText(x.name),run:()=>{const current=assertSavedStudyCard(id,x),trigger=document.querySelector<HTMLButtonElement>('[data-card-id="'+CSS.escape(x.id)+'"] button[aria-label^="Pronounce "]');pronounceLocal(current.name,trigger??undefined)}},
    {label:'Duplicate term',icon:<Copy/>,disabled,run:()=>duplicate(x)},
    {label:'Move term',icon:<ArrowRight/>,disabled,run:()=>move(x)},
    {label:'Save as PDF',icon:<Download/>,disabled,run:()=>exportTerm(x,'pdf')},
    {label:'Save as PNG',icon:<Download/>,disabled,run:()=>exportTerm(x,'png')},
+   {label:'Save as HTML',icon:<Download/>,disabled,run:()=>openItemHtmlExport(assertSavedStudyCard(id,x))},
    {label:'Move term to Trash',icon:<Trash2/>,danger:true,disabled,run:()=>trash(x)}
   ]
  }

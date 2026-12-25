@@ -4,6 +4,7 @@ import {releaseRecoveryReservation} from '../../recovery/notes-recovery'
 import {useCollectionCardMenu} from '../../shared/collection-card-menu'
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {ArrowLeft,BookOpen,ChevronLeft,ChevronRight,Copy,Edit3,GitBranch,Plus,Trash2,Download,Eye} from 'lucide-react'
+import {runHtmlExport,openItemHtmlExport} from '../../shared/html-export-action'
 import {B,modal} from '../../shared/common'
 import {fresh,get,put,patch,transfer,trashed,unsaved,title,toast,type Entry} from '../../storage/store'
 import {copyText,registerManualPasteTarget,notifyClipboardTarget} from '../../desktop/clipboard'
@@ -52,8 +53,8 @@ async function copySource(source:string,session=false){const copied=session&&cop
 function FlowExportButton({owner,entry,label,disabled=false,compact=false}:{owner:string;entry?:Entry;label:string;disabled?:boolean;compact?:boolean}){
  const [busy,setBusy]=useState(false),[status,setStatus]=useState(''),request=useRef<AbortController|null>(null)
  useEffect(()=>()=>{request.current?.abort();request.current=null},[owner,entry?.id])
- const run=async(format:'pdf'|'png')=>{if(request.current)return;const controller=new AbortController();request.current=controller;setBusy(true);setStatus('Preparing saved diagram preview…');try{const {exportFlowchartVisual}=await import('./flowchart-visual-export');await exportFlowchartVisual(owner,format,entry,controller.signal);if(!controller.signal.aborted)setStatus(format.toUpperCase()+' download prepared.')}catch(e){if(request.current===controller)setStatus(controller.signal.aborted?'Export cancelled.':(e as Error).message)}finally{if(request.current===controller){request.current=null;setBusy(false)}}}
- const choose=()=>modal(entry?'Download diagram preview':'Export collection',close=><><p>{entry?'Download this saved diagram and title.':'Download every saved diagram in this file, including items outside search.'} PDF contains visual pages; PNG may use multiple sheets. Source code is not included.</p><div className="actions"><B label="Export PDF" on={()=>{close();void run('pdf')}}>PDF</B><B label="Export PNG" on={()=>{close();void run('png')}}>PNG</B></div></>)
+ const run=async(format:'pdf'|'png'|'html')=>{if(request.current)return;const controller=new AbortController();request.current=controller;setBusy(true);setStatus('Preparing saved diagram preview…');try{if(format==='html'){await runHtmlExport(entry?{kind:'item',row:entry}:{kind:'collection',ownerId:owner},{signal:controller.signal,onProgress:(done,total)=>{if(request.current===controller)setStatus('Preparing HTML '+done+' of '+total+'…')}})}else{const {exportFlowchartVisual}=await import('./flowchart-visual-export');await exportFlowchartVisual(owner,format,entry,controller.signal);}if(!controller.signal.aborted)setStatus(format.toUpperCase()+' download prepared.')}catch(e){if(request.current===controller)setStatus(controller.signal.aborted?'Export cancelled.':(e as Error).message)}finally{if(request.current===controller){request.current=null;setBusy(false)}}}
+ const choose=()=>modal(entry?'Download diagram preview':'Export collection',close=><><p>{entry?'Download this saved diagram and title.':'Download every saved diagram in this file, including items outside search.'} PDF, PNG and HTML include the rendered diagram and saved Mermaid code. PNG may use multiple sheets; HTML is a standalone read-only file.</p><div className="actions"><B label="Export PDF" on={()=>{close();void run('pdf')}}>PDF</B><B label="Export PNG" on={()=>{close();void run('png')}}>PNG</B><B label="Export HTML" on={()=>{close();void run('html')}}>HTML (offline, read-only)</B></div></>)
  return <div className={'row flex-wrap'+(compact?' collection-export-compact-wrap':'')}><B label={label} cls={compact?'collection-export-icon':''} disabled={disabled||busy} on={choose}><Download size={compact?18:16} aria-hidden="true"/>{!compact&&(entry?'Download preview':' Export')}</B>{busy&&<B label="Cancel export" on={()=>request.current?.abort()}>Cancel</B>}{status&&<small role="status" className="muted">{status}</small>}</div>
 }
 function FlowPreview({source,name,active=true,tools=true,compact=false,onValid,savedExport}:{source:string;name:string;active?:boolean;tools?:boolean;compact?:boolean;savedExport?:{owner:string;entry:Entry};onValid?:(source:string|null)=>void}){
@@ -174,6 +175,7 @@ export function FlowchartsCollection({id,childId,onOpenChild,active=true}:StudyC
   {label:'Duplicate',icon:<Copy/>,disabled:cardsBlocked.current,run:()=>{requireSaved(entry);duplicate(entry)}},
   {label:'Save PDF',icon:<Download/>,disabled:cardsBlocked.current,run:()=>exportCard(entry,'pdf')},
   {label:'Save PNG',icon:<Download/>,disabled:cardsBlocked.current,run:()=>exportCard(entry,'png')},
+  {label:'Save as HTML',icon:<Download/>,disabled:cardsBlocked.current,run:()=>openItemHtmlExport(requireSaved(entry))},
   {label:'Delete',icon:<Trash2/>,danger:true,disabled:cardsBlocked.current,run:()=>{requireSaved(entry,false);trash(entry)}}
  ],active&&(!childId||blockedRecovery))
 

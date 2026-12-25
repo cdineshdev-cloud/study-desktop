@@ -8,6 +8,7 @@ import {exportSymbolFontCss,loadExportSymbolFaces} from '../../shared/export-sym
 import {PNG_MARKER_SIZE,visiblePngMarker,visiblePngInk,preservesVisualImagePixels} from './png-render-validation'
 import {LINKED_FLOWCHART_SELECTOR,savedFlowchart,renderLinkedFlowchart} from '../flowcharts/linked-flowchart'
 import {showPaperTitle} from '../sticky/sticky-text'
+import {stickyExportAppearance} from '../../shared/sticky-visual-export'
 import {applyReadingNoteTheme,noteExportPaper,visibleReadingNoteInk,type ReadingNoteTheme} from './note-export-theme'
 import {safePdfLinkUrl,MAX_PDF_LINKS_PER_PAGE,type VisualPdfLink} from '../../shared/pdf-note-links'
 import {preflightLocalExportImages,assertDecodedExportImage} from './export-image-limits'
@@ -81,7 +82,11 @@ article.note-export-themed pre code{background:none}
 article.note-export-themed :is(pre,td,th,hr,.file-label,.linked-paper){border-color:var(--note-line)}
 article.note-export-themed :is(blockquote,.linked-paper){border-inline-start-color:var(--note-accent)}
 article.note-export-themed figcaption{color:var(--note-muted)}
-article.note-export-themed .linked-paper h3{color:var(--note-ink)}
+article.note-export-themed .linked-paper :is(h1,h2,h3,h4,h5,h6){color:inherit}
+article.note-export-themed .linked-paper a{color:#1458a9}
+article.note-export-themed .linked-paper :is(code,pre,blockquote,th){background:#ffffff99;color:inherit;border-color:#68532340}
+article.note-export-themed .linked-paper pre code{background:none}
+article.note-export-themed .linked-paper figcaption{color:#514b3b}
 article.note-export-themed input[type=checkbox]{accent-color:var(--note-accent)}
 
 @media print{
@@ -116,7 +121,8 @@ export async function prepareNoteExport(entry:Entry,linked:readonly Entry[]=[],s
   meta.className='meta';const date=new Date(entry.updated);meta.textContent=[Number.isFinite(date.getTime())?date.toLocaleDateString():'Unknown date',entry.label??''].filter(Boolean).join('  ·  ')
   article.append(heading,meta,body)
  }
- if(linked.length){const h=document.createElement('h2');h.textContent='Sticky Notes';body.append(h);for(const sticky of linked){const paper=document.createElement('section'),label=document.createElement('h3'),content=document.createElement('div');paper.className='linked-paper';label.textContent=title(sticky);content.innerHTML=clean(sticky.html??'');if(!readingTheme||showPaperTitle(sticky))paper.append(label);paper.append(content);body.append(paper)}}
+ const linkedCards:Array<{element:HTMLElement;colour?:string}>=[]
+ if(linked.length){const h=document.createElement('h2');h.textContent='Sticky Notes';body.append(h);for(const sticky of linked){const paper=document.createElement('section'),label=document.createElement('h3'),content=document.createElement('div');paper.className='linked-paper';label.textContent=title(sticky);content.innerHTML=clean(sticky.html??'');if(!readingTheme||showPaperTitle(sticky))paper.append(label);paper.append(content);body.append(paper);linkedCards.push({element:paper,colour:sticky.color})}}
  // Whitelist inline presentation properties; never allow source-bearing CSS
  // values, arbitrary URLs, custom properties or document-position tricks.
  for(const element of body.querySelectorAll<HTMLElement>('*')){
@@ -124,6 +130,8 @@ export async function prepareNoteExport(entry:Entry,linked:readonly Entry[]=[],s
   if(element.tagName==='A'){const href=link(element.getAttribute('href')??'');element.removeAttribute('href');if(href){if(readingTheme){const safe=safePdfLinkUrl(href);if(!safe)throw Error('A saved link exceeds visual export safety limits.');element.setAttribute('href',safe)}else{const u=document.createElement('span');u.textContent=' ('+href+')';element.append(u)}}}
   if(element.tagName==='INPUT'){if(element.getAttribute('type')!=='checkbox'){element.remove();continue}element.setAttribute('disabled','');element.removeAttribute('value')}
  }
+ // Only trusted captured app palette styles are applied after authored CSS sanitization.
+ if(readingTheme&&linkedCards.length){const appearance=stickyExportAppearance(linkedCards.map(x=>x.colour));for(const {element,colour} of linkedCards)Object.assign(element.style,appearance(colour))}
  let images=0,total=0,nonVisual=0
  // Only known raster types with matching bytes are inlined. Missing or
  // unreadable images have explicit placeholders; no fake complete PNG.
@@ -214,11 +222,11 @@ export async function printNotePdf(entry:Entry,stillCurrent=()=>true,linked:read
 function hasHeadingInk(data:Uint8ClampedArray,article:HTMLElement){
  return article.classList.contains('note-export-themed')?visibleReadingNoteInk(data,noteExportPaper(article),article.style.getPropertyValue('--note-ink')):visiblePngInk(data)
 }
-function verifyVisualImagePixels(article:HTMLElement,result:HTMLCanvasElement,offsetY=0){
+function verifyVisualImagePixels(article:HTMLElement,result:HTMLCanvasElement,offsetY=0,scale=1){
  // Compare downsampled opaque source pixels to the rendered image region.
  // This catches primary or fallback renderers silently dropping local photos
  // or diagrams, while allowing ordinary rasterization/readback differences.
-  const originalBounds=article.getBoundingClientRect(),images=Array.from(article.querySelectorAll('img')),height=result.height-offsetY
+  const originalBounds=article.getBoundingClientRect(),images=Array.from(article.querySelectorAll('img')),height=result.height/scale-offsetY
   if(!images.length)return
   const reference=document.createElement('canvas'),rendered=document.createElement('canvas')
   const rg=reference.getContext('2d'),gg=rendered.getContext('2d');if(!rg||!gg)throw Error('Cannot verify local image pixels.')
@@ -227,12 +235,12 @@ function verifyVisualImagePixels(article:HTMLElement,result:HTMLCanvasElement,of
    if(w<1||h<1||x<-.25||y<-.25||x+w>WIDTH+.25||y+h>height+.25)throw Error('Visual PNG could clip a local image.')
    const sw=Math.min(256,Math.max(16,Math.ceil(w))),sh=Math.min(256,Math.max(16,Math.ceil(h)))
    reference.width=rendered.width=sw;reference.height=rendered.height=sh
-   rg.drawImage(img,0,0,sw,sh);gg.drawImage(result,x,y+offsetY,w,h,0,0,sw,sh)
+   rg.drawImage(img,0,0,sw,sh);gg.drawImage(result,x*scale,(y+offsetY)*scale,w*scale,h*scale,0,0,sw,sh)
    const a=rg.getImageData(0,0,sw,sh).data,bits=gg.getImageData(0,0,sw,sh).data
    if(!preservesVisualImagePixels(a,bits,sw,sh))throw Error('Visual PNG did not preserve a local image or diagram.')
   }}finally{reference.width=reference.height=rendered.width=rendered.height=0}
 }
-async function renderRichArticleFallback(article:HTMLElement,height:number,stillCurrent:()=>boolean){
+async function renderRichArticleFallback(article:HTMLElement,height:number,scale:number,stillCurrent:()=>boolean){
  const doc=article.ownerDocument,images=Array.from(article.querySelectorAll('img'))
  if(images.some(img=>!img.src.startsWith('data:')||!img.complete||!img.naturalWidth))throw Error('A local image is not available for PNG export.')
  const {default:html2canvas}=await import('html2canvas')
@@ -241,9 +249,9 @@ async function renderRichArticleFallback(article:HTMLElement,height:number,still
  // The fallback library's default canvas belongs to the app window, which
  // cannot see the isolated export FontFaceSet. Create the canvas in the
  // already validated export document; no global font registration.
- const localCanvas=doc.createElement('canvas');localCanvas.width=WIDTH;localCanvas.height=height
+ const localCanvas=doc.createElement('canvas');localCanvas.width=WIDTH*scale;localCanvas.height=height*scale
  const task=html2canvas(article,{
-  canvas:localCanvas,foreignObjectRendering:false,backgroundColor:noteExportPaper(article),scale:1,width:WIDTH,height,x:0,y:0,
+  canvas:localCanvas,foreignObjectRendering:false,backgroundColor:noteExportPaper(article),scale,width:WIDTH,height,x:0,y:0,
   windowWidth:WIDTH,windowHeight:doc.defaultView?.innerHeight??800,scrollX:0,scrollY:0,
   logging:false,allowTaint:false,useCORS:false,imageTimeout:15000,removeContainer:true,
   onclone:async(clone,clonedArticle)=>{
@@ -263,9 +271,9 @@ async function renderRichArticleFallback(article:HTMLElement,height:number,still
  catch(error){void task.then(late=>{late.width=late.height=0},()=>{localCanvas.width=localCanvas.height=0});throw error}
  try{
   if(!stillCurrent()){result.width=result.height=0;return null}
-  if(result.width!==WIDTH||result.height!==height)throw Error('Alternate PNG dimensions changed.')
-  const context=result.getContext('2d');if(!context||!hasHeadingInk(context.getImageData(0,0,WIDTH,Math.min(height,220)).data,article))throw Error('Alternate PNG has no visible document heading.')
-  verifyVisualImagePixels(article,result)
+  if(result.width!==WIDTH*scale||result.height!==height*scale)throw Error('Alternate PNG dimensions changed.')
+  const context=result.getContext('2d');if(!context||!hasHeadingInk(context.getImageData(0,0,WIDTH*scale,Math.min(height,220)*scale).data,article))throw Error('Alternate PNG has no visible document heading.')
+  verifyVisualImagePixels(article,result,0,scale)
   return result
  }catch(error){result.width=result.height=0;throw error}
 }
@@ -297,6 +305,10 @@ export async function encodePreparedPng(preparedArticle:HTMLElement,stillCurrent
   const height=Math.ceil(article.getBoundingClientRect().height)+2
   if(height<1||height>MAX_HEIGHT||height*WIDTH>MAX_PIXELS)throw Error('This note is too long for a single PNG. Use Print / Save as PDF instead.')
   if(!stillCurrent())return null
+  // Render at true 3x density whenever the full safe canvas fits. Longer
+  // sheets use 2x/1x without cropping or exceeding the established pixel cap.
+  const scale=Math.max(1,Math.min(3,Math.floor(Math.sqrt(MAX_PIXELS/(WIDTH*(height+PNG_MARKER_SIZE)))),Math.floor(MAX_HEIGHT/(height+PNG_MARKER_SIZE))))
+  const pixelWidth=WIDTH*scale,pixelHeight=height*scale
   const pdfLinks=capturePdfLinks?measuredPdfLinks(article,height):undefined
   // Self-contained XHTML with exactly the measured CSS, font and local assets.
   // The sizable marker tolerates benign low-order readback noise but is fully
@@ -308,8 +320,8 @@ export async function encodePreparedPng(preparedArticle:HTMLElement,stillCurrent
   // have inert data-export-source attributes instead of src.
   root.append(style,marker,article.cloneNode(true))
   const serialized=new XMLSerializer().serializeToString(root),renderHeight=height+PNG_MARKER_SIZE
-  const svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+WIDTH+'" height="'+renderHeight+'" viewBox="0 0 '+WIDTH+' '+renderHeight+'"><foreignObject width="100%" height="100%">'+serialized+'</foreignObject></svg>'
-  canvas=document.createElement('canvas');canvas.width=WIDTH;canvas.height=renderHeight;const ctx=canvas.getContext('2d');if(!ctx)throw Error('PNG export is unavailable in this browser.')
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+pixelWidth+'" height="'+(renderHeight*scale)+'" viewBox="0 0 '+WIDTH+' '+renderHeight+'"><foreignObject width="100%" height="100%">'+serialized+'</foreignObject></svg>'
+  canvas=document.createElement('canvas');canvas.width=pixelWidth;canvas.height=renderHeight*scale;const ctx=canvas.getContext('2d');if(!ctx)throw Error('PNG export is unavailable in this browser.')
   const load=async(src:string)=>{
    const image=new Image()
    await bounded(new Promise<void>((resolve,reject)=>{image.onload=()=>resolve();image.onerror=()=>reject(Error('Unable to decode the self-contained rich PNG source.'));image.src=src}),'PNG rendering timed out.')
@@ -317,9 +329,9 @@ export async function encodePreparedPng(preparedArticle:HTMLElement,stillCurrent
   }
   const render=async(src:string)=>{
    const image=await load(src);if(!stillCurrent())return false
-   ctx.clearRect(0,0,WIDTH,renderHeight);ctx.drawImage(image,0,0)
-   if(!visiblePngMarker(ctx.getImageData(0,0,PNG_MARKER_SIZE,PNG_MARKER_SIZE).data)||!hasHeadingInk(ctx.getImageData(0,PNG_MARKER_SIZE,WIDTH,Math.min(height,220)).data,preparedArticle))throw Error('Rich document rendering could not be verified.')
-   verifyVisualImagePixels(article as HTMLElement,canvas!,PNG_MARKER_SIZE)
+   ctx.clearRect(0,0,pixelWidth,renderHeight*scale);ctx.drawImage(image,0,0)
+   if(!visiblePngMarker(ctx.getImageData(0,0,PNG_MARKER_SIZE,PNG_MARKER_SIZE).data)||!hasHeadingInk(ctx.getImageData(0,PNG_MARKER_SIZE*scale,pixelWidth,Math.min(height,220)*scale).data,preparedArticle))throw Error('Rich document rendering could not be verified.')
+   verifyVisualImagePixels(article as HTMLElement,canvas!,PNG_MARKER_SIZE,scale)
    return true
   }
   try{
@@ -336,16 +348,16 @@ export async function encodePreparedPng(preparedArticle:HTMLElement,stillCurrent
     if(error instanceof DOMException&&error.name==='SecurityError')throw error
     if(!stillCurrent())return null
     canvas.width=canvas.height=0
-    try{const fallback=await renderRichArticleFallback(article as HTMLElement,height,stillCurrent);if(!fallback)return null;cropped=fallback}catch(fallbackError){
+    try{const fallback=await renderRichArticleFallback(article as HTMLElement,height,scale,stillCurrent);if(!fallback)return null;cropped=fallback}catch(fallbackError){
      if(fallbackError instanceof DOMException&&fallbackError.name==='SecurityError')throw fallbackError
      throw Error('This browser could not render and verify the complete rich PNG. No image was downloaded. Use Print / Save as PDF instead.')
     }
    }
   }
   if(!cropped){
-   cropped=document.createElement('canvas');cropped.width=WIDTH;cropped.height=height;const target=cropped.getContext('2d');if(!target)throw Error('PNG export is unavailable in this browser.')
-   target.fillStyle=noteExportPaper(preparedArticle);target.fillRect(0,0,WIDTH,height)
-   target.drawImage(canvas,0,PNG_MARKER_SIZE,WIDTH,height,0,0,WIDTH,height)
+   cropped=document.createElement('canvas');cropped.width=pixelWidth;cropped.height=pixelHeight;const target=cropped.getContext('2d');if(!target)throw Error('PNG export is unavailable in this browser.')
+   target.fillStyle=noteExportPaper(preparedArticle);target.fillRect(0,0,pixelWidth,pixelHeight)
+   target.drawImage(canvas,0,PNG_MARKER_SIZE*scale,pixelWidth,pixelHeight,0,0,pixelWidth,pixelHeight)
   }
   canvas.width=canvas.height=0
   const blob=await bounded(new Promise<Blob>((resolve,reject)=>cropped!.toBlob(value=>value?resolve(value):reject(Error('Unable to create PNG.')),'image/png')),'PNG encoding timed out.')

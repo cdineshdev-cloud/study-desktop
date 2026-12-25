@@ -80,7 +80,7 @@ try{
   setting.focus();setting.click()
   const settings=await until(()=>document.querySelector('.window[data-system-window="Settings"]'),'Settings window')
   assert.equal(settings.closest('dialog'),null);assert.ok(settings.classList.contains('active'));assert.ok(settings.querySelector('header .lights'))
-  assert.deepEqual([...settings.querySelectorAll('.system-settings-tile')].map(b=>b.textContent.trim()),['Themes','Wallpapers','Backup & Restore','Info','Shortcuts','Display & Offline'])
+  assert.deepEqual([...settings.querySelectorAll('.system-settings-tile')].map(b=>b.textContent.trim()),['Themes','Wallpapers','Backup & Restore','Info','Shortcuts','Display & Offline','Export HTML'])
   const openTile=label=>{const tile=[...settings.querySelectorAll('.system-settings-tile')].find(b=>b.textContent===label);assert.ok(tile);tile.click()}
   openTile('Shortcuts');const shortcuts=await until(()=>document.querySelector('.window[data-system-window="Shortcuts"]'),'real Shortcuts window')
   assert.ok(shortcuts.textContent.includes('Shift')&&shortcuts.textContent.includes('Switch windows'))

@@ -33,7 +33,7 @@ try{
   const tile=btn(desktop,'Context notes.notes — Notes File');if(touch)await tile.tap();else await tile.dblclick()
   const owner=page.locator('.window[data-entry-id="notes"]'),reader=page.locator('.window[data-entry-id="alpha"][data-standalone-note="true"]')
   const card=name=>btn(owner,'Open note '+name),menu=page.getByRole('menu',{name:'Actions for Alpha',exact:true})
-  const actions=['Open in New Window','Duplicate','Save as PDF','Save as PNG','Edit','Delete']
+  const actions=['Open in New Window','Duplicate','Save as PDF','Save as PNG','Save as HTML','Edit','Delete']
   await card('Alpha').waitFor()
   const openMenu=async(loc)=>{if(!touch){await loc.click({button:'right'});return}const b=await loc.boundingBox(),cdp=await context.newCDPSession(page);await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:b.x+b.width/2,y:b.y+Math.min(40,b.height/2)}]});await page.waitForTimeout(600);await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach()}
   async function activate(name){const action=page.getByRole('menuitem',{name,exact:true});if(touch)await action.tap();else await action.click()}
