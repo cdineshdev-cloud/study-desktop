@@ -9,7 +9,7 @@ import {scanFinderChunk} from './finder-scan'
 import {OfflineUpdateCue} from '../pwa/offline-status'
 import {InstallAppButton,requestAppInstall,useInstallAvailability} from '../pwa/install-app'
 import {initialOverlayStyle,placeFixedOverlay,overlayBounds,currentSafeInsets} from './safe-area'
-import {desktopSlotPlan,movedDesktopSlots,desktopGridShape,desktopSlotAt,createTrailingClickGate,sparseDesktopTarget} from './desktop-grid'
+import {desktopSlotPlan,movedDesktopSlots,desktopGridShape,desktopSlotAt,createTrailingClickGate,sparseDesktopTarget,adjacentDesktopSlot,type DesktopStep} from './desktop-grid'
 import {Image as ImageIcon,ArrowLeft,ArrowRight,ChevronRight,Grid2X2,List,Search,Plus,MoreHorizontal,FolderPlus,FileText,Layers3,Check,Star,Trash2,Palette,Download,Copy,Clipboard,Scissors,Info,Folder,Edit3,Move,Settings,ArrowUpDown,X,StickyNote,Lightbulb,GitBranch,Keyboard} from 'lucide-react'
 import {Icon,B,modal,field} from '../shared/common'
 import {clipboard as sessionClipboard,copyFiles,pasteFiles} from './clipboard'
@@ -17,7 +17,7 @@ import {flushAll} from '../shared/editor/drafts'
 import StickyBoard,{isSticky} from '../features/sticky/sticky'
 import {displayFileName,displayPath,collectionInputName,displayKindName} from './collection-routing'
 import {fileNameParts,FileNameParts} from './file-name-label'
-import {type Entry,type Kind,type StudyChange,names,isCollection,collectionExtensions,nameTaken,items,prefs,get,kids,chain,path,tree,topIds,trashed,transfer,validParent,fresh,norm,title,uniqueName,put,renameEntryManual,editEntryMetadataManual,arrangeFinderEntriesManual,positionDesktopSlotsManual,setFinderRootSettingManual,toast,changed,match} from '../storage/store'
+import {type Entry,type Kind,type StudyChange,names,isCollection,collectionExtensions,nameTaken,items,prefs,get,kids,chain,path,tree,topIds,trashed,transfer,validParent,fresh,norm,title,uniqueName,put,createFinderEntry,renameEntryManual,editEntryMetadataManual,arrangeFinderEntriesManual,positionDesktopSlotsManual,setFinderRootSettingManual,toast,changed,match} from '../storage/store'
 
 export type FinderProps={id:string,onOpen:(id:string)=>void,onOpenTab?:(id:string)=>void,folderTabPanel?:string,onBack?:()=>void,onForward?:()=>void,canBack?:boolean,canForward?:boolean,onNavigate:(id:string)=>void,desktop?:boolean,onTrash?:()=>void,onFavourites?:()=>void,onPod?:()=>void,onSettings?:()=>void,onShortcuts?:()=>void,onFlowDocumentation?:()=>void,onAppearance?:()=>void,onSoftwareUpdate?:()=>void,onThemes?:()=>void,onWallpapers?:()=>void,onBackup?:()=>void,onSpotlight?:()=>void}
 type Action={label:string,run?:()=>unknown,submenu?:Action[],icon?:React.ReactNode,disabled?:boolean,danger?:boolean,group?:string}
@@ -94,7 +94,7 @@ export function createItem(parent:string,kind:Exclude<Kind,'card'>,onCreate?:(en
   const e=fresh(kind,parent,uniqueName(n,parent,'',kind))
   if(kind==='folder')e.symbol=''
   if(parent===''){e.slot=kids('').reduce((max,x)=>Math.max(max,Number.isFinite(x.slot)?x.slot!:-1),-1)+1}
-  await put(e);onCreate?.(e)
+  const created=await createFinderEntry(e);onCreate?.(created)
  })
 }
 
@@ -104,6 +104,7 @@ export function ShortcutsContent(){
    <dt>New folder</dt><dd><kbd>Ctrl / ⌘</kbd> + <kbd>Shift</kbd> + <kbd>N</kbd></dd>
    <dt>Open actions</dt><dd><kbd>Shift</kbd> + <kbd>F10</kbd> or <kbd>Context menu</kbd></dd>
    <dt>Navigate focused files</dt><dd><kbd>Arrow keys</kbd> or <kbd>Home</kbd> / <kbd>End</kbd></dd>
+   <dt>Position focused desktop icon (Manual sort)</dt><dd><kbd>Ctrl / ⌘</kbd> + <kbd>Shift</kbd> + <kbd>Arrow keys</kbd> — moves one cell; occupied cell swaps positions.</dd>
    <dt>Extend selection</dt><dd><kbd>Shift</kbd> + <kbd>Arrow keys</kbd></dd>
    <dt>Open focused file</dt><dd><kbd>Enter</kbd></dd>
    <dt>Toggle selection</dt><dd><kbd>Space</kbd></dd>
@@ -169,6 +170,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
  const touchDrag=useRef<DesktopTouchDrag|null>(null),ghostRef=useRef<HTMLDivElement>(null)
  const [touchGhost,setTouchGhost]=useState<{entry:Entry;x:number;y:number}|null>(null)
  const [columns,setColumns]=useState(1)
+ const keyboardSlotBusy=useRef(false)
  const clipboard=sessionClipboard.currentFile(),cutIds=useMemo(()=>new Set(clipboard?.cut?clipboard.ids:[]),[clipboard])
  const scrollRef=useRef<HTMLDivElement>(null)
  const stickies=useMemo(()=>desktop?ordered(kids('').filter(x=>isSticky(x)&&!trashed(x.id)&&!groupLayout.owners.has(`file:${x.id}`)),'Manual',true):[],[desktop,rev,groupLayout])
@@ -505,15 +507,26 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
  function moveHold(e:React.PointerEvent){if(hold.current&&(Math.abs(e.clientX-hold.current.x)>10||Math.abs(e.clientY-hold.current.y)>10))clearHold()}
  /** The grid has an actual bounded slot, not a compact list index. The
   * transaction re-reads committed entries after the legacy draft flush. */
- async function positionDesktopIcon(idToMove:string,slot:number){
+ async function positionDesktopIcon(idToMove:string,slot:number,keyboard?:{columns:number;visible:ReadonlyMap<string,number>;origin:number}){
   await flush();const x=get(idToMove)
   if(!x||x.parentId!==''||trashed(x.id)||isSticky(x))throw Error('The desktop item is no longer available.')
   const current=ordered(kids('').filter(y=>!isSticky(y)&&y.type!=='card'),'Manual',true)
   if(current.length>pageSize||orderNames.includes(prefs.sort as Sort)&&prefs.sort!=='Manual')throw Error('Choose Sort by → Manual on Desktop to move icons.')
-  const plan=movedDesktopSlots(current,x.id,slot);if(!plan)return
+  if(keyboard){
+   const shape=scrollRef.current&&desktopGridShape(scrollRef.current)
+   const owners=readGroupLayout(name=>!!groupLaunchers.systems[name as keyof typeof groupLaunchers.systems]).owners
+   const fresh=desktopSlotPlan(current.filter(y=>!owners.has(`file:${y.id}`))),durablePlan=desktopSlotPlan(current)
+   const occupant=(plan:ReadonlyMap<string,number>)=>[...plan].find(([,cell])=>cell===slot)?.[0]
+   // A grouped legacy row can make the hidden storage plan differ from
+   // the visible projection. Never move/swap an invisible peer by keyboard.
+   const changed=fresh.size!==keyboard.visible.size||[...fresh].some(([k,v])=>keyboard.visible.get(k)!==v)
+   if(changed||shape?.widths.length!==keyboard.columns||durablePlan.get(x.id)!==keyboard.origin||occupant(fresh)!==occupant(durablePlan))
+    throw Error('Desktop icons changed while moving. Nothing was moved. Try again.')
+  }
+  const plan=movedDesktopSlots(current,x.id,slot);if(!plan){if(keyboard)toast('Icon is already at that cell.');return}
   const updates=current.filter(y=>y.slot!==plan.get(y.id))
-  if(!updates.length)return
-  await positionDesktopSlotsManual(current,plan);toast('Icon moved')
+  if(!updates.length){if(keyboard)toast('Icon is already at that cell.');return}
+  await positionDesktopSlotsManual(current,plan);toast(keyboard?'Icon moved to row '+(Math.floor(slot/keyboard.columns)+1)+', column '+(slot%keyboard.columns+1)+'.':'Icon moved')
  }
  function desktopDropAt(x:number,y:number,entryId:string):{group:string}|{folder:string}|{slot:number}|null{
   const surface=scrollRef.current,hit=document.elementFromPoint(x,y)
@@ -678,6 +691,22 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
   if(!container.current?.contains(target)||target.closest('input,textarea,select,[contenteditable]:not([contenteditable=false])'))return
   const tile=target.closest<HTMLElement>('.file-tile'),entryId=tile?.closest<HTMLElement>('[data-file-id]')?.dataset.fileId,focused=visible.find(x=>x.id===entryId)
   const focusTile=(next:Entry)=>{setFocusedId(next.id);const node=Array.from(container.current!.querySelectorAll<HTMLButtonElement>('.file-tile')).find(el=>el.closest<HTMLElement>('[data-file-id]')?.dataset.fileId===next.id);node?.focus();node?.scrollIntoView({block:'nearest',inline:'nearest'})}
+  if(desktop&&focused&&!e.nativeEvent.isComposing&&e.shiftKey&&(e.ctrlKey||e.metaKey)&&!e.altKey&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){
+   e.preventDefault();e.stopPropagation();if(e.repeat||keyboardSlotBusy.current)return
+   if(selecting||visibleSelection.size>1){toast('Choose one desktop icon to position.');return}
+   if(sort!=='Manual'){toast('Choose Sort by → Manual on Desktop to move icons.');return}
+   if(!slotMode){toast('Show all desktop items to position icons.');return}
+   const shape=scrollRef.current&&desktopGridShape(scrollRef.current),origin=slots.get(focused.id)
+   if(!shape||origin===undefined){toast('No available desktop cell here.');return}
+   const cols=shape.widths.length,destination=adjacentDesktopSlot(origin,cols,e.key as DesktopStep)
+   if(destination===null){toast('Icon is at the desktop grid boundary.');return}
+   const tileAtStart=tile,expected=new Map(slots)
+   keyboardSlotBusy.current=true
+   asyncAction(async()=>{try{
+    await positionDesktopIcon(focused.id,destination,{columns:cols,visible:expected,origin})
+    requestAnimationFrame(()=>{if(tileAtStart?.isConnected&&document.activeElement===tileAtStart)tileAtStart.scrollIntoView({block:'nearest',inline:'nearest'})})
+   }finally{keyboardSlotBusy.current=false}});return
+  }
   if(focused&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
    const i=visible.indexOf(focused)
    if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key)){
@@ -756,7 +785,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
   {desktop&&<StickyBoard entries={stickies} onOpen={onOpen} focusId=""/>}
   <div ref={scrollRef} id={desktop?'files':undefined} aria-busy={searching} className={(desktop?'':'scroll ')+(view==='list'?'finder-list list':'finder-grid grid')+(slotMode?' desktop-slot-grid':'')+(desktopTouchMode?' desktop-touch-grid':'')+(!desktop&&dropTarget==='$background'?' finder-drop-background':'')} onClick={e=>{if(e.target===e.currentTarget){if(trailingClick.consume(e.detail,performance.now()))return;setSelection(new Set())}}} onContextMenu={e=>{e.preventDefault();e.stopPropagation();if(touchDrag.current||performance.now()<contextSuppressUntil.current)return;showMenu(e.clientX,e.clientY,backgroundActions())}} onPointerDown={e=>{if(!(e.target as HTMLElement).closest('.finder-item'))startHold(e)}} onPointerMove={moveHold} onPointerUp={clearHold} onPointerCancel={clearHold} onDragOver={e=>dragOver(e,'$background')} onDragLeave={e=>{if(!(e.relatedTarget instanceof Node)||!e.currentTarget.contains(e.relatedTarget))setDropTarget(null)}} onDrop={e=>asyncAction(()=>drop(e))}>
    {visible.map(entry=><div key={entry.id} data-file-id={entry.id} data-auto-group-ready={dropTarget==='$auto:'+entry.id?'true':undefined} style={slotMode&&slots.has(entry.id)?{gridColumnStart:slots.get(entry.id)!%columns+1,gridRowStart:Math.floor(slots.get(entry.id)!/columns)+1}:undefined} className={'item finder-item'+(visibleSelection.has(entry.id)?' selected':'')+(cutIds.has(entry.id)?' finder-cut':'')+(dropTarget===entry.id||dropTarget==='$auto:'+entry.id?' finder-drop-target':'')} onContextMenu={e=>{if(touchDrag.current||performance.now()<contextSuppressUntil.current){e.preventDefault();e.stopPropagation()}else itemMenu(e,entry)}} onDragOver={e=>dragOver(e,entry.id)} onDrop={e=>asyncAction(()=>drop(e,entry))}>
-    <button type="button" className="tile file-tile" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} aria-label={displayFileName(entry)+' — '+(isSticky(entry)?'Sticky Note':displayKindName(entry.type))} title={dropTarget==='$auto:'+entry.id?'Release to create App Group':displayFileName(entry)} role={selecting?'checkbox':undefined} aria-checked={selecting?visibleSelection.has(entry.id):undefined} aria-pressed={selecting?undefined:visibleSelection.has(entry.id)} draggable={!selecting} onDragStart={e=>dragStart(e,entry)} onDragEnd={()=>{dragged=[];dragCancelled=true;setDropTarget(null)}} onPointerDown={e=>touchStart(e,entry)} onPointerMove={touchMove} onPointerUp={e=>touchEnd(e)} onPointerCancel={e=>touchEnd(e,true)} onLostPointerCapture={e=>{if(touchDrag.current?.pointer===e.pointerId)touchEnd(e,true)}} onClick={e=>{
+    <button type="button" className="tile file-tile" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} aria-keyshortcuts={desktop&&!selecting?'Control+Shift+ArrowLeft Control+Shift+ArrowRight Control+Shift+ArrowUp Control+Shift+ArrowDown Meta+Shift+ArrowLeft Meta+Shift+ArrowRight Meta+Shift+ArrowUp Meta+Shift+ArrowDown':undefined} aria-label={displayFileName(entry)+' — '+(isSticky(entry)?'Sticky Note':displayKindName(entry.type))} title={dropTarget==='$auto:'+entry.id?'Release to create App Group':displayFileName(entry)} role={selecting?'checkbox':undefined} aria-checked={selecting?visibleSelection.has(entry.id):undefined} aria-pressed={selecting?undefined:visibleSelection.has(entry.id)} draggable={!selecting} onDragStart={e=>dragStart(e,entry)} onDragEnd={()=>{dragged=[];dragCancelled=true;setDropTarget(null)}} onPointerDown={e=>touchStart(e,entry)} onPointerMove={touchMove} onPointerUp={e=>touchEnd(e)} onPointerCancel={e=>touchEnd(e,true)} onLostPointerCapture={e=>{if(touchDrag.current?.pointer===e.pointerId)touchEnd(e,true)}} onClick={e=>{
      e.stopPropagation();if(trailingClick.consume(e.detail,performance.now()))return
      activateTile(entry,e,mobile()||e.detail===0)
     }} onDoubleClick={e=>{e.preventDefault();if(!selecting&&!mobile())open(entry)}}><FinderIcon x={entry}/><span className={'file-name'+(isCollection(entry.type)?' file-name-with-extension':'')}>{isCollection(entry.type)?<FileNameParts name={displayFileName(entry)} kind={entry.type}/>:displayFileName(entry)}</span>{view==='list'&&<small>{isSticky(entry)?'Sticky Note':entry.type==='concept'?names.concept+(entry.label?' · '+entry.label:''):entry.type==='folder'?displayKindName(entry.type):entry.label||displayKindName(entry.type)}</small>}{selecting&&<span className={'finder-check'+(visibleSelection.has(entry.id)?' checked':'')} aria-hidden="true">{visibleSelection.has(entry.id)&&<Check/>}</span>}</button>{dropTarget==='$auto:'+entry.id&&<span className="sr-only" role="status">Release to create an App Group.</span>}

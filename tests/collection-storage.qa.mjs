@@ -85,6 +85,28 @@ try{
  fake.IDBObjectStore.prototype.put=function(value,...args){if(this.name==='entries'&&value.id===saved.id)throw Error('Injected entry failure');return add.call(this,value,...args)}
  try{await assert.rejects(save({...saved,html:'<figure data-asset="rollback-asset"></figure>'},[injected],saved))}finally{fake.IDBObjectStore.prototype.put=add}
  assert.equal(await db.assets.get(injected.id),undefined);assert.deepEqual(await db.entries.get(saved.id),saved)
+ // A second writer can change only the path while leaving the opened row
+ // byte-for-byte intact. An explicit Save must not commit into that path.
+ const stagedEdit={...saved,html:'<p>தமிழ்</p><figure data-asset="rollback-asset"></figure>'}
+ const newNote={...fresh('note',notes.id,'New draft'),html:stagedEdit.html}
+ for(const [original,changed] of [
+  [notes,{...notes,trash:42}], [notes,{...notes,parentId:''}],
+  [notes,{...notes,type:'concepts'}], [folder,{...folder,trash:42}], [folder,null]
+ ]){
+  if(changed)await db.entries.put(changed)
+  else await db.entries.delete(original.id)
+  try{
+   await assert.rejects(save(stagedEdit,[injected],saved),/changed while saving/)
+   await assert.rejects(save(newNote,[injected]),/changed while saving/)
+   if(original===folder)await assert.rejects(s.saveLegacyItemManual({...legacy,name:'edited'},[],get(legacy.id)),/changed while saving/)
+   assert.equal(get(saved.id),saved)
+   assert.deepEqual(await db.entries.get(saved.id),saved)
+   assert.equal(await db.entries.get(newNote.id),undefined)
+   assert.equal(await db.assets.get(injected.id),undefined)
+   assert.deepEqual(await db.entries.get(original.id),changed??undefined)
+  }finally{await db.entries.put(original)}
+ }
+ console.log('PASS explicit saves reject changed collection and ancestor paths without writing staged assets')
  const next=await save({...saved,name:'Updated Tamil'},[],saved);assert.equal(next.name,'Updated Tamil')
  await assert.rejects(save({...saved,name:'old edit'},[],saved),/changed/)
  console.log('PASS invalid kind/relationship, stale edit, missing/staged collision and injected atomic rollback preserve data')

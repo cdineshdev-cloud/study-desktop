@@ -96,6 +96,23 @@ try{
  const refuse=async(label,entry,expected,result)=>{assert.equal(result.status,'refused',label+' must visibly refuse stale operation');assert.match(result.error??'',/changed while saving/);await preserve(label,entry,expected,result);assert.deepEqual(await module.db.entries.get(unrelated.id),unrelated)}
  const reset=async(expected)=>{await module.db.entries.put(expected.old);assert.deepEqual(module.get(expected.old.id),expected.old);assert.deepEqual(await module.db.entries.get(expected.old.id),expected.old)}
  const positive=async(label,old,changes={},exact=false)=>{await module.flushWrites();const actual=await module.db.entries.get(old.id);assert.ok(actual);for(const k of ['id','name','html','type'])assert.equal(actual[k],old[k]);for(const [k,v] of Object.entries(changes))assert.equal(actual[k],v);if(exact)assert.deepEqual(actual,{...old,...changes});assert.deepEqual(await module.db.entries.get(unrelated.id),unrelated);console.log('UNCHANGED_METADATA_BASELINE '+JSON.stringify({label,old,actual}));return actual}
+ await test('New Folder keeps the dialog and refuses a concurrently created sibling with the same name',async()=>{
+  await click('Desktop actions');await menu('New Folder')
+  const d=await until(dialog,'New Folder'),input=d.querySelector('input[name=name]')
+  setValue(input,'தமிழ் Folder')
+  const external=module.fresh('folder','','தமிழ் folder')
+  await module.db.entries.add(external)
+  const count=await module.db.entries.count()
+  try{
+   await submit('Create')
+   const result=await outcome(d)
+   assert.equal(result.status,'refused')
+   assert.match(result.error,/already used|changed while saving/)
+   assert.equal(input.value,'தமிழ் Folder')
+   assert.equal(await module.db.entries.count(),count)
+   assert.deepEqual(await module.db.entries.get(external.id),external)
+  }finally{await closeDialog(d);await module.db.entries.delete(external.id)}
+ })
  const moveRow=await createRow('qa-stale-move')
  const openMove=async row=>{await openMenu(row.id);await selectMenu('Move to…');const d=await until(dialog,'actual Move dialog');const button=await until(()=>[...d.querySelectorAll('button[aria-pressed]')].find(x=>x.textContent.includes(destination.name)),'destination exact row');button.click();await until(()=>button.getAttribute('aria-pressed')==='true','destination chosen');return d}
  await test('Finder Move exact stale refusal followed by legitimate move',async()=>{

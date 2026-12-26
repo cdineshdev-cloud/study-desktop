@@ -605,6 +605,28 @@ function mergeFullRetry(snapshot:Entry,base:Entry|undefined):Entry{
  }
  return next
 }
+/** A Finder creation must never replace an existing row or commit beneath a
+ * stale parent. The dialog stays open on conflict, with its proposed name. */
+export function createFinderEntry(entry:Entry){
+ assertWrite()
+ const row=sanitizeEntry(entry)
+ if(row.type!=='folder'&&!isCollection(row.type)||row.trash||row.html)throw Error('Choose a new folder or collection.')
+ return enqueue(async()=>{
+  assertWrite()
+  if(get(row.id)||trashed(row.parentId))throw durableConflict()
+  validateUpdates([row])
+  await safe(db.transaction('rw',db.entries,async()=>{
+   await assertDurableAncestorPath(row.parentId)
+   const conflict=await db.entries.where('parentId').equals(row.parentId)
+    .filter(other=>!other.trash&&collectionNamesConflict(row,other)).first()
+   if(conflict)throw Error('This name is already used here. Choose another name.')
+   assertWrite()
+   await db.entries.add(row)
+  }))
+  const detail=entryChange([row]);add(row);index(row);changed(detail)
+  return row
+ })
+}
 export function put(...a:Entry[]){
  assertWrite();const snapshots=a.map(sanitizeEntry),base=new Map(snapshots.map(x=>[x.id,get(x.id)]))
  return enqueue(async()=>{
@@ -702,6 +724,9 @@ function saveManualItem(entry:Entry,assets:readonly Asset[],expected:Entry|undef
    if(linkedGuard&&(!sameEntry(get(linkedGuard.note.id),linkedGuard.note)||!sameEntry(await db.entries.get(linkedGuard.note.id),linkedGuard.note)||linkedGuard.destination&&(!sameEntry(get(linkedGuard.destination.id),linkedGuard.destination)||!sameEntry(await db.entries.get(linkedGuard.destination.id),linkedGuard.destination))))throw Error('The saved note or sticky destination changed. Nothing was saved.')
    const current=await db.entries.get(snapshot.id)
    if(Boolean(current)!==Boolean(expected)||current&&expected&&[...new Set([...Object.keys(current),...Object.keys(expected)])].some(key=>!Object.is(current[key as keyof Entry],expected[key as keyof Entry])))throw Error('This item changed while saving. Reopen it before saving.')
+   // An unchanged item may now be under a different or trashed folder.
+   // Read its complete path before committing the item or staged assets.
+   await assertDurableAncestorPath(snapshot.parentId)
    if(newLinkedNote){
     let at=newLinkedNote.id;const seen=new Set<string>()
     while(at){const durable=await db.entries.get(at),known=get(at);if(!durable||!known||durable.trash||durable.parentId!==known.parentId||durable.type!==known.type||seen.has(at)||at===newLinkedNote.id&&!isLinkableNote(durable))throw Error('The linked note is no longer available. Nothing was saved.');seen.add(at);at=durable.parentId}
