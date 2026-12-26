@@ -1,5 +1,6 @@
 import {currentSelection} from '../storage/library-pointer'
-import {db} from '../storage/store'
+import {db,get,trashed} from '../storage/store'
+import {dropFilesIntoGroup,projectGroupMembership} from './app-group-membership'
 
 /** Deliberately local-only appearance metadata. Portable .dc preferences
  * use an exact-field contract; do not overload them or create fake entries. */
@@ -7,7 +8,7 @@ export const APP_GROUP_LIMIT=128,APP_GROUP_SHORTCUT_LIMIT=24
 export const appGroupEvent='study-app-groups-change'
 export type GroupShortcut=`system:${string}`|`file:${string}`
 export type AppGroup={id:string;name:string;parentId:string;shortcuts:GroupShortcut[]}
-const systemNames=new Set(['Settings','Trash','Shortcuts','Flowchart Documentation','Favourites'])
+const systemNames=new Set(['Settings','Trash','Shortcuts','Flowchart Documentation','Favourites','Pod'])
 const plain=(x:unknown):x is Record<string,unknown>=>!!x&&Object.getPrototypeOf(x)===Object.prototype
 const validShortcut=(x:unknown):x is GroupShortcut=>typeof x==='string'&&(x.startsWith('system:')&&systemNames.has(x.slice(7))||x.startsWith('file:')&&x.length>5&&x.length<=205&&!/[\u0000-\u001f]/.test(x))
 const validName=(name:unknown):name is string=>typeof name==='string'&&name.trim()===name&&name.length>=1&&name.length<=64
@@ -29,4 +30,16 @@ export function changeAppGroups(scope:string,edit:(groups:AppGroup[])=>AppGroup[
  const next=edit(readAppGroups(scope));if(next.length>APP_GROUP_LIMIT)throw Error(`Create up to ${APP_GROUP_LIMIT} App Groups on this device.`)
  for(const g of next)if(!validName(g.name)||!validId(g.id)||typeof g.parentId!=='string'||g.parentId.length>200||g.shortcuts.length>APP_GROUP_SHORTCUT_LIMIT||!g.shortcuts.every(validShortcut)||new Set(g.shortcuts).size!==g.shortcuts.length)throw Error('Invalid App Group. Nothing was changed.')
  localStorage.setItem(scope,JSON.stringify({version:1,groups:next}));window.dispatchEvent(new Event(appGroupEvent));return next
+}
+
+export function validGroupParent(id:string){return id===''||get(id)?.type==='folder'&&!trashed(id)}
+export function groupFileParent(id:string){const row=get(id);return row&&row.type!=='card'&&!trashed(id)?row.parentId:undefined}
+export function readGroupLayout(availableSystem:(name:string)=>boolean,scope=appGroupScope()){
+ return projectGroupMembership(readAppGroups(scope),validGroupParent,groupFileParent,availableSystem)
+}
+
+export function moveFilesIntoAppGroup(parentId:string,groupId:string,ids:readonly string[]){
+ if(!validGroupParent(parentId))throw Error('The folder is no longer available.')
+ const scope=appGroupScope()
+ return changeAppGroups(scope,groups=>dropFilesIntoGroup(groups,groupId,parentId,ids,groupFileParent,APP_GROUP_SHORTCUT_LIMIT))
 }
