@@ -51,7 +51,7 @@ try{
     const searchField=await collectionSearch(win,label)
     for(const q of ['cybersecurity','தமிழ்மொழி']){
      await searchField.fill(q)
-     if(id==='notes'){await btn(win,'Open note Styled note').waitFor();await page.waitForFunction(()=>{const win=document.querySelector('.window.active');return win?.querySelectorAll('.notes-card').length===1&&win.querySelector('.notes-card').getAttribute('aria-label')==='Open note Styled note'})}
+     if(id==='notes'){await btn(win,'Open note Styled note').waitFor();await page.waitForFunction(()=>{const win=document.querySelector('.window.active');return win?.querySelectorAll('.notes-card').length===1&&win.querySelector('.notes-card').getAttribute('aria-label')==='Styled note note preview'&&!!win.querySelector('.notes-card button[aria-label="Open note Styled note"]')})}
      else await page.waitForFunction(()=>{const win=document.querySelector('.window.active');return win?.querySelectorAll('[data-card-id]').length===1&&win.querySelector('[data-card-id]').dataset.cardId==='styled-card'})
      console.log('STYLED_COLLECTION_SEARCH_NATIVE '+JSON.stringify({width,id,q,exact:true}))
     }

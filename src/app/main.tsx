@@ -824,7 +824,7 @@ function App(){
  };window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key)},[ready,search,settings])
  useEffect(()=>{if(!ready)return;setWins(a=>{let changed=false;const b:Win[]=[];for(const w of a){if(w.tabs){const tabs=folderTabs(w),valid=tabs.filter(t=>availableFolder(t.id));if(valid.length!==tabs.length){changed=true;if(valid.length)b.push(activateFolderTab(w,valid,valid.find(t=>t.key===w.activeTab)?.key??valid[0].key));continue}}if(w.id&&(!get(w.id)||trashed(w.id))){changed=true;continue}b.push(w)}return changed?b:a})},[tick,ready])
  const top=wins.filter(w=>!w.min).sort((a,b)=>b.z-a.z)[0]
- const inDockTapTarget=(el:HTMLButtonElement,x:number)=>{const box=el.getBoundingClientRect();return Math.abs(x-(box.x+box.width/2))<=35}
+ const inDockTapTarget=(el:HTMLButtonElement,x:number)=>{const dash=el.querySelector('.dock-handle-dash')?.getBoundingClientRect(),box=dash?.width?dash:el.getBoundingClientRect();return Math.abs(x-(box.x+box.width/2))<=35}
  const startDockGesture=(e:React.PointerEvent<HTMLButtonElement>)=>{
   if(e.button!==0||e.isPrimary===false||dockGesture.current)return
   const center=inDockTapTarget(e.currentTarget,e.clientX)

@@ -4189,6 +4189,7 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
 .notes-collection[data-note-editor-mode]{
  --note-page:820px;
  --notes-editor-header-height:54px;
+ scroll-padding-block-start:var(--notes-editor-header-height);
 }
 .notes-collection[data-note-editor-mode] .notes-editor-header{
  position:sticky;top:0;z-index:6;
@@ -4277,3 +4278,38 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
   max-width:min(176px,max(44px,calc((100vw - var(--safe-left) - var(--safe-right)) / 2 - 56px)))
  }
 }
+
+/* Portrait Notes: the full-width Dock gesture strip and compact activity
+   indicator are both real hit surfaces. Reserve separate vertical bands
+   rather than overlapping their pointer rectangles. The writing pane stops
+   above the activity band; short landscape keeps its established side-band
+   layout and independent center/remaining edge gestures. */
+@media(max-width:650px) and (orientation:portrait){
+ #root:has(>#dock-shell.mobile-dock):has(.dynamic-island) .window.active:not([hidden]):has(.notes-edit){
+  padding-bottom:max(var(--dock-space),calc(98px + var(--safe-bottom)))
+ }
+ #root:has(.window.active:not([hidden]) .notes-edit):has(>#dock-shell.mobile-dock>#dock[hidden]) .dynamic-island:not(.expanded){
+  --island-bottom:calc(50px + var(--safe-bottom))
+ }
+}
+
+/* Short landscape cannot afford another 34px of vertical writing clearance:
+   controls at the natural top would be clipped. Keep the existing writing
+   band and divide its bottom hit surfaces horizontally. The Dock retains the
+   entire remaining safe strip, including both noncentral gestures, while its
+   visible dash stays at the safe viewport midpoint. The expanded Dock and
+   Island retain their normal geometry. */
+@media(pointer:coarse) and (orientation:landscape) and (max-height:480px){
+ #root:has(.window.active:not([hidden]) .notes-edit):has(.dynamic-island:not(.expanded)) #dock-shell.mobile-dock:has(>#dock[hidden]){
+  --notes-activity-clearance:calc(min(176px,max(44px,calc((100vw - var(--safe-left) - var(--safe-right)) / 2 - 56px))) + 8px);
+  width:calc(100% - 12px - var(--safe-left) - var(--safe-right) - var(--notes-activity-clearance));
+  left:calc(50% + (var(--safe-left) - var(--safe-right)) / 2 - var(--notes-activity-clearance) / 2)
+ }
+ #root:has(.window.active:not([hidden]) .notes-edit):has(.dynamic-island:not(.expanded)) #dock-shell.mobile-dock:has(>#dock[hidden]) #dock-trigger .dock-handle-dash{
+  transform:translateX(calc(var(--notes-activity-clearance) / 2))
+ }
+}
+
+/* Keep the system Settings grid inside its fixed desktop window even when
+   fallback fonts wrap longer tile labels to an additional line. */
+@media(min-width:651px){.system-settings{padding-block:12px}}

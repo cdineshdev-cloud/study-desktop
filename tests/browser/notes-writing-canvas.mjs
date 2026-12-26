@@ -63,13 +63,17 @@ try{
   await editor.waitFor();await title.waitFor()
   const geo=await win.evaluate(w=>{
    const box=s=>{const el=w.querySelector(s),r=el.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,font:parseFloat(getComputedStyle(el).fontSize),scroll:el.scrollWidth,client:el.clientWidth}}
-   return {page:box('.notes-edit'),title:box('.notes-title-input'),actions:box('.notes-editor-header'),toolbar:box('.notes-editor-fields .editor-tools'),body:box('.notes-editor-fields .editor-surface .editor'),collection:box('.notes-collection'),save:box('[aria-label="Save note"]')}
+   return {page:box('.notes-edit'),title:box('.notes-title-input'),actions:box('.notes-editor-header'),toolbar:box('.notes-editor-fields .editor-tools'),body:box('.notes-editor-fields .editor-surface .editor'),collection:box('.notes-collection'),save:box('[aria-label="Save note"]'),cancel:box('[aria-label="Cancel note editing"]')}
   })
-  assert.ok(geo.title.font>=23,JSON.stringify(geo))
-  assert.ok(geo.actions.bottom<=geo.title.top&&geo.title.bottom<=geo.toolbar.top&&geo.toolbar.bottom<=geo.body.top,JSON.stringify(geo))
-  assert.ok(geo.body.height>=189&&geo.page.width<=761&&geo.collection.scroll<=geo.collection.client+1,JSON.stringify(geo))
-  assert.ok(Math.abs(geo.body.left-geo.title.left)<=2&&Math.abs(geo.body.right-geo.title.right)<=2,JSON.stringify(geo))
-  assert.ok(geo.save.width>=43.9&&geo.save.height>=43.9,JSON.stringify(geo))
+  // The approved Notes header is one inline document row: title, Cancel,
+  // and Save. Keep the full writing canvas aligned while proving all actual
+  // controls occupy separate inside-header touch targets.
+  assert.ok(geo.title.font>=15.9&&geo.title.height>=43.9&&geo.title.width>=43.9,JSON.stringify(geo))
+  for(const control of [geo.title,geo.cancel,geo.save])assert.ok(control.left>=geo.actions.left-1&&control.right<=geo.actions.right+1&&control.top>=geo.actions.top-1&&control.bottom<=geo.actions.bottom+1&&Math.abs((control.top+control.bottom)-(geo.actions.top+geo.actions.bottom))<=2,JSON.stringify(geo))
+  assert.ok(geo.title.right<=geo.cancel.left+1&&geo.cancel.right<=geo.save.left+1&&geo.actions.bottom<=geo.toolbar.top+1&&geo.toolbar.bottom<=geo.body.top+1,JSON.stringify(geo))
+  assert.ok(geo.body.height>=189&&geo.page.width<=821&&geo.collection.scroll<=geo.collection.client+1,JSON.stringify(geo))
+  assert.ok(Math.abs(geo.title.left-geo.actions.left)<=2&&Math.abs(geo.body.left-geo.actions.left)<=2&&Math.abs(geo.body.right-geo.actions.right)<=2,JSON.stringify(geo))
+  for(const control of [geo.cancel,geo.save])assert.ok(control.width>=43.9&&control.height>=43.9,JSON.stringify(geo))
   const dir=process.env.STUDY_NOTES_SCREENSHOTS||join(process.env.RUNNER_TEMP||tmpdir(),'study-notes-visual')
   await mkdir(dir,{recursive:true});await page.screenshot({path:join(dir,'notes-writing-'+v.width+'.png')})
   await btn(win,'Cancel note editing').click()
