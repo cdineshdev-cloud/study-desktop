@@ -83,7 +83,7 @@ try{
   const mode=document.querySelector('[role=switch][aria-label="Flashcard mode"]');mode.click();await until(()=>cards()[0]?.classList.contains('term-flash'),'flash mode')
   await click('Tap here to flip Only needle தமிழ்');await until(()=>cards()[0]?.classList.contains('term-flipped'),'answer displayed')
   await click('Export');await until(()=>document.querySelector('dialog[open]')?.textContent.toLowerCase().includes('every saved item'),'full file export action')
-  const menu=document.querySelector('dialog[open]');assert.deepEqual([...menu.querySelectorAll('select[aria-label="Export format"] option')].map(x=>x.value),['pdf','png','html']);assert.ok(button('Save export',menu));assert.ok(button('Print',menu))
+  const menu=document.querySelector('dialog[open]');assert.deepEqual([...menu.querySelectorAll('select[aria-label="Export format"] option')].map(x=>x.value),['pdf','png','html']);assert.ok(button('Save export',menu));assert.equal(button('Print',menu),null)
   // Actual shared immutable snapshot API rather than viewport, DOM card IDs,
   // a mocked traversal, or constructing rows from the current search result.
   const snap=await module.snapshotCollectionExportRows(owner.id),saved=Array.isArray(snap)?snap:snap.rows

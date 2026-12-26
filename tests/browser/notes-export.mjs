@@ -1,3 +1,4 @@
+import {printCollectionRenderer} from './collection-print-renderer-helper.mjs'
 import {chooseNotesExport} from './notes-export-sheet-helper.mjs'
 import {openNewFiles,openDesktopActions} from '../desktop-actions-helper.mjs'
 /** Synthetic actual Chromium Notes visual export gate. No user data. */
@@ -63,7 +64,7 @@ try{
  const directInk=await page.evaluate(async base64=>{const img=await createImageBitmap(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:'image/png'})),c=new OffscreenCanvas(img.width,img.height),g=c.getContext('2d');g.drawImage(img,0,0);let dark=0,red=0;const rgba=g.getImageData(0,0,c.width,c.height).data;for(let i=0;i<rgba.length;i+=4){if(rgba[i]<80&&rgba[i+1]<80&&rgba[i+2]<80)dark++;if(rgba[i]>200&&rgba[i+1]<80&&rgba[i+2]<110)red++}img.close();return {dark,red}},directRender.stdout.toString('base64'))
  assert.ok(directInk.dark>100&&directInk.red>300,'Actual PDF rendering lost text or raster image')
  console.log('NOTES_DIRECT_SELECTABLE_NATIVE '+JSON.stringify({bytes:directBytes.length,pages:directDoc.getPageCount(),selectable:true,exactTamil:true,linkedUris:directLinks,rasterImages:directImages.length,render:directInk}))
- await chooseNotesExport(page,page,'book','print');await page.waitForFunction(()=>!!window.__printCapture)
+ await btn(page,'All notes').click();await printCollectionRenderer(page,dist);await page.waitForFunction(()=>!!window.__printCapture)
  const printed=await page.evaluate(()=>window.__printCapture);assert.match(printed.text,/தமிழ் heading/);assert.match(printed.html,/href="https:\/\/example.invalid\/private"/);assert.doesNotMatch(printed.text,/https:\/\/example.invalid\/private/);assert.ok(printed.bold&&printed.table);assert.equal(printed.images.length,1);assert.ok(printed.images[0].src.startsWith('data:image/'));assert.equal(printed.images[0].naturalWidth,32);assert.match(printed.csp,/default-src 'none'/)
  assert.match(printed.csp,/font-src data:/);assert.ok(printed.fontCheck&&printed.fontLoaded.some(f=>f.family.includes('Study Desktop Tamil')&&f.status==='loaded'))
  const fontPayload=printed.html.match(/data:font\/woff2;base64,([A-Za-z0-9+/=]+)/)?.[1];assert.ok(fontPayload)
@@ -104,7 +105,7 @@ try{
    return image
   }
  })
- await page.getByText('Print dialog opened.',{exact:false}).waitFor();await btn(page,'Open note தமிழ் Study').click()
+ assert.ok(await page.evaluate(()=>!!window.__printCapture));await btn(page,'Open note தமிழ் Study').click()
  await page.evaluate(()=>window.__pngTamilRect=null);const dl=page.waitForEvent('download');await chooseNotesExport(page,page,'note','png')
  const downloaded=await dl,bytes=await readFile(await downloaded.path());assert.ok(downloaded.suggestedFilename().endsWith('.png'));assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');verifyPngDensity(bytes);assert.ok(bytes.readUInt32BE(20)>200)
  // Measure the actual selected-note PNG's article-relative Tamil text bounds.

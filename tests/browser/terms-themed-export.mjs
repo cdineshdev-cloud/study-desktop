@@ -1,3 +1,4 @@
+import {printCollectionRenderer} from './collection-print-renderer-helper.mjs'
 import {chooseVisualFormat} from './visual-export-sheet-helper.mjs'
 import {collectionSearch} from '../collection-search-helper.mjs'
 import assert from 'node:assert/strict'
@@ -108,7 +109,7 @@ try{
    try{for(const full of [true,false]){await page.evaluate(()=>window.__termsCaptures=[]);const event=page.waitForEvent('download',{timeout:60000});if(full){await btn(win,'Export').click();await chooseVisualFormat(page.getByRole('dialog',{name:'Export collection'}),'png')}else{await openCardMenu(page,card.locator('.term-paper'),touch);await choose(page,'Save as PNG',touch)}const download=await event,cap=await checkCapture(page,full),actual=await proof(page,download,'png',cap.rows[0],full,cap.glyphs);console.log('TERMS_SYMBOL_ALTERNATE_PNG '+JSON.stringify({full,actual}));if(process.env.STUDY_TERMS_EXPORT_SHOTS){const dir=resolve(process.env.STUDY_TERMS_EXPORT_SHOTS);await download.saveAs(join(dir,theme.replaceAll(' ','-')+'-alternate-'+(full?'full':'individual')+'.png'))}}}finally{await page.evaluate(()=>window.__restoreSymbolSrc())}
    assert.ok(await page.evaluate(()=>window.__symbolBothRejected)>=4,'Both foreignObject encodings were not rejected for each PNG')
   }
-  await btn(win,'Export').click();await chooseVisualFormat(page.getByRole('dialog',{name:'Export collection'}),'print');await page.waitForFunction(()=>window.__printed===1)
+  await printCollectionRenderer(page,dist,'terms');await page.waitForFunction(()=>window.__printed===1)
   assert.deepEqual(await database(page),original);assert.deepEqual(errors,[])
   console.log('TERMS_THEME_EXPORT_NATIVE '+JSON.stringify({theme,touch,screen,results,unchanged:true,offline:true}))
   if(large){

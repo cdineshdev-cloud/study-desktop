@@ -4133,7 +4133,7 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
 .notes-export-field select{min-width:0;width:100%;min-height:36px;border-radius:9px}
 .notes-export-hint{font-size:12px;line-height:1.4;color:var(--muted);margin:0 0 5px}
 .notes-export-footer,.notes-export-actions{display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap}
-.notes-export-footer{margin-top:8px;padding-top:10px;border-top:1px solid var(--line)}
+.notes-export-footer{margin-top:8px;padding-top:10px;border-top:1px solid var(--line);justify-content:flex-end}
 .notes-export-actions{margin-left:auto;justify-content:flex-end}
 .notes-export-button{display:flex;align-items:center;gap:4px;min-width:0;flex-wrap:wrap}
 .notes-export-status{max-width:min(190px,100%);font-size:11px;overflow-wrap:anywhere}
