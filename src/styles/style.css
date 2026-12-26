@@ -4355,3 +4355,14 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
   max-height:min(26dvh,200px)
  }
 }
+/* A very short desktop window can put the activity pill over Note Save.
+   Keep the collapsed pill beside the Dock, reserving an equal safe gutter. */
+@media(min-width:651px) and (max-height:320px){
+ #root:has(.window.active:not([hidden]) .notes-edit):has(>#dock-shell:not(.mobile-dock)) .dynamic-island:not(.expanded){
+  --island-bottom:calc(12px + var(--safe-bottom))
+ }
+ #root:has(.window.active:not([hidden]) .notes-edit):has(>#dock-shell:not(.mobile-dock)) .dynamic-island:not(.expanded) .island-pill{max-width:152px}
+ #root:has(.window.active:not([hidden]) .notes-edit):has(.dynamic-island:not(.expanded)) #dock-shell:not(.mobile-dock){
+  max-width:calc(100% - 336px - var(--safe-left) - var(--safe-right))
+ }
+}

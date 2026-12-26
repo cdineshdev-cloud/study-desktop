@@ -68,6 +68,38 @@ async function verifyInsetCaretBeforeShrink(browser){const failures=[];for(const
  }catch(e){console.error('SHORT_NOTES_SCENARIO_ERROR '+JSON.stringify({target,error:String(e),errors,offsite}));failures.push({target,error:String(e)})}finally{await context.close()}
 }assert.deepEqual(failures,[]);console.log('SHORT_NOTES_NATIVE_GEOMETRY_TIMER_SAFE_BEFORE_SHRINK_PASS 2/2')}
 
+// A fine-pointer window may be much shorter than its width. Keep the
+// unsaved badge independently reachable without masking either edit action.
+async function verifyShortDesktop(browser){
+ const context=await browser.newContext({viewport:{width:1280,height:800},reducedMotion:'reduce',serviceWorkers:'block'})
+ try{
+  const page=await context.newPage(),errors=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  await page.goto(url);await openDesktopActions(page)
+  await page.getByRole('menuitem',{name:await openNewFiles(page,'New Notes File (.notes)'),exact:true}).click()
+  const dialog=page.locator('dialog[open]')
+  await dialog.locator('input[name=name]').fill('Short desktop')
+  await btn(dialog,'Create').click();await btn(page,'New note').click()
+  const title=page.getByRole('textbox',{name:'Note title',exact:true})
+  await title.fill('Keep editing')
+  await page.getByRole('textbox',{name:'Rich text content',exact:true}).fill('தமிழ்')
+  await page.waitForFunction(()=>document.querySelector('.island-pill')?.getAttribute('aria-label')?.includes('1 unsaved'))
+  for(const height of [320,214]){
+   await page.setViewportSize({width:844,height});await title.focus()
+   await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
+   const boxes=await page.evaluate(()=>['[aria-label="Save note"]','[aria-label="Cancel note editing"]','.island-pill','#dock-shell'].map(selector=>{
+    const el=document.querySelector(selector),r=el.getBoundingClientRect()
+    return {selector,x:r.x,y:r.y,right:r.right,bottom:r.bottom,hit:el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}
+   }))
+   for(const box of boxes)assert.ok(box.hit&&box.y>=0&&box.bottom<=height+1,JSON.stringify(boxes))
+   const [save,cancel,island,dock]=boxes
+   assert.ok(island.x>=dock.right&&island.y>=Math.max(save.bottom,cancel.bottom),JSON.stringify(boxes))
+  }
+  await btn(page,'Save note').click();await btn(page,'Edit note').waitFor()
+  assert.deepEqual(errors,[]);console.log('PASS short desktop Save, Cancel, Island and Dock targets')
+ }finally{await context.close()}
+}
+
 let browser
 async function prepare(){const c=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1,reducedMotion:'reduce',serviceWorkers:'block'}),p=await c.newPage();p.setDefaultTimeout(15000);const errors=[];p.on('pageerror',e=>errors.push(e.message));await p.goto(url);await pill(p).waitFor();await openDesktopActions(p);await p.getByRole('menuitem',{name:await openNewFiles(p,'New Notes File (.notes)'),exact:true}).tap();const d=p.locator('dialog[open]');await d.locator('input[name=name]').fill('Landscape QA');await btn(d,'Create').tap();await d.waitFor({state:'hidden'});await btn(p,'New note').tap();await p.getByRole('textbox',{name:'Note title',exact:true}).fill('Unsaved landscape text');const editor=p.getByRole('textbox',{name:'Rich text content',exact:true});await editor.waitFor();await editor.fill('Synthetic landscape draft');await p.waitForFunction(()=>document.querySelector('.island-pill')?.getAttribute('aria-label')?.includes('1 unsaved'));const before=await editor.innerHTML()
  // Playwright/Chromium cannot set browser window bounds while fullscreen.
@@ -78,6 +110,7 @@ try{browser=await chromium.launch({headless:true});const failures=[]
  // Two independent synthetic profiles prevent a failure in expansion or
  // dismissal from skipping the untouched natural-top path.
  for(const scenario of ['natural-top','expand-and-portrait']){let state;try{state=await prepare();const{c,p,editor,before,errors,setFullscreen}=state;if(scenario==='natural-top'){await topProbe(p,c);assert.equal(await editor.innerHTML(),before);await cleanTimerEvidence(p,c)}else{await verifyInitial(p,c,'landscape-844x390');assert.equal(await editor.innerHTML(),before);await setFullscreen(false);await p.setViewportSize({width:390,height:844});await p.evaluate(()=>{for(const name of ['--safe-left','--safe-right','--safe-top-hardware'])document.documentElement.style.removeProperty(name)});await p.waitForFunction(()=>innerWidth===390&&innerHeight===844);await setFullscreen(true);await p.waitForFunction(()=>document.querySelector('.fullscreen-status-band')?.getBoundingClientRect().height===32);await verifyInitial(p,c,'portrait-390x844')}if(scenario!=='natural-top')assert.equal(await editor.innerHTML(),before);assert.deepEqual(errors,[]);console.log('NOTES_ISLAND_SCENARIO_PASS '+scenario)}catch(e){failures.push(scenario+': '+e.message);console.error('NOTES_ISLAND_SCENARIO_FAIL '+scenario,e);if(state)await snap(state.p,scenario+'-failure')}finally{await state?.c.close()}}
+ await verifyShortDesktop(browser);
  await verifyShortViewports(browser);
  await verifyInsetCaretBeforeShrink(browser);
  assert.deepEqual(failures,[]);console.log('NOTES_ISLAND_LANDSCAPE_NATIVE_PASS')
