@@ -16,6 +16,7 @@ import {TextStyleKit} from '@tiptap/extension-text-style'
 import {TaskList,TaskItem} from '@tiptap/extension-list'
 import {CompactToolbar,compactMarks,selectedEditorColors} from '../../shared/editor/compact-toolbar'
 import {captureFormatSelection,restoreFormatSelection,editorColorMarks,type FormatSelection} from '../../shared/editor/format-selection'
+import {prepareClipboardHtml,clipboardContainsMedia} from '../../shared/editor/clipboard-html'
 import {type Entry,type Asset,db,clean,get,kids,chain,norm,title,trashed,unsaved,toast,fresh,transfer,patch,markDraftPending,markDraftSaved,stickyLinkedNoteId,linkedNote,linkedStickyRows} from '../../storage/store'
 import {STICKY_LABEL,isSticky} from './sticky'
 import {OptionalStickyNoteLink} from './sticky-linked-picker'
@@ -78,7 +79,15 @@ export function StickyFormat({initial,onChange,disabled,onReadHtml,compact=false
   const ed=new Editor({element:host.current!,extensions:[StarterKit.configure({trailingNode:false,codeBlock:false,code:false,horizontalRule:false,link:false}),TextStyleKit,Highlight.configure({multicolor:true}),TaskList,TaskItem.configure({nested:true})],content:clean(initial||'<p></p>'),parseOptions:{preserveWhitespace:'full'},
    editorProps:{attributes:{class:'sticky-collection-editor',role:'textbox','aria-label':'Sticky text','aria-multiline':'true'},handleDOMEvents:{copy(view,event){
     if(event.isTrusted&&event.target instanceof Element&&!event.target.closest('input,textarea,select,[contenteditable=false]')&&!view.state.selection.empty){const sel=view.state.selection,text=view.state.doc.textBetween(sel.from,sel.to,'\n');recordNativeClipboardText(event,text)}return false
-   }},handlePaste(view,event){event.preventDefault();const text=event.clipboardData?.getData('text/plain')||'';if(text)view.dispatch(view.state.tr.insertText(text.replace(/\r\n?/g,'\n')));return true},handleDrop(){return true}},
+   }},handlePaste(view,event,slice){
+    const text=event.clipboardData?.getData('text/plain')||'',files=Array.from(event.clipboardData?.files??[])
+    if(files.length||clipboardContainsMedia(event.clipboardData?.getData('text/html')??'')){
+     if(slice.content.textBetween(0,slice.content.size,'\n').trim())return false
+     if(text.trim()){view.pasteText(text);return true}
+     toast('Images are not available in this text editor.');return true
+    }
+    return false
+   },transformPastedHTML:html=>prepareClipboardHtml(html,clean,false),handleDrop(){return true}},
    onUpdate:({editor:ed})=>{trackFocusedSelection(ed);change.current(ed.getHTML());sync(ed)},onSelectionUpdate:({editor:ed})=>{trackFocusedSelection(ed);sync(ed)},onTransaction:({editor:ed,transaction})=>{if(transaction.storedMarksSet&&!transaction.docChanged&&!transaction.selectionSet)sync(ed)}})
   editor.current=ed
   const ownToolbar=(node:EventTarget|null)=>node instanceof Element&&!!node.closest('.sticky-collection-toolbar')&&node.closest('.sticky-collection-format')===host.current?.closest('.sticky-collection-format')

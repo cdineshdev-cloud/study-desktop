@@ -27,13 +27,29 @@ async function copySelected(text:string){
 async function pasteText(){
  // Only the explicitly clicked Paste command may read the OS clipboard.
  // Existing explicit Study Clipboard text is a safe fallback on denial.
- try{if(navigator.clipboard?.readText){const text=await navigator.clipboard.readText();if(text)return text}}catch{/* browser permission denied */}
+ clipboard.resetIfLibraryChanged();const fallbackHistory=clipboard.snapshot()
+ try{if(navigator.clipboard?.readText){const text=await navigator.clipboard.readText();if(text)return text;toast('Clipboard is empty.');return undefined}}catch{/* browser permission denied */}
  clipboard.resetIfLibraryChanged()
- const old=clipboard.snapshot().find(c=>c.kind==='text')
+ if(clipboard.snapshot()!==fallbackHistory){toast('Study Clipboard changed. Paste again.');return undefined}
+ const old=fallbackHistory.find(c=>c.kind==='text')
  if(old?.kind==='text'){toast('Pasting from Study Clipboard. Use Ctrl+V or Command+V for the system clipboard.');return old.text}
  toast(pasteGuidance);return undefined
 }
 const guardPaste=(text:string)=>{if(text.length>65536){toast('Clipboard text is large. Use Ctrl+V or Command+V for this paste.');return false}return true}
+// Bind an asynchronous clipboard request to its actual interaction. Equality
+// of a value/range alone is not enough if a user moves away and back.
+const pendingClipboard=new WeakMap<HTMLElement,object>()
+function watchClipboardInteraction(element:HTMLElement){
+ const token={};pendingClipboard.set(element,token);let valid=true
+ const invalidate=()=>{valid=false}
+ const events=['pointerdown','keydown','focusin','input'] as const
+ for(const event of events)document.addEventListener(event,invalidate,true)
+ return {valid:()=>valid&&pendingClipboard.get(element)===token,dispose:()=>{
+  for(const event of events)document.removeEventListener(event,invalidate,true)
+  if(pendingClipboard.get(element)===token)pendingClipboard.delete(element)
+ }}
+}
+
 
 function fieldActions(field:HTMLInputElement|HTMLTextAreaElement):{actions:Action[],restore:()=>boolean}|undefined{
  if(field.disabled||field.closest('fieldset[disabled],[inert],[hidden]')||field.selectionStart===null||field.selectionEnd===null)return undefined
@@ -57,8 +73,14 @@ function fieldActions(field:HTMLInputElement|HTMLTextAreaElement):{actions:Actio
  }
  const actions:Action[]=[]
  if(selected){actions.push({label:'Copy',icon:<Copy/>,run:()=>{if(restore())return copySelected(selected)}})
-  if(!field.readOnly)actions.push({label:'Cut',icon:<Scissors/>,run:async()=>{if(restore()&&await copySelected(selected))replace('')}})}
- if(!field.readOnly)actions.push({label:'Paste',icon:<Clipboard/>,run:async()=>{if(!restore())return;const text=await pasteText();if(text!==undefined&&guardPaste(text))replace(text)}})
+  if(!field.readOnly)actions.push({label:'Cut',icon:<Scissors/>,run:async()=>{
+   if(!restore())return;const task=watchClipboardInteraction(field)
+   try{if(await copySelected(selected)){if(!task.valid())throw Error('Copied, but the selection changed. Nothing was cut.');replace('')}}finally{task.dispose()}
+  }})}
+ if(!field.readOnly)actions.push({label:'Paste',icon:<Clipboard/>,run:async()=>{
+  if(!restore())return;const task=watchClipboardInteraction(field)
+  try{const text=await pasteText();if(text!==undefined&&guardPaste(text)){if(!task.valid())throw Error('The field or selection changed. Paste again.');replace(text)}}finally{task.dispose()}
+ }})
  actions.push({label:'Select All',icon:<Check/>,run:()=>{if(field.isConnected){field.focus({preventScroll:true});field.select()}}})
  return {actions,restore}
 }
@@ -77,8 +99,19 @@ function richActions(element:HTMLElement):{actions:Action[],restore:()=>boolean}
  }
  const stillSelected=()=>live()&&editor.view.hasFocus()&&!('node' in editor.state.selection)&&editor.state.selection.from===restoredFrom&&editor.state.selection.to===restoredTo
  const actions:Action[]=[]
- if(selected)actions.push({label:'Copy',icon:<Copy/>,run:()=>{if(restore())return copySelected(selected)}},{label:'Cut',icon:<Scissors/>,run:async()=>{if(restore()&&await copySelected(selected)){if(!stillSelected())throw Error('Copied, but the selection changed. Nothing was cut.');editor.commands.deleteSelection()}}})
- if(!node)actions.push({label:'Paste',icon:<Clipboard/>,run:async()=>{if(!restore())return;const text=await pasteText();if(text===undefined||!guardPaste(text))return;if(!stillSelected())throw Error('The editor or selection changed. Paste again.');const lines=text.split(/\r\n?|\n/);const content=lines.length===1?{type:'text',text}:lines.map(line=>({type:'paragraph',content:line?[{type:'text',text:line}]:[]}));if(!editor.commands.insertContentAt({from,to},content))throw Error('Could not paste text into this editor.')}})
+ if(selected)actions.push({label:'Copy',icon:<Copy/>,run:()=>{if(restore())return copySelected(selected)}},{label:'Cut',icon:<Scissors/>,run:async()=>{
+  if(!restore())return;const task=watchClipboardInteraction(element),state=editor.state
+  try{if(await copySelected(selected)){if(!task.valid()||editor.state!==state||!stillSelected())throw Error('Copied, but the selection changed. Nothing was cut.');editor.commands.deleteSelection()}}finally{task.dispose()}
+ }})
+ if(!node)actions.push({label:'Paste',icon:<Clipboard/>,run:async()=>{
+  if(!restore())return;const task=watchClipboardInteraction(element),state=editor.state
+  try{
+   const text=await pasteText();if(text===undefined||!guardPaste(text))return
+   if(!task.valid()||editor.state!==state||!stillSelected())throw Error('The editor or selection changed. Paste again.')
+   const lines=text.split(/\r\n?|\n/),content=lines.length===1?{type:'text',text}:lines.map(line=>({type:'paragraph',content:line?[{type:'text',text:line}]:[]}))
+   if(!editor.commands.insertContentAt({from:restoredFrom,to:restoredTo},content))throw Error('Could not paste text into this editor.')
+  }finally{task.dispose()}
+ }})
  actions.push({label:'Select All',icon:<Check/>,run:()=>{if(live()){editor.view.focus();editor.commands.selectAll()}}})
  if(editor.can().undo())actions.push({label:'Undo',icon:<RotateCcw/>,run:()=>{if(restore())editor.commands.undo()}})
  return {actions,restore}

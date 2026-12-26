@@ -2,6 +2,7 @@ import React,{useEffect,useRef,useState} from 'react'
 import {Image as ImageIcon,GitBranch,Type,AlignLeft,AlignCenter,AlignRight,AlignJustify,Table2,Code2,Braces,Link2,Ellipsis,IndentIncrease,IndentDecrease,Quote,Minus,Rows3,Columns3,Trash2,Undo2,Redo2,Search,Highlighter,Eraser,Copy,Clipboard,CornerDownLeft,Unlink2} from 'lucide-react'
 import {CompactToolbar,EditorColorControl,selectedEditorColors} from './compact-toolbar'
 import {captureFormatSelection,restoreFormatSelection,editorColorMarks,type FormatSelection} from './format-selection'
+import {prepareClipboardHtml,clipboardContainsMedia} from './clipboard-html'
 import {Editor,Node,mergeAttributes,Extension} from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import {TextStyleKit} from '@tiptap/extension-text-style'
@@ -47,6 +48,7 @@ export type RichEditorProps={initial:string,toolbarMode?:'full'|'basic'|'notes',
 export default function RichEditor({initial,toolbarMode='full',allowImages=true,accessibleLabel,surfaceClassName,imagesOnly,disabled,flowchartLinkOwner,allowHd,onChange,storeAttachment,resolveAttachment,onAttachmentBusy,onReady,onReadHtml,onPlainTextPaste}:RichEditorProps){
  const ref=useRef<HTMLDivElement>(null), editor=useRef<Editor|null>(null),change=useRef(onChange);change.current=onChange
  const formatSelection=useRef<FormatSelection|undefined>(undefined),lastEditorSelection=useRef<FormatSelection|undefined>(undefined),formattingGesture=useRef<object|null>(null)
+ const clipboardInteraction=useRef(0)
  const trackFocusedSelection=(ed:Editor)=>{if(ed.view.hasFocus()){const current={doc:ed.state.doc,selection:ed.state.selection};if(!formattingGesture.current){lastEditorSelection.current=current;formatSelection.current=current}}}
  const plainPaste=useRef(onPlainTextPaste);plainPaste.current=onPlainTextPaste
  const imagesAllowed=useRef(allowImages);imagesAllowed.current=allowImages
@@ -79,28 +81,7 @@ export default function RichEditor({initial,toolbarMode='full',allowImages=true,
   let alive=true,queue=Promise.resolve();let queued=0;const lifetime=new AbortController()
   const surface=ref.current!;const knownAssets=new Set<string>()
   void db.assets.toCollection().primaryKeys().then(ids=>ids.forEach(id=>knownAssets.add(String(id)))).catch(()=>{})
-  const sanitizePaste=(html:string)=>{
-   const t=document.createElement('template');t.innerHTML=clean(html)
-   // Preserve editor-authored clipboard marks (the ProseMirror slice
-   // wrapper identifies this representation). External rich text should
-   // adapt to the current theme: drop decorative font/background and
-   // forced black/white body text without removing deliberate color/marks.
-   if(!t.content.querySelector('[data-pm-slice]'))for(const el of t.content.querySelectorAll<HTMLElement>('[style]')){
-    el.style.removeProperty('font-family')
-    if(el.tagName!=='MARK'){el.style.removeProperty('background');el.style.removeProperty('background-color')}
-    if(/^(?:black|white|#000(?:000)?|#fff(?:fff)?|rgb\(\s*0\s*,\s*0\s*,\s*0\s*\)|rgb\(\s*255\s*,\s*255\s*,\s*255\s*\))$/i.test(el.style.color.trim()))el.style.removeProperty('color')
-    if(!el.style.cssText)el.removeAttribute('style')
-   }
-   for(const el of t.content.querySelectorAll<HTMLElement>('figure')){
-    if(!imagesAllowed.current&&(el.dataset.asset||el.dataset.src)){
-     el.remove();continue
-    }
-    if(el.dataset.asset&&!knownAssets.has(el.dataset.asset)){
-     const p=document.createElement('p');p.textContent='[Attachment not available in this workspace]';el.replaceWith(p)
-    }
-   }
-   return t.innerHTML
-  }
+  const sanitizePaste=(html:string)=>prepareClipboardHtml(html,clean,imagesAllowed.current,knownAssets)
   const updatePending=()=>{surface.closest('.rich-editor')?.toggleAttribute('data-attachment-busy',queued>0);if(alive){setPending(queued);onAttachmentBusy?.(queued>0);notifyClipboardTarget()}}
   const insertFile=async(f:File,ed:Editor,choose=false)=>{
    try{
@@ -137,7 +118,7 @@ export default function RichEditor({initial,toolbarMode='full',allowImages=true,
    return false
   }},handlePaste(view,e,slice){
    const files=Array.from(e.clipboardData?.files??[]),text=e.clipboardData?.getData('text/plain')??''
-   const restrictedMedia=!imagesAllowed.current&&(files.length>0||/<(?:img\b|figure\b[^>]*\bdata-(?:asset|src)\b)/i.test(e.clipboardData?.getData('text/html')??''))
+   const restrictedMedia=!imagesAllowed.current&&(files.length>0||clipboardContainsMedia(e.clipboardData?.getData('text/html')??''))
    if(restrictedMedia){
     // Rich clipboard items can contain both a raster file and useful text.
     // The actual PM slice has already gone through sanitizePaste, including
@@ -157,8 +138,8 @@ export default function RichEditor({initial,toolbarMode='full',allowImages=true,
   const ownToolbar=(node:EventTarget|null)=>node instanceof Element&&!!node.closest('.editor-tools')&&node.closest('.rich-editor')===surface.closest('.rich-editor')
   // A genuinely new gesture elsewhere invalidates this editor's private
   // toolbar snapshot. Native popup focus itself is not a document gesture.
-  const abandonFormat=(event:PointerEvent|KeyboardEvent)=>{if(!ownToolbar(event.target)){formattingGesture.current=null;formatSelection.current=undefined;if(!(event.target instanceof globalThis.Node&&ed.view.dom.contains(event.target)))lastEditorSelection.current=undefined}}
-  const abandonFocus=(event:FocusEvent)=>{const target=event.target;if(target instanceof HTMLElement&&target!==document.body&&target!==document.documentElement&&!ownToolbar(target)&&!ed.view.dom.contains(target)){formattingGesture.current=null;formatSelection.current=undefined;lastEditorSelection.current=undefined}}
+  const abandonFormat=(event:PointerEvent|KeyboardEvent)=>{clipboardInteraction.current++;if(!ownToolbar(event.target)){formattingGesture.current=null;formatSelection.current=undefined;if(!(event.target instanceof globalThis.Node&&ed.view.dom.contains(event.target)))lastEditorSelection.current=undefined}}
+  const abandonFocus=(event:FocusEvent)=>{clipboardInteraction.current++;const target=event.target;if(target instanceof HTMLElement&&target!==document.body&&target!==document.documentElement&&!ownToolbar(target)&&!ed.view.dom.contains(target)){formattingGesture.current=null;formatSelection.current=undefined;lastEditorSelection.current=undefined}}
   // Until the toolbar's pointer action completes, do not replace its held
   // range with a transient native selection collapse. New focused TipTap
   // selection transactions outside this short gesture replace it immediately.
@@ -172,10 +153,13 @@ export default function RichEditor({initial,toolbarMode='full',allowImages=true,
     return ed.commands.insertContentAt(ed.state.selection.to,content)
    }
    if(!imagesAllowed.current)return false
+   const expectedState=ed.state,expectedInteraction=clipboardInteraction.current
    const asset=await db.assets.get(clip.assetId)
    if(!asset||!/^image\/(png|jpeg|webp|gif|avif|bmp)$/.test(asset.blob.type)||await rasterMime(asset.blob)!==asset.blob.type)throw Error('Copied image no longer available. Copy it again.')
-   guard();knownAssets.add(asset.id)
-   return ed.commands.insertContentAt(ed.state.selection.to,{type:'media',attrs:{asset:asset.id,media:'image',caption:asset.name,width:'90',align:'center'}})
+   guard()
+   if(ed.state!==expectedState||clipboardInteraction.current!==expectedInteraction||!imagesAllowed.current)throw Error('The editor or selection changed. Paste again.')
+   knownAssets.add(asset.id)
+   return ed.commands.insertContentAt(expectedState.selection.to,{type:'media',attrs:{asset:asset.id,media:'image',caption:asset.name,width:'90',align:'center'}})
   }})
   syncActive(ed);onReadHtml?.(()=>ed.getHTML());setReady(true);onReady?.(true)
   // A soft keyboard can shrink the visual viewport without changing focus.
@@ -306,16 +290,22 @@ export default function RichEditor({initial,toolbarMode='full',allowImages=true,
   void navigator.clipboard.writeText(text).then(()=>toast('Copied')).catch(()=>toast(copied?'Copied to Study Clipboard.':'Clipboard unavailable.'))
  }
  const pasteSelection=(ed:Editor)=>{
-  const expected={doc:ed.state.doc,selection:ed.state.selection}
+  const expected={doc:ed.state.doc,selection:ed.state.selection,state:ed.state,interaction:++clipboardInteraction.current}
+  clipboard.resetIfLibraryChanged();const fallbackHistory=clipboard.snapshot()
   void (async()=>{
-   let text:string|undefined
-   try{if(navigator.clipboard?.readText)text=await navigator.clipboard.readText()}catch{/* explicit tool action may require clipboard permission */}
-   if(!text){clipboard.resetIfLibraryChanged();const saved=clipboard.snapshot().find(clip=>clip.kind==='text');if(saved?.kind==='text')text=saved.text}
+   let text:string|undefined,readOS=false
+   try{if(navigator.clipboard?.readText){text=await navigator.clipboard.readText();readOS=true}}catch{/* explicit tool action may require clipboard permission */}
+   if(readOS&&!text){toast('Clipboard is empty.');return}
+   if(!readOS){
+    clipboard.resetIfLibraryChanged()
+    if(clipboard.snapshot()!==fallbackHistory){toast('Study Clipboard changed. Paste again.');return}
+    const saved=fallbackHistory.find(clip=>clip.kind==='text');if(saved?.kind==='text')text=saved.text
+   }
    if(!text){toast('Clipboard access unavailable. Use Ctrl+V or Command+V to paste.');return}
    if(text.length>65536){toast('Clipboard text is large. Use Ctrl+V or Command+V for this paste.');return}
    // No stale async paste or focus stealing after another editor/gesture.
    const held=formatSelection.current,scope=ref.current?.closest('.rich-editor'),focus=document.activeElement
-   if(ed!==editor.current||ed.isDestroyed||!ed.isEditable||!held||held.doc!==expected.doc||!held.selection.eq(expected.selection)||ed.state.doc!==expected.doc||!ed.state.selection.eq(expected.selection)||!scope||focus&&focus!==document.body&&!scope.contains(focus)||!ed.view.dom.isConnected||ed.view.dom.closest('[hidden],[inert],fieldset[disabled]')){toast('The editor or selection changed. Paste again.');return}
+   if(ed!==editor.current||ed.isDestroyed||!ed.isEditable||ed.state!==expected.state||clipboardInteraction.current!==expected.interaction||!held||held.doc!==expected.doc||!held.selection.eq(expected.selection)||ed.state.doc!==expected.doc||!ed.state.selection.eq(expected.selection)||!scope||focus&&focus!==document.body&&!scope.contains(focus)||!ed.view.dom.isConnected||ed.view.dom.closest('[hidden],[inert],fieldset[disabled]')){toast('The editor or selection changed. Paste again.');return}
    const lines=text.split(/\r\n?|\n/),content=lines.length===1?{type:'text',text:lines[0]}:lines.map(line=>({type:'paragraph',content:line?[{type:'text',text:line}]:[]}))
    if(!ed.chain().focus().insertContent(content).run()){toast('Could not paste text.');return}
    formatSelection.current={doc:ed.state.doc,selection:ed.state.selection};lastEditorSelection.current=formatSelection.current;syncActive(ed)
