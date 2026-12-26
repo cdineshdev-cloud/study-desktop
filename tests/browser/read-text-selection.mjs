@@ -97,9 +97,9 @@ async function nativeSelect(page,loc,word,{touch,cdp,drag=false}){
  assert.ok(selected.includes(word),JSON.stringify({word,selected,drag,touch}))
  if(!touch){
   await page.mouse.click(p.x,p.y,{button:'right'});await page.waitForFunction(count=>window.__nativeContexts.length>count,start)
-  assert.equal((await page.evaluate(()=>window.__nativeContexts.at(-1))).prevented,true,'Desktop reader context must not expose browser Inspect')
+  assert.equal((await page.evaluate(()=>window.__nativeContexts.at(-1))).prevented,false,'Desktop reader context must permit the browser-native text menu')
   assert.equal(await page.locator(testMenu).count(),0)
-  const appMenu=page.getByRole('menu',{name:'Selected text',exact:true});await appMenu.waitFor()
+  await page.keyboard.press('Shift+F10');const appMenu=page.getByRole('menu',{name:'Selected text',exact:true});await appMenu.waitFor()
   const labels=await appMenu.getByRole('menuitem').allTextContents()
   assert.ok(labels.includes('Copy')&&labels.every(label=>['Copy','Meaning / Dictionary','Add to Terms'].includes(label)),JSON.stringify(labels))
   if(drag){await page.keyboard.press('Escape');await appMenu.waitFor({state:'hidden'});await page.keyboard.press('Control+c')}

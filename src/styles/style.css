@@ -4296,6 +4296,10 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
  position:static;z-index:auto;flex:none;display:inline-flex;align-items:center;justify-content:center;gap:4px;
  min-width:44px;min-height:44px;padding:6px 8px;border-radius:9px;box-shadow:none;
 }
+/* Keep the desktop title bar stable during native word selection. */
+@media(min-width:651px) and (pointer:fine){
+ .window>header>.native-text-actions-chip.native-text-actions-chrome{min-height:28px;height:28px;padding-block:2px}
+}
 .native-text-actions-chip.native-text-actions-chrome svg{flex:none;width:18px;height:18px}
 :is(.term-editor-header,.operation-dialog-header,.row.justify-between):has(>.native-text-actions-chrome)>h2{
  flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;

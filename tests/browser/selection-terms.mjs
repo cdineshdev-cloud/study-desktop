@@ -38,7 +38,7 @@ async function selectTerm(page,phone,paragraph){
   try{await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[p]});await page.waitForTimeout(800);await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await page.waitForTimeout(260)}finally{await cdp.detach()}
   assert.equal(await page.evaluate(()=>window.getSelection()?.toString().trim()),'Networking')
   if(!await textMenu.isVisible())await btn(page,'Text actions').tap()
- }else{await page.mouse.dblclick(p.x,p.y);assert.equal(await page.evaluate(()=>window.getSelection()?.toString().trim()),'Networking');await page.mouse.click(p.x,p.y,{button:'right'})}
+ }else{await page.mouse.dblclick(p.x,p.y);assert.equal(await page.evaluate(()=>window.getSelection()?.toString().trim()),'Networking');await page.keyboard.press('Shift+F10')}
  await textMenu.waitFor()
  const add=textMenu.getByRole('menuitem',{name:'Add to Terms',exact:true});if(phone)await add.tap();else await add.click()
  const choose=page.getByRole('dialog',{name:'Add to Terms'});await choose.waitFor();await choose.locator('select[name=destination]').selectOption({label:'Desktop / Native Terms.terms (current folder)'});await btn(choose,'Continue').click();await choose.waitFor({state:'hidden'})
