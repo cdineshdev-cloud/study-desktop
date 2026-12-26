@@ -1,5 +1,6 @@
 /** Optional body index: a worker holds one disposable committed snapshot. */
-type BuildResult={docs:number,records:number,retainedBytes:number,uncovered:number}
+import {SEARCH_PROJECTION_VERSION} from './search-projection'
+type BuildResult={projectionVersion:number,docs:number,records:number,retainedBytes:number,uncovered:number}
 type Pending={id:number,resolve:(v:unknown)=>void,timer:number,signal?:AbortSignal,abort?:()=>void}
 let worker:Worker|undefined,pending:Pending|undefined,serial=0,version=0
 export const bodyWorkerVersion=()=>version
@@ -22,7 +23,7 @@ function request(payload:Record<string,unknown>,timeout:number,signal?:AbortSign
 }
 export async function buildBodyWorker(name:string,expectedCount:number):Promise<BuildResult|null>{
  const r=await request({kind:'build',name,expectedCount},185000) as BuildResult|null
- return r&&Number.isSafeInteger(r.docs)&&r.docs===expectedCount&&r.records<=150000&&r.retainedBytes<=32*1024*1024&&r.uncovered<=1024?r:null
+ return r?.projectionVersion===SEARCH_PROJECTION_VERSION&&Number.isSafeInteger(r.docs)&&r.docs===expectedCount&&r.records<=150000&&r.retainedBytes<=32*1024*1024&&r.uncovered<=1024?r:null
 }
 export async function queryBodyWorker(query:string,dirty:string[],signal?:AbortSignal):Promise<string[]|null>{
  const r=await request({kind:'query',query,dirty},2000,signal)

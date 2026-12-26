@@ -1,3 +1,4 @@
+import {projectSearchTexts,searchProjectionIncludes,searchProjectionSize,visibleSearchQuery,type SearchProjections} from './search-projection'
 import {buildBodyWorker,queryBodyWorker,dropBodyWorker,bodyWorkerVersion,bodyIndexCapabilityAllows} from './body-index-client'
 import {rasterIdentity,exactStoredRaster} from './asset-dedup'
 import {DEFAULT_WORKSPACE_PREFERENCES,withDestinationUi} from './workspace-preferences'
@@ -308,21 +309,21 @@ export async function saveUploadedAsset(name:string,blob:Blob,deduplicateRaster=
 
 // Bounded on-demand text cache only. Never build a global trigram index at startup.
 const decoder=document.createElement('textarea')
-function plain(html:string){if(!html)return '';const stripped=html.replace(/<[^>]*>/g,' ');if(!/[&<\r\n\0]/.test(stripped))return stripped;decoder.innerHTML=stripped;return decoder.value}
-function content(x:Entry){return norm([x.name,collectionFilename(x.name,x.type),x.type==='folder'?undefined:x.label,x.answer,x.trick,plain(x.html||'')].join(' '))}
-const textCache=new Map<string,{entry:Entry,text:string}>()
+function decodeSearchText(text:string){if(!/[&<\r\n\0]/.test(text))return text;decoder.innerHTML=text;return decoder.value}
+function content(x:Entry){return projectSearchTexts(x,decodeSearchText)}
+const textCache=new Map<string,{entry:Entry,text:SearchProjections,units:number}>()
 let textUnits=0
 const textLimit=512*1024
-function index(x:Entry,_remove=false){const prior=textCache.get(x.id);if(prior){textUnits-=prior.text.length;textCache.delete(x.id)}}
+function index(x:Entry,_remove=false){const prior=textCache.get(x.id);if(prior){textUnits-=prior.units;textCache.delete(x.id)}}
 export function match(x:Entry,q:string){
- const prior=textCache.get(x.id)
- if(prior?.entry===x){textCache.delete(x.id);textCache.set(x.id,prior);return prior.text.includes(norm(q))}
- index(x);const text=content(x)
- if(text.length<=64*1024){
-  while(textCache.size>=128||textUnits+text.length>textLimit){const first=textCache.keys().next().value as string|undefined;if(first===undefined)break;const old=textCache.get(first)!;textUnits-=old.text.length;textCache.delete(first)}
-  textCache.set(x.id,{entry:x,text});textUnits+=text.length
+ const query=norm(q),visibleQuery=visibleSearchQuery(query),prior=textCache.get(x.id)
+ if(prior?.entry===x){textCache.delete(x.id);textCache.set(x.id,prior);return searchProjectionIncludes(prior.text,query,visibleQuery)}
+ index(x);const text=content(x),units=searchProjectionSize(text)
+ if(units<=64*1024){
+  while(textCache.size>=128||textUnits+units>textLimit){const first=textCache.keys().next().value as string|undefined;if(first===undefined)break;const old=textCache.get(first)!;textUnits-=old.units;textCache.delete(first)}
+  textCache.set(x.id,{entry:x,text,units});textUnits+=units
  }
- return text.includes(norm(q))
+ return searchProjectionIncludes(text,query,visibleQuery)
 }
 /** Compatibility helper for existing callers/tests; interactive Spotlight uses a bounded async cursor. */
 /** Per-search bounded parent visibility memo. Never decode hidden content ahead
@@ -350,7 +351,7 @@ export async function searchTitlePreview(query:string,signal?:AbortSignal):Promi
  return out
 }
 async function searchCommittedPageCursor(query:string,after:SearchCursor|null,limit=50,budget=96,signal?:AbortSignal):Promise<SearchPage>{
- const q=norm(query)
+ const q=norm(query),visibleQuery=visibleSearchQuery(q)
  if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(budget)||budget<1||budget>256)throw Error('Invalid search page')
  const revision=queryRevision,visible=searchVisibleMemo()
  if(after&&(after.query!==q||after.revision!==revision||typeof after.last!=='string'))throw Error('Search continuation changed')
@@ -379,7 +380,7 @@ async function searchCommittedPageCursor(query:string,after:SearchCursor|null,li
    // Refuse inconsistent/unloaded data; never treat absent metadata as visible.
    const committed=get(entry.id)
    if(!committed){failure=Error('Workspace changed during search. Try again.');try{tx.abort()}catch{reject(failure)}return}
-   try{if(!entry.trash&&visible(committed)&&content(entry).includes(q)){
+   try{if(!entry.trash&&visible(committed)&&searchProjectionIncludes(content(entry),q,visibleQuery)){
     const {html:_,answer:__,trick:___,...summary}=entry;rows.push(summary)
    }
    cursor.continue()}catch(e){failure=e;try{tx.abort()}catch{reject(e)}}
@@ -390,7 +391,7 @@ async function searchCommittedPageCursor(query:string,after:SearchCursor|null,li
  * one cursor callback per row, preserve strict continuation and durable values. */
 export async function searchCommittedPage(query:string,after:SearchCursor|null,limit=50,budget=96,signal?:AbortSignal):Promise<SearchPage>{
  if(typeof IDBObjectStore==='undefined'||typeof IDBObjectStore.prototype.getAllKeys!=='function'||typeof IDBObjectStore.prototype.getAll!=='function')return searchCommittedPageCursor(query,after,limit,budget,signal)
- const q=norm(query)
+ const q=norm(query),visibleQuery=visibleSearchQuery(q)
  if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(budget)||budget<1||budget>256)throw Error('Invalid search page')
  const revision=queryRevision
  if(after&&(after.query!==q||after.revision!==revision||typeof after.last!=='string'))throw Error('Search continuation changed')
@@ -430,7 +431,7 @@ export async function searchCommittedPage(query:string,after:SearchCursor|null,l
   let processed=0,start=performance.now()
   for(const entry of page.values){check(false);const committed=get(entry.id);if(!committed)throw Error('Workspace changed during search. Try again.')
    scanned++;processed++;last=entry.id
-   if(!entry.trash&&visible(committed)&&content(entry).includes(q)){const {html:_,answer:__,trick:___,...summary}=entry;rows.push(summary)}
+   if(!entry.trash&&visible(committed)&&searchProjectionIncludes(content(entry),q,visibleQuery)){const {html:_,answer:__,trick:___,...summary}=entry;rows.push(summary)}
    if(scanned===budget||rows.length===limit)break
    if(processed<page.values.length&&performance.now()-start>=4){await new Promise(r=>setTimeout(r,0));check();start=performance.now()}
   }
@@ -471,7 +472,7 @@ export async function searchSelectiveCommittedPage(query:string,after:SearchCurs
  // Spotlight may preflight a ready selective index immediately after title
  // preview. Keep its existing debounce before any full durable cursor scan.
  const fallback=async()=>{if(!signal?.aborted&&beforeFallback)await beforeFallback();return searchCommittedPage(query,after,limit,Number.isSafeInteger(budget)&&budget>=1&&budget<=256?fallbackBudget:budget,signal)}
- const q=norm(query)
+ const q=norm(query),visibleQuery=visibleSearchQuery(q)
  if(q.length<3||q.length>4096||!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(budget)||budget<1||budget>256)return fallback()
  if(!bodyReady||bodyReady.version!==bodyWorkerVersion()){if(bodyReady)stopBodyIndex();scheduleBodyIndex();return fallback()}
  if(!bodyIdle()||signal?.aborted)return fallback()
@@ -499,7 +500,7 @@ export async function searchSelectiveCommittedPage(query:string,after:SearchCurs
     if(!valid())return fallback()
     if(!entry){if(committed||!bodyDirty.has(id))return fallback()}
     else{if(!committed||entry.id!==id||entry.parentId!==committed.parentId||entry.trash!==committed.trash)return fallback()
-     if(!entry.trash&&visible(committed)&&content(entry).includes(q)){const {html:_,answer:__,trick:___,...summary}=entry;rows.push(summary)}
+     if(!entry.trash&&visible(committed)&&searchProjectionIncludes(content(entry),q,visibleQuery)){const {html:_,answer:__,trick:___,...summary}=entry;rows.push(summary)}
     }
     scanned++;last=id;if(rows.length===limit||scanned===budget)break
     if(performance.now()-start>=4){await new Promise(r=>setTimeout(r,0));if(!valid())return fallback();start=performance.now()}

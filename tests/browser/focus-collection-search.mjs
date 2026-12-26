@@ -36,12 +36,26 @@ try{
   await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
   const backup=page.getByRole('dialog',{name:'Backups & storage'}),chooser=page.waitForEvent('filechooser')
   const now=1700000000000, entries=[['terms','deck','Terms'],['notes','notes','Notes'],['concepts','concepts','Concepts'],['flows','flowcharts','Flows'],['sticky','stickies','Sticky']].map(([id,type,name])=>({id,type,name,parentId:'',updated:now,order:now}))
+  entries.push(
+   {id:'styled-note',type:'note',name:'Styled note',parentId:'notes',updated:now,order:1,html:'<p>cyber<strong>security</strong> தமிழ்<strong>மொழி</strong></p>'},
+   {id:'ordinary-note',type:'note',name:'Ordinary note',parentId:'notes',updated:now,order:2,html:'<p>ordinary material</p>'},
+   {id:'styled-card',type:'card',name:'Styled term',parentId:'terms',updated:now,order:1,trick:'Memory hook',html:'<p>cyber<strong>security</strong> தமிழ்<strong>மொழி</strong></p>'},
+   {id:'ordinary-card',type:'card',name:'Ordinary term',parentId:'terms',updated:now,order:2,trick:'Memory hook',html:'<p>ordinary material</p>'})
   const fixture={version:2,entries,prefs:{id:'prefs',theme:'Focus',wall:'Lake',custom:'',size:74,gap:12,opacity:94,reduce:true,view:'grid',sort:'Manual',migrated:true},progress:[],positions:[],history:[],assets:[]}
   await btn(backup,'Import Study Desktop backup').click();await (await chooser).setFiles(await portableFixture(fixture,'fixture.json'));await activateVerifiedFixture(page)
   for(const [id,label] of [['terms','Search terms'],['notes','Search notes'],['concepts','Search concepts'],['flows','Search flowcharts'],['sticky','Search sticky notes']]){
    const tile=page.locator('[data-file-id="'+id+'"] .file-tile');await tile.waitFor();if(touch)await tile.tap();else await tile.dblclick()
    const win=page.locator('.window.active:not([hidden])');await win.waitFor()
    const n=await verify(win,label,touch,undefined,undefined,280);console.log('FOCUS_COLLECTION_SEARCH_NATIVE '+JSON.stringify({width,touch,id,label,widthOfOuter:n}))
+   if(id==='notes'||id==='terms'){
+    const searchField=await collectionSearch(win,label)
+    for(const q of ['cybersecurity','தமிழ்மொழி']){
+     await searchField.fill(q)
+     if(id==='notes'){await btn(win,'Open note Styled note').waitFor();await page.waitForFunction(()=>{const win=document.querySelector('.window.active');return win?.querySelectorAll('.notes-card').length===1&&win.querySelector('.notes-card').getAttribute('aria-label')==='Open note Styled note'})}
+     else await page.waitForFunction(()=>{const win=document.querySelector('.window.active');return win?.querySelectorAll('[data-card-id]').length===1&&win.querySelector('[data-card-id]').dataset.cardId==='styled-card'})
+     console.log('STYLED_COLLECTION_SEARCH_NATIVE '+JSON.stringify({width,id,q,exact:true}))
+    }
+   }
    await btn(win,'Close window').click();await win.waitFor({state:'detached'})
   }
   await context.close();context=undefined

@@ -29,3 +29,21 @@ export function dropFilesIntoGroup(groups:AppGroup[],groupId:string,parentId:str
  if(shortcuts.length>limit)throw Error(`An App Group can hold up to ${limit} icons.`)
  return updateGroupMembership(groups,{...group,shortcuts},new Set(keys))
 }
+
+export const APP_GROUP_HOVER_MS=450
+export type GroupHover={target:string;since:number;ready:boolean}
+export function groupHoverReady(hover:GroupHover|undefined,target:string|undefined,now:number){
+ return !!hover?.ready&&hover.target===target&&now-hover.since>=APP_GROUP_HOVER_MS
+}
+/** Explicit two-icon, root-only group creation. No file moves, no drafts,
+ * no changes to the portable backup. Detect live conflicts before saving. */
+export function createDesktopIconGroup(groups:AppGroup[],id:string,source:string,target:string,eligible:(id:string)=>boolean,limit:number){
+ if(!source||source===target||!eligible(source)||!eligible(target))throw Error('Choose two available desktop collection icons.')
+ if(groups.length>=limit||groups.some(g=>g.id===id))throw Error('No more App Groups are available.')
+ const keys=[`file:${source}`,`file:${target}`] as GroupShortcut[]
+ if(groups.some(g=>g.parentId===''&&keys.some(k=>g.shortcuts.includes(k))))throw Error('An icon already belongs to another App Group.')
+ const existing=new Set(groups.filter(g=>g.parentId==='').map(g=>g.name.normalize().toLocaleLowerCase()))
+ let name='App Group',counter=2
+ while(existing.has(name.normalize().toLocaleLowerCase()))name='App Group '+counter++
+ return updateGroupMembership(groups,{id,name,parentId:'',shortcuts:keys},new Set(keys))
+}
