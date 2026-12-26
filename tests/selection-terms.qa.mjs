@@ -166,4 +166,34 @@ try{
 
 
 
+ // Regression: large single paragraph formerly exceeded the reader projection
+ // budget and returned no term preview anywhere. Use the real mounted editor,
+ // manual Save, reader, committed Terms index and UI event handlers.
+ const oldPopup=document.querySelector('.saved-term-preview');if(oldPopup)await click('Close term preview',oldPopup)
+ await click('Edit note',active());await until(editor,'large editor')
+ const words='Networking '.repeat(2000),longHtml='<p>'+words+'Net<strong>work</strong>ing</p>'
+ editor().commands.setContent(longHtml,{emitUpdate:true});await click('Save note',active())
+ const paragraph=await until(()=>{const p=document.querySelector('.notes-reading .rich p');return p?.textContent.length>20000&&p},'large saved reader')
+ const durable=await module.db.entries.get(note.id),raw=paragraph.innerHTML,initial=paragraph.firstChild
+ assert.equal(raw,longHtml.slice(3,-4));assert.equal(durable.html,longHtml)
+ async function previewAt(text,offset,meaning=/பிணையம்/){
+  Object.defineProperty(document,'caretPositionFromPoint',{configurable:true,value:()=>({offsetNode:text,offset})})
+  const popup=await until(()=>{const e=new MouseEvent('pointermove',{bubbles:true,clientX:100,clientY:100});Object.defineProperty(e,'pointerType',{value:'mouse'});text.parentElement.dispatchEvent(e);return document.querySelector('.saved-term-preview')},'large reader committed term hover',5000)
+  assert.match(popup.textContent,meaning);assert.match(popup.textContent,/Network together/);await click('Close term preview',popup)
+ }
+ for(const offset of [3,11003,21992])await previewAt(initial,offset)
+ const strong=paragraph.querySelector('strong').firstChild;await previewAt(strong,2)
+ const sel=document.createRange();sel.setStart(initial,11000);sel.setEnd(initial,11010);window.getSelection().removeAllRanges();window.getSelection().addRange(sel)
+ paragraph.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',altKey:true,bubbles:true,cancelable:true}))
+ const keyboardPopup=await until(()=>document.querySelector('.saved-term-preview'),'long reader keyboard preview');assert.match(keyboardPopup.textContent,/பிணையம்/);await click('Close term preview',keyboardPopup);window.getSelection().removeAllRanges()
+ const touch=(type,text)=>{const e=new MouseEvent(type,{bubbles:true,clientX:100,clientY:100});Object.defineProperties(e,{pointerType:{value:'touch'},pointerId:{value:1}});text.parentElement.dispatchEvent(e)}
+ Object.defineProperty(document,'caretPositionFromPoint',{configurable:true,value:()=>({offsetNode:initial,offset:8003})})
+ touch('pointerdown',initial);touch('pointerup',initial)
+ const tapPopup=await until(()=>document.querySelector('.saved-term-preview'),'large reader emulated touch tap');assert.match(tapPopup.textContent,/பிணையம்/);await click('Close term preview',tapPopup)
+ touch('pointerdown',initial);await sleep(500);touch('pointerup',initial);await sleep(50);assert.equal(document.querySelector('.saved-term-preview'),null,'stationary long hold does not open lookup')
+ assert.equal(paragraph.innerHTML,raw);assert.deepEqual(await module.db.entries.get(note.id),durable)
+ await module.put({...await module.db.entries.get(term.id),answer:'Updated committed meaning'})
+ await previewAt(initial,8003,/Updated committed meaning/);assert.deepEqual(await module.db.entries.get(note.id),durable)
+ console.log('PASS mounted large reader 22010 chars: first/middle/final/rich-inline hover, exact Alt+Enter selection, emulated touch tap and long-hold suppression, committed term refresh; unchanged durable note data')
+
 }finally{try{module?.db.close()}catch{};dom.window.close();await rm(bundleDir,{recursive:true,force:true})}

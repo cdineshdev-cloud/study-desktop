@@ -141,12 +141,12 @@ async function uploadWallpaper(file:File,close:()=>void){
   // nested guard). Backup/restore and the unload guard cannot overtake it.
   const id=await storeFile(file,true),previous={wall:prefs.wall,custom:prefs.custom}
   Object.assign(prefs,{wall:'Custom',custom:id})
-  try{await setPrefs()}catch(error){
+  try{await setPrefs(['wall','custom'])}catch(error){
    Object.assign(prefs,previous)
    // If storage recovers, clear the dirty preference flag by restoring the
    // previous settings before reporting the original failure. Never delete an
    // uploaded binary, which might also be referenced by a note.
-   await Promise.resolve().then(setPrefs).catch(()=>{});throw error
+   await Promise.resolve().then(()=>setPrefs(['wall','custom'])).catch(()=>{});throw error
   }
   appearance();changed();close();toast('Custom wallpaper saved')
  }finally{wallpaperUploadInProgress=false;end()}
@@ -219,7 +219,7 @@ async function applySettings(next:Partial<typeof prefs>){
  if(wallpaperUploadInProgress)throw Error('Wait for the wallpaper to finish saving.')
  const previousTheme=prefs.theme
  Object.assign(prefs,next)
- try{await setPrefs()}catch(error){if(next.theme!==undefined&&prefs.theme===next.theme)prefs.theme=previousTheme;throw error}
+ try{await setPrefs(Object.keys(next) as Array<keyof typeof prefs>)}catch(error){if(next.theme!==undefined&&prefs.theme===next.theme)prefs.theme=previousTheme;throw error}
  appearance();changed()
 }
 function themes(){

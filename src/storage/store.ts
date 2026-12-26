@@ -2,6 +2,7 @@ import {projectSearchTexts,searchProjectionIncludes,searchProjectionSize,visible
 import {buildBodyWorker,queryBodyWorker,dropBodyWorker,bodyWorkerVersion,bodyIndexCapabilityAllows} from './body-index-client'
 import {rasterIdentity,exactStoredRaster} from './asset-dedup'
 import {DEFAULT_WORKSPACE_PREFERENCES,withDestinationUi} from './workspace-preferences'
+import {DESKTOP_SLOT_LIMIT} from '../desktop/desktop-grid'
 import Dexie,{type Table} from 'dexie'
 import DOMPurify from 'dompurify'
 import {DEFAULT_LIBRARY,CONTENT_SCHEMA,PORTABLE_SCHEMA,parseSelection,selectionRaw,switchSelection,inspectExistingLibrary,hasVerifiedPortableLibrary,discoverRetainedLibraries,isPortableName,definitelyMissingRetainedRefs,type LibraryRef} from './library-pointer'
@@ -79,6 +80,7 @@ let toastTimer=0
 export function toast(s:string){const box=document.getElementById('toast');if(!box)return;box.textContent=s;box.hidden=false;clearTimeout(toastTimer);toastTimer=window.setTimeout(()=>box.hidden=true,2450)}
 export function warning(s:string){const b=document.getElementById('warning');if(b){b.hidden=false;b.textContent=s}}
 let pending=0,queued=0,prefsDirty=false,attachmentIngestions=0
+const failedPreferenceFields=new Set<keyof typeof prefs>()
 /** Prevent a backup/restore operation from overtaking an image still being
  * verified in the local optimizer worker. Editor drafts remain writable. */
 export function beginAttachmentIngestion(){
@@ -96,9 +98,9 @@ export const safe=(p:PromiseLike<unknown>)=>{pending++;return Promise.resolve(p)
 function enqueue<T>(op:()=>Promise<T>):Promise<T>{
  bodyWriteSerial++;if(bodyBuilding||bodyBuildTimer)stopBodyIndex();queued++;const result=queue.then(op).finally(()=>{queued--;if(!unsaved()){const w=document.getElementById('warning');if(w)w.hidden=true}});queue=result.then(()=>{},()=>{});return result
 }
-function assertNoFailedWrites(){if(attachmentIngestions)throw Error('Wait for attachments to finish saving.');if(recoverableEntries.size||recoverablePatches.size||prefsDirty||dirtyPositions.size||pendingDraftIds.size)throw Error('A local edit is unsaved. Retry saving it or export a backup before changing files.')}
+function assertNoFailedWrites(){if(attachmentIngestions)throw Error('Wait for attachments to finish saving.');if(recoverableEntries.size||recoverablePatches.size||prefsDirty||failedPreferenceFields.size||dirtyPositions.size||pendingDraftIds.size)throw Error('A local edit is unsaved. Retry saving it or export a backup before changing files.')}
 export async function flushWrites(){await queue;assertNoFailedWrites()}
-export function unsaved(){return attachmentIngestions>0||pending>0||queued>0||prefsDirty||dirtyPositions.size>0||recoverableEntries.size>0||recoverablePatches.size>0||pendingDraftIds.size>0}
+export function unsaved(){return attachmentIngestions>0||pending>0||queued>0||prefsDirty||failedPreferenceFields.size||dirtyPositions.size>0||recoverableEntries.size>0||recoverablePatches.size>0||pendingDraftIds.size>0}
 let locked=false,restoring=false
 let releaseWorkspace:()=>void=()=>{},locking:Promise<void>|undefined
 /** One pending acquisition per context; a second init must not release the first lock. */
@@ -139,7 +141,7 @@ export async function clearPortableExportSnapshot(expected:string|null,verify:(f
   try{
    await db.transaction('rw',contentTables(),async()=>{for(const table of contentTables())await table.clear();await db.preferences.put(emptyPreferences)})
    items.clear();groups.clear();stickyNoteIndex.clear();clearTitles();progress.clear();positions.clear();textCache.clear();textUnits=0
-   recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();manualLegacyDraftIds.clear();prefsDirty=false;Object.assign(prefs,emptyPreferences)
+   recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();manualLegacyDraftIds.clear();prefsDirty=false;failedPreferenceFields.clear();Object.assign(prefs,emptyPreferences)
   }catch(e){restoring=false;throw e}
   changed();window.dispatchEvent(new Event('study-library-replaced'))
  }finally{frozen.release()}
@@ -724,7 +726,140 @@ export function patch(id:string,fields:Partial<Entry>){
   const detail=entryChange([next]);add(next);index(next);recoverablePatches.delete(id);recoverableEntries.delete(id);changed(detail)
  })
 }
-export function setPrefs(){assertWrite();const snapshot={...prefs};prefsDirty=true;return enqueue(async()=>{await safe(db.preferences.put(snapshot));if(Object.keys(snapshot).every(k=>snapshot[k as keyof typeof snapshot]===prefs[k as keyof typeof prefs]))prefsDirty=false})}
+/** Atomically apply explicit Finder placement and Manual sort without
+ * replacing durable records that are newer than the mounted Finder. */
+export function arrangeFinderEntriesManual(expected:readonly Entry[],parent:string,desktop:boolean){
+ assertWrite()
+ const entries=[...expected],folder=parent?get(parent):undefined,oldSort=prefs.sort,initial={...prefs}
+ const conflict=()=>Error('This folder or an item changed while arranging. Nothing was arranged. Save other drafts and reopen Study Desktop before retrying.')
+ const same=(a:Entry|undefined,b:Entry)=>!!a&&[...new Set([...Object.keys(a),...Object.keys(b)])].every(k=>Object.is(a[k as keyof Entry],b[k as keyof Entry]))
+ const next=entries.map((x,order)=>({...x,order,...(desktop?{slot:order}:{})}))
+ const nextFolder=folder?{...folder,sort:'Manual'}:undefined
+ return enqueue(async()=>{
+  assertWrite();assertNoFailedWrites()
+  if(desktop&&!!parent||!entries.length||entries.some(x=>x.parentId!==parent||x.type==='card'||get(x.id)!==x||trashed(x.id)))throw conflict()
+  if(parent&&(!folder||folder.type!=='folder'||get(parent)!==folder||trashed(parent)))throw conflict()
+  validateUpdates(nextFolder?[...next,nextFolder]:next)
+  await safe(db.transaction('rw',[db.entries,db.preferences],async()=>{
+   let missingPrefs=false
+   if(folder){
+    if(!same(await db.entries.get(folder.id),folder))throw conflict()
+    let at=folder.parentId;const seen=new Set([folder.id])
+    while(at){const saved=await db.entries.get(at),known=get(at);if(!saved||!known||saved.trash||saved.type!==known.type||saved.parentId!==known.parentId||seen.has(at))throw conflict();seen.add(at);at=saved.parentId}
+   }else {const durable=await db.preferences.get('prefs');missingPrefs=!durable;if(durable?allowedPrefs(durable).sort!==oldSort:activeSelectionRaw!==null||Object.keys(defaults).some(k=>initial[k as keyof typeof prefs]!==defaults[k as keyof typeof prefs]))throw conflict()}
+   const durable=await db.entries.where('parentId').equals(parent).filter(x=>x.type!=='card'&&!x.trash).toArray()
+   const byId=new Map(durable.map(x=>[x.id,x]))
+   if(durable.length!==entries.length||entries.some(x=>!same(byId.get(x.id),x)))throw conflict()
+   // Compare every row before writing any fields, in the same IDB transaction.
+   assertWrite()
+   for(const [order,x] of entries.entries())if(await db.entries.update(x.id,{order,...(desktop?{slot:order}:{})})!==1)throw conflict()
+   if(folder){if(await db.entries.update(folder.id,{sort:'Manual'})!==1)throw conflict()}
+   else if(missingPrefs)await db.preferences.add({...defaults,sort:'Manual'})
+   else if(await db.preferences.update('prefs',{sort:'Manual'})!==1)throw conflict()
+  }))
+  const rows=nextFolder?[...next,nextFolder]:next,detail=entryChange(rows)
+  for(const row of rows){add(row);index(row)}
+  if(!folder)prefs.sort='Manual'
+  changed(detail)
+ })
+}
+/** Apply a manual Desktop slot plan without replaying stale whole records.
+ * Compare the complete live sibling set before moving or swapping any cell. */
+export function positionDesktopSlotsManual(expected:readonly Entry[],plan:ReadonlyMap<string,number>){
+ assertWrite()
+ const entries=[...expected],slots=new Map(plan),oldSort=prefs.sort
+ const conflict=()=>Error('Desktop icons changed while moving. Nothing was moved. Save other drafts and reopen Study Desktop before retrying.')
+ const eligible=(x:Entry)=>x.parentId===''&&x.type!=='card'&&!(x.type==='note'&&x.label===STICKY_LABEL)&&!x.trash
+ const same=(a:Entry|undefined,b:Entry)=>!!a&&[...new Set([...Object.keys(a),...Object.keys(b)])].every(k=>Object.is(a[k as keyof Entry],b[k as keyof Entry]))
+ if(!entries.length||slots.size!==entries.length||new Set(slots.values()).size!==slots.size||entries.some(x=>!eligible(x)||!Number.isInteger(slots.get(x.id))||slots.get(x.id)!<0||slots.get(x.id)!>=DESKTOP_SLOT_LIMIT))throw conflict()
+ const next=entries.filter(x=>x.slot!==slots.get(x.id)).map(x=>({...x,slot:slots.get(x.id)!}))
+ return enqueue(async()=>{
+  assertWrite();assertNoFailedWrites()
+  if(prefs.sort!==oldSort||['Name','Kind','Date modified'].includes(oldSort)||entries.some(x=>get(x.id)!==x))throw conflict()
+  validateUpdates(next)
+  await safe(db.transaction('rw',[db.entries,db.preferences],async()=>{
+   const pref=await db.preferences.get('prefs')
+   if(pref?allowedPrefs(pref).sort!==oldSort:activeSelectionRaw!==null||oldSort!==defaults.sort)throw conflict()
+   const durable=await db.entries.where('parentId').equals('').filter(eligible).toArray(),byId=new Map(durable.map(x=>[x.id,x]))
+   if(durable.length!==entries.length||entries.some(x=>!same(byId.get(x.id),x)))throw conflict()
+   assertWrite()
+   for(const row of next)if(await db.entries.update(row.id,{slot:row.slot})!==1)throw conflict()
+  }))
+  const detail=entryChange(next);for(const row of next){add(row);index(row)}changed(detail)
+ })
+}
+/** A Finder display preference is one field, not a whole stale preference
+ * snapshot. Refuse an inconsistent durable view rather than replacing it. */
+export function setFinderRootSettingManual(key:'sort'|'view',value:string){
+ assertWrite()
+ if(key==='sort'?!['Manual','Name','Kind','Date modified'].includes(value):!['grid','list'].includes(value))throw Error('Invalid Finder setting.')
+ const expected={...prefs},same=(current:typeof prefs)=>Object.keys(expected).every(k=>current[k as keyof typeof prefs]===expected[k as keyof typeof prefs])
+ const conflict=()=>Error('Finder preferences changed. Nothing was changed. Save other drafts and reopen Study Desktop before retrying.')
+ return enqueue(async()=>{
+  assertWrite();assertNoFailedWrites();if(prefs[key]!==expected[key])throw conflict()
+  await safe(db.transaction('rw',db.preferences,async()=>{
+   const durable=await db.preferences.get('prefs')
+   if(prefs[key]!==expected[key]||(durable?!same(allowedPrefs(durable)):activeSelectionRaw!==null||!same(defaults)))throw conflict()
+   if(!durable)await db.preferences.add({...defaults,[key]:value})
+   else if(await db.preferences.update('prefs',{[key]:value})!==1)throw conflict()
+  }))
+  prefs[key]=value;changed()
+ })
+}
+/** Explicit Finder metadata edits. A concurrent committed change must not be
+ * overwritten by a stale Rename, Properties or Folder appearance form. */
+export function editEntryMetadataManual(expected:Entry,fields:Partial<Pick<Entry,'name'|'star'|'color'|'symbol'|'sort'|'view'>>,updated:number):Promise<Entry>{
+ assertWrite()
+ const changes={...fields}
+ if(Object.keys(changes).some(k=>!['name','star','color','symbol','sort','view'].includes(k))||((changes.color!==undefined||changes.symbol!==undefined||changes.sort!==undefined||changes.view!==undefined)&&expected.type!=='folder'))throw Error('Invalid file metadata.')
+ const name=changes.name
+ if(name!==undefined&&(!name.trim()||name!==name.trim()||name.length>160))throw Error('Enter a valid name.')
+ const next={...expected,...changes,updated}
+ return enqueue(async()=>{
+  assertWrite()
+  if(get(expected.id)!==expected||trashed(expected.id)||recoverableEntries.has(expected.id)||recoverablePatches.has(expected.id))throw Error('This item changed. Cancel and reopen the current item before editing.')
+  if(name!==undefined&&nameTaken(name,expected.parentId,expected.id,expected.type))throw Error('This name is already used here.')
+  validateUpdates([next])
+  await safe(db.transaction('rw',db.entries,async()=>{
+   const durable=await db.entries.get(expected.id)
+   const same=!!durable&&[...new Set([...Object.keys(durable),...Object.keys(expected)])].every(k=>Object.is(durable[k as keyof Entry],expected[k as keyof Entry]))
+   if(!same)throw Error('This item changed while saving. Cancel and reopen it; save other drafts and restart safely if needed.')
+   let at=expected.parentId
+   const seen=new Set<string>([expected.id])
+   while(at){
+    const saved=await db.entries.get(at),known=get(at)
+    if(!saved||!known||saved.trash||saved.type!==known.type||saved.parentId!==known.parentId||seen.has(at))throw Error('The containing folder changed. Nothing was renamed.')
+    seen.add(at);at=saved.parentId
+   }
+   if(name!==undefined&&await db.entries.where('parentId').equals(expected.parentId).filter(x=>x.id!==expected.id&&!x.trash&&collectionNamesConflict({name,type:expected.type},x)).first())throw Error('This name is already used here.')
+   // Only deliberately edited fields are written. All stored rich
+   // HTML, links, images, placement, and unrelated metadata remain exact.
+   assertWrite()
+   if(await db.entries.update(expected.id,{...changes,updated})!==1)throw Error('This item changed while saving. Nothing was updated.')
+  }))
+  const detail=entryChange([next]);add(next);index(next);changed(detail);return next
+ })
+}
+export function renameEntryManual(expected:Entry,name:string,updated:number):Promise<Entry>{
+ return editEntryMetadataManual(expected,{name},updated)
+}
+/** Actual settings controls name the fields they changed. Queued theme or
+ * wallpaper edits must not replay a captured older Finder sort preference. */
+export function setPrefs(fields?:readonly (keyof typeof prefs)[]){
+ assertWrite();const snapshot={...prefs}
+ if(!fields){prefsDirty=true;return enqueue(async()=>{await safe(db.preferences.put(snapshot));for(const k of failedPreferenceFields)if(snapshot[k]===prefs[k])failedPreferenceFields.delete(k);if(Object.keys(snapshot).every(k=>snapshot[k as keyof typeof snapshot]===prefs[k as keyof typeof prefs]))prefsDirty=false})}
+ const keys=[...new Set(fields)].filter(k=>k!=='id')
+ const changes=Object.fromEntries(keys.map(k=>[k,snapshot[k]])) as Partial<typeof prefs>
+ return enqueue(async()=>{
+  try{await safe(db.transaction('rw',db.preferences,async()=>{
+   const durable=await db.preferences.get('prefs')
+   if(durable)await db.preferences.update('prefs',changes)
+   else if(activeSelectionRaw===null)await db.preferences.add({...defaults,...changes})
+   else throw Error('The selected library preferences are unavailable. Nothing was changed.')
+  }));for(const k of keys)failedPreferenceFields.delete(k)}
+  catch(error){for(const k of keys)failedPreferenceFields.add(k);throw error}
+ })
+}
 export function pos(p:Position){assertWrite();if(p.id!=='desktop'&&!get(p.id))return;if(![p.x,p.y,p.w,p.h].every(Number.isFinite)||p.w<=0||p.h<=0||typeof p.max!=='boolean'||(p.snap!==undefined&&(p.max||!['left','right'].includes(p.snap))))throw Error('Invalid window position.');const snapshot={...p};positions.set(p.id,snapshot);dirtyPositions.add(p.id);void enqueue(async()=>{if(p.id!=='desktop'&&!get(p.id)){positions.delete(p.id);dirtyPositions.delete(p.id);return}await safe(db.positions.put(snapshot));if(positions.get(p.id)===snapshot)dirtyPositions.delete(p.id)}).catch(()=>{})}
 export function fresh(type:Kind,parentId:string,name:string):Entry{return {id:uid(),name,type,parentId,order:Date.now(),updated:Date.now()}}
 /** Only two distinct explicit collection extensions can share the same raw
@@ -1030,7 +1165,7 @@ export async function clearWorkspace(verified:VerifiedBackupReceipt){
  restoring=true
  try{
   await enqueue(async()=>{
-   if(attachmentIngestions||recoverableEntries.size||recoverablePatches.size||prefsDirty||dirtyPositions.size||pendingDraftIds.size)throw Error('Some edits have not been saved. Export a new backup before clearing.')
+   if(attachmentIngestions||recoverableEntries.size||recoverablePatches.size||prefsDirty||failedPreferenceFields.size||dirtyPositions.size||pendingDraftIds.size)throw Error('Some edits have not been saved. Export a new backup before clearing.')
    const current=await encodeSnapshot(await snapshotRecords())
    if(await revisionOf(current)!==receipt.revision)throw Error('The workspace changed after export. Nothing was cleared; export a new backup.')
    await (await import('../recovery/notes-recovery')).prepareRecoveryReplacement(activeSelectionRaw,true)
@@ -1040,7 +1175,7 @@ export async function clearWorkspace(verified:VerifiedBackupReceipt){
     await db.preferences.put({...defaults,migrated:true})
    })
    items.clear();groups.clear();stickyNoteIndex.clear();clearTitles();progress.clear();positions.clear();textCache.clear();textUnits=0
-   recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();manualLegacyDraftIds.clear();prefsDirty=false;Object.assign(prefs,defaults)
+   recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();manualLegacyDraftIds.clear();prefsDirty=false;failedPreferenceFields.clear();Object.assign(prefs,defaults)
    receipts.delete(receipt)
   })
  }catch(e){restoring=false;throw e}
@@ -1071,5 +1206,5 @@ export async function readBackup(file:File){
  const positionIds=new Set<string>(),progressIds=new Set<string>(),historyIds=new Set<string>();for(const p of d.positions){if(!p||positionIds.has(p.id)||(!map.has(p.id)&&p.id!=='desktop')||![p.x,p.y,p.w,p.h].every(Number.isFinite)||p.w<=0||p.h<=0||typeof p.max!=='boolean'||(p.snap!==undefined&&(p.max||!['left','right'].includes(p.snap))))bad();positionIds.add(p.id)}
  for(const p of d.progress){if(!p||progressIds.has(p.id)||map.get(p.id)?.type!=='card'||!states.includes(p.level)||!Number.isFinite(p.due)||typeof p.wrong!=='boolean')bad();progressIds.add(p.id)}
  for(const h of d.history){if(!h||!ok(h.id)||historyIds.has(h.id)||map.get(h.card)?.type!=='card'||!states.includes(h.level)||!Number.isFinite(h.time)||typeof h.wrong!=='boolean')bad();historyIds.add(h.id)}
- return {count:map.size,restore:async()=>{assertWrite();restoring=true;try{await enqueue(async()=>{assertNoFailedWrites();await (await import('../recovery/notes-recovery')).prepareRecoveryReplacement(activeSelectionRaw,true);return db.transaction('rw',contentTables(),async()=>{for(const t of contentTables())await t.clear();await db.entries.bulkAdd(cleanEntries);await db.assets.bulkAdd(assets);await db.positions.bulkAdd(d.positions);await db.preferences.put(allowedPrefs(d.prefs));await db.progress.bulkAdd(d.progress);await db.history.bulkAdd(d.history)})})}catch(e){restoring=false;throw e}recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();manualLegacyDraftIds.clear();prefsDirty=false;window.dispatchEvent(new Event('study-library-replaced'));location.reload()}}
+ return {count:map.size,restore:async()=>{assertWrite();restoring=true;try{await enqueue(async()=>{assertNoFailedWrites();await (await import('../recovery/notes-recovery')).prepareRecoveryReplacement(activeSelectionRaw,true);return db.transaction('rw',contentTables(),async()=>{for(const t of contentTables())await t.clear();await db.entries.bulkAdd(cleanEntries);await db.assets.bulkAdd(assets);await db.positions.bulkAdd(d.positions);await db.preferences.put(allowedPrefs(d.prefs));await db.progress.bulkAdd(d.progress);await db.history.bulkAdd(d.history)})})}catch(e){restoring=false;throw e}recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();manualLegacyDraftIds.clear();prefsDirty=false;failedPreferenceFields.clear();window.dispatchEvent(new Event('study-library-replaced'));location.reload()}}
 }

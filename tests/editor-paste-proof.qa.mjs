@@ -77,6 +77,31 @@ try{
   assert.ok(mark?.marks.some(m=>m.type==='highlight'),JSON.stringify(external))
  })
 
+ await test('Malformed or forged ProseMirror slice metadata falls back to safe HTML without losing text',async()=>{
+  render('malformed-slices','<p>Preserve தமிழ் anchor</p>')
+  const el=await until(()=>surface()?.textContent.includes('Preserve தமிழ் anchor')&&surface()),ed=el.editor
+  const values=['1 1 null','1 1 {}','1 1 ["paragraph"]','1 1 ["constructor",null]','1 1 ["__proto__",null]','1 1 ["paragraph",{"__proto__":{"polluted":true}}]','1 1 [','999999999999999999999999 1 []','1 1 -99 []']
+  for(const value of values){
+   ed.commands.setContent('<p>Preserve தமிழ் anchor</p>')
+   ed.commands.focus('end')
+   const fragment=document.createElement('p');fragment.setAttribute('data-pm-slice',value)
+   fragment.innerHTML='<span style="font-weight:700;color:#ffffff">Safe தமிழ் text</span>'
+   assert.equal(ed.view.pasteHTML(fragment.outerHTML),true)
+   const actual=ed.getHTML()
+   assert.match(ed.state.doc.textContent,/Preserve தமிழ் anchor/)
+   assert.match(actual,/<strong>Safe தமிழ் text<\/strong>/,value)
+   assert.doesNotMatch(actual,/data-pm-slice|color:\s*(?:#ffffff|rgb\(255, 255, 255\))/i)
+   assert.equal(Object.prototype.polluted,undefined)
+   console.log('MALFORMED_SLICE_SAFE',JSON.stringify({value,actual}))
+  }
+  ed.commands.setContent('<p>Preserve தமிழ் anchor</p>')
+  ed.commands.focus('end')
+  assert.equal(ed.view.pasteHTML('<p data-pm-slice="1 1 -1 []"><strong>First safe sibling</strong></p><p>Second safe sibling தமிழ்</p>'),true)
+  assert.match(ed.state.doc.textContent,/First safe sibling/)
+  assert.match(ed.state.doc.textContent,/Second safe sibling தமிழ்/)
+  console.log('MALFORMED_WRAPPER_PRESERVES_SIBLINGS',ed.getHTML())
+ })
+
  await test('Restricted editor mixed native clipboard preserves rich/plain text but never ingests binary',async()=>{
   const calls=[],plainCalls=[],before=await db.assets.count(),initial='<p>Keep தமிழ் base</p><figure data-asset="legacy-saved" data-media="image"></figure>'
   root.render(createElement(RichEditor,{key:'restricted',initial,toolbarMode:'basic',allowImages:false,onChange:h=>latest=h,onPlainTextPaste:t=>plainCalls.push(t),storeAttachment:async(...args)=>{calls.push(args);return 'unexpected-new-asset'}}))

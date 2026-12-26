@@ -116,10 +116,14 @@ try{
   archive=downloaded.blob
   assert.match(downloaded.filename,/^StudyDesktop-.*\.dc$/)
   assert.equal(await archive.slice(0,8).text(),'SDESK01\n','Renaming extension must not change v1 magic')
-  const receipt=module.readLastPortableBackup();assert.ok(receipt);assert.match(receipt.name,/\.dc$/)
+  const receipt=module.readLastPortableBackup();assert.ok(receipt);assert.match(receipt.name,/\.dc$/);assert.equal(receipt.bytes,archive.size);assert.ok(Number.isSafeInteger(receipt.rawBytes)&&receipt.rawBytes>0)
+  await until(()=>panel().textContent.includes('Original data payload:'),'measured original size visible');assert.match(panel().textContent,/Prepared archive: .* bytes/);assert.match(panel().textContent,/than raw payload|Same size as raw payload/)
   const receiptKey='study.desktop.last-portable-backup.v1'
-  localStorage.setItem(receiptKey,JSON.stringify({...receipt,name:'StudyDesktop-legacy.sdesk'}))
-  assert.equal(module.readLastPortableBackup()?.name,'StudyDesktop-legacy.sdesk','Legacy receipt survives extension change')
+  const {rawBytes,...oldReceipt}=receipt
+  localStorage.setItem(receiptKey,JSON.stringify({...oldReceipt,name:'StudyDesktop-legacy.sdesk'}))
+  assert.equal(module.readLastPortableBackup()?.name,'StudyDesktop-legacy.sdesk','Legacy receipt survives extension change');assert.equal(module.readLastPortableBackup()?.rawBytes,undefined)
+  localStorage.setItem(receiptKey,JSON.stringify({...receipt,rawBytes:-1}))
+  assert.equal(module.readLastPortableBackup()?.rawBytes,undefined,'Invalid optional measurement must not hide valid receipt')
   localStorage.setItem(receiptKey,JSON.stringify(receipt))
   assert.equal((await module.inspectSdesk(archive)).manifest.counts.entries,5)
   assert.equal((await module.inspectSdesk(archive)).manifest.counts.assets,2)

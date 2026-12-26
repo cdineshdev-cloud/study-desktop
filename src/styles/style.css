@@ -494,6 +494,13 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .finder-list .file-tile[role=checkbox]{padding-left:34px}
 .finder-list .file-tile .finder-check{top:50%;transform:translateY(-50%)}
 .file-tile[role=checkbox]{touch-action:manipulation;cursor:pointer}
+.finder-inline-rename{display:flex;flex-wrap:wrap;align-items:end;gap:8px;min-width:0;width:min(100%,440px);max-width:100%;margin:4px auto;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--base);color:var(--ink);z-index:3}
+.finder-inline-rename>label{flex:1 1 150px;min-width:0;display:grid;gap:2px}
+.finder-inline-rename input{width:100%;min-width:0;font-size:16px;user-select:text;-webkit-user-select:text}
+.finder-inline-rename small{overflow-wrap:anywhere;color:var(--sub)}
+.finder-inline-rename-actions{flex-wrap:wrap;justify-content:end;margin-inline-start:auto}
+.finder-inline-rename>p{flex-basis:100%;margin:0;overflow-wrap:anywhere}
+@media(pointer:coarse),(max-width:650px){.finder-inline-rename :is(input,button){min-height:44px}}
 #desktop #files.desktop-touch-grid .file-tile[role=checkbox]{touch-action:pan-y}
 @media(forced-colors:active){.finder-check{border-color:ButtonText;color:ButtonText;background:ButtonFace}.finder-check.checked{background:Highlight;color:HighlightText;border-color:Highlight}}
 .finder-grid>.finder-empty,.grid>.empty{grid-column:1/-1;align-self:center;min-height:220px}
@@ -1248,7 +1255,10 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .sticky-collection-head .primary{flex:none;min-height:36px}
 .sticky-collection-search{margin:8px 12px 0;padding:0 9px;border:1px solid var(--line);border-radius:9px;background:var(--base);color:var(--sub);flex:none}
 .sticky-collection-search input{border:0;background:transparent;padding:6px 4px;min-height:36px;box-shadow:none}
+/* Compact list status only: same leading reading gutter as Notes and Terms. */
+.sticky-collection-count{flex:none;margin:4px 12px 0;color:var(--sub);font-size:.78rem;font-weight:650;line-height:1.35;text-align:start;overflow-wrap:anywhere}
 .sticky-collection-scroll{padding:10px 12px}
+.sticky-collection-count+.sticky-collection-scroll{padding-top:4px}
 .sticky-collection-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(175px,100%),1fr));gap:9px;align-items:start}
 .sticky-collection-paper,.sticky-collection-colours button{color:#302e20;background:var(--sticky-paper,#fff3aa)}
 .sticky-collection-paper{overflow:hidden;min-width:0;border:1px solid #68532340;border-radius:8px;box-shadow:0 2px 7px #07163719}
@@ -1436,7 +1446,7 @@ dialog.wallpaper-dialog>form>label{margin:8px 0 5px}
 .island-unsaved-name{display:grid;gap:1px;flex:1 1 108px;min-width:0;overflow-wrap:anywhere;line-height:1.2}
 .island-unsaved-name strong{font-size:.78rem}
 .island-unsaved-name span,.island-unsaved-name small{color:var(--island-muted,#c8d4de);font-size:.7rem}
-.island-unsaved-actions{display:flex;gap:3px;flex:none;margin-left:auto}
+.island-unsaved-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;max-width:100%;min-width:0;gap:3px;flex:none;margin-left:auto}
 .island-panel .island-unsaved-actions button{padding:3px 5px;white-space:nowrap}
 .island-panel .island-unsaved-actions button svg{width:13px;height:13px;flex:none}
 @media(pointer:coarse),(max-width:650px){.island-panel .island-unsaved-actions button{min-height:44px;min-width:44px}}
@@ -3080,6 +3090,16 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
  font-size:.76rem;line-height:1.35;color:var(--sub);opacity:1
 }
 .notes-collection .notes-reading>.notes-reader-body>.rich{padding-block-start:4px}
+.notes-reader-outline{min-width:0;margin:7px 0;color:var(--ink);border-block:1px solid var(--ui-divider)}
+.notes-reader-outline summary{display:list-item;cursor:pointer;padding:7px 2px;font-size:.86rem;font-weight:600}
+.notes-reader-outline nav{max-height:min(42dvh,280px);overflow:auto;overscroll-behavior:contain;padding:0 0 6px}
+.notes-reader-outline ol{list-style:none;padding:0;margin:0;min-width:0}
+.notes-reader-outline li{min-width:0}
+.notes-reader-outline button{display:block;width:100%;min-width:0;text-align:start;white-space:normal;overflow-wrap:anywhere;background:transparent;padding:6px 8px;border:0;color:var(--ink)}
+.notes-reader-outline button:hover{background:var(--soft)}
+.notes-reader-outline :is(summary,button):focus-visible,.notes-reader-body .rich :is(h1,h2,h3,h4,h5,h6):focus-visible{outline:2px solid currentColor;outline-offset:1px}
+.notes-reader-body .rich :is(h1,h2,h3,h4,h5,h6){scroll-margin-block-start:14px}
+@media(pointer:coarse),(max-width:650px){.notes-reader-outline :is(summary,button){min-height:44px}}
 
 
 
@@ -3789,21 +3809,19 @@ dialog.app-group-popover{width:min(430px,calc(100vw - 24px - var(--safe-left) - 
 #root:not(:has(#dock-shell)) #desktop:has(.finder-desktop>.desktop-app-groups){padding-bottom:calc(104px + var(--safe-bottom));scroll-padding-bottom:calc(104px + var(--safe-bottom))}
 
 
-/* Desktop Dock: a compact icon-and-name row, not a second/taller taskbar.
-   Keep the existing mobile capsule, gesture targets and overlay geometry. */
+/* Desktop Dock: the owner's SD-213 requires icon-only open-window buttons.
+   Full names remain available through the existing accessible names and
+   path-disambiguated hover/focus tooltip. Keep mobile geometry unchanged. */
 #dock-shell:not(.mobile-dock) #dock .dock-items>button{
- flex:0 0 auto;width:auto;min-width:64px;max-width:118px;height:44px;min-height:44px;
- flex-direction:row;justify-content:flex-start;gap:5px;padding:3px 6px 7px 4px
+ flex:0 0 44px;width:44px;min-width:44px;max-width:44px;height:44px;min-height:44px;
+ flex-direction:column;justify-content:center;align-items:center;gap:0;padding:3px 3px 8px
 }
 #dock-shell:not(.mobile-dock) #dock .dock-items>button :is(.fileicon,.dock-system-icon,.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art,.desktop-pod-art){
- flex:none;width:34px;height:34px
+ flex:none;width:32px;height:32px
 }
-#dock-shell:not(.mobile-dock) #dock .dock-items>button .dock-label{
- display:block;min-width:0;max-width:69px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
- font-size:11px;font-weight:600;line-height:1.2;text-align:left
-}
+#dock-shell:not(.mobile-dock) #dock .dock-items>button .dock-label{display:none}
 #dock-shell:not(.mobile-dock) #dock .dock-window:after{
- left:19px;bottom:2px
+ left:calc(50% - 2px);bottom:3px
 }
 #dock-shell:not(.mobile-dock) #dock .dock-window.min{
  opacity:1
@@ -4313,3 +4331,20 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
 /* Keep the system Settings grid inside its fixed desktop window even when
    fallback fonts wrap longer tile labels to an additional line. */
 @media(min-width:651px){.system-settings{padding-block:12px}}
+
+/* Mobile Home must use one art size for regular files, App Groups and
+   system shortcuts. Cap six fixed system icons to their available lane;
+   keep all existing minimum touch hit areas and full accessible names. */
+@media(max-width:650px),(max-height:480px) and (pointer:coarse){
+ #desktop{--home-mobile-icon-unit:clamp(44px,min(calc(var(--icon-size) * .68),calc((100vw - 27px - var(--safe-left) - var(--safe-right))/6 - 4px)),58px);--home-mobile-icon-label:.66rem}
+ #desktop #files.finder-grid{--mobile-icon-unit:var(--home-mobile-icon-unit)}
+ #desktop #files.finder-grid .file-name,#desktop .desktop-system-shortcuts>button,#desktop .desktop-app-groups .app-group-tile-name{font-size:var(--home-mobile-icon-label)}
+ #desktop .desktop-system-shortcuts>button{padding-block:1px;gap:2px}
+ #desktop .desktop-system-shortcuts>button>span:first-child,#desktop .desktop-app-groups .app-group-preview{width:var(--home-mobile-icon-unit);height:var(--home-mobile-icon-unit)}
+ #desktop .desktop-app-groups .app-group-tile{min-height:max(72px,calc(var(--home-mobile-icon-unit) + 24px))}
+ #desktop .desktop-app-groups .app-group-preview{padding:4px;border-radius:calc(var(--home-mobile-icon-unit)*.23)}
+}
+@media(max-width:350px){
+ #desktop{--home-mobile-icon-unit:44px;--home-mobile-icon-label:.625rem}
+ #desktop .desktop-system-shortcuts>button{padding-inline:1px}
+}

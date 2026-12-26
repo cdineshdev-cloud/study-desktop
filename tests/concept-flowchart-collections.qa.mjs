@@ -162,6 +162,7 @@ try{
   }finally{globalThis.fetch=fetchBefore}
 
   const before=editor().getHTML(),surface=active().querySelector('.editor-surface');assert.equal(button('Insert image',active()),null)
+  assert.equal(active().querySelector('.collection-extra-title')?.textContent,'Extra details (rich text, links and tables)');assert.doesNotMatch(active().querySelector('.collection-extra-title')?.textContent,/images|attachments/i)
   for(const name of ['choose-study-image','insert-study-file'])surface.dispatchEvent(new CustomEvent(name,{detail:new File([png],'qa-blocked-concept.png',{type:'image/png'})}))
   await sleep(80);assert.equal(document.querySelector('dialog.image-choice-dialog'),null);assert.equal(editor().getHTML(),before);assert.equal(await module.db.assets.count(),0)
   assert.deepEqual(savedCounts(),{concepts:0,flows:0});assert.equal(await module.db.assets.count(),0);await assert.rejects(module.makeBackup(),/Save or cancel|unsaved/i)

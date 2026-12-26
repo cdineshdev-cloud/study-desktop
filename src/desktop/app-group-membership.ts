@@ -20,6 +20,20 @@ export function updateGroupMembership(groups:AppGroup[],next:AppGroup,affected:R
  return exists?updated:[...updated,next]
 }
 
+/** Reorder only sibling groups. Leave group records, shortcut membership,
+ * and the relative order of every other folder's groups unchanged. */
+export function reorderGroupWithinParent(groups:AppGroup[],id:string,direction:-1|1){
+ const index=groups.findIndex(g=>g.id===id)
+ if(index<0)throw Error('This App Group is no longer available.')
+ const parent=groups[index].parentId
+ const siblings=groups.map((g,i)=>g.parentId===parent?i:-1).filter(i=>i>=0)
+ const at=siblings.indexOf(index),target=siblings[at+direction]
+ if(target===undefined)return groups
+ const next=[...groups]
+ ;[next[index],next[target]]=[next[target],next[index]]
+ return next
+}
+
 /** Dropping direct children into an explicit App Group changes presentation
  * only. A foreign folder/invalid ID/capacity error rejects the whole drop. */
 export function dropFilesIntoGroup(groups:AppGroup[],groupId:string,parentId:string,ids:readonly string[],fileParent:(id:string)=>string|undefined,limit:number){

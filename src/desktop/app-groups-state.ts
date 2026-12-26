@@ -1,6 +1,6 @@
 import {currentSelection} from '../storage/library-pointer'
 import {db,get,trashed,isCollection} from '../storage/store'
-import {dropFilesIntoGroup,projectGroupMembership,createDesktopIconGroup} from './app-group-membership'
+import {dropFilesIntoGroup,projectGroupMembership,createDesktopIconGroup,reorderGroupWithinParent} from './app-group-membership'
 
 /** Deliberately local-only appearance metadata. Portable .dc preferences
  * use an exact-field contract; do not overload them or create fake entries. */
@@ -36,6 +36,19 @@ export function validGroupParent(id:string){return id===''||get(id)?.type==='fol
 export function groupFileParent(id:string){const row=get(id);return row&&row.type!=='card'&&!trashed(id)?row.parentId:undefined}
 export function readGroupLayout(availableSystem:(name:string)=>boolean,scope=appGroupScope()){
  return projectGroupMembership(readAppGroups(scope),validGroupParent,groupFileParent,availableSystem)
+}
+export function reorderAppGroup(scope:string,id:string,direction:-1|1,availableSystem:(name:string)=>boolean){
+ return changeAppGroups(scope,groups=>{
+  const selected=groups.find(g=>g.id===id)
+  if(!selected||!validGroupParent(selected.parentId))throw Error('This App Group is no longer available.')
+  const next=reorderGroupWithinParent(groups,id,direction)
+  const owners=projectGroupMembership(groups,validGroupParent,groupFileParent,availableSystem).owners
+  const reordered=projectGroupMembership(next,validGroupParent,groupFileParent,availableSystem).owners
+  // Older duplicate shortcut metadata uses first-owner projection. An order
+  // change must never implicitly change which App Group owns an icon.
+  if(owners.size!==reordered.size||[...owners].some(([key,owner])=>reordered.get(key)!==owner))throw Error('Resolve duplicate App Group shortcuts before changing their order.')
+  return next
+ })
 }
 
 export function moveFilesIntoAppGroup(parentId:string,groupId:string,ids:readonly string[]){

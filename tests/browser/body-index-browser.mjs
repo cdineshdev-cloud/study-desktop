@@ -99,7 +99,7 @@ try{
   }
   assert.equal(await tile.count(),1,'Exact Desktop target absent after bounded pagination: '+id)
   if(steps)console.log('BODY_INDEX_DESKTOP_PAGE_TARGET '+JSON.stringify({id,steps,status:await status.textContent()}))
-  await tile.click({button:'right'});const menu=page.getByRole('menu',{name:'File actions'});await menu.getByRole('menuitem',{name:label,exact:true}).click();return page.locator('dialog[open]')
+  await tile.click({button:'right'});const menu=page.getByRole('menu',{name:'File actions'});await menu.getByRole('menuitem',{name:label,exact:true}).click();return label==='Rename'?page.locator('.finder-inline-rename'):page.locator('dialog[open]')
  }
  let d=await itemMenu('qa-mutable','Rename');await d.locator('input[name=name]').fill('Renamed QA');await btn(d,'Rename').click();await d.waitFor({state:'hidden'});input=await openSearch();await search('newbodyprobe',['Open Renamed QA']);await closeSearch()
  d=await itemMenu('qa-mutable','Move to…');await d.getByRole('textbox',{name:'Search destination folders'}).fill('Group 0');await d.getByRole('button',{name:/Group 0 Desktop \/ Group 0/}).click();await btn(d,'Move').click();await d.waitFor({state:'hidden'});input=await openSearch();await search('newbodyprobe',['Open Renamed QA']);assert.ok((await page.locator('#results button.match small').innerText()).includes('Group 0'));await closeSearch()

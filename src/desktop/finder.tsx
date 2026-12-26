@@ -17,7 +17,7 @@ import {flushAll} from '../shared/editor/drafts'
 import StickyBoard,{isSticky} from '../features/sticky/sticky'
 import {displayFileName,displayPath,collectionInputName,displayKindName} from './collection-routing'
 import {fileNameParts,FileNameParts} from './file-name-label'
-import {type Entry,type Kind,type StudyChange,names,isCollection,collectionExtensions,nameTaken,items,prefs,get,kids,chain,path,tree,topIds,trashed,transfer,validParent,fresh,norm,title,uniqueName,put,setPrefs,toast,changed,match} from '../storage/store'
+import {type Entry,type Kind,type StudyChange,names,isCollection,collectionExtensions,nameTaken,items,prefs,get,kids,chain,path,tree,topIds,trashed,transfer,validParent,fresh,norm,title,uniqueName,put,renameEntryManual,editEntryMetadataManual,arrangeFinderEntriesManual,positionDesktopSlotsManual,setFinderRootSettingManual,toast,changed,match} from '../storage/store'
 
 export type FinderProps={id:string,onOpen:(id:string)=>void,onOpenTab?:(id:string)=>void,folderTabPanel?:string,onBack?:()=>void,onForward?:()=>void,canBack?:boolean,canForward?:boolean,onNavigate:(id:string)=>void,desktop?:boolean,onTrash?:()=>void,onFavourites?:()=>void,onPod?:()=>void,onSettings?:()=>void,onShortcuts?:()=>void,onFlowDocumentation?:()=>void,onAppearance?:()=>void,onSoftwareUpdate?:()=>void,onThemes?:()=>void,onWallpapers?:()=>void,onBackup?:()=>void,onSpotlight?:()=>void}
 type Action={label:string,run?:()=>unknown,submenu?:Action[],icon?:React.ReactNode,disabled?:boolean,danger?:boolean,group?:string}
@@ -149,6 +149,10 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
  },clipboardUpdate=()=>setClipboardRev(n=>n+1);window.addEventListener('study-change',update);window.addEventListener('study-clipboard',clipboardUpdate);return()=>{window.removeEventListener('study-change',update);window.removeEventListener('study-clipboard',clipboardUpdate)}},[id])
  const [selection,setSelection]=useState<Set<string>>(new Set()),anchor=useRef('')
  const [focusedId,setFocusedId]=useState('')
+ const [renaming,setRenaming]=useState<{entry:Entry,value:string,error:string,busy:boolean}|null>(null)
+ const renameInput=useRef<HTMLInputElement>(null),renameLock=useRef(false),renameLive=useRef(true)
+ useEffect(()=>{renameLive.current=true;return()=>{renameLive.current=false}},[])
+ useLayoutEffect(()=>{if(!renaming)return;renameInput.current?.focus({preventScroll:true});renameInput.current?.select()},[renaming?.entry.id])
  const [q,setQ]=useState(''),[page,setPage]=useState(0),[selecting,setSelecting]=useState(false),[favorites,setFavorites]=useState(false)
  const [searchOpen,setSearchOpen]=useState(false)
 
@@ -253,7 +257,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
  // Clear immediately after changing filters, so clearing the search cannot revive stale selections.
  useLayoutEffect(()=>{setSelection(new Set());anchor.current='';setFocusedId('');setMenu(null)},[query,favorites])
  useEffect(()=>{if(scrollRef.current)scrollRef.current.scrollTop=0},[id,pageIndex,view,query,favorites,sort])
- useLayoutEffect(()=>{setSelection(new Set());anchor.current='';setQ('');setSearchOpen(false);setPage(0);setFavorites(false);setSelecting(false);setMenu(null)},[id])
+ useLayoutEffect(()=>{setSelection(new Set());anchor.current='';setQ('');setSearchOpen(false);setPage(0);setFavorites(false);setSelecting(false);setMenu(null);setRenaming(null)},[id])
  useLayoutEffect(()=>{setPage(0)},[q,favorites,sort])
  useEffect(()=>{
   const clearVisual=()=>{setDropTarget(null)}
@@ -283,15 +287,36 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
  }
  function newItem(kind:Exclude<Kind,'card'>){createItem(id,kind,e=>{setSelection(new Set([e.id]));anchor.current=e.id;if(e.type!=='folder')onOpen(e.id)})}
  async function changeSetting(key:'sort'|'view',value:string){
-  await flush();if(!id||desktop){const old=prefs[key];prefs[key]=value;try{await setPrefs()}catch(e){prefs[key]=old;throw e}changed()}else {const x=get(id);if(!x||trashed(id))throw Error('This folder is no longer available.');await put({...x,[key]:value})}
+  await flush();if(!id||desktop){await setFinderRootSettingManual(key,value)}else {const x=get(id);if(!x||trashed(id))throw Error('This folder is no longer available.');await editEntryMetadataManual(x,{[key]:value},x.updated)}
  }
  function rename(entry:Entry){
-  modal('Rename '+(isSticky(entry)?'Sticky Note':displayKindName(entry.type)),<label>Name<input name="name" required maxLength={160} defaultValue={title(entry)} autoComplete="off"/>{isCollection(entry.type)&&<small>File extension: {fileNameParts(displayFileName(entry),entry.type).suffix}</small>}</label>,'Rename',async f=>{
-   await flush();const x=get(entry.id);if(!x||trashed(x.id))throw Error('This item no longer exists.')
-   const raw=field(f,'name'),name=raw===x.name?raw:collectionInputName(raw,x.type);if(!name)throw Error('Enter a name.')
-   if(nameTaken(name,x.parentId,x.id,x.type))throw Error('This name is already used here.')
-   await put({...x,name,updated:now()})
+  if(renameLock.current)return
+  setFocusedId(entry.id);setSelection(new Set([entry.id]));setRenaming({entry,value:title(entry),error:'',busy:false})
+ }
+ function finishRename(entryId:string){
+  const previous=document.activeElement
+  setRenaming(null)
+  requestAnimationFrame(()=>{
+   if(!renameLive.current||document.activeElement!==document.body&&document.activeElement!==previous)return
+   const tile=Array.from(container.current?.querySelectorAll<HTMLElement>('[data-file-id] .file-tile')??[]).find(el=>el.closest<HTMLElement>('[data-file-id]')?.dataset.fileId===entryId)
+   tile?.focus({preventScroll:true})
   })
+ }
+ async function commitRename(){
+  const current=renaming
+  if(!current||renameLock.current)return
+  renameLock.current=true;setRenaming({...current,busy:true,error:''})
+  try{
+   await flush();const x=get(current.entry.id)
+   if(!x||trashed(x.id))throw Error('This item no longer exists.')
+   if(x.name!==current.entry.name||x.parentId!==current.entry.parentId)throw Error('This item changed. Cancel and rename the current item again.')
+   const raw=current.value.trim(),name=raw===x.name?raw:collectionInputName(raw,x.type)
+   if(!name)throw Error('Enter a name.')
+   if(nameTaken(name,x.parentId,x.id,x.type))throw Error('This name is already used here.')
+   if(name!==x.name)await renameEntryManual(current.entry,name,now())
+   if(renameLive.current)finishRename(x.id)
+  }catch(e){if(renameLive.current)setRenaming(old=>old?.entry.id===current.entry.id?{...old,busy:false,error:e instanceof Error?e.message:'Could not rename this item.'}:old)}
+  finally{renameLock.current=false}
  }
  function properties(entry:Entry){
   const isFolder=entry.type==='folder'
@@ -299,13 +324,13 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
    await flush();const x=get(entry.id);if(!x||trashed(x.id))throw Error('This item no longer exists.')
    const raw=field(f,'name'),name=raw===x.name?raw:collectionInputName(raw,x.type);if(!name)throw Error('Enter a name.')
    if(nameTaken(name,x.parentId,x.id,x.type))throw Error('This name is already used here.')
-   await put({...x,name,star:f.has('favorite'),updated:now()})
+   await editEntryMetadataManual(entry,{name,star:f.has('favorite')},now())
   })
  }
  function folderAppearance(entry:Entry){
   modal('Folder appearance',<><label>Colour<select name="color" defaultValue={entry.color??'0'}>{[['0','Blue'],['-70','Green'],['-130','Yellow'],['-170','Orange'],['125','Pink'],['60','Purple'],['180','Red'],['270','Teal']].map(([n,label])=><option key={n} value={n}>{label}</option>)}</select></label><label>Icon / emoji (optional)<input name="symbol" defaultValue={entry.symbol??''} placeholder="📚" maxLength={16}/></label><p className="muted">Leave the icon blank to use the plain folder.</p></>,'Apply',async f=>{
    await flush();const x=get(entry.id);if(!x||x.type!=='folder'||trashed(x.id))throw Error('Folder not found.')
-   await put({...x,color:field(f,'color'),symbol:field(f,'symbol'),updated:now()})
+   await editEntryMetadataManual(entry,{color:field(f,'color'),symbol:field(f,'symbol')},now())
   })
  }
  function mark(ids:string[],value:boolean){
@@ -342,7 +367,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
   },true)
  }
  async function arrange(mode:Sort){
-  await flush();const list=ordered(kids(id).filter(x=>x.type!=='card'&&!trashed(x.id)),mode,desktop);if(!list.length){toast('No items to arrange');return}await put(...list.map((x,index)=>({...x,order:index,...(desktop?{slot:index}:{})})));await changeSetting('sort','Manual');toast('Arranged')
+  await flush();const list=ordered(kids(id).filter(x=>x.type!=='card'&&!trashed(x.id)),mode,desktop);if(!list.length){toast('No items to arrange');return}await arrangeFinderEntriesManual(list,id,desktop);toast('Arranged')
  }
  function itemActions(entry:Entry,ids:string[]):Action[]{
   const single=ids.length===1,anyUnstarred=ids.some(k=>!get(k)?.star)
@@ -486,9 +511,9 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
   const current=ordered(kids('').filter(y=>!isSticky(y)&&y.type!=='card'),'Manual',true)
   if(current.length>pageSize||orderNames.includes(prefs.sort as Sort)&&prefs.sort!=='Manual')throw Error('Choose Sort by → Manual on Desktop to move icons.')
   const plan=movedDesktopSlots(current,x.id,slot);if(!plan)return
-  const updates=current.filter(y=>y.slot!==plan.get(y.id)).map(y=>({...y,slot:plan.get(y.id)}))
+  const updates=current.filter(y=>y.slot!==plan.get(y.id))
   if(!updates.length)return
-  await put(...updates);toast('Icon moved')
+  await positionDesktopSlotsManual(current,plan);toast('Icon moved')
  }
  function desktopDropAt(x:number,y:number,entryId:string):{group:string}|{folder:string}|{slot:number}|null{
   const surface=scrollRef.current,hit=document.elementFromPoint(x,y)
@@ -722,6 +747,11 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
    <CollectionSearch key={id} className="finder-search row" size="medium" label="Search this folder" placeholder="Search" openLabel="Search folder" clearLabel="Clear search" closeLabel="Close search" clearAndClose textInput value={q} onChange={setQ} onExpandedChange={setSearchOpen}/>
   </>}
   {desktop&&selectionUI}
+  {renaming&&<form className="finder-inline-rename" data-rename-id={renaming.entry.id} aria-label={'Rename '+(isSticky(renaming.entry)?'Sticky Note':displayKindName(renaming.entry.type))} onSubmit={e=>{e.preventDefault();e.stopPropagation();void commitRename()}} onKeyDown={e=>{e.stopPropagation();if(e.key==='Escape'&&!renaming.busy){e.preventDefault();finishRename(renaming.entry.id)}}}>
+   <label>Name<input ref={renameInput} aria-label="Name" name="name" required maxLength={160} autoComplete="off" value={renaming.value} disabled={renaming.busy} onChange={e=>setRenaming(old=>old?{...old,value:e.target.value,error:''}:old)}/>{isCollection(renaming.entry.type)&&<small>File extension: {fileNameParts(displayFileName(renaming.entry),renaming.entry.type).suffix}</small>}</label>
+   <div className="row finder-inline-rename-actions"><button type="button" disabled={renaming.busy} onClick={()=>finishRename(renaming.entry.id)}>Cancel</button><button type="submit" className="primary" disabled={renaming.busy}>{renaming.busy?'Renaming…':'Rename'}</button></div>
+   {renaming.error&&<p className="delete" role="alert">{renaming.error}</p>}
+  </form>}
   {favorites&&<div className="finder-selection finder-favourites row"><span>Favourites</span><B label="Show all items" on={()=>setFavorites(false)}><X/></B></div>}
   {desktop&&<StickyBoard entries={stickies} onOpen={onOpen} focusId=""/>}
   <div ref={scrollRef} id={desktop?'files':undefined} aria-busy={searching} className={(desktop?'':'scroll ')+(view==='list'?'finder-list list':'finder-grid grid')+(slotMode?' desktop-slot-grid':'')+(desktopTouchMode?' desktop-touch-grid':'')+(!desktop&&dropTarget==='$background'?' finder-drop-background':'')} onClick={e=>{if(e.target===e.currentTarget){if(trailingClick.consume(e.detail,performance.now()))return;setSelection(new Set())}}} onContextMenu={e=>{e.preventDefault();e.stopPropagation();if(touchDrag.current||performance.now()<contextSuppressUntil.current)return;showMenu(e.clientX,e.clientY,backgroundActions())}} onPointerDown={e=>{if(!(e.target as HTMLElement).closest('.finder-item'))startHold(e)}} onPointerMove={moveHold} onPointerUp={clearHold} onPointerCancel={clearHold} onDragOver={e=>dragOver(e,'$background')} onDragLeave={e=>{if(!(e.relatedTarget instanceof Node)||!e.currentTarget.contains(e.relatedTarget))setDropTarget(null)}} onDrop={e=>asyncAction(()=>drop(e))}>

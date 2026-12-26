@@ -66,3 +66,13 @@ assert.throws(()=>createDesktopIconGroup(seed,'new','root-a','root-a',eligible,1
 assert.throws(()=>createDesktopIconGroup(seed,'new','root-a','folder',eligible,128),/two available/)
 assert.throws(()=>createDesktopIconGroup(seed,'new','root-a','root-b',eligible,3),/No more App Groups/)
 console.log('PASS delayed target-specific readiness, unique group name, no data mutation and atomic conflict rejection')
+const {reorderGroupWithinParent}=await import('../src/desktop/app-group-membership.ts')
+const ordering=[group('rootA','',['file:a']),group('nestedA','nested',['file:notes']),group('rootB','',['system:Trash']),group('nestedB','nested',[])]
+const orderBefore=JSON.stringify(ordering),moved=reorderGroupWithinParent(ordering,'rootB',-1)
+assert.deepEqual(moved.map(g=>g.id),['rootB','nestedA','rootA','nestedB'])
+assert.equal(JSON.stringify(ordering),orderBefore)
+assert.equal(moved[0],ordering[2]);assert.equal(moved[2],ordering[0])
+assert.equal(reorderGroupWithinParent(moved,'rootB',-1),moved)
+assert.deepEqual(reorderGroupWithinParent(moved,'rootB',1),ordering)
+assert.throws(()=>reorderGroupWithinParent(ordering,'missing',1),/no longer available/)
+console.log('PASS local sibling group ordering preserves every separate parent and record')

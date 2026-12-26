@@ -55,14 +55,15 @@ export function switchSelection(expectedRaw:string|null,target:LibraryRef,recove
 }
 const request=<T>(r:IDBRequest<T>)=>new Promise<T>((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error??Error('Local database read failed'))})
 const completion=(tx:IDBTransaction)=>new Promise<void>((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error??Error('Local database transaction aborted'));tx.onerror=()=>{}})
+class MissingLibraryError extends Error{}
 async function openExisting(name:string):Promise<IDBDatabase>{
  if(name!==DEFAULT_LIBRARY&&!isPortableName(name))throw Error('Unrecognized library name')
  return new Promise((resolve,reject)=>{
   const r=indexedDB.open(name);let missing=false
   r.onupgradeneeded=()=>{missing=true;r.transaction?.abort()} // never create an empty replacement
-  r.onerror=()=>reject(Error(missing?'The selected local library is missing. No empty workspace was created.':'Could not open the selected local library.'))
+  r.onerror=()=>reject(missing?new MissingLibraryError('The selected local library is missing. No empty workspace was created.'):Error('Could not open the selected local library.'))
   r.onblocked=()=>reject(Error('The selected library is blocked by another browser tab.'))
-  r.onsuccess=()=>{if(missing){r.result.close();reject(Error('The selected library is missing.'))}else resolve(r.result)}
+  r.onsuccess=()=>{if(missing){r.result.close();reject(new MissingLibraryError('The selected library is missing.'))}else resolve(r.result)}
  })
 }
 /** Confirm absence without allowing an empty replacement DB to be created.
@@ -140,13 +141,19 @@ export async function inspectExistingLibrary(name:string,expected?:LibraryRef,st
   }catch(e){await done.catch(()=>{});throw e}
  }finally{connection.close()}
 }
-export async function discoverRetainedLibraries():Promise<LibraryRef[]>{
+export async function discoverRetainedLibraries(onUnavailable?:(name:string)=>void):Promise<LibraryRef[]>{
  // Only inspect this app's exact names. No unrelated origins or IDB names.
- const names=new Set<string>([DEFAULT_LIBRARY])
- try{const selection=currentSelection();names.add(selection.active.name);for(const prior of selection.retained)names.add(prior.name)}catch{/* malformed pointer: discover by strict name */}
+ const names=new Set<string>([DEFAULT_LIBRARY]),remembered=new Set<string>()
+ try{const selection=currentSelection();remembered.add(selection.active.name);for(const prior of selection.retained)remembered.add(prior.name);for(const name of remembered)names.add(name)}catch{/* malformed pointer: discover by strict name */}
  if(typeof indexedDB.databases==='function')for(const info of await indexedDB.databases())if(isPortableName(info.name))names.add(info.name)
  const found:LibraryRef[]=[]
- for(const name of names)try{found.push(await inspectExistingLibrary(name))}catch{/* missing/unverified/receiving stages are not selectable */}
+ for(const name of names)try{found.push(await inspectExistingLibrary(name))}catch(error){
+  // A deleted/missing name must not be recreated or presented as available.
+  // But a remembered library that cannot be verified for another reason is
+  // uncertain, not proof of absence. Surface that diagnostic to the UI only.
+  // Unknown/incomplete import stages remain intentionally unselectable.
+  if(remembered.has(name)&&!(error instanceof MissingLibraryError))onUnavailable?.(name)
+ }
  return found
 }
 export async function hasVerifiedPortableLibrary(){
