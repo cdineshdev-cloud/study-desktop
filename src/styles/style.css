@@ -4348,3 +4348,10 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
  #desktop{--home-mobile-icon-unit:44px;--home-mobile-icon-label:.625rem}
  #desktop .desktop-system-shortcuts>button{padding-inline:1px}
 }
+/* Keep the scrollable advanced palette clear of the sticky manual Save bar.
+   A tall palette otherwise stops at a point underneath the buttons. */
+@media(max-width:650px){
+ .document.scroll:has(>.legacy-manual-actions) .rich-editor.notes-full-editor>.editor-tools.notes-advanced-tools{
+  max-height:min(26dvh,200px)
+ }
+}

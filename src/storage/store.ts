@@ -724,9 +724,6 @@ function saveManualItem(entry:Entry,assets:readonly Asset[],expected:Entry|undef
    if(linkedGuard&&(!sameEntry(get(linkedGuard.note.id),linkedGuard.note)||!sameEntry(await db.entries.get(linkedGuard.note.id),linkedGuard.note)||linkedGuard.destination&&(!sameEntry(get(linkedGuard.destination.id),linkedGuard.destination)||!sameEntry(await db.entries.get(linkedGuard.destination.id),linkedGuard.destination))))throw Error('The saved note or sticky destination changed. Nothing was saved.')
    const current=await db.entries.get(snapshot.id)
    if(Boolean(current)!==Boolean(expected)||current&&expected&&[...new Set([...Object.keys(current),...Object.keys(expected)])].some(key=>!Object.is(current[key as keyof Entry],expected[key as keyof Entry])))throw Error('This item changed while saving. Reopen it before saving.')
-   // An unchanged item may now be under a different or trashed folder.
-   // Read its complete path before committing the item or staged assets.
-   await assertDurableAncestorPath(snapshot.parentId)
    if(newLinkedNote){
     let at=newLinkedNote.id;const seen=new Set<string>()
     while(at){const durable=await db.entries.get(at),known=get(at);if(!durable||!known||durable.trash||durable.parentId!==known.parentId||durable.type!==known.type||seen.has(at)||at===newLinkedNote.id&&!isLinkableNote(durable))throw Error('The linked note is no longer available. Nothing was saved.');seen.add(at);at=durable.parentId}
@@ -744,6 +741,9 @@ function saveManualItem(entry:Entry,assets:readonly Asset[],expected:Entry|undef
     if(autoQueued)committedQueued=queued.map(row=>row.parentId?row:{...row,parentId:result.id})
     validateUpdates([...(newDestination?[newDestination]:[]),committed,...committedQueued])
    }
+   // An unchanged item may now be under a different or trashed folder.
+   // Read its complete path before committing the item or staged assets.
+   await assertDurableAncestorPath(snapshot.parentId)
    const found=await db.assets.bulkGet(refs),additions:Asset[]=[]
    for(let i=0;i<refs.length;i++){
     const candidate=staged.get(refs[i])
