@@ -1,78 +1,304 @@
 import React,{memo,useEffect,useState} from 'react'
 import {hasActiveOperations,subscribeOperationActivity} from '../shared/operation-progress'
 
-type EyeShape='almond'|'wide'|'round'|'half'|'narrow'|'glare'|'sad'|'smile'|'closed'|'rest'
-type EyeSpec={shape:EyeShape;x:number;y:number;rx:number;ry:number}
-type Detail='cheeks'|'sparkles'|'thought'|'tongue'|'blush'
-type FaceSpec={expression:string;duration:number;eyes:readonly [EyeSpec,EyeSpec];mouth:string;filled?:boolean;brows?:readonly [string?,string?];detail?:Detail}
-const eyeSpec=(shape:EyeShape='almond',x=0,y=0,rx=3.1,ry=4.8):EyeSpec=>({shape,x,y,rx,ry})
-const both=(shape:EyeShape='almond',x=0,y=0,rx=3.1,ry=4.8)=>[eyeSpec(shape,x,y,rx,ry),eyeSpec(shape,x,y,rx,ry)] as const
-const lips={
- neutral:'M31 16 Q34 20 37 16',
- smile:'M28 16 Q34 23 40 16',
- slight:'M30 17 Q34 20 38 17',
- flat:'M31 18 L37 18',
- sad:'M31 20 Q34 15 37 20',
- o:'M34 16 C30 16 31 22 34 22 C37 22 38 16 34 16Z'
+export type RobotEyeShape=
+ |'normal'|'tall'|'wide'|'squint'|'half'|'happy'|'joy'|'wink'|'closed'
+ |'sad'|'angry'|'heart'|'star'|'cross'|'ring'|'dot'|'spiral'|'upArc'|'pixel'|'bolt'
+
+export type RobotEyeSpec={shape:RobotEyeShape;x:number;y:number;scale?:number}
+
+export type RobotMouth=
+ |'none'|'smile'|'grin'|'flat'|'wave'|'o'|'sad'|'zigzag'|'cute'|'dots'|'eq'|'smirk'
+
+export type RobotDetail=
+ |'none'|'blush'|'sparkles'|'zzz'|'heart'|'bolt'|'sweat'|'question'|'exclaim'
+ |'music'|'wifi'|'thought'|'anger'|'scan'|'battery'|'fire'
+
+export type RobotFaceSpec={
+ expression:string
+ duration:number
+ eyes:readonly [RobotEyeSpec,RobotEyeSpec]
+ mouth:RobotMouth
+ detail?:RobotDetail
+ visor?:boolean
 }
-const raised='M-8 -7 Q0 -10 8 -7',tilted='M-8 -8 L8 -5',concernLeft='M-8 -5 Q0 -9 8 -8',concernRight='M-8 -8 Q0 -9 8 -5'
-// Thirty original reactions share one tiny vector and one sparse timer.
-// CSS-only glances and blinks add life between the held expressions.
-const sequence=[
- {expression:'calm',duration:1600,eyes:both(),mouth:lips.neutral},
- {expression:'look-left',duration:1800,eyes:both('almond',-4),mouth:lips.neutral},
- {expression:'look-right',duration:1800,eyes:both('almond',4),mouth:lips.neutral},
- {expression:'look-up',duration:2400,eyes:both('almond',0,-2,2.7,3.9),mouth:'M32 17 Q34 18 36 17'},
- {expression:'look-down',duration:2400,eyes:both('almond',0,2,2.8,3.7),mouth:'M31 18 Q34 19 37 18'},
- {expression:'curious',duration:2000,eyes:[eyeSpec('wide',1,0,3.6,5.1),eyeSpec('almond',1,0,2.5,4.4)],mouth:'M31 17 Q34 20 38 16',brows:[raised,undefined]},
- {expression:'surprised',duration:1900,eyes:both('round',0,0,3.8,5.4),mouth:lips.o,filled:true},
- {expression:'sleepy',duration:3400,eyes:both('half',0,2,2.7,2.6),mouth:'M31 18 Q34 19 37 18'},
- {expression:'wink-left',duration:1700,eyes:[eyeSpec('smile'),eyeSpec('almond',-1,0)],mouth:lips.slight},
- {expression:'wink-right',duration:1700,eyes:[eyeSpec('almond',1,0),eyeSpec('smile')],mouth:lips.slight},
- {expression:'side-eye-left',duration:2200,eyes:both('half',-4,1.5,2.4,3),mouth:'M30 18 L36 17'},
- {expression:'side-eye-right',duration:2200,eyes:both('half',4,1.5,2.4,3),mouth:'M32 17 L38 18'},
- {expression:'glare',duration:1800,eyes:both('glare',0,2.8,1.7,3.2),mouth:lips.flat},
- {expression:'thoughtful',duration:2600,eyes:[eyeSpec('almond',-2,-1,2.5,3.9),eyeSpec('half',-2,1,2.6,2.8)],mouth:'M30 17 Q34 19 38 16',brows:[raised,undefined],detail:'thought'},
- {expression:'shy',duration:2300,eyes:both('almond',-2,1.8,2.7,3.5),mouth:lips.slight,detail:'cheeks'},
- {expression:'sad',duration:2200,eyes:both('sad',0,1.7,2.6,3.5),mouth:lips.sad},
- {expression:'smile',duration:2500,eyes:both('smile'),mouth:lips.smile},
- {expression:'content',duration:3400,eyes:both('rest'),mouth:lips.slight},
- {expression:'excited',duration:1800,eyes:both('wide',0,-.5,3.8,5.1),mouth:'M28 16 Q34 23 40 16 Q34 19 28 16Z',filled:true,detail:'sparkles'},
- {expression:'confused',duration:2400,eyes:[eyeSpec('round',1,0,3.2,4.6),eyeSpec('half',-1,2,2.5,2.8)],mouth:'M30 18 Q32 15 34 18 Q36 21 38 18',brows:[raised,undefined]},
- {expression:'unimpressed',duration:2600,eyes:both('narrow',0,1.8,2.5,2.6),mouth:'M29 18 H39'},
- {expression:'skeptical',duration:2400,eyes:[eyeSpec('half',-3,1.7,2.6,2.8),eyeSpec('wide',-3,0,2.9,4.8)],mouth:'M31 19 L37 16',brows:[undefined,raised]},
- {expression:'worried',duration:2100,eyes:both('sad',0,1,3.1,4),mouth:lips.o,brows:[concernLeft,concernRight]},
- {expression:'playful',duration:1900,eyes:[eyeSpec('narrow',2,1,2.3,2.8),eyeSpec('almond',-2,0,2.6,4)],mouth:'M29 16 Q34 21 39 16',detail:'tongue'},
- {expression:'determined',duration:2100,eyes:both('almond',0,0,2,4.4),mouth:'M30 19 L34 17 L38 19',brows:[tilted,'M-8 -5 L8 -8']},
- {expression:'dreamy',duration:3000,eyes:both('almond',1,-2,3.4,3.8),mouth:'M31 17 Q34 21 37 17',detail:'sparkles'},
- {expression:'laugh',duration:2100,eyes:both('smile'),mouth:'M28 16 Q34 24 40 16 Q34 19 28 16Z',filled:true},
- {expression:'embarrassed',duration:2400,eyes:both('half',2,2,2.4,2.6),mouth:'M31 18 Q34 16 37 18',detail:'blush'},
- {expression:'serene',duration:3600,eyes:both('rest'),mouth:'M32 17 Q34 19 36 17',detail:'cheeks'},
- {expression:'blink',duration:220,eyes:both('closed'),mouth:lips.neutral}
-] as const satisfies readonly FaceSpec[]
-type Expression=typeof sequence[number]['expression']
-const eyePath=(shape:EyeShape,side:'left'|'right')=>{
+
+const e=(shape:RobotEyeShape='normal',x=0,y=0,scale=1):RobotEyeSpec=>({shape,x,y,scale})
+const pair=(shape:RobotEyeShape='normal',x=0,y=0,scale=1):readonly [RobotEyeSpec,RobotEyeSpec]=>[e(shape,x,y,scale),e(shape,x,y,scale)]
+const r=(
+ expression:string,
+ duration:number,
+ eyes:readonly [RobotEyeSpec,RobotEyeSpec],
+ mouth:RobotMouth='none',
+ detail:RobotDetail='none',
+ visor=false
+):RobotFaceSpec=>({expression,duration,eyes,mouth,detail,visor})
+
+// 120 cute, story-connected OLED robot reactions organized into 10 flowing
+// mini-arcs so every reaction transitions naturally into the next.
+export const ROBOT_REACTIONS:readonly RobotFaceSpec[]=[
+ // Arc 1 (1-12): Waking Up & Friendly Hello
+ r('calm',1500,pair('normal',0,0),'none','none'),
+ r('blink',210,pair('closed',0,0),'none','none'),
+ r('look-left',1500,pair('normal',-3.4,0),'none','none'),
+ r('look-right',1500,pair('normal',3.4,0),'none','none'),
+ r('curious-left',1700,[e('wide',-1.4,0),e('normal',-1.4,0.4)],'none','question'),
+ r('curious-right',1700,[e('normal',1.4,0.4),e('wide',1.4,0)],'none','question'),
+ r('perk-up',1600,pair('tall',0,-0.8),'smile','none'),
+ r('happy',1900,pair('happy',0,0),'smile','none'),
+ r('wink-left',1600,[e('wink',0,0),e('normal',-0.6,0)],'smile','none'),
+ r('wink-right',1600,[e('normal',0.6,0),e('wink',0,0)],'smile','none'),
+ r('warm-smile',2000,pair('upArc',0,0),'smile','blush'),
+ r('giggle',1800,pair('happy',0,0.4),'cute','blush'),
+
+ // Arc 2 (13-24): Looking Around & Finding Something Sparkly
+ r('look-up',1600,pair('normal',0,-2.1),'none','none'),
+ r('look-up-right',1600,pair('normal',3,-1.9),'none','none'),
+ r('whoa',1800,pair('wide',0,-0.8),'o','sparkles'),
+ r('starry-eyed',2000,pair('star',0,0),'smile','sparkles'),
+ r('star-wow',1900,pair('star',0,-0.5),'o','sparkles'),
+ r('star-grin',1900,pair('star',0,0),'grin','none'),
+ r('super-joy',1900,pair('joy',0,-0.5),'grin','sparkles'),
+ r('cheering',1800,pair('joy',0,-1),'grin','fire'),
+ r('proud',2000,pair('happy',0,-1),'smirk','sparkles'),
+ r('bliss',2200,pair('upArc',0,0.4),'cute','sparkles'),
+ r('serene',2300,pair('upArc',0,0.6),'none','none'),
+ r('soft-blink',260,pair('closed',0,0.2),'smile','none'),
+
+ // Arc 3 (25-38): Cute Study Buddy & Focus Mode
+ r('visor-ready',1900,pair('normal',0,0),'smile','none',true),
+ r('focused',2000,pair('squint',0,0),'flat','none',true),
+ r('studying',2100,pair('squint',0,1.4),'flat','none'),
+ r('reading-left',1500,pair('squint',-3,1.6),'none','none'),
+ r('reading-right',1500,pair('squint',3,1.6),'none','none'),
+ r('reading-down',1600,pair('normal',0,2.1),'none','none'),
+ r('thinking',2100,pair('normal',2.6,-2),'flat','thought'),
+ r('deep-thought',2100,[e('squint',-2,-1.4),e('half',-2,0.5)],'dots','thought'),
+ r('pondering',2000,pair('half',2.8,-1.7),'wave','thought'),
+ r('calculating',2000,pair('pixel',0,0),'dots','scan'),
+ r('idea-spark',1800,pair('tall',0,-1),'o','exclaim'),
+ r('eureka',1900,pair('wide',0,-1),'grin','bolt'),
+ r('got-this',1900,pair('normal',0,-0.4),'grin','fire',true),
+ r('happy-nod',1800,pair('happy',0,-0.6),'grin','sparkles'),
+
+ // Arc 4 (39-50): Cute Shy & Heart-Warming Affection
+ r('shy',2000,pair('normal',-2.1,1.5),'cute','blush'),
+ r('bashful',2000,pair('upArc',-1.4,0.9),'none','blush'),
+ r('peek-left',1700,pair('normal',-3.1,1.8),'none','blush'),
+ r('peek-right',1700,pair('normal',3.1,1.8),'none','blush'),
+ r('blush-smile',2000,pair('normal',0,0.4),'cute','blush'),
+ r('heart-eyes',2100,pair('heart',0,0),'smile','blush'),
+ r('in-love',2100,pair('heart',0,-0.5),'cute','heart'),
+ r('adore',2100,pair('heart',0,0.5),'grin','heart'),
+ r('wink-heart-left',1800,[e('wink',0,0),e('heart',0,0)],'cute','blush'),
+ r('wink-heart-right',1800,[e('heart',0,0),e('wink',0,0)],'cute','blush'),
+ r('cozy-hug',2100,pair('happy',0,0.3),'smile','heart'),
+ r('cozy-blink',2200,pair('closed',0,0.2),'cute','heart'),
+
+ // Arc 5 (51-64): Playful, Silly & Cheeky
+ r('playful-left',1700,[e('squint',1.8,0),e('normal',-0.8,0)],'cute','none'),
+ r('playful-right',1700,[e('normal',0.8,0),e('squint',-1.8,0)],'cute','none'),
+ r('wink-cheeky-left',1700,[e('wink',0,0),e('wide',-0.9,0)],'smirk','sparkles'),
+ r('wink-cheeky-right',1700,[e('wide',0.9,0),e('wink',0,0)],'smirk','sparkles'),
+ r('wink-star-left',1800,[e('wink',0,0),e('star',0,0)],'smile','sparkles'),
+ r('wink-star-right',1800,[e('star',0,0),e('wink',0,0)],'smile','sparkles'),
+ r('cross-eyed',1700,[e('normal',3.5,0.5,0.9),e('normal',-3.5,0.5,0.9)],'cute','none'),
+ r('derpy',1800,[e('wide',2.2,-0.9),e('dot',-1.8,0.9)],'wave','none'),
+ r('silly-grin',1800,[e('wide',-1,0),e('squint',1,0)],'grin','blush'),
+ r('smug',1900,pair('half',1.8,0),'smirk','none'),
+ r('sly-left',1800,pair('squint',-3,0.4),'smirk','none'),
+ r('sly-right',1800,pair('squint',3,0.4),'smirk','none'),
+ r('laugh-cute',1800,pair('joy',0,0),'smile','blush'),
+ r('giggle-fit',1800,pair('joy',0,0.4),'grin','blush'),
+
+ // Arc 6 (65-76): Lo-Fi Music & Cozy Vibing
+ r('tune-in',1800,pair('normal',0,-0.4),'smile','music'),
+ r('lo-fi-study',2100,pair('half',-1.4,0.9),'eq','none'),
+ r('chill-beats',2100,pair('half',0,0.4),'eq','music'),
+ r('vibing',2000,pair('happy',0,0),'eq','music'),
+ r('head-bob-left',1500,pair('happy',-2.6,-0.5),'smile','music'),
+ r('head-bob-right',1500,pair('happy',2.6,-0.5),'smile','music'),
+ r('jamming',1900,pair('joy',0,-0.5),'eq','music'),
+ r('hum-cozy',2100,pair('upArc',0,0),'wave','music'),
+ r('groove-wink',1800,[e('wink',0,0),e('happy',0,0)],'eq','music'),
+ r('happy-beats',1900,pair('star',0,0),'eq','music'),
+ r('floaty',2100,pair('upArc',1.4,-1.2),'smile','sparkles'),
+ r('dreamy',2200,pair('normal',1.5,-1.9),'smile','sparkles'),
+
+ // Arc 7 (77-88): Cute Tech Check, Pixels & Signal
+ r('boot-check',1700,pair('pixel',0,0),'flat','none'),
+ r('pixel-happy',1800,pair('pixel',0,-0.7),'smile','sparkles'),
+ r('pixel-left',1500,pair('pixel',-2.8,0),'none','none'),
+ r('pixel-right',1500,pair('pixel',2.8,0),'none','none'),
+ r('pixel-wink',1700,[e('wink',0,0),e('pixel',0,0)],'smile','none'),
+ r('scanning-left',1700,pair('tall',-3,0),'flat','scan'),
+ r('scanning-right',1700,pair('tall',3,0),'flat','scan'),
+ r('visor-scan',1900,pair('squint',0,0),'flat','scan',true),
+ r('signal-check',1800,pair('tall',0,-1.4),'dots','wifi'),
+ r('syncing',1900,pair('ring',0,0),'wave','wifi'),
+ r('connected',1900,pair('normal',0,-0.5),'smile','wifi'),
+ r('power-up',1800,pair('wide',0,0),'smile','bolt'),
+
+ // Arc 8 (89-102): Energy Rush → Cute Oops & Recovery
+ r('charged',1900,pair('bolt',0,0),'grin','battery'),
+ r('turbo',1800,pair('bolt',0,0),'smile','fire'),
+ r('overdrive',1800,pair('bolt',0,-0.5),'none','bolt',true),
+ r('surprised',1700,pair('wide',0,0),'o','exclaim'),
+ r('startled',1700,pair('tall',0,-1.4),'zigzag','exclaim'),
+ r('dizzy',1900,pair('spiral',0,0),'wave','none'),
+ r('confused-spin',1900,pair('spiral',0,0),'o','question'),
+ r('oops',1800,pair('cross',0,0),'o','sweat'),
+ r('sweating',1900,pair('half',0,0.5),'zigzag','sweat'),
+ r('awkward',1900,pair('normal',-2.3,0.9),'wave','sweat'),
+ r('nervous',1900,pair('wide',1.8,0.5),'zigzag','sweat'),
+ r('worried',2000,pair('sad',0,0.6),'o','sweat'),
+ r('pout',2000,pair('sad',0,0.4),'flat','blush'),
+ r('deep-breath',2000,pair('upArc',0,0.2),'o','none'),
+
+ // Arc 9 (103-110): Tiny Sassy Grump → Cute Forgive
+ r('skeptical-left',1900,[e('half',-2.2,0.7),e('wide',-2.2,-0.5)],'flat','none'),
+ r('skeptical-right',1900,[e('wide',2.2,-0.5),e('half',2.2,0.7)],'flat','none'),
+ r('unimpressed',2000,pair('half',0,0.8),'flat','none'),
+ r('deadpan',2000,pair('dot',0,0),'flat','none'),
+ r('mini-grump',1900,pair('angry',0,0.4),'flat','blush'),
+ r('determined',1900,pair('angry',0,-0.4),'smirk','fire'),
+ r('soften',1900,pair('half',0,0),'smile','blush'),
+ r('forgive-smile',2000,pair('normal',0,0),'smile','heart'),
+
+ // Arc 10 (111-120): Getting Sleepy → Power Nap → Wake Back to Calm
+ r('daydream',2200,pair('half',2,-1.6),'cute','thought'),
+ r('yawn',2000,pair('squint',0,0.5),'o','zzz'),
+ r('sleepy',2300,pair('half',0,1.5),'none','zzz'),
+ r('drowsy',2300,pair('half',0,2.1),'o','zzz'),
+ r('battery-low',2100,pair('half',0,1.5),'flat','battery'),
+ r('charging-nap',2300,pair('closed',0,0.6),'smile','battery'),
+ r('dozing',2400,pair('closed',0,0.8),'flat','zzz'),
+ r('deep-sleep',2500,pair('closed',0,1),'o','zzz'),
+ r('waking-up',1900,[e('half',0,0.9),e('normal',0,0.4)],'o','none'),
+ r('peaceful',2200,pair('closed',0,0.4),'smile','blush')
+] as const
+
+export type Expression=typeof ROBOT_REACTIONS[number]['expression']
+
+const filledLed=(shape:RobotEyeShape)=>
+ shape==='normal'||shape==='tall'||shape==='wide'||shape==='squint'||
+ shape==='half'||shape==='sad'||shape==='angry'||shape==='heart'||
+ shape==='star'||shape==='dot'||shape==='bolt'
+
+function renderEyeGlyph(shape:RobotEyeShape,side:'left'|'right'){
  switch(shape){
-  case 'wide':return 'M-11 0 Q-8 -8.5 0 -8.5 Q8 -8.5 11 0 Q8 7 0 7 Q-8 7 -11 0Z'
-  case 'round':return 'M-9 0 C-9 -11 9 -11 9 0 C9 10 -9 10 -9 0Z'
-  case 'half':return 'M-11 -1 Q0 -3 11 -1 Q8 6 0 6 Q-8 6 -11 -1Z'
-  case 'narrow':return 'M-11 -2 L11 -2 Q8 5 0 5 Q-8 5 -11 -2Z'
-  case 'glare':return side==='left'?'M-11 -4 L11 2 Q7 7 0 7 Q-8 6 -11 -4Z':'M-11 2 L11 -4 Q8 6 0 7 Q-7 7 -11 2Z'
-  case 'sad':return side==='left'?'M-11 2 L11 -4 Q7 7 0 7 Q-8 6 -11 2Z':'M-11 -4 L11 2 Q8 6 0 7 Q-7 7 -11 -4Z'
-  case 'smile':return 'M-10 2 Q0 -8 10 2'
-  case 'rest':return 'M-10 0 Q0 3 10 0'
-  case 'closed':return 'M-10 0 L10 0'
-  default:return 'M-11 0 Q-8 -7 0 -7 Q8 -7 11 0 Q8 6 0 6 Q-8 6 -11 0Z'
+  case 'tall':
+   return <>
+    <rect data-cat-part="eye" x="-5.8" y="-6.6" width="11.6" height="13.2" rx="4.4" fill="currentColor"/>
+    <rect data-cat-part="pupil" x="-2.6" y="-4.3" width="2.4" height="3.1" rx="1.2" fill="var(--island-cat-pupil)" opacity=".35"/>
+   </>
+  case 'wide':
+   return <>
+    <rect data-cat-part="eye" x="-7.4" y="-6.4" width="14.8" height="12.8" rx="5.4" fill="currentColor"/>
+    <circle data-cat-part="pupil" cx="-2.4" cy="-2.2" r="1.9" fill="var(--island-cat-pupil)" opacity=".38"/>
+   </>
+  case 'squint':
+   return <>
+    <rect data-cat-part="eye" x="-7.2" y="-2.4" width="14.4" height="4.8" rx="2.4" fill="currentColor"/>
+    <rect data-cat-part="pupil" x="-3.8" y="-1" width="3.1" height="1.6" rx=".8" fill="var(--island-cat-pupil)" opacity=".35"/>
+   </>
+  case 'half':
+   return <>
+    <path data-cat-part="eye" d="M-7.2 -1.2 H7.2 V3.4 Q7.2 6 4.4 6 H-4.4 Q-7.2 6 -7.2 3.4 Z" fill="currentColor"/>
+    <rect data-cat-part="pupil" x="-3.3" y="0.8" width="3.1" height="1.6" rx=".8" fill="var(--island-cat-pupil)" opacity=".35"/>
+   </>
+  case 'sad':
+   return <>
+    <path data-cat-part="eye" d={side==='left'?'M-7.2 1.6 L6.6 -4.2 Q7.4 5.6 3.6 6 H-4.4 Q-7.2 6 -7.2 1.6 Z':'M-6.6 -4.2 L7.2 1.6 Q7.2 6 4.4 6 H-3.6 Q-7.4 5.6 -6.6 -4.2 Z'} fill="currentColor"/>
+    <circle data-cat-part="pupil" cx={side==='left'?1.2:-1.2} cy="1.8" r="1.4" fill="var(--island-cat-pupil)" opacity=".38"/>
+   </>
+  case 'angry':
+   return <>
+    <path data-cat-part="eye" d={side==='left'?'M-7.2 -5 L7.2 0.6 V3.5 Q7.2 6 4.4 6 H-4.4 Q-7.2 6 -7.2 3.4 Z':'M-7.2 0.6 L7.2 -5 V3.4 Q7.2 6 4.4 6 H-4.4 Q-7.2 6 -7.2 3.5 Z'} fill="currentColor"/>
+    <circle data-cat-part="pupil" cx={side==='left'?-1.5:1.5} cy="2" r="1.4" fill="var(--island-cat-pupil)" opacity=".38"/>
+   </>
+  case 'happy':
+   return <path data-cat-part="eye" d="M-7 2.8 Q0 -6 7 2.8" fill="none" stroke="currentColor" strokeWidth="3.1" strokeLinecap="round"/>
+  case 'joy':
+   return <path data-cat-part="eye" d="M-6.6 3.2 L0 -4 L6.6 3.2" fill="none" stroke="currentColor" strokeWidth="2.9" strokeLinecap="round" strokeLinejoin="round"/>
+  case 'wink':
+   return <path data-cat-part="eye" d="M-7 1 Q0 -3.4 7 1" fill="none" stroke="currentColor" strokeWidth="2.7" strokeLinecap="round"/>
+  case 'upArc':
+   return <path data-cat-part="eye" d="M-6.8 -0.8 Q0 4.3 6.8 -0.8" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round"/>
+  case 'closed':
+   return <path data-cat-part="eye" d="M-7 0.4 H7" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"/>
+  case 'heart':
+   return <path data-cat-part="eye" d="M0 5.4 C-5.8 1.6 -7.8 -3.4 -4 -5.8 C-1.6 -7.2 0 -4.6 0 -3.4 C0 -4.6 1.6 -7.2 4 -5.8 C7.8 -3.4 5.8 1.6 0 5.4 Z" fill="currentColor"/>
+  case 'star':
+   return <path data-cat-part="eye" d="M0 -6.6 L2.1 -2.1 L6.6 0 L2.1 2.1 L0 6.6 L-2.1 2.1 L-6.6 0 L-2.1 -2.1 Z" fill="currentColor"/>
+  case 'cross':
+   return <path data-cat-part="eye" d="M-5 -5 L5 5 M5 -5 L-5 5" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round"/>
+  case 'ring':
+   return <circle data-cat-part="eye" cx="0" cy="0" r="4.9" fill="none" stroke="currentColor" strokeWidth="2.4"/>
+  case 'dot':
+   return <circle data-cat-part="eye" cx="0" cy="0" r="2.7" fill="currentColor"/>
+  case 'spiral':
+   return <path data-cat-part="eye" d="M0 0.5 C0 -1.5 2.5 -1.5 2.5 0.5 C2.5 3.2 -2.8 3.6 -3.2 0.2 C-3.6 -4 4.2 -4.8 5.2 -0.2 C6 3.8 1.4 6 -2.6 5.2" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"/>
+  case 'pixel':
+   return <g data-cat-part="eye" fill="currentColor">
+    <rect x="-5.6" y="-5" width="4.6" height="4.2" rx="1.2"/>
+    <rect x="1" y="-5" width="4.6" height="4.2" rx="1.2"/>
+    <rect x="-5.6" y="0.8" width="4.6" height="4.2" rx="1.2"/>
+    <rect x="1" y="0.8" width="4.6" height="4.2" rx="1.2"/>
+   </g>
+  case 'bolt':
+   return <path data-cat-part="eye" d="M1.4 -6.6 L-4.6 0.6 H0.4 L-1.4 6.6 L4.6 -0.6 H-0.4 Z" fill="currentColor"/>
+  default:
+   return <>
+    <rect data-cat-part="eye" x="-6.6" y="-5.6" width="13.2" height="11.2" rx="4.6" fill="currentColor"/>
+    <circle data-cat-part="pupil" cx="-2.4" cy="-2.2" r="1.5" fill="var(--island-cat-pupil)" opacity=".36"/>
+   </>
  }
 }
-const closed=(shape:EyeShape)=>shape==='smile'||shape==='rest'||shape==='closed'
 
-/** Original decorative vector. One timeout per expression, not an animation
- * JavaScript loop or frame callback. Local eye transforms are CSS-only.
- * Mount only in the collapsed, genuinely idle
- * Island. Background/explicit app Reduce motion always pause. An explicit
- * cat-only opt-in may change discrete expressions under OS reduced motion;
- * CSS transitions and repeating movement remain disabled by the OS. */
+function renderMouth(mouth:RobotMouth){
+ switch(mouth){
+  case 'none':return null
+  case 'smile':return <path data-cat-part="mouth" d="M29.8 18.6 Q34 22.3 38.2 18.6" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/>
+  case 'grin':return <path data-cat-part="mouth" d="M28.8 18 Q34 23.2 39.2 18 Q34 20 28.8 18 Z" fill="currentColor" stroke="currentColor" strokeWidth="1.1" strokeLinejoin="round"/>
+  case 'flat':return <path data-cat-part="mouth" d="M30.2 19.6 H37.8" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/>
+  case 'wave':return <path data-cat-part="mouth" d="M28.8 19.6 Q30.6 17.7 32.5 19.6 Q34.4 21.5 36.3 19.6 Q37.8 18.1 39.2 19.6" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round"/>
+  case 'o':return <ellipse data-cat-part="mouth" cx="34" cy="19.6" rx="2.2" ry="2.5" fill="none" stroke="currentColor" strokeWidth="1.65"/>
+  case 'sad':return <path data-cat-part="mouth" d="M30.2 21.4 Q34 17.9 37.8 21.4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/>
+  case 'zigzag':return <path data-cat-part="mouth" d="M28.8 20.4 L31 18.2 L33.1 20.5 L35.2 18.2 L37.3 20.5 L39.2 18.6" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round"/>
+  case 'cute':return <path data-cat-part="mouth" d="M29.8 18.8 Q31.9 21.5 34 19.2 Q36.1 21.5 38.2 18.8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>
+  case 'dots':return <g data-cat-part="mouth" fill="currentColor"><circle cx="30.6" cy="19.6" r="1.05"/><circle cx="34" cy="19.6" r="1.05"/><circle cx="37.4" cy="19.6" r="1.05"/></g>
+  case 'eq':return <g data-cat-part="mouth" fill="currentColor"><rect x="29.6" y="18.2" width="1.8" height="3.2" rx=".9"/><rect x="33.1" y="17.2" width="1.8" height="4.8" rx=".9"/><rect x="36.6" y="18.5" width="1.8" height="2.8" rx=".9"/></g>
+  case 'smirk':return <path data-cat-part="mouth" d="M30.2 20.2 Q34.6 20.8 38.4 18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/>
+ }
+}
+
+function renderDetail(detail?:RobotDetail){
+ switch(detail){
+  case 'blush':return <g data-robot-detail="blush" fill="currentColor" opacity=".52"><rect x="7" y="16.4" width="5.2" height="2.4" rx="1.2"/><rect x="55.8" y="16.4" width="5.2" height="2.4" rx="1.2"/></g>
+  case 'sparkles':return <path data-robot-detail="sparkles" d="M4.5 2.5 L5.4 4.6 L7.5 5.5 L5.4 6.4 L4.5 8.5 L3.6 6.4 L1.5 5.5 L3.6 4.6 Z M63.5 2.5 L64.4 4.6 L66.5 5.5 L64.4 6.4 L63.5 8.5 L62.6 6.4 L60.5 5.5 L62.6 4.6 Z" fill="currentColor" opacity=".82"/>
+  case 'zzz':return <path data-robot-detail="zzz" d="M58 5.2 H62.2 L58 9.2 H62.2 M63.4 2 H66.2 L63.4 4.6 H66.2" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" opacity=".85"/>
+  case 'heart':return <path data-robot-detail="heart" d="M62.5 7.4 C59.8 5.6 59 3.4 60.7 2.4 C61.7 1.8 62.5 2.8 62.5 3.4 C62.5 2.8 63.3 1.8 64.3 2.4 C66 3.4 65.2 5.6 62.5 7.4 Z" fill="currentColor" opacity=".88"/>
+  case 'bolt':return <path data-robot-detail="bolt" d="M63.4 1.8 L59.8 6.4 H62.4 L61.2 10.2 L65.2 5.4 H62.6 Z" fill="currentColor" opacity=".88"/>
+  case 'sweat':return <path data-robot-detail="sweat" d="M62.5 2.4 Q65 6.4 62.5 8.2 Q60 6.4 62.5 2.4 Z" fill="currentColor" opacity=".82"/>
+  case 'question':return <g data-robot-detail="question"><path d="M60.8 4.2 Q60.8 2 63 2 Q65 2 65 4 Q65 5.4 63 6.2 V7.1" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round"/><circle cx="63" cy="9.2" r=".85" fill="currentColor"/></g>
+  case 'exclaim':return <g data-robot-detail="exclaim" fill="currentColor"><rect x="61.9" y="1.8" width="2" height="5.2" rx="1"/><circle cx="62.9" cy="9" r="1"/></g>
+  case 'music':return <g data-robot-detail="music" fill="currentColor"><circle cx="60.4" cy="8.4" r="1.4"/><circle cx="64.8" cy="7.4" r="1.4"/><path d="M61.6 8.2 V3.2 L66 2.2 V7.2" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/></g>
+  case 'wifi':return <path data-robot-detail="wifi" d="M59.4 4.8 Q62.5 2.2 65.6 4.8 M60.6 6.8 Q62.5 5.1 64.4 6.8 M62.5 8.8 L62.51 8.8" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/>
+  case 'thought':return <g data-robot-detail="thought" fill="currentColor" opacity=".85"><circle cx="59.6" cy="5.8" r="1"/><circle cx="62.2" cy="3.8" r="1.45"/><circle cx="65.2" cy="2.6" r="1.1"/></g>
+  case 'anger':return <path data-robot-detail="anger" d="M60 3.2 L62 5.2 L60 7.2 M65.4 3.2 L63.4 5.2 L65.4 7.2" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/>
+  case 'scan':return <path data-robot-detail="scan" d="M2.5 6 V18 M65.5 6 V18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeDasharray="2 2.5" opacity=".7"/>
+  case 'battery':return <g data-robot-detail="battery" stroke="currentColor" fill="none"><rect x="58.4" y="3.4" width="6.8" height="4.4" rx="1" strokeWidth="1.15"/><rect x="59.6" y="4.6" width="3.8" height="2" rx=".4" fill="currentColor" stroke="none"/><path d="M65.8 4.8 V6.4" strokeWidth="1.2" strokeLinecap="round"/></g>
+  case 'fire':return <path data-robot-detail="fire" d="M62.6 2 C64.8 4.6 65.6 7.8 62.6 9.4 C59.8 8 60.4 5.2 61.6 3.8 C61.4 5.2 62.4 5.6 62.6 2 Z" fill="currentColor" opacity=".88"/>
+  default:return null
+ }
+}
+
+/** Original decorative OLED robot vector. One timeout per expression, not an
+ * animation JavaScript loop or frame callback. Local eye transforms are CSS-only.
+ * Mount only in the collapsed, genuinely idle Island. Background/explicit app
+ * Reduce motion always pause. An explicit opt-in may change discrete expressions
+ * under OS reduced motion; CSS transitions and repeating movement remain disabled. */
 export const IslandIdleFace=memo(function IslandIdleFace({explicitMotion=false}:{explicitMotion?:boolean}={}){
  const [expression,setExpression]=useState<Expression>('calm'),[animated,setAnimated]=useState(false)
  useEffect(()=>{
@@ -86,15 +312,15 @@ export const IslandIdleFace=memo(function IslandIdleFace({explicitMotion=false}:
    timeout=window.setTimeout(()=>{
     timeout=undefined
     if(!allowed())return
-    index=(index+1)%sequence.length
-    setExpression(sequence[index].expression)
-    schedule(sequence[index].duration)
+    index=(index+1)%ROBOT_REACTIONS.length
+    setExpression(ROBOT_REACTIONS[index].expression)
+    schedule(ROBOT_REACTIONS[index].duration)
    },duration)
   }
   const sync=()=>{
    if(!allowed()){clear();index=0;setAnimated(false);setExpression('calm');return}
    setAnimated(true)
-   if(timeout===undefined)schedule(sequence[index].duration)
+   if(timeout===undefined)schedule(ROBOT_REACTIONS[index].duration)
   }
   const unsubscribeActivity=subscribeOperationActivity(sync)
   document.addEventListener('visibilitychange',sync)
@@ -104,32 +330,36 @@ export const IslandIdleFace=memo(function IslandIdleFace({explicitMotion=false}:
   sync()
   return()=>{stopped=true;clear();observer.disconnect();unsubscribeActivity();document.removeEventListener('visibilitychange',sync);if(reduced?.removeEventListener)reduced.removeEventListener('change',sync);else reduced?.removeListener?.(sync)}
  },[explicitMotion])
- const face:FaceSpec=sequence.find(item=>item.expression===expression)??sequence[0]
- // Restore the earlier original minimalist eye/face artwork. Keep the
- // current local CSS glance/blink groups and the current safe scheduler.
- const eye=(side:'left'|'right',x:number,spec:EyeSpec,brow?:string)=><g key={side} transform={'translate('+x+' 9)'}>
-  {brow&&<path d={brow} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>}
-  {closed(spec.shape)?<path d={eyePath(spec.shape,side)} fill="none" stroke="currentColor" strokeWidth={spec.shape==='closed'?2.1:2.6} strokeLinecap="round"/>:<g className="island-cat-blink-eye">
-   <path data-cat-part="eye" d={eyePath(spec.shape,side)} fill="currentColor"/>
-   <g className="island-cat-pupil" style={{transform:'translate('+spec.x+'px, '+spec.y+'px)'}}>
-    <g className="island-cat-pupil-motion">
-     <ellipse data-cat-part="pupil" cx="0" cy="0" rx={spec.rx} ry={spec.ry} fill="var(--island-cat-pupil)"/>
-     <circle cx="-.85" cy={-spec.ry*.42} r=".75" fill="currentColor"/>
-    </g>
+
+ const face:RobotFaceSpec=ROBOT_REACTIONS.find(item=>item.expression===expression)??ROBOT_REACTIONS[0]
+ const renderEye=(side:'left'|'right',cx:number,spec:RobotEyeSpec)=>{
+  const blinkable=filledLed(spec.shape)||spec.shape==='ring'||spec.shape==='pixel'
+  const inner=<g className="island-cat-pupil" style={{transform:'translate('+spec.x+'px, '+spec.y+'px)'+(spec.scale&&spec.scale!==1?' scale('+spec.scale+')':'')}}>
+   <g className="island-cat-pupil-motion">
+    {renderEyeGlyph(spec.shape,side)}
    </g>
-  </g>}
- </g>
- return <svg className="island-idle-cat" viewBox="0 0 68 24" aria-hidden="true" focusable="false" data-expression={expression} data-motion={animated?'running':'paused'} data-artwork="minimal-face-side-hair">
-  {eye('left',18,face.eyes[0],face.brows?.[0])}{eye('right',50,face.eyes[1],face.brows?.[1])}
-  <path data-cat-part="mouth" d={face.mouth} fill={face.filled?'currentColor':'none'} stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"/>
-  {/* Only the requested two simple side hair strokes per cheek; no filled
-      head, ears, nose or double-stroked whisker outlines. */}
-  <path data-cat-part="side-hair" data-side="left" d="M1 15.5 L6.5 17 M1 19.5 L6.5 18.5" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round"/>
-  <path data-cat-part="side-hair" data-side="right" d="M67 15.5 L61.5 17 M67 19.5 L61.5 18.5" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round"/>
-  {face.detail==='cheeks'&&<g fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" opacity=".65"><path d="M8 16 L11 16 M57 16 L60 16"/></g>}
-  {face.detail==='blush'&&<g fill="none" stroke="currentColor" strokeWidth="1.05" strokeLinecap="round" opacity=".85"><path d="M7 17 L9 14 M11 17 L13 14 M55 17 L57 14 M59 17 L61 14"/></g>}
-  {face.detail==='sparkles'&&<path d="M3 3 L4 5 L6 6 L4 7 L3 9 L2 7 L0 6 L2 5Z M65 3 L66 5 L68 6 L66 7 L65 9 L64 7 L62 6 L64 5Z" fill="currentColor" opacity=".75"/>}
-  {face.detail==='thought'&&<g fill="currentColor" opacity=".8"><circle cx="61" cy="3" r="1.3"/><circle cx="65" cy="1.6" r=".8"/></g>}
-  {face.detail==='tongue'&&<path d="M35 18 Q35 23 38 21 Q40 20 38 18Z" fill="currentColor"/>}
+  </g>
+  return <g key={side} transform={'translate('+cx+' 10.5)'}>
+   {blinkable?<g className="island-cat-blink-eye">{inner}</g>:inner}
+  </g>
+ }
+
+ return <svg
+  className="island-idle-cat"
+  viewBox="0 0 68 24"
+  aria-hidden="true"
+  focusable="false"
+  data-expression={expression}
+  data-motion={animated?'running':'paused'}
+  data-artwork="robot-face-v2"
+  data-reaction-count={ROBOT_REACTIONS.length}
+ >
+  {face.visor&&<rect data-robot-visor="true" x="7" y="1.6" width="54" height="20.8" rx="7.5" fill="none" stroke="currentColor" strokeWidth="1.2" opacity=".45"/>}
+  <path data-robot-frame="left" d="M2 8.5 V15.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" opacity=".55"/>
+  <path data-robot-frame="right" d="M66 8.5 V15.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" opacity=".55"/>
+  {renderEye('left',21.5,face.eyes[0])}
+  {renderEye('right',46.5,face.eyes[1])}
+  {renderMouth(face.mouth)}
+  {renderDetail(face.detail)}
  </svg>
 })

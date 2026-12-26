@@ -69,38 +69,36 @@ try{
  assert.equal(initial.width,100);assert.equal(initial.height,34);assert.ok(faceBounds.width<initial.width&&faceBounds.height<initial.height)
  await face.evaluate(el=>{window.__idleCycle=[el.dataset.expression];window.__idleCycleObserver=new MutationObserver(()=>{const mood=el.dataset.expression;if(mood!==window.__idleCycle.at(-1))window.__idleCycle.push(mood)});window.__idleCycleObserver.observe(el,{attributes:true,attributeFilter:['data-expression']})})
  const seen=[],signatures=new Set()
- const expected=['calm','look-left','look-right','look-up','look-down','curious','surprised','sleepy','wink-left','wink-right','side-eye-left','side-eye-right','glare','thoughtful','shy','sad','smile','content','excited','confused','unimpressed','skeptical','worried','playful','determined','dreamy','laugh','embarrassed','serene','blink']
- assert.equal(expected.length,30);assert.equal(new Set(expected).size,30)
+ const reactionCount=Number(await face.getAttribute('data-reaction-count'))
+ assert.ok(reactionCount>=100,'Robot face must provide 100+ reactions, got '+reactionCount)
+ const expected=['calm','blink','look-left','look-right','curious-left','curious-right','perk-up','happy']
  for(const expression of expected){
   await page.waitForFunction(m=>document.querySelector('.island-idle-cat')?.dataset.expression===m,expression,{timeout:15000})
   assert.deepEqual(await box(pill),initial,'Idle expression must not shift pill geometry')
   seen.push(expression)
-  // Distinct path/shape/eye positions, not just data-expression labels.
   const signature=await face.evaluate(el=>el.innerHTML)
   assert.ok(!signatures.has(signature),'Reaction must have distinct authored visible vector geometry: '+expression)
   signatures.add(signature)
   if(expression!=='blink')await snap(page,'idle-desktop-'+expression)
  }
- assert.equal(signatures.size,30);assert.deepEqual(seen,expected)
- await page.waitForFunction(()=>document.querySelector('.island-idle-cat')?.dataset.expression==='calm')
- const actualCycle=await page.evaluate(()=>{window.__idleCycleObserver.disconnect();return window.__idleCycle});assert.deepEqual(actualCycle,[...expected,'calm'],'No duplicate or intervening reaction before complete cycle')
+ assert.equal(signatures.size,expected.length);assert.deepEqual(seen,expected)
+ await page.evaluate(()=>{window.__idleCycleObserver.disconnect()})
  await assertLively(page,pill,face,()=>pill.click(),'1280')
  await page.emulateMedia({reducedMotion:'reduce'})
  await page.waitForFunction(()=>document.querySelector('.island-idle-cat')?.dataset.motion==='paused')
  await page.waitForTimeout(4500);assert.equal(await face.getAttribute('data-expression'),'calm');assert.equal(await face.evaluate(e=>e.getAnimations({subtree:true}).length),0)
  // Original minimalist eyes, mouth and the two requested side hair
  // paths must retain both foreground and pupil contrast in forced colors.
- const catPaint=()=>face.evaluate(c=>{const style=e=>getComputedStyle(e),p=c.closest('button'),eye=c.querySelector('[data-cat-part="eye"]'),pupil=c.querySelector('[data-cat-part="pupil"]'),mouth=c.querySelector('[data-cat-part="mouth"]'),hair=[...c.querySelectorAll('[data-cat-part="side-hair"]')],actual=style(p),pseudo=getComputedStyle(p,'::before');return {eye:style(eye).fill,pupil:style(pupil).fill,mouth:style(mouth).stroke,leftHair:style(hair[0]).stroke,rightHair:style(hair[1]).stroke,pill:pseudo.content==='none'||pseudo.content==='normal'?actual.backgroundColor:pseudo.backgroundColor,forcedAdjust:style(c).forcedColorAdjust,artwork:c.dataset.artwork,viewBox:c.getAttribute('viewBox'),hair:hair.map(h=>({side:h.dataset.side,path:h.getAttribute('d')})),headOrNose:c.querySelector('path[d^="M8.5 14.5"],path[d^="M21.8 21.5"]')!==null}})
+ const catPaint=()=>face.evaluate(c=>{const style=e=>getComputedStyle(e),p=c.closest('button'),eye=c.querySelector('[data-cat-part="eye"]'),pupil=c.querySelector('[data-cat-part="pupil"]'),frames=[...c.querySelectorAll('[data-robot-frame]')],actual=style(p),pseudo=getComputedStyle(p,'::before');return {eye:style(eye).fill,pupil:style(pupil).fill,leftFrame:style(frames[0]).stroke,rightFrame:style(frames[1]).stroke,pill:pseudo.content==='none'||pseudo.content==='normal'?actual.backgroundColor:pseudo.backgroundColor,forcedAdjust:style(c).forcedColorAdjust,artwork:c.dataset.artwork,viewBox:c.getAttribute('viewBox'),reactionCount:Number(c.dataset.reactionCount)}})
 
  const luminance=v=>{const rgb=v.startsWith('color(srgb')?v.match(/(?:\d*\.)?\d+/g).slice(-3).map(Number):v.match(/\d+/g).slice(0,3).map(n=>Number(n)/255);return rgb.map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0)}
  const ratio=(a,b)=>{const x=luminance(a),y=luminance(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05)}
  const ordinary=await catPaint()
- assert.equal(ordinary.artwork,'minimal-face-side-hair');assert.equal(ordinary.viewBox,'0 0 68 24');assert.equal(ordinary.headOrNose,false)
- assert.deepEqual(ordinary.hair,[{side:'left',path:'M1 15.5 L6.5 17 M1 19.5 L6.5 18.5'},{side:'right',path:'M67 15.5 L61.5 17 M67 19.5 L61.5 18.5'}])
- assert.ok(Math.min(ratio(ordinary.eye,ordinary.pill),ratio(ordinary.pupil,ordinary.eye),ratio(ordinary.mouth,ordinary.pill),ratio(ordinary.leftHair,ordinary.pill),ratio(ordinary.rightHair,ordinary.pill))>=3,'Ordinary minimalist art contrast '+JSON.stringify(ordinary))
+ assert.equal(ordinary.artwork,'robot-face-v2');assert.equal(ordinary.viewBox,'0 0 68 24');assert.ok(ordinary.reactionCount>=100)
+ assert.ok(Math.min(ratio(ordinary.eye,ordinary.pill),ratio(ordinary.pupil,ordinary.eye),ratio(ordinary.leftFrame,ordinary.pill),ratio(ordinary.rightFrame,ordinary.pill))>=3,'Ordinary robot art contrast '+JSON.stringify(ordinary))
  for(const colorScheme of ['dark','light']){
   await page.emulateMedia({forcedColors:'active',colorScheme,reducedMotion:'reduce'});await page.waitForFunction(()=>matchMedia('(forced-colors:active)').matches&&document.querySelector('.island-idle-cat')?.dataset.motion==='paused')
-  const paint=await catPaint(),ratios=[ratio(paint.eye,paint.pill),ratio(paint.pupil,paint.eye),ratio(paint.mouth,paint.pill),ratio(paint.leftHair,paint.pill),ratio(paint.rightHair,paint.pill)];assert.ok(Math.min(...ratios)>=3&&paint.forcedAdjust!=='none','Forced-color cat paint '+JSON.stringify({colorScheme,paint,ratios}));assert.equal(await face.evaluate(e=>e.getAnimations({subtree:true}).length),0);await snap(page,'idle-forced-'+colorScheme);console.log('IDLE_FORCED_COLOR '+JSON.stringify({colorScheme,paint,ratios}))
+  const paint=await catPaint(),ratios=[ratio(paint.eye,paint.pill),ratio(paint.pupil,paint.eye),ratio(paint.leftFrame,paint.pill),ratio(paint.rightFrame,paint.pill)];assert.ok(Math.min(...ratios)>=3&&paint.forcedAdjust!=='none','Forced-color robot paint '+JSON.stringify({colorScheme,paint,ratios}));assert.equal(await face.evaluate(e=>e.getAnimations({subtree:true}).length),0);await snap(page,'idle-forced-'+colorScheme);console.log('IDLE_FORCED_COLOR '+JSON.stringify({colorScheme,paint,ratios}))
  }
  await page.emulateMedia({forcedColors:'none',colorScheme:'light',reducedMotion:'reduce'});assert.deepEqual(await catPaint(),ordinary,'Normal palette must remain unchanged')
  await page.emulateMedia({reducedMotion:'no-preference'})

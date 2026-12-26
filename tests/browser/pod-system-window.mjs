@@ -52,7 +52,7 @@ try{
   const identity=await frame.evaluate(()=>token);await frame.getByRole('button',{name:'Play synthetic fixture'}).click();assert.equal(await frame.evaluate(()=>played),true)
   const header=win.locator(':scope > header');await activate(header.getByRole('button',{name:'Minimize window',exact:true}).filter({visible:true}));await win.waitFor({state:'hidden'});assert.equal(await iframe.count(),1)
   await openPod();await win.waitFor({state:'visible'});assert.equal(await page.locator('[data-system-window="Pod"]').count(),1);assert.equal(await frame.evaluate(()=>token),identity);assert.equal(requests,before+1)
-  assert.doesNotMatch(await page.locator('.island-pill').getAttribute('aria-label')||'',/Pod/i)
+  assert.match(await page.locator('.island-pill').getAttribute('aria-label')||'',/Synthetic fixture/)
   await activate(header.getByRole('button',{name:'Close window',exact:true}).filter({visible:true}));await win.waitFor({state:'detached'});assert.equal(await iframe.count(),0);assert.deepEqual(await snapshot(page),initial)
   await openPod();await iframe.waitFor({state:'attached'});const newFrame=await(await iframe.elementHandle()).contentFrame();await newFrame.waitForFunction(()=>typeof window.hellos==='number'&&window.hellos>0);assert.equal(requests,before+2);assert.notEqual(await newFrame.evaluate(()=>token),identity)
   await ctx.setOffline(true);await win.getByText('Pod requires an internet connection.').waitFor();assert.equal(await iframe.count(),0);assert.equal(await win.getByRole('link',{name:'Open Pod separately'}).getAttribute('href'),pod+'/')

@@ -218,18 +218,15 @@ function selectRequest(target:HTMLElement,x:number,y:number,touch=false):Request
  const scope=dialog??win??document.getElementById('root')??document.body
  if(!scope||target.closest('[hidden],[inert],[data-private],[data-sensitive],[data-clipboard-private],input[autocomplete*="password" i],input[autocomplete*="one-time-code" i],input[autocomplete*="cc-number" i],input[autocomplete*="cc-csc" i],input[autocomplete*="cc-exp" i]'))return undefined
  const base={x,y,anchor:target,portal:dialog??document.body,touch}
- const field=target.closest<HTMLInputElement|HTMLTextAreaElement>(textFieldSelector)
- if(field){const text=fieldActions(field);if(text)return {...base,anchor:field,label:'Text actions',...text}}
- const rich=target.closest<HTMLElement>('.tiptap[contenteditable=true]')
- if(rich){const text=richActions(rich);if(text)return {...base,anchor:rich,label:'Editor actions',...text}}
+ // Leave the browser's native context menu (Copy, Cut, Paste, Select All)
+ // available in text inputs, rich editors, readable text, and whenever the
+ // user has an active text selection anywhere in the app.
+ if(target.closest(textFieldSelector)||target.closest('.tiptap[contenteditable=true]'))return undefined
  // Never expose password values or arbitrary native control contents.
  if(target.closest('input[type=password],input[type=file],input[type=number],select'))return undefined
- // Learning readers are immutable: show only scoped text actions, never
- // unrelated file/delete/window commands when the target is readable text.
- if(readableTextTarget(target)){
-  const selected=readingSelection(scope)
-  return selected?{...base,label:'Selected text',...selected}:undefined
- }
+ if(readableTextTarget(target))return undefined
+ const nativeSel=window.getSelection()
+ if(nativeSel&&!nativeSel.isCollapsed&&nativeSel.toString().trim())return undefined
  const actions=relevantActions(scope,target)
  if(!actions.length)return undefined
  return {...base,label:scope.matches('.window')?'Window actions':'Study Desktop actions',actions}
@@ -335,16 +332,19 @@ export default function AppContextFallback(){
    if(e.defaultPrevented||!(e.target instanceof HTMLElement||e.target instanceof SVGElement)||!ownSurface(e.target))return
    const target=e.target instanceof HTMLElement?e.target:e.target.closest<HTMLElement>('button,[role=button]')??e.target.parentElement;if(!target)return
    if(nativeTouch.nativeContext(e,target)){clearHold();clearReadHold();if(current.current)close(false);scheduleChip();return}
-   if(readableTextTarget(target)){
-    // Desktop right-click must not expose browser Inspect/file actions.
-    // Meaning/Copy belong only to a real selection covering that point.
-    // Never reuse an unrelated range or infer a word from an unselected click.
-    e.preventDefault();clearHold();clearReadHold()
-    if(!readableSelectionAtPoint(e.clientX,e.clientY))return
-    route(target,e.clientX,e.clientY,false);return
+   // Always preserve the browser's native Copy / Cut / Paste / Select All menu
+   // inside editable controls, readable text, or whenever any text is selected.
+   const activeSel=window.getSelection()
+   const hasActiveSel=!!(activeSel&&!activeSel.isCollapsed&&activeSel.toString().trim())
+   if(nativeEditableTarget(target)||readableTextTarget(target)||hasActiveSel){
+    clearHold();clearReadHold();if(current.current)close(false);return
    }
-   e.preventDefault();clearHold();if(accidentalTouchContext(e,target)||performance.now()<trailing.current||handledMenu(!!nativeEditableTarget(target)))return
-   route(target,e.clientX,e.clientY,(e as PointerEvent).pointerType==='touch')
+   clearHold();if(accidentalTouchContext(e,target)||performance.now()<trailing.current||handledMenu(false)){e.preventDefault();return}
+   const isTouch=(e as PointerEvent).pointerType==='touch'
+   if(current.current)close(false)
+   if(desktopContext(target,e.clientX,e.clientY)){e.preventDefault();return}
+   const next=selectRequest(target,e.clientX,e.clientY,isTouch)
+   if(next){e.preventDefault();show(next)}
   }
   const keys=(e:KeyboardEvent)=>{
    if(current.current&&e.key==='Escape'&&!e.defaultPrevented){e.preventDefault();e.stopPropagation();close(true);return}
