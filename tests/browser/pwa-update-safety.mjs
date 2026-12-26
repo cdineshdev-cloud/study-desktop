@@ -269,7 +269,7 @@ async function recordDirtyDuringWaiting(page,win,editor,text,before){
 
 }
 try{
- let {context,page}=await launch();await navigate(page);await ready(page,versionA,assetsA.length)
+ let {context,page}=await launch();await navigate(page);assert.equal(await page.evaluate(()=>navigator.onLine),true,'PWA update scenario must start online');console.log('PWA_INITIAL_ONLINE true');await ready(page,versionA,assetsA.length)
  for(const p of packsA)assert.ok(served.some(r=>r.release==='A'&&r.leaf===p.path.slice(2)),'Expected packed asset fetch '+p.path)
  assert.equal(await page.locator('#files .finder-item').count(),0,'Disposable test profile not empty')
  // Unrelated cache sentinel proves this app's update cleanup is namespace scoped.

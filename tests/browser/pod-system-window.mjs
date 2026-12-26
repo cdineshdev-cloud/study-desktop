@@ -7,7 +7,8 @@ import {openDesktopActions} from '../desktop-actions-helper.mjs'
 const require=createRequire(import.meta.url),{chromium}=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
 const dist=resolve(process.argv[2]||'dist'),parent='https://project-8bwkj.vercel.app',pod='https://dc-podcast-streaming-app-hygu.vercel.app',oldPod='https://dc-podcast-streaming-app.vercel.app',pages='https://cdineshdev-cloud.github.io',path='/embed/study-desktop'
 const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.wasm':'application/wasm','.woff2':'font/woff2','.json':'application/json'}
-const child=`<!doctype html><html><body><button id="play">Play synthetic fixture</button><script>
+const child=`<!doctype html><html><body><button id="play">Play synthetic fixture</button><nav style="position:fixed;bottom:0;left:0;right:0;height:64px;display:flex;align-items:center;justify-content:flex-end"><button id="library" style="width:33%;height:44px">Library</button></nav><script>
+document.getElementById('library').onclick=()=>{window.libraryOpened=true};
 window.hellos=0;window.token=Math.random();window.allowReady=false;window.emit=()=>parent.postMessage({type:'study-desktop-pod-ready',v:1},${JSON.stringify(parent)});
 window.addEventListener('message',e=>{if(e.origin!==${JSON.stringify(parent)}||e.source!==parent)return;if(JSON.stringify(e.data)===JSON.stringify({type:'study-desktop-pod-hello',v:1})){hellos++;if(allowReady)emit()}});
 document.getElementById('play').onclick=()=>{window.played=true;parent.postMessage({type:'study-desktop-pod-state',v:1,playing:true,loading:false,failed:false,hasTrack:true,title:'Synthetic fixture',canPrevious:false,canNext:false,canSeek:true,elapsedSeconds:0,durationSeconds:20},${JSON.stringify(parent)})}
@@ -18,8 +19,8 @@ const snapshot=page=>page.evaluate(async()=>{const pointer=JSON.parse(localStora
 const browser=await chromium.launch({headless:true})
 try{
  for(const width of [320,390,1280]){
-  const touch=width<500,ctx=await browser.newContext({viewport:{width,height:780},hasTouch:touch,isMobile:touch,serviceWorkers:'block'});await routes(ctx,parent)
-  const page=await ctx.newPage();try{await page.goto(parent+'/');const desktop=page.locator('#desktop .finder-desktop[role="region"]');await desktop.waitFor();const initial=await snapshot(page),before=requests
+  const touch=width<500,ctx=await browser.newContext({viewport:{width,height:780},hasTouch:touch,isMobile:touch,colorScheme:touch?'light':'dark',serviceWorkers:'block'});await routes(ctx,parent)
+  const page=await ctx.newPage();try{await page.goto(parent+'/');const desktop=page.locator('#desktop .finder-desktop[role="region"]');await desktop.waitFor();assert.equal(await page.evaluate(()=>navigator.onLine),true,'Synthetic host lifecycle starts in online browser');const studyColor=touch?'#f4f7fc':'#202839';await page.waitForFunction(color=>document.querySelector('meta[name=theme-color]')?.content===color,studyColor);const initial=await snapshot(page),before=requests
   const icon=desktop.getByRole('button',{name:'Pod',exact:true}),box=await icon.boundingBox();assert.ok(box.width>=44&&box.height>=44&&box.x>=0&&box.x+box.width<=width)
   const activate=l=>touch?l.tap():l.click()
   let openPod=()=>activate(icon)
@@ -49,11 +50,26 @@ try{
   await frame.evaluate(()=>{parent.postMessage({type:'study-desktop-pod-ready',v:2},'https://project-8bwkj.vercel.app');parent.postMessage({type:'study-desktop-pod-ready',v:1,url:'https://evil.example'},'https://project-8bwkj.vercel.app')})
   await page.waitForTimeout(200);assert.equal(await shell.getAttribute('data-connected'),'false')
   await frame.evaluate(()=>{window.allowReady=true});await shell.locator('iframe').waitFor({state:'visible'});assert.equal(await shell.getAttribute('data-connected'),'true');assert.equal(requests,before+1);assert.equal(oldRequests,0,'Retired Pod origin must not receive a request')
+  const podColor=touch?'#ffffff':'#090c0a'
+  await page.waitForFunction(color=>document.querySelector('meta[name=theme-color]')?.content===color,podColor)
+  const chrome=await page.evaluate(()=>{
+   const win=document.querySelector('[data-system-window="Pod"]'),body=win.querySelector('.pod-system-window'),header=win.querySelector(':scope > header'),trigger=document.querySelector('#dock-trigger'),dash=trigger?.querySelector('.dock-handle-dash'),island=document.querySelector('.island-pill'),box=el=>el?.getBoundingClientRect()
+   return {online:navigator.onLine,theme:document.documentElement.dataset.theme,meta:document.querySelector('meta[name=theme-color]')?.content,systemBar:getComputedStyle(document.documentElement).getPropertyValue('--study-system-bar'),window:getComputedStyle(win).backgroundColor,body:getComputedStyle(body).backgroundColor,header:getComputedStyle(header).backgroundColor,dashTop:dash&&trigger?box(dash).top-box(trigger).top:null,dashHeight:box(trigger)?.height,islandBottom:box(island)?.bottom,dockVisible:!!document.querySelector('#dock:not([hidden])')}
+  })
+  assert.equal(chrome.online,true);assert.equal(chrome.theme,'System');assert.equal(chrome.meta,podColor);assert.equal(chrome.systemBar.trim(),podColor)
+  const rgb=touch?'rgb(255, 255, 255)':'rgb(9, 12, 10)'
+  assert.equal(chrome.window,rgb);assert.equal(chrome.body,rgb);assert.equal(chrome.header,touch?rgb:'rgb(17, 22, 18)')
+  if(touch){
+   assert.ok(Math.abs(chrome.dashTop-6)<1);assert.ok(chrome.dashHeight>=44)
+   const nav=await frame.locator('nav').boundingBox();assert.ok(nav&&chrome.islandBottom<=nav.y+1,'Island must clear the synthetic bottom navigation')
+   await frame.getByRole('button',{name:'Library',exact:true}).tap();assert.equal(await frame.evaluate(()=>window.libraryOpened),true)
+  }else assert.equal(chrome.dockVisible,true)
+  console.log('POD_CHROME_NATIVE',width,JSON.stringify(chrome))
   const identity=await frame.evaluate(()=>token);await frame.getByRole('button',{name:'Play synthetic fixture'}).click();assert.equal(await frame.evaluate(()=>played),true)
-  const header=win.locator(':scope > header');await activate(header.getByRole('button',{name:'Minimize window',exact:true}).filter({visible:true}));await win.waitFor({state:'hidden'});assert.equal(await iframe.count(),1)
-  await openPod();await win.waitFor({state:'visible'});assert.equal(await page.locator('[data-system-window="Pod"]').count(),1);assert.equal(await frame.evaluate(()=>token),identity);assert.equal(requests,before+1)
+  const header=win.locator(':scope > header');await activate(header.getByRole('button',{name:'Minimize window',exact:true}).filter({visible:true}));await win.waitFor({state:'hidden'});assert.equal(await iframe.count(),1);await page.waitForFunction(color=>document.querySelector('meta[name=theme-color]')?.content===color,studyColor)
+  await openPod();await win.waitFor({state:'visible'});await page.waitForFunction(color=>document.querySelector('meta[name=theme-color]')?.content===color,podColor);assert.equal(await page.locator('[data-system-window="Pod"]').count(),1);assert.equal(await frame.evaluate(()=>token),identity);assert.equal(requests,before+1)
   assert.match(await page.locator('.island-pill').getAttribute('aria-label')||'',/Synthetic fixture/)
-  await activate(header.getByRole('button',{name:'Close window',exact:true}).filter({visible:true}));await win.waitFor({state:'detached'});assert.equal(await iframe.count(),0);assert.deepEqual(await snapshot(page),initial)
+  await activate(header.getByRole('button',{name:'Close window',exact:true}).filter({visible:true}));await win.waitFor({state:'detached'});await page.waitForFunction(color=>document.querySelector('meta[name=theme-color]')?.content===color,studyColor);assert.equal(await iframe.count(),0);assert.deepEqual(await snapshot(page),initial)
   await openPod();await iframe.waitFor({state:'attached'});const newFrame=await(await iframe.elementHandle()).contentFrame();await newFrame.waitForFunction(()=>typeof window.hellos==='number'&&window.hellos>0);assert.equal(requests,before+2);assert.notEqual(await newFrame.evaluate(()=>token),identity)
   await ctx.setOffline(true);await win.getByText('Pod requires an internet connection.').waitFor();assert.equal(await iframe.count(),0);assert.equal(await win.getByRole('link',{name:'Open Pod separately'}).getAttribute('href'),pod+'/')
   if(width===1280){

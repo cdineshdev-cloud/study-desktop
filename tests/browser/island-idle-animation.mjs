@@ -35,11 +35,12 @@ function assertSettledLayout(actual,expected){
 async function assertLively(page,pill,face,activation,tag){
  await activation();await page.getByRole('region',{name:'Activity and focus timer'}).waitFor();await activation();await face.waitFor()
  await page.waitForFunction(()=>document.querySelector('.island-idle-cat')?.dataset.motion==='running')
- const start=await face.evaluate(()=>performance.now());await settledPill(page);const initial=await box(pill),layout=await fixedLayout(pill),samples=[]
+ const start=await face.evaluate(()=>performance.now());await settledPill(page)
+ const [initial,layout,clip]=await Promise.all([box(pill),fixedLayout(pill),box(face)]),samples=[]
  while(true){
   const elapsed=await face.evaluate(()=>performance.now()-0)-start;if(elapsed>=940)break
   const state=await face.evaluate(el=>{const eye=el.querySelector('.island-cat-blink-eye'),move=el.querySelector('.island-cat-pupil-motion');return{expression:el.dataset.expression,shape:eye?getComputedStyle(eye).transform:'none',glance:move?getComputedStyle(move).transform:'none',animations:el.getAnimations({subtree:true}).filter(a=>a.playState==='running').length}})
-  const png=await face.screenshot({animations:'allow'});samples.push({elapsed, ...state,png,hash:createHash('sha256').update(png).digest('hex')})
+  const png=await page.screenshot({animations:'allow',clip});samples.push({elapsed, ...state,png,hash:createHash('sha256').update(png).digest('hex')})
   await page.waitForTimeout(25)
  }
  const stable=samples.filter(s=>s.expression==='calm'),changed=stable.find(s=>s.hash!==stable[0]?.hash)
@@ -67,22 +68,31 @@ try{
  assert.equal(await pill.getAttribute('aria-label'),'Dynamic Island: Focus');assert.equal(await face.getAttribute('aria-hidden'),'true')
  const initial=await box(pill),faceBounds=await box(face)
  assert.equal(initial.width,100);assert.equal(initial.height,34);assert.ok(faceBounds.width<initial.width&&faceBounds.height<initial.height)
- await face.evaluate(el=>{window.__idleCycle=[el.dataset.expression];window.__idleCycleObserver=new MutationObserver(()=>{const mood=el.dataset.expression;if(mood!==window.__idleCycle.at(-1))window.__idleCycle.push(mood)});window.__idleCycleObserver.observe(el,{attributes:true,attributeFilter:['data-expression']})})
- const seen=[],signatures=new Set()
+ const expected=['calm','blink','look-left','look-right','curious-left','curious-right','perk-up','happy']
  const reactionCount=Number(await face.getAttribute('data-reaction-count'))
  assert.ok(reactionCount>=100,'Robot face must provide 100+ reactions, got '+reactionCount)
- const expected=['calm','blink','look-left','look-right','curious-left','curious-right','perk-up','happy']
- for(const expression of expected){
-  await page.waitForFunction(m=>document.querySelector('.island-idle-cat')?.dataset.expression===m,expression,{timeout:15000})
-  assert.deepEqual(await box(pill),initial,'Idle expression must not shift pill geometry')
-  seen.push(expression)
-  const signature=await face.evaluate(el=>el.innerHTML)
-  assert.ok(!signatures.has(signature),'Reaction must have distinct authored visible vector geometry: '+expression)
-  signatures.add(signature)
-  if(expression!=='blink')await snap(page,'idle-desktop-'+expression)
+ await face.evaluate(el=>{
+  window.__idleCycle=[]
+  const capture=()=>{const mood=el.dataset.expression;if(mood===window.__idleCycle.at(-1)?.mood)return
+   const rect=el.closest('button').getBoundingClientRect()
+   window.__idleCycle.push({mood,signature:el.innerHTML,geometry:{x:rect.x,y:rect.y,width:rect.width,height:rect.height}})
+  }
+  capture();window.__idleCycleObserver=new MutationObserver(capture);window.__idleCycleObserver.observe(el,{attributes:true,attributeFilter:['data-expression']})
+ })
+ if(screens){
+  // Observe the sequence independently so saving screenshots cannot hide a short blink.
+  for(const mood of expected.filter(m=>m!=='blink')){
+   await page.waitForFunction(m=>window.__idleCycle.some(r=>r.mood===m),mood,{timeout:15000})
+   if(await face.getAttribute('data-expression')===mood)await snap(page,'idle-desktop-'+mood)
+  }
  }
- assert.equal(signatures.size,expected.length);assert.deepEqual(seen,expected)
- await page.evaluate(()=>{window.__idleCycleObserver.disconnect()})
+ await page.waitForFunction(expected=>expected.every(m=>window.__idleCycle.some(r=>r.mood===m)),expected,{timeout:30000})
+ const sequence=await page.evaluate(()=>window.__idleCycle)
+ assert.deepEqual(sequence.slice(0,expected.length).map(r=>r.mood),expected)
+ assert.equal(new Set(sequence.slice(0,expected.length).map(r=>r.signature)).size,expected.length)
+ for(const frame of sequence.slice(0,expected.length))assert.deepEqual(frame.geometry,initial,'Idle expression must not shift pill geometry')
+ await page.evaluate(()=>window.__idleCycleObserver.disconnect())
+ console.log('IDLE_REACTION_SEQUENCE',JSON.stringify(sequence.slice(0,expected.length).map(({signature,...rest})=>rest)))
  await assertLively(page,pill,face,()=>pill.click(),'1280')
  await page.emulateMedia({reducedMotion:'reduce'})
  await page.waitForFunction(()=>document.querySelector('.island-idle-cat')?.dataset.motion==='paused')
@@ -139,7 +149,7 @@ try{
  await btn(display,'Apply').click();await display.waitFor({state:'hidden'});await closeSettingsWindow(page)
  await page.waitForFunction(()=>document.querySelector('.island-idle-cat')?.dataset.motion==='paused')
  await page.waitForTimeout(4500);assert.equal(await face.getAttribute('data-expression'),'calm');assert.equal(await face.evaluate(e=>e.getAnimations({subtree:true}).length),0)
- console.log('IDLE_DESKTOP '+JSON.stringify({seen,distinctGeometry:signatures.size,cycleReturnsToCalm:true,initial,faceBounds,persisted:true,osReduce:true,appReduce:true,simulatedHiddenVisibility:true,actualTimerWithAnimationOff:true}))
+ console.log('IDLE_DESKTOP '+JSON.stringify({seen:sequence.slice(0,expected.length).map(r=>r.mood),distinctGeometry:new Set(sequence.slice(0,expected.length).map(r=>r.signature)).size,reactionCount,initial,faceBounds,persisted:true,osReduce:true,appReduce:true,simulatedHiddenVisibility:true,actualTimerWithAnimationOff:true}))
  await context.close()
  for(const width of [320,390]){
   const mobile=await browser.newContext({viewport:{width,height:844},hasTouch:true,isMobile:true,reducedMotion:'no-preference'})

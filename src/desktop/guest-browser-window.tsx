@@ -1,6 +1,6 @@
 import React,{useEffect,useMemo,useState} from 'react'
 import {ArrowLeft,ArrowRight,ExternalLink,Flame,Home,Lock,RotateCw,Search,ShieldAlert,ShieldCheck} from 'lucide-react'
-import {sanitizeGuestNavigation} from './guest-shields'
+import {sanitizeGuestNavigation,canEmbedGuestUrl} from './guest-shields'
 
 const QUICK_SITES=[
  {name:'Wikipedia',url:'https://en.wikipedia.org/wiki/Main_Page'},
@@ -12,9 +12,9 @@ const QUICK_SITES=[
 ] as const
 
 /** Ephemeral Brave-style Guest Browser with active Shields.
- * Strictly zero persistence: no localStorage, no IndexedDB, no cookies,
- * no saved downloads or history. Everything lives in component state and
- * clears immediately on Burn or window close. */
+ * Study Desktop stores no browsing history. The iframe is sandboxed;
+ * remote requests and browser storage are governed by browser policy.
+ * The local session clears on Burn or window close. */
 export default function GuestBrowserWindow(){
  const [online,setOnline]=useState(()=>typeof navigator==='undefined'?true:navigator.onLine)
  const [shieldsUp,setShieldsUp]=useState(true)
@@ -90,9 +90,8 @@ export default function GuestBrowserWindow(){
  }
 
  const totalProtected=blockedCount+strippedCount+upgradedCount
- // Strict sandbox: never grant allow-same-origin (opaque origin blocks cookies,
- // localStorage & IndexedDB); Shields UP also blocks popup/popunder ads.
- const sandboxPolicy=shieldsUp?'allow-scripts allow-forms':'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox'
+ // Keep the embedded document opaque and disallow popup escape in both modes.
+ const sandboxPolicy='allow-scripts allow-forms'
 
  return <div className="guest-browser" data-guest-mode="true" data-shields={shieldsUp?'up':'down'}>
   <div className="guest-browser-bar" role="toolbar" aria-label="Guest browser controls">
@@ -103,7 +102,7 @@ export default function GuestBrowserWindow(){
     <button type="button" aria-label="Guest home" onClick={goHome}><Home size={15} aria-hidden="true"/></button>
    </div>
    <form className="guest-browser-address" onSubmit={submitAddress} role="search" aria-label="Guest browser address bar">
-    <span className="guest-browser-shield" title={shieldsUp?'Shields UP · Ad/tracker domain & popup blocking active':'Shields lowered (still Guest Mode, nothing saved)'} aria-hidden="true">{currentUrl?<Lock size={14}/>:<ShieldCheck size={15}/>}</span>
+    <span className="guest-browser-shield" title={shieldsUp?'Shields UP · Address filtering active':'Address filters lowered; embedded sandbox remains active'} aria-hidden="true">{currentUrl?<Lock size={14}/>:<ShieldCheck size={15}/>}</span>
     <input
      type="text"
      inputMode="url"
@@ -119,7 +118,7 @@ export default function GuestBrowserWindow(){
     <button type="submit" className="guest-browser-go" aria-label="Go"><Search size={15} aria-hidden="true"/></button>
    </form>
    <div className="guest-browser-actions">
-    <button type="button" className={'guest-browser-shields-btn'+(shieldsUp?' active':'')} aria-pressed={shieldsUp} aria-label={shieldsUp?'Shields UP':'Shields OFF'} title={shieldsUp?'Shields UP: blocking ad/tracker domains, URL trackers, popups, cookies & referrers':'Shields OFF (Guest isolation still active)'} onClick={()=>setShieldsUp(v=>!v)}>
+    <button type="button" className={'guest-browser-shields-btn'+(shieldsUp?' active':'')} aria-pressed={shieldsUp} aria-label={shieldsUp?'Shields UP':'Shields OFF'} title={shieldsUp?'Shields UP: filter entered addresses and tracking parameters':'Address filters off; embedded sandbox remains active'} onClick={()=>setShieldsUp(v=>!v)}>
      {shieldsUp?<ShieldCheck size={15} aria-hidden="true"/>:<ShieldAlert size={15} aria-hidden="true"/>}
      {totalProtected>0&&<span className="guest-browser-shield-count">{totalProtected}</span>}
     </button>
@@ -128,15 +127,15 @@ export default function GuestBrowserWindow(){
    </div>
   </div>
   <div className="guest-browser-strip" role="status">
-   <span className="guest-browser-badge">{shieldsUp?<ShieldCheck size={13} aria-hidden="true"/>:<ShieldAlert size={13} aria-hidden="true"/>}{shieldsUp?'Shields UP':'Shields OFF'} · Guest{totalProtected>0?' · '+totalProtected+' blocked':''}</span>
-   <span className="guest-browser-note">{notice||(currentUrl?hostLabel+' · Cookies, storage, popups & referrers blocked. Use Open in tab if site blocks frames.':'Blocks ad/tracker domains, 35+ tracking params, popups, cookies & referrers. Nothing saved.')}</span>
+   <span className="guest-browser-badge">{shieldsUp?<ShieldCheck size={13} aria-hidden="true"/>:<ShieldAlert size={13} aria-hidden="true"/>}{shieldsUp?'Shields UP':'Shields OFF'} · Guest{totalProtected>0?' · '+totalProtected+' filtered':''}</span>
+   <span className="guest-browser-note">{notice||(currentUrl?hostLabel+' · Sandboxed embed; site may block framing. Open in tab if needed.':'Filters entered URLs. Embedded sites may still make network requests.')}</span>
   </div>
   {error&&<p className="guest-browser-error" role="alert">{error}</p>}
   {!online?<div className="guest-browser-offline" role="status">
    <ShieldCheck size={32} aria-hidden="true"/>
    <strong>Offline — Guest Browser needs an internet connection</strong>
    <p>Your Study Desktop files remain fully offline. Reconnect to browse in Guest Mode.</p>
-  </div>:currentUrl?<iframe
+  </div>:currentUrl&&!canEmbedGuestUrl(currentUrl)?<div className="guest-browser-offline" role="status"><strong>Open this site in your browser</strong><p>In-app frames are limited to approved study sites. Your browser handles the external page normally.</p><a href={currentUrl} target="_blank" rel="noopener noreferrer">Open site in new tab</a></div>:currentUrl?<iframe
    key={currentUrl+'|'+reloadKey+'|'+(shieldsUp?'1':'0')}
    className="guest-browser-frame"
    title={'Guest Browser: '+hostLabel}
@@ -147,8 +146,8 @@ export default function GuestBrowserWindow(){
   />:<div className="guest-browser-home">
    <div className="guest-browser-hero">
     <div className="guest-browser-emblem" aria-hidden="true"><ShieldCheck size={34}/></div>
-    <h2>Guest Browser · Shields UP</h2>
-    <p>Private ephemeral browsing. Blocks ad/tracker domains, strips 35+ tracking URL parameters, blocks popups, cookies, referrers &amp; sensors, and saves zero files or history.</p>
+    <h2>Guest Browser · {shieldsUp?'Shields UP':'Shields OFF'}</h2>
+    <p>No browsing history saved by Study Desktop. Address filters strip known tracking parameters. Embedded study sites run in a restricted frame; browser policies and site requests still apply.</p>
     <form className="guest-browser-home-search" onSubmit={submitAddress}>
      <Search size={16} aria-hidden="true"/>
      <input

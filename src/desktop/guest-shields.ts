@@ -4,8 +4,13 @@
  * - Upgrades HTTP to HTTPS when Shields are enabled
  * - Note: Cross-origin sub-resources inside third-party iframes are governed
  *   by the host browser's Same-Origin Policy; strict iframe sandbox +
- *   no-referrer + Permissions-Policy block popups, cookies, storage, and
- *   ad-tracking APIs at the browser boundary. */
+ *   no-referrer + Permissions-Policy restrict embedded capabilities.
+ *   This is not a network-level tracker or cookie blocker. */
+
+// Only these HTTPS study origins are granted the app's frame CSP.
+// Other sites can be opened explicitly in the user's regular browser.
+export const GUEST_EMBED_ORIGINS=Object.freeze(['https://en.wikipedia.org','https://en.wiktionary.org','https://en.wikibooks.org','https://developer.mozilla.org','https://www.openstreetmap.org','https://archive.org'])
+export function canEmbedGuestUrl(raw:string){try{return GUEST_EMBED_ORIGINS.includes(new URL(raw).origin)}catch{return false}}
 
 export const TRACKING_PARAMS=new Set([
  'utm_source','utm_medium','utm_campaign','utm_term','utm_content','utm_id','utm_cid','utm_reader','utm_name','utm_social','utm_social-type',
@@ -55,6 +60,7 @@ export function sanitizeGuestNavigation(raw:string,shieldsUp=true):ShieldResult{
  if(parsed.protocol!=='https:'&&parsed.protocol!=='http:'){
   return {ok:false,reason:'invalid_url',message:'Only http:// and https:// web addresses are supported.'}
  }
+ if(parsed.username||parsed.password)return {ok:false,reason:'invalid_url',message:'Addresses containing credentials are not supported.'}
  if(shieldsUp&&isBlockedAdOrTrackerHost(parsed.hostname)){
   return {ok:false,reason:'blocked_domain',host:parsed.hostname,message:'Blocked ad/tracker domain: '+parsed.hostname}
  }
