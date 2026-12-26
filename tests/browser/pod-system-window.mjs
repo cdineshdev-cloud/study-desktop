@@ -20,19 +20,28 @@ try{
  for(const width of [320,390,1280]){
   const touch=width<500,ctx=await browser.newContext({viewport:{width,height:780},hasTouch:touch,isMobile:touch,serviceWorkers:'block'});await routes(ctx,parent)
   const page=await ctx.newPage();try{await page.goto(parent+'/');const desktop=page.locator('#desktop .finder-desktop[role="region"]');await desktop.waitFor();const initial=await snapshot(page),before=requests
-  if(width===1280){
-   // Preserve the existing v1 device-local App Groups contract. Pod is an
-   // independent system window, not a new shortcut member that old releases
-   // could reject when rolling back.
-   await openDesktopActions(page);await page.getByRole('menuitem',{name:'Create App Group',exact:true}).click()
-   const create=page.getByRole('dialog',{name:'Create App Group',exact:true});await create.waitFor();assert.equal(await create.getByRole('checkbox',{name:'Pod',exact:true}).count(),0)
-   await create.getByRole('textbox',{name:'App Group name'}).fill('Existing v1 shortcut fixture');await create.getByRole('checkbox',{name:'Settings',exact:true}).check();await create.getByRole('button',{name:'Create App Group',exact:true}).click();await create.waitFor({state:'hidden'})
-   const group=desktop.getByRole('button',{name:'Open App Group Existing v1 shortcut fixture'});await group.waitFor();await group.click();const popup=page.getByRole('dialog',{name:'App Groups',exact:true});await popup.waitFor();await popup.getByRole('button',{name:'Open Settings',exact:true}).waitFor();assert.equal(await popup.getByRole('button',{name:'Open Pod',exact:true}).count(),0);await popup.getByRole('button',{name:'Close dialog',exact:true}).click();await popup.waitFor({state:'hidden'})
-   const groupData=await page.evaluate(()=>JSON.parse(localStorage.getItem('study.desktop.app-groups.v1:study-desktop')));assert.equal(groupData.version,1);assert.deepEqual(groupData.groups.map(g=>g.shortcuts),[['system:Settings']]);assert.deepEqual(await snapshot(page),initial);assert.equal(requests,before);console.log('PASS existing App Groups v1 unchanged; Pod not in groups')
-  }
   const icon=desktop.getByRole('button',{name:'Pod',exact:true}),box=await icon.boundingBox();assert.ok(box.width>=44&&box.height>=44&&box.x>=0&&box.x+box.width<=width)
   const activate=l=>touch?l.tap():l.click()
-  assert.equal(requests,before);await activate(icon)
+  let openPod=()=>activate(icon)
+  if(width===1280){
+   // Existing v1 local groups without Pod still load with their historical
+   // membership. The approved new system:Pod member moves its icon into the
+   // group, without changing the host window, loading a frame or writing DB.
+   await openDesktopActions(page);await page.getByRole('menuitem',{name:'Create App Group',exact:true}).click()
+   const create=page.getByRole('dialog',{name:'Create App Group',exact:true});await create.waitFor();assert.equal(await create.getByRole('checkbox',{name:'Pod',exact:true}).count(),1)
+   await create.getByRole('textbox',{name:'App Group name'}).fill('Existing v1 shortcut fixture');await create.getByRole('checkbox',{name:'Settings',exact:true}).check();await create.getByRole('button',{name:'Create App Group',exact:true}).click();await create.waitFor({state:'hidden'})
+   const group=desktop.getByRole('button',{name:'Open App Group Existing v1 shortcut fixture'});await group.waitFor();await group.click();const popup=page.getByRole('dialog',{name:'App Groups',exact:true});await popup.waitFor();await popup.getByRole('button',{name:'Open Settings',exact:true}).waitFor();assert.equal(await popup.getByRole('button',{name:'Open Pod',exact:true}).count(),0)
+   const groupState=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('study.desktop.app-groups.v1:study-desktop')))
+   const previous=await groupState();assert.equal(previous.version,1);assert.deepEqual(previous.groups.map(g=>g.shortcuts),[['system:Settings']])
+   assert.equal(requests,before);assert.deepEqual(await snapshot(page),initial)
+   await popup.getByRole('button',{name:'Rename / edit shortcuts',exact:true}).click();await popup.getByRole('checkbox',{name:'Pod',exact:true}).check();await popup.getByRole('button',{name:'Save App Group',exact:true}).click()
+   const groupedIcon=popup.getByRole('button',{name:'Open Pod',exact:true});await groupedIcon.waitFor();assert.equal(await groupedIcon.count(),1);assert.equal(await icon.count(),0);const groupedBox=await groupedIcon.boundingBox();assert.ok(groupedBox.width>=44&&groupedBox.height>=44&&groupedBox.x>=0&&groupedBox.x+groupedBox.width<=width)
+   const next=await groupState();assert.equal(next.version,1);assert.deepEqual(next.groups,[{...previous.groups[0],shortcuts:['system:Settings','system:Pod']}]);assert.deepEqual(await snapshot(page),initial);assert.equal(requests,before)
+   await popup.getByRole('button',{name:'Close dialog',exact:true}).click();await popup.waitFor({state:'hidden'})
+   openPod=async()=>{await group.click();await groupedIcon.waitFor();await groupedIcon.click();await popup.waitFor({state:'hidden'})}
+   console.log('PASS existing App Groups v1 entries preserved; Pod grouped exclusively without frame/network')
+  }
+  assert.equal(requests,before);await openPod()
   const win=page.locator('[data-system-window="Pod"]'),iframe=win.locator('iframe'),shell=win.locator('.pod-system-window');await iframe.waitFor({state:'attached'})
   assert.equal(await iframe.getAttribute('src'),pod+path);assert.equal(await iframe.getAttribute('sandbox'),'allow-scripts allow-same-origin');assert.equal(await iframe.getAttribute('referrerpolicy'),'no-referrer')
   const frame=await (await iframe.elementHandle()).contentFrame();await frame.waitForFunction(()=>hellos>0)
@@ -42,11 +51,17 @@ try{
   await frame.evaluate(()=>{window.allowReady=true});await shell.locator('iframe').waitFor({state:'visible'});assert.equal(await shell.getAttribute('data-connected'),'true');assert.equal(requests,before+1);assert.equal(oldRequests,0,'Retired Pod origin must not receive a request')
   const identity=await frame.evaluate(()=>token);await frame.getByRole('button',{name:'Play synthetic fixture'}).click();assert.equal(await frame.evaluate(()=>played),true)
   const header=win.locator(':scope > header');await activate(header.getByRole('button',{name:'Minimize window',exact:true}).filter({visible:true}));await win.waitFor({state:'hidden'});assert.equal(await iframe.count(),1)
-  await activate(icon);await win.waitFor({state:'visible'});assert.equal(await page.locator('[data-system-window="Pod"]').count(),1);assert.equal(await frame.evaluate(()=>token),identity);assert.equal(requests,before+1)
+  await openPod();await win.waitFor({state:'visible'});assert.equal(await page.locator('[data-system-window="Pod"]').count(),1);assert.equal(await frame.evaluate(()=>token),identity);assert.equal(requests,before+1)
   assert.doesNotMatch(await page.locator('.island-pill').getAttribute('aria-label')||'',/Pod/i)
   await activate(header.getByRole('button',{name:'Close window',exact:true}).filter({visible:true}));await win.waitFor({state:'detached'});assert.equal(await iframe.count(),0);assert.deepEqual(await snapshot(page),initial)
-  await activate(icon);await iframe.waitFor({state:'attached'});assert.equal(requests,before+2);const newFrame=await(await iframe.elementHandle()).contentFrame();await newFrame.waitForFunction(()=>hellos>0);assert.notEqual(await newFrame.evaluate(()=>token),identity)
+  await openPod();await iframe.waitFor({state:'attached'});assert.equal(requests,before+2);const newFrame=await(await iframe.elementHandle()).contentFrame();await newFrame.waitForFunction(()=>hellos>0);assert.notEqual(await newFrame.evaluate(()=>token),identity)
   await ctx.setOffline(true);await win.getByText('Pod requires an internet connection.').waitFor();assert.equal(await iframe.count(),0);assert.equal(await win.getByRole('link',{name:'Open Pod separately'}).getAttribute('href'),pod+'/')
+  if(width===1280){
+   // Moving Pod out after exercising its grouped lifecycle restores the
+   // original desktop launcher without an extra frame or data write.
+   await activate(header.getByRole('button',{name:'Close window',exact:true}).filter({visible:true}));await win.waitFor({state:'detached'})
+   const group=desktop.getByRole('button',{name:'Open App Group Existing v1 shortcut fixture'}),popup=page.getByRole('dialog',{name:'App Groups',exact:true});await group.click();await popup.getByRole('button',{name:'Rename / edit shortcuts',exact:true}).click();await popup.getByRole('checkbox',{name:'Pod',exact:true}).uncheck();await popup.getByRole('button',{name:'Save App Group',exact:true}).click();await popup.getByRole('button',{name:'Open Settings',exact:true}).waitFor();assert.equal(await popup.getByRole('button',{name:'Open Pod',exact:true}).count(),0);await popup.getByRole('button',{name:'Close dialog',exact:true}).click();await popup.waitFor({state:'hidden'});await icon.waitFor();assert.deepEqual(await snapshot(page),initial);assert.equal(requests,before+2)
+  }
   console.log('PASS native Pod system window',width,'lazy exact frame, invalid and previous-origin readiness refused, same frame minimized, cleanup, DB unchanged')
   }finally{await ctx.close()}
  }

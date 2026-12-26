@@ -3819,7 +3819,7 @@ dialog.app-group-popover{width:min(430px,calc(100vw - 24px - var(--safe-left) - 
 .notes-primary-format{display:flex;align-items:center;gap:4px;flex:0 0 auto;min-width:0;max-width:100%}
 .notes-primary-format>select{width:104px;min-width:78px;max-width:104px}
 .rich-editor.notes-full-editor .notes-font-size{display:flex;align-items:center;gap:3px;margin:0;min-width:0;font-size:.72rem;font-weight:600}
-.notes-font-size select{width:84px;min-width:84px;max-width:92px;padding-left:7px;padding-right:20px}
+.notes-font-size select{width:max(112px,calc(9ch + 31px));min-width:max(112px,calc(9ch + 31px));max-width:100%;padding-left:7px;padding-right:20px}
 .notes-more-format{white-space:nowrap}
 .notes-format-actions{display:flex;align-items:center;gap:3px;flex:1 1 300px;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;overscroll-behavior-inline:contain}
 .notes-format-actions>button{flex:none;white-space:nowrap}
@@ -3837,13 +3837,12 @@ dialog.app-group-popover{width:min(430px,calc(100vw - 24px - var(--safe-left) - 
 @media(max-width:650px),(pointer:coarse){
  .notes-primary-format{flex:1 0 100%;gap:3px}
  .notes-primary-format>select{flex:1 1 100px;width:auto;min-width:96px;max-width:126px;padding-inline-start:6px}
- .notes-font-size select{width:88px;min-width:88px;max-width:88px;padding-left:7px;padding-right:20px}
  .notes-more-format{margin-left:auto}
  .notes-format-actions{flex-basis:100%}
  .rich-editor.notes-full-editor>.editor-tools.notes-advanced-tools,.notes-collection .notes-editor-fields>.rich-editor.notes-full-editor>.editor-tools.notes-advanced-tools{max-height:36dvh}
  .rich-editor.notes-full-editor .notes-format-group-actions button{min-width:44px;min-height:44px}
 }
-@media(max-width:350px){.notes-more-format>span{display:none}.notes-primary-format>select{max-width:104px}.notes-font-size select{min-width:88px}}
+@media(max-width:350px){.notes-more-format>span{display:none}.notes-primary-format>select{max-width:104px}}
 
 /* Shared editor color controls: palettes expand in normal toolbar flow, never
    behind a clipped horizontal rail or over the editable text. Keep the color

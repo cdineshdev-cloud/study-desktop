@@ -51,6 +51,23 @@ export default function RichEditor({initial,toolbarMode='full',allowImages=true,
  const plainPaste=useRef(onPlainTextPaste);plainPaste.current=onPlainTextPaste
  const imagesAllowed=useRef(allowImages);imagesAllowed.current=allowImages
  const [ready,setReady]=useState(false),[more,setMore]=useState(false),[active,setActive]=useState(''),[textStyle,setTextStyle]=useState('p')
+ const notesMore=useRef<HTMLButtonElement>(null)
+ // The main Notes bar is sticky only while collapsed. Opening the larger
+ // advanced grid must not strand More above a short, previously scrolled pane.
+ // Keep native scroll at natural top when More is already reachable.
+ useEffect(()=>{
+  if(!more||toolbarMode!=='notes')return
+  const frame=requestAnimationFrame(()=>{
+   const button=notesMore.current,host=button?.closest('.notes-collection')
+   if(!button||!host)return
+   const b=button.getBoundingClientRect(),h=host.getBoundingClientRect()
+   const top=h.top+host.clientTop,bottom=top+host.clientHeight
+   if(b.top<top)host.scrollTop+=b.top-top
+   else if(b.bottom>bottom)host.scrollTop+=b.bottom-bottom
+  })
+  return()=>cancelAnimationFrame(frame)
+ },[more,toolbarMode])
+
  const [textColor,setTextColor]=useState(toolbarMode==='basic'?'#222222':'#000000'),[highlightColor,setHighlightColor]=useState('#fff090')
  const [colorMarks,setColorMarks]=useState({clearTextColor:false,clearHighlight:false})
  const [pending,setPending]=useState(0),[fontSize,setFontSize]=useState('default'),[inTable,setInTable]=useState(false),[inLink,setInLink]=useState(false),[inExitBlock,setInExitBlock]=useState(false)
@@ -334,7 +351,7 @@ export default function RichEditor({initial,toolbarMode='full',allowImages=true,
   <div className="notes-primary-format">
    {notesStyleSelect}
    <label className="notes-font-size"><span>Size</span><select aria-label="Font size" value={fontSize} disabled={!ready||!!disabled} onChange={ev=>{const value=ev.target.value;run(e=>{if((value==='default'?e.chain().focus().unsetFontSize().run():e.chain().focus().setFontSize(value).run()))setFontSize(value)})}}>{(!sizeOptions.includes(fontSize)?[...sizeOptions,fontSize]:sizeOptions).map(size=><option key={size} value={size}>{size==='default'?'Default':size}</option>)}</select></label>
-   <button type="button" className="notes-more-format" aria-label="More formatting" title="More formatting" aria-expanded={more} onClick={()=>setMore(x=>!x)}><Ellipsis aria-hidden="true"/><span>More</span></button>
+   <button ref={notesMore} type="button" className="notes-more-format" aria-label="More formatting" title="More formatting" aria-expanded={more} onClick={()=>setMore(x=>!x)}><Ellipsis aria-hidden="true"/><span>More</span></button>
   </div>
   <div className="notes-format-actions" aria-label="Common formatting">
    {button('Bold',e=>e.chain().focus().toggleBold().run(),<b>B</b>)}{button('Italic',e=>e.chain().focus().toggleItalic().run(),<i>I</i>)}{button('Underline',e=>e.chain().focus().toggleUnderline().run(),<u>U</u>)}{button('Strikethrough',e=>e.chain().focus().toggleStrike().run(),<s>S</s>)}
