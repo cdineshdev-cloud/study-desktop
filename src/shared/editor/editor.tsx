@@ -155,6 +155,11 @@ export default function RichEditor({initial,toolbarMode='full',allowImages=true,
   const endFormattingGesture=()=>{const token=formattingGesture.current;if(token)setTimeout(()=>{if(formattingGesture.current===token)formattingGesture.current=null},0)}
   document.addEventListener('pointerup',endFormattingGesture,true);document.addEventListener('pointercancel',endFormattingGesture,true)
   document.addEventListener('pointerdown',abandonFormat,true);document.addEventListener('keydown',abandonFormat,true);document.addEventListener('focusin',abandonFocus,true)
+  // A delayed clipboard result must not survive leaving/hiding this page.
+  // Keep formatting range behavior separate from the async paste fence.
+  const abandonClipboard=()=>{clipboardInteraction.current++}
+  const clipboardVisibility=()=>{if(document.visibilityState==='hidden')abandonClipboard()}
+  window.addEventListener('blur',abandonClipboard);window.addEventListener('pagehide',abandonClipboard);document.addEventListener('visibilitychange',clipboardVisibility)
   const unregisterPaste=registerManualPasteTarget({element:ed.view.dom,get accepts(){return imagesAllowed.current?(['text','image'] as const):(['text'] as const)},label:()=>surface.closest('.window,dialog')?.getAttribute('aria-label')||'Active editor',available:()=>alive&&!ed.isDestroyed&&!queued&&ed.isEditable&&!surface.closest('[inert],[hidden],fieldset[disabled]'),insert:async(clip,guard)=>{
    guard()
    if(clip.kind==='text'){
@@ -184,9 +189,15 @@ export default function RichEditor({initial,toolbarMode='full',allowImages=true,
    if(!mobileViewport||surface.closest('[inert],[hidden],fieldset[disabled]')||surface.offsetParent===null)return
    const focused=document.activeElement
    if(!focused||(focused!==ed.view.dom&&!ed.view.dom.contains(focused)))return
-   const viewportTop=vv?.offsetTop??0,bottom=viewportTop+nextHeight,rect=ed.view.dom.getBoundingClientRect()
-   const notesHost=surface.closest('.notes-collection[data-note-editor-mode]')
-   const stickyBottom=notesHost?Array.from(notesHost.querySelectorAll('.notes-editor-header,.notes-main-tools')).reduce((edge,bar)=>{const box=bar.getBoundingClientRect();return getComputedStyle(bar).position==='sticky'&&box.height&&box.top<bottom?Math.max(edge,Math.min(box.bottom,bottom-24)):edge},viewportTop):viewportTop
+   const viewportTop=vv?.offsetTop??0,viewportBottom=viewportTop+nextHeight,rect=ed.view.dom.getBoundingClientRect()
+   const notesHost=surface.closest<HTMLElement>('.notes-collection[data-note-editor-mode]')
+   // Notes has its own clipped writing scrollport above the real Dock and
+   // activity bands. A caret can be inside the visual viewport yet hidden by
+   // that scrollport. Check the actual intersection before early containment.
+   const hostEdge=notesHost?notesHost.getBoundingClientRect().top+notesHost.clientTop:viewportTop
+   const visibleTop=Math.max(viewportTop,hostEdge),bottom=Math.min(viewportBottom,notesHost?hostEdge+notesHost.clientHeight:viewportBottom)
+   if(bottom<=visibleTop)return
+   const stickyBottom=notesHost?Array.from(notesHost.querySelectorAll('.notes-editor-header,.notes-main-tools')).reduce((edge,bar)=>{const box=bar.getBoundingClientRect();return getComputedStyle(bar).position==='sticky'&&box.height&&box.top<bottom?Math.max(edge,Math.min(box.bottom,bottom-24)):edge},visibleTop):visibleTop
    const top=stickyBottom
    if(rect.width<=0||rect.height<=0||(rect.top>=top&&rect.bottom<=bottom))return
    // A document taller than the viewport cannot be entirely visible. Avoid
@@ -243,7 +254,7 @@ export default function RichEditor({initial,toolbarMode='full',allowImages=true,
    if(blocks.length&&ed.commands.insertContentAt(at,blocks)){e.preventDefault();ed.chain().focus('end').unsetMark('bold').run()}
   }
   surface.addEventListener('insert-study-file',evt);surface.addEventListener('choose-study-image',chooseEvt);surface.addEventListener('insert-study-snippet',snippet);surface.addEventListener('insert-study-dictionary',dictionary)
-  return ()=>{alive=false;formattingGesture.current=null;document.removeEventListener('pointerup',endFormattingGesture,true);document.removeEventListener('pointercancel',endFormattingGesture,true);document.removeEventListener('pointerdown',abandonFormat,true);document.removeEventListener('keydown',abandonFormat,true);document.removeEventListener('focusin',abandonFocus,true);formatSelection.current=undefined;lastEditorSelection.current=undefined;if(keepFrame)cancelAnimationFrame(keepFrame);window.removeEventListener('resize',scheduleKeepVisible);vv?.removeEventListener('resize',scheduleKeepVisible);lifetime.abort();unregisterPaste();onReadHtml?.(undefined);surface.removeEventListener('insert-study-file',evt);surface.removeEventListener('choose-study-image',chooseEvt);surface.removeEventListener('insert-study-snippet',snippet);surface.removeEventListener('insert-study-dictionary',dictionary);ed.destroy();editor.current=null}
+  return ()=>{alive=false;formattingGesture.current=null;document.removeEventListener('pointerup',endFormattingGesture,true);document.removeEventListener('pointercancel',endFormattingGesture,true);document.removeEventListener('pointerdown',abandonFormat,true);document.removeEventListener('keydown',abandonFormat,true);document.removeEventListener('focusin',abandonFocus,true);window.removeEventListener('blur',abandonClipboard);window.removeEventListener('pagehide',abandonClipboard);document.removeEventListener('visibilitychange',clipboardVisibility);formatSelection.current=undefined;lastEditorSelection.current=undefined;if(keepFrame)cancelAnimationFrame(keepFrame);window.removeEventListener('resize',scheduleKeepVisible);vv?.removeEventListener('resize',scheduleKeepVisible);lifetime.abort();unregisterPaste();onReadHtml?.(undefined);surface.removeEventListener('insert-study-file',evt);surface.removeEventListener('choose-study-image',chooseEvt);surface.removeEventListener('insert-study-snippet',snippet);surface.removeEventListener('insert-study-dictionary',dictionary);ed.destroy();editor.current=null}
  },[])
  useEffect(()=>{if(disabled!==undefined){editor.current?.setEditable(!disabled,false);notifyClipboardTarget()}},[disabled])
  const rememberFormatting=()=>{const ed=editor.current;if(ed&&!ed.isDestroyed&&ed.isEditable&&!disabled)formatSelection.current=captureFormatSelection(ed,formatSelection.current??lastEditorSelection.current)}

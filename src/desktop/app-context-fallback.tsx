@@ -43,10 +43,21 @@ const pendingClipboard=new WeakMap<HTMLElement,object>()
 function watchClipboardInteraction(element:HTMLElement){
  const token={};pendingClipboard.set(element,token);let valid=true
  const invalidate=()=>{valid=false}
+ const hidden=()=>{if(document.visibilityState==='hidden')invalidate()}
  const events=['pointerdown','keydown','focusin','input'] as const
  for(const event of events)document.addEventListener(event,invalidate,true)
+ window.addEventListener('blur',invalidate);window.addEventListener('pagehide',invalidate);document.addEventListener('visibilitychange',hidden)
+ // Plain fields do not have a ProseMirror transaction identity. Fence actual
+ // range changes, including A-to-B-to-A, without treating a duplicate late
+ // notification of the restored original selection as a new interaction.
+ const field=element instanceof HTMLInputElement||element instanceof HTMLTextAreaElement?element:undefined
+ const start=field?.selectionStart,end=field?.selectionEnd,direction=field?.selectionDirection
+ const changedRange=()=>{if(field&&(field.selectionStart!==start||field.selectionEnd!==end||field.selectionDirection!==direction))invalidate()}
+ if(field){field.addEventListener('select',changedRange);field.addEventListener('selectionchange',changedRange);document.addEventListener('selectionchange',changedRange)}
  return {valid:()=>valid&&pendingClipboard.get(element)===token,dispose:()=>{
   for(const event of events)document.removeEventListener(event,invalidate,true)
+  window.removeEventListener('blur',invalidate);window.removeEventListener('pagehide',invalidate);document.removeEventListener('visibilitychange',hidden)
+  if(field){field.removeEventListener('select',changedRange);field.removeEventListener('selectionchange',changedRange);document.removeEventListener('selectionchange',changedRange)}
   if(pendingClipboard.get(element)===token)pendingClipboard.delete(element)
  }}
 }
