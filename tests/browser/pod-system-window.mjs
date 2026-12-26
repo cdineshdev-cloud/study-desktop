@@ -44,7 +44,7 @@ try{
   assert.equal(requests,before);await openPod()
   const win=page.locator('[data-system-window="Pod"]'),iframe=win.locator('iframe'),shell=win.locator('.pod-system-window');await iframe.waitFor({state:'attached'})
   assert.equal(await iframe.getAttribute('src'),pod+path);assert.equal(await iframe.getAttribute('sandbox'),'allow-scripts allow-same-origin');assert.equal(await iframe.getAttribute('referrerpolicy'),'no-referrer')
-  const frame=await (await iframe.elementHandle()).contentFrame();await frame.waitForFunction(()=>hellos>0)
+  const frame=await (await iframe.elementHandle()).contentFrame();await frame.waitForFunction(()=>typeof window.hellos==='number'&&window.hellos>0)
   await page.evaluate(({origin,oldOrigin})=>{const f=document.querySelector('iframe');for(const refused of ['https://wrong.example',oldOrigin])window.dispatchEvent(new MessageEvent('message',{origin:refused,source:f.contentWindow,data:{type:'study-desktop-pod-ready',v:1}}));window.dispatchEvent(new MessageEvent('message',{origin,source:window,data:{type:'study-desktop-pod-ready',v:1}}))},{origin:pod,oldOrigin:oldPod})
   await frame.evaluate(()=>{parent.postMessage({type:'study-desktop-pod-ready',v:2},'https://project-8bwkj.vercel.app');parent.postMessage({type:'study-desktop-pod-ready',v:1,url:'https://evil.example'},'https://project-8bwkj.vercel.app')})
   await page.waitForTimeout(200);assert.equal(await shell.getAttribute('data-connected'),'false')
@@ -54,7 +54,7 @@ try{
   await openPod();await win.waitFor({state:'visible'});assert.equal(await page.locator('[data-system-window="Pod"]').count(),1);assert.equal(await frame.evaluate(()=>token),identity);assert.equal(requests,before+1)
   assert.doesNotMatch(await page.locator('.island-pill').getAttribute('aria-label')||'',/Pod/i)
   await activate(header.getByRole('button',{name:'Close window',exact:true}).filter({visible:true}));await win.waitFor({state:'detached'});assert.equal(await iframe.count(),0);assert.deepEqual(await snapshot(page),initial)
-  await openPod();await iframe.waitFor({state:'attached'});assert.equal(requests,before+2);const newFrame=await(await iframe.elementHandle()).contentFrame();await newFrame.waitForFunction(()=>hellos>0);assert.notEqual(await newFrame.evaluate(()=>token),identity)
+  await openPod();await iframe.waitFor({state:'attached'});const newFrame=await(await iframe.elementHandle()).contentFrame();await newFrame.waitForFunction(()=>typeof window.hellos==='number'&&window.hellos>0);assert.equal(requests,before+2);assert.notEqual(await newFrame.evaluate(()=>token),identity)
   await ctx.setOffline(true);await win.getByText('Pod requires an internet connection.').waitFor();assert.equal(await iframe.count(),0);assert.equal(await win.getByRole('link',{name:'Open Pod separately'}).getAttribute('href'),pod+'/')
   if(width===1280){
    // Moving Pod out after exercising its grouped lifecycle restores the

@@ -20,6 +20,8 @@ function getLegacy(){
  return legacyCache
 }
 function subscribeLegacy(notify:()=>void){window.addEventListener('study-draft-change',notify);window.addEventListener('study-change',notify);return()=>{window.removeEventListener('study-draft-change',notify);window.removeEventListener('study-change',notify)}}
+// Avoid invalidating measured dimensions again when the pixel value has not changed.
+const measuredPx=(el:HTMLElement,name:string,value:number)=>{const css=value+'px';if(el.style.getPropertyValue(name)!==css)el.style.setProperty(name,css)}
 const IDLE_ANIMATION_KEY='study-desktop.island-idle-animation.v1'
 type IdleAnimationChoice='auto'|'on'|'off'
 function loadIdleAnimation():IdleAnimationChoice{try{const value=localStorage.getItem(IDLE_ANIMATION_KEY);return value==='on'||value==='off'?value:'auto'}catch{return 'auto'}}
@@ -53,7 +55,7 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
   const measure=()=>{
    const dockRect=shell.getBoundingClientRect(),height=Math.ceil(dockRect.height)
    if(height<=0)return
-   island.style.setProperty('--island-dock-height',height+'px')
+   measuredPx(island,'--island-dock-height',height)
    toastMeasureRef.current(dockRect)
    const insets=currentSafeInsets(),safeTop=insets.top,safeBottom=insets.bottom
    const visibleHeight=Math.min(innerHeight,window.visualViewport?.height??innerHeight)
@@ -63,9 +65,13 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
    }
   }
   measure()
-  const observer=typeof ResizeObserver==='function'?new ResizeObserver(measure):null;observer?.observe(shell)
+  // The observer's measurement writes layout-affecting custom properties.
+  // Deliver those updates on the next frame, outside resize delivery.
+  let resizeFrame=0
+  const scheduleMeasure=()=>{if(!resizeFrame)resizeFrame=requestAnimationFrame(()=>{resizeFrame=0;measure()})}
+  const observer=typeof ResizeObserver==='function'?new ResizeObserver(scheduleMeasure):null;observer?.observe(shell)
   window.addEventListener('resize',measure);window.visualViewport?.addEventListener('resize',measure);window.visualViewport?.addEventListener('scroll',measure)
-  return()=>{observer?.disconnect();window.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('scroll',measure);island.style.removeProperty('--island-dock-height')}
+  return()=>{observer?.disconnect();if(resizeFrame)cancelAnimationFrame(resizeFrame);window.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('scroll',measure);island.style.removeProperty('--island-dock-height')}
  },[dockVisible,expanded])
  
  // The shared toast remains a fixed aria-live status. Observe its real
@@ -79,11 +85,11 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
    if(toast.hidden){island.style.removeProperty('--island-toast-height');island.style.removeProperty('--island-toast-dock-offset');toast.style.removeProperty('--toast-dock-offset');toast.style.removeProperty('--toast-island-height');return}
    const shell=document.getElementById('dock-shell'),dockRect=measuredDock??shell?.getBoundingClientRect()
    const dockOffset=dockRect&&dockRect.height>0?Math.max(0,Math.ceil(innerHeight-dockRect.top)):0
-   island.style.setProperty('--island-toast-dock-offset',dockOffset+'px');toast.style.setProperty('--toast-dock-offset',dockOffset+'px')
+   measuredPx(island,'--island-toast-dock-offset',dockOffset);measuredPx(toast,'--toast-dock-offset',dockOffset)
    const islandHeight=Math.ceil(island.getBoundingClientRect().height)
-   if(islandHeight>0)toast.style.setProperty('--toast-island-height',islandHeight+'px')
+   if(islandHeight>0)measuredPx(toast,'--toast-island-height',islandHeight)
    const height=Math.ceil(toast.getBoundingClientRect().height)
-   if(height>0)island.style.setProperty('--island-toast-height',height+'px')
+   if(height>0)measuredPx(island,'--island-toast-height',height)
    // Extremely short visual viewports cannot contain both interactive
    // popover and status. Only then collapse, retaining trigger focus.
    if(expanded&&height>0){
@@ -96,12 +102,17 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
   }
   const refresh=()=>measure()
   toastMeasureRef.current=dockRect=>{if(!toast.hidden)measure(dockRect)}
-  const resize=typeof ResizeObserver==='function'?new ResizeObserver(refresh):null
+  // An expanded panel's height depends on the toast measurement. It is
+  // itself observed here; synchronously changing it from the callback can
+  // cause a resize notification loop. Coalesce observer-only work per frame.
+  let resizeFrame=0
+  const scheduleRefresh=()=>{if(!resizeFrame)resizeFrame=requestAnimationFrame(()=>{resizeFrame=0;refresh()})}
+  const resize=typeof ResizeObserver==='function'?new ResizeObserver(scheduleRefresh):null
   resize?.observe(toast);resize?.observe(island);const shell=document.getElementById('dock-shell');if(shell&&!dockVisible)resize?.observe(shell)
   const mutation=new MutationObserver(refresh);mutation.observe(toast,{attributes:true,attributeFilter:['hidden'],childList:true,subtree:true,characterData:true})
   refresh()
   window.addEventListener('resize',refresh);window.visualViewport?.addEventListener('resize',refresh)
-  return()=>{toastMeasureRef.current=()=>{};resize?.disconnect();mutation.disconnect();window.removeEventListener('resize',refresh);window.visualViewport?.removeEventListener('resize',refresh);island.style.removeProperty('--island-toast-height');island.style.removeProperty('--island-toast-dock-offset');toast.style.removeProperty('--toast-dock-offset');toast.style.removeProperty('--toast-island-height')}
+  return()=>{toastMeasureRef.current=()=>{};resize?.disconnect();if(resizeFrame)cancelAnimationFrame(resizeFrame);mutation.disconnect();window.removeEventListener('resize',refresh);window.visualViewport?.removeEventListener('resize',refresh);island.style.removeProperty('--island-toast-height');island.style.removeProperty('--island-toast-dock-offset');toast.style.removeProperty('--toast-dock-offset');toast.style.removeProperty('--toast-island-height')}
  },[expanded,dockVisible])
 
  const left=remainingTimer(timer,now),running=timer.deadline!==null&&left>0,complete=timer.deadline===null&&timer.remainingMs===0
