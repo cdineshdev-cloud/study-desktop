@@ -4338,7 +4338,7 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
 @media(max-width:650px),(max-height:480px) and (pointer:coarse){
  #desktop{--home-mobile-icon-unit:clamp(44px,min(calc(var(--icon-size) * .68),calc((100vw - 27px - var(--safe-left) - var(--safe-right))/6 - 4px)),58px);--home-mobile-icon-label:.66rem}
  #desktop #files.finder-grid{--mobile-icon-unit:var(--home-mobile-icon-unit)}
- #desktop #files.finder-grid .file-name,#desktop .desktop-system-shortcuts>button,#desktop .desktop-app-groups .app-group-tile-name{font-size:var(--home-mobile-icon-label)}
+ #desktop #files.finder-grid .file-name,#desktop .desktop-system-shortcuts>button,#desktop .desktop-app-groups .app-group-tile-name{font-size:var(--home-mobile-icon-label);font-weight:500}
  #desktop .desktop-system-shortcuts>button{padding-block:1px;gap:2px}
  #desktop .desktop-system-shortcuts>button>span:first-child,#desktop .desktop-app-groups .app-group-preview{width:var(--home-mobile-icon-unit);height:var(--home-mobile-icon-unit)}
  #desktop .desktop-app-groups .app-group-tile{min-height:max(72px,calc(var(--home-mobile-icon-unit) + 24px))}

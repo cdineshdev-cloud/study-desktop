@@ -558,6 +558,33 @@ function validateUpdates(a:Entry[]){
  }
 }
 class MissingAssetError extends Error {}
+class DurableMetadataConflict extends Error {}
+const durableConflict=()=>new DurableMetadataConflict('This item or destination changed while saving. Nothing was changed. Save other drafts and reopen Study Desktop before retrying.')
+function sameDurableEntry(a:Entry|undefined,b:Entry|undefined){return !a||!b?a===b:[...new Set([...Object.keys(a),...Object.keys(b)])].every(k=>Object.is(a[k as keyof Entry],b[k as keyof Entry]))}
+/** A queued in-memory snapshot is not proof of the durable record. Check every
+ * affected row in bounded batches in the same transaction as the write. */
+async function assertDurableRows(expected:ReadonlyMap<string,Entry|undefined>){
+ const ids=[...expected.keys()]
+ for(let offset=0;offset<ids.length;offset+=128){const batch=ids.slice(offset,offset+128),rows=await db.entries.bulkGet(batch);if(batch.some((id,i)=>!sameDurableEntry(rows[i],expected.get(id))))throw durableConflict()}
+}
+/** Hierarchy decisions depend on live parent identity, type, and Trash
+ * markers. A historical orphan may be explicitly restored elsewhere only
+ * when the missing ancestor is missing both durably and locally. */
+async function assertDurableAncestorPath(start:string,allowMissing=false){
+ let at=start;const seen=new Set<string>()
+ while(at){if(seen.has(at))throw durableConflict();seen.add(at)
+  const saved=await db.entries.get(at),known=get(at)
+  if(!saved&&!known&&allowMissing)return
+  if(!saved||!known||saved.parentId!==known.parentId||saved.type!==known.type||saved.trash!==known.trash)throw durableConflict()
+  at=saved.parentId
+ }
+}
+/** Compare the live destination name namespace, not unrelated content. */
+async function assertDurableSiblingNames(parent:string){
+ const cached=new Map(kids(parent).map(x=>[x.id,x]));let count=0
+ await db.entries.where('parentId').equals(parent).filter(x=>!x.trash).each(x=>{count++;const old=cached.get(x.id);if(!old||old.name!==x.name||old.type!==x.type||old.parentId!==x.parentId)throw durableConflict()})
+ if(count!==cached.size)throw durableConflict()
+}
 /** Validate newly referenced BLOBs in the same transaction as the entry write.
  * Existing broken historical refs may be removed/repaired; a new ref may never be dangling. */
 async function validateNewAssetRefs(a:Entry[]){
@@ -586,8 +613,8 @@ export function put(...a:Entry[]){
   for(const x of snapshots)if(get(x.id)!==base.get(x.id))throw Error('This item changed while saving. Retry using the latest item.')
   const merged=snapshots.map(x=>mergeFullRetry(x,base.get(x.id)))
   validateUpdates(merged)
-  try{await safe(db.transaction('rw',[db.entries,db.assets],async()=>{await validateNewAssetRefs(merged);await db.entries.bulkPut(merged)}))}
-  catch(e){if(!(e instanceof MissingAssetError))for(const x of merged){recoverableEntries.set(x.id,x);recoverablePatches.delete(x.id)}throw e}
+  try{await safe(db.transaction('rw',[db.entries,db.assets],async()=>{await assertDurableRows(base);await validateNewAssetRefs(merged);await db.entries.bulkPut(merged)}))}
+  catch(e){if(!(e instanceof MissingAssetError)&&!(e instanceof DurableMetadataConflict))for(const x of merged){recoverableEntries.set(x.id,x);recoverablePatches.delete(x.id)}throw e}
   const detail=entryChange(merged);for(const x of merged){add(x);index(x);recoverableEntries.delete(x.id);recoverablePatches.delete(x.id)}
   changed(detail)
  })
@@ -721,8 +748,8 @@ export function patch(id:string,fields:Partial<Entry>){
   // Merge unsaved whole-record or field edits before applying the newer patch.
   const merged={...recoverablePatches.get(id),...changes},next={...x,...recoverableEntries.get(id),...merged,id}
   validateUpdates([next])
-  try{await safe(db.transaction('rw',[db.entries,db.assets],async()=>{await validateNewAssetRefs([next]);await db.entries.put(next)}))}
-  catch(e){if(!(e instanceof MissingAssetError))recoverablePatches.set(id,merged);throw e}
+  try{await safe(db.transaction('rw',[db.entries,db.assets],async()=>{await assertDurableRows(new Map([[id,x]]));await validateNewAssetRefs([next]);await db.entries.put(next)}))}
+  catch(e){if(!(e instanceof MissingAssetError)&&(!(e instanceof DurableMetadataConflict)||pendingDraftIds.has(id)))recoverablePatches.set(id,merged);throw e}
   const detail=entryChange([next]);add(next);index(next);recoverablePatches.delete(id);recoverableEntries.delete(id);changed(detail)
  })
 }
@@ -931,7 +958,10 @@ export function restoreTrash(id:string,choice:{name?:string;destination?:string}
   validateUpdates([next])
   // An atomic one-record restore is retryable; a failed write leaves the
   // original trash marker and every related record unchanged.
-  await safe(db.transaction('rw',db.entries,()=>db.entries.put(next)))
+  await safe(db.transaction('rw',db.entries,async()=>{
+   await assertDurableRows(new Map([[id,x]]));await assertDurableAncestorPath(x.parentId,true);if(parent!==x.parentId)await assertDurableAncestorPath(parent)
+   await assertDurableSiblingNames(parent);await db.entries.put(next)
+  }))
   const detail=entryChange([next]);add(next);index(next);changed(detail)
   return next
  })
@@ -955,11 +985,12 @@ function generatedTransferName(stem:string,suffix:string){
 export async function transfer(ids:string[],to:string,copy=false,guard?:()=>void){
  assertWrite();return enqueue(async()=>{
  assertWrite();assertNoFailedWrites();guard?.();const roots=topIds([...ids]);if(!roots.length||roots.some(id=>trashed(id)||!validParent(get(id)!,to)))throw Error('Choose another destination outside the selection.')
- const out:Entry[]=[],copiedIds=new Map<string,string>(),used=indexedNames(kids(to).filter(x=>copy||!roots.includes(x.id)))
+ const out:Entry[]=[],copiedIds=new Map<string,string>(),source=new Map<string,Entry>(),used=indexedNames(kids(to).filter(x=>copy||!roots.includes(x.id)))
  for(const id of roots){
   const x=get(id)!,map=copy?copiedIds:new Map<string,string>()
   for(const k of copy?tree([id]):[id]){
    const old=get(k)!;if(k!==id&&(old.trash||!map.has(old.parentId)))continue
+   source.set(k,old)
    const y={...old,id:copy?uid():k,parentId:k===id?to:map.get(old.parentId)!,trash:undefined,slot:undefined}
    if(copy)y.session=undefined
    map.set(k,y.id)
@@ -991,7 +1022,20 @@ export async function transfer(ids:string[],to:string,copy=false,guard?:()=>void
    if(remapped)row.html=clean(doc.innerHTML)
   }
  }
- validateUpdates(out);await safe(db.transaction('rw',[db.entries,db.assets],async()=>{await validateNewAssetRefs(out);guard?.();await db.entries.bulkPut(out)}))
+ validateUpdates(out);await safe(db.transaction('rw',[db.entries,db.assets],async()=>{
+  await assertDurableRows(source)
+  await assertDurableAncestorPath(to)
+  for(const parent of new Set(roots.map(id=>source.get(id)!.parentId)))if(parent!==to)await assertDurableAncestorPath(parent,true)
+  await assertDurableSiblingNames(to)
+  if(copy){
+   // Copying creates fresh IDs, but must not omit a new durable live child
+   // or copy a stale body from the selected subtree.
+   const sourceIds=[...source.keys()]
+   for(let offset=0;offset<sourceIds.length;offset+=128){const children=await db.entries.where('parentId').anyOf(sourceIds.slice(offset,offset+128)).filter(x=>!x.trash).primaryKeys();if(children.some(id=>!source.has(id)))throw durableConflict()}
+   await assertDurableRows(new Map(out.map(x=>[x.id,undefined])))
+  }
+  await validateNewAssetRefs(out);guard?.();await db.entries.bulkPut(out)
+ }))
  const detail=entryChange(out);for(const x of out){add(x);index(x);recoverableEntries.delete(x.id)}changed(detail);return out
  })
 }
@@ -1016,10 +1060,11 @@ export async function purgeTrash(roots:string[]){assertWrite();const confirmed=[
  // Subtract exact retained references from that candidate set, not a
  // library-wide set of unrelated IDs. Text-only/shared deletions can stop
  // without parsing every other saved document.
- const ids=tree(confirmed),dead=new Set<string>();for(const k of ids)for(const a of assetRefs(get(k)?.html||''))dead.add(a)
+ const ids=tree(confirmed),dead=new Set<string>(),gone=new Set(ids),expected=new Map(ids.map(id=>[id,get(id)!]))
+ for(const k of ids)for(const a of assetRefs(expected.get(k)?.html||''))dead.add(a)
  dead.delete(prefs.custom)
  if(dead.size){
-  const gone=new Set(ids),retain=(id:string,html:string|undefined)=>{if(!gone.has(id))for(const a of assetRefs(html||''))dead.delete(a)}
+  const retain=(id:string,html:string|undefined)=>{if(!gone.has(id))for(const a of assetRefs(html||''))dead.delete(a)}
   for(const x of items.values()){retain(x.id,x.html);if(!dead.size)break}
   if(dead.size)for(const x of recoverableEntries.values()){retain(x.id,x.html);if(!dead.size)break}
   if(dead.size)for(const [id,x] of recoverablePatches){retain(id,x.html);if(!dead.size)break}
@@ -1027,7 +1072,38 @@ export async function purgeTrash(roots:string[]){assertWrite();const confirmed=[
  // The recovery queue must stay fenced through the atomic content delete.
  // A checkpoint can contain a shared saved-image reference without a staged
  // copy; never let it arrive between a clean journal check and asset removal.
- const deleteRows=()=>safe(db.transaction('rw',[db.entries,db.assets,db.history,db.progress,db.positions],async()=>{
+ const deleteRows=()=>safe(db.transaction('rw',[db.entries,db.assets,db.history,db.progress,db.positions,db.preferences],async()=>{
+  assertWrite();assertNoFailedWrites()
+  const conflict=()=>Error('Trash changed while deleting. Review current Trash and reopen Study Desktop. No files or attachments were deleted.')
+  const same=(a:Entry|undefined,b:Entry|undefined)=>!!a&&!!b&&[...new Set([...Object.keys(a),...Object.keys(b)])].every(k=>Object.is(a[k as keyof Entry],b[k as keyof Entry]))
+  // The previously confirmed subtree and its durable Trash ancestry must still
+  // be exact. Recheck before any deletion, in the same content transaction.
+  // Fetch bounded batches to avoid duplicating a large library in memory.
+  for(let offset=0;offset<ids.length;offset+=128){
+   const batch=ids.slice(offset,offset+128),durable=await db.entries.bulkGet(batch)
+   if(batch.some((id,i)=>!same(durable[i],expected.get(id))))throw conflict()
+   const children=await db.entries.where('parentId').anyOf(batch).primaryKeys()
+   if(children.some(id=>!gone.has(id)))throw conflict()
+  }
+  for(const root of confirmed){
+   let at=root,inTrash=false;const seen=new Set<string>()
+   while(at){if(seen.has(at))throw conflict();seen.add(at)
+    const saved=await db.entries.get(at),known=get(at)
+    // A historical orphan whose ancestor is missing on both sides may still
+    // be purged if this confirmed path already has a durable Trash marker.
+    if(!saved&&!known&&inTrash)break
+    if(!saved||!known||saved.parentId!==known.parentId||saved.type!==known.type||saved.trash!==known.trash)throw conflict()
+    if(saved.trash)inTrash=true;at=saved.parentId
+   }
+   if(!inTrash)throw conflict()
+  }
+  // A durable-only new/edited survivor (or newly selected wallpaper) may
+  // have acquired this asset since the materialized cache was read. Keep it.
+  // No extra scan for text-only/shared deletes; parse only changed/new HTML.
+  if(dead.size){
+   const durablePrefs=await db.preferences.get('prefs');if(durablePrefs?.custom)dead.delete(durablePrefs.custom)
+   if(dead.size)await db.entries.toCollection().each(row=>{if(dead.size&&!gone.has(row.id)&&row.html!==get(row.id)?.html)for(const asset of assetRefs(row.html||''))dead.delete(asset)})
+  }
   assertWrite();assertNoFailedWrites();await db.entries.bulkDelete(ids);await db.progress.bulkDelete(ids);await db.positions.bulkDelete(ids);await db.history.where('card').anyOf(ids).delete();await db.assets.bulkDelete([...dead])
  }))
  if(dead.size){
