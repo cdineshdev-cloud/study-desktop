@@ -52,7 +52,7 @@ export default function SelectionTerms({onOpen}:{onOpen:(id:string,text:string)=
  useEffect(()=>{
   let frame=0
   const nativeTouch=createTouchSelectionTracker()
-  const changed=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{if(document.activeElement===button.current&&current.current)return;if(document.querySelector('dialog[open],.app-context-menu[role=menu]')){assign(null);return}const s=selection(nativeTouch.nativeEditorSelection());assign(s);setContext(false)})}
+  const changed=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{if(document.activeElement===button.current&&current.current)return;if(document.querySelector('dialog[open],.app-context-menu[role=menu]')){assign(null);return}const s=selection(nativeTouch.nativeEditorSelection()||!!window.matchMedia?.('(pointer:fine)').matches);assign(s);setContext(false)})}
   // The consolidated app-native text menu owns explicit desktop context;
   // keep Add to Terms available as a real action but never steal that menu
   // or the mobile browser's live selection handles.

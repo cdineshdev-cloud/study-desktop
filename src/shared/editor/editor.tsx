@@ -117,15 +117,25 @@ export default function RichEditor({initial,toolbarMode='full',allowImages=true,
    if(!selection.empty&&node?.type.name!=='media'){const text=view.state.doc.textBetween(selection.from,selection.to,'\n');recordNativeClipboardText(event,text)}
    return false
   }},handlePaste(view,e,slice){
-   const files=Array.from(e.clipboardData?.files??[]),text=e.clipboardData?.getData('text/plain')??''
+   const rawFiles=Array.from(e.clipboardData?.files??[])
+   const itemFiles=Array.from(e.clipboardData?.items??[]).filter(item=>item.kind==='file').map(item=>item.getAsFile()).filter((f):f is File=>!!f)
+   const seenFile=new Set<string>(),files:File[]=[]
+   for(const f of [...rawFiles,...itemFiles]){const k=`${f.name}:${f.size}:${f.type}:${f.lastModified}`;if(!seenFile.has(k)){seenFile.add(k);files.push(f)}}
+   const text=e.clipboardData?.getData('text/plain')??''
    const clipboardHtml=e.clipboardData?.getData('text/html')??'',unsupportedMedia=clipboardContainsUnsupportedMedia(clipboardHtml)
    // Mixed clipboard offers can advertise an unsupported binary next to
    // useful sanitized text. Preserve that text rather than queueing the
    // forbidden file and swallowing the whole paste. Image-only clipboard
    // ingestion retains its existing byte-sniffed path.
    const safeText=!!slice.content.textBetween(0,slice.content.size,'\n').trim()
+   const hasImageFile=files.some(f=>f.type.startsWith('image/'))
    const outsideImage=files.some(f=>!f.type.startsWith('image/'))
    const hasUsefulText=safeText||!!text.trim()
+   // Real raster images copied from OS/browser should always paste when images
+   // are allowed, even if the browser also adds <img src="https://..."> HTML
+   // or the image URL in text/plain alongside the image bytes.
+   const onlyUrlOrEmptyText=!text.trim()||/^https?:\/\/\S+$/i.test(text.trim())
+   if(imagesAllowed.current&&hasImageFile&&!outsideImage&&(!safeText||onlyUrlOrEmptyText)){enqueueFiles(files,ed);return true}
    const restrictedMedia=!imagesAllowed.current&&(files.length>0||clipboardContainsMedia(clipboardHtml))||unsupportedMedia&&(!files.length||hasUsefulText)||outsideImage&&hasUsefulText
 
    if(restrictedMedia){
@@ -139,6 +149,18 @@ export default function RichEditor({initial,toolbarMode='full',allowImages=true,
     // the nested handlePaste sees no files and cannot re-enter this branch.
     if(text.trim()){plainPaste.current?.(text);view.pasteText(text);return true}
     toast(imagesAllowed.current?'Only new text and images can be pasted here.':'Images are not available in this text editor.');return true
+   }
+   if(!files.length&&imagesAllowed.current&&!hasUsefulText&&clipboardHtml){
+    const match=clipboardHtml.match(/<img\b[^>]*\bsrc=(["'])(data:image\/(?:png|jpeg|webp|gif|bmp);base64,[A-Za-z0-9+/=\s]+)\1/i)
+    if(match){
+     try{
+      const uri=match[2],comma=uri.indexOf(','),mime=uri.slice(5,uri.indexOf(';')).toLowerCase()
+      const bin=atob(uri.slice(comma+1).replace(/\s+/g,'')),bytes=new Uint8Array(bin.length)
+      for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i)
+      const ext=mime.split('/')[1]||'png'
+      files.push(new File([bytes],'pasted-image.'+ext,{type:mime}))
+     }catch{/* ignore malformed data URI */}
+    }
    }
    if(!files.length){if(text)plainPaste.current?.(text);return false}
    enqueueFiles(files,ed);return true
@@ -318,6 +340,24 @@ export default function RichEditor({initial,toolbarMode='full',allowImages=true,
   void (async()=>{
    let text:string|undefined,readOS=false
    try{if(navigator.clipboard?.readText){text=await navigator.clipboard.readText();readOS=true}}catch{/* explicit tool action may require clipboard permission */}
+   if(!text&&imagesAllowed.current&&typeof navigator.clipboard?.read==='function'){
+    try{
+     const clipItems=await navigator.clipboard.read()
+     const pastedImages:File[]=[]
+     for(const item of clipItems){
+      const imgType=item.types.find(t=>/^image\/(png|jpeg|webp|gif|bmp)$/i.test(t))
+      if(!imgType)continue
+      const blob=await item.getType(imgType)
+      const ext=imgType.toLowerCase().split('/')[1]||'png'
+      pastedImages.push(new File([blob],'pasted-image.'+ext,{type:imgType.toLowerCase()}))
+     }
+     if(pastedImages.length){
+      const held=formatSelection.current,scope=ref.current?.closest('.rich-editor'),focus=document.activeElement
+      if(ed!==editor.current||ed.isDestroyed||!ed.isEditable||ed.state!==expected.state||clipboardInteraction.current!==expected.interaction||!held||held.doc!==expected.doc||!held.selection.eq(expected.selection)||ed.state.doc!==expected.doc||!ed.state.selection.eq(expected.selection)||!scope||focus&&focus!==document.body&&!scope.contains(focus)||!ed.view.dom.isConnected||ed.view.dom.closest('[hidden],[inert],fieldset[disabled]')){toast('The editor or selection changed. Paste again.');return}
+      for(const f of pastedImages)ref.current?.dispatchEvent(new CustomEvent('insert-study-file',{detail:f}));return
+     }
+    }catch{/* clipboard.read may be unavailable or denied */}
+   }
    if(readOS&&!text){toast('Clipboard is empty.');return}
    if(!readOS){
     clipboard.resetIfLibraryChanged()

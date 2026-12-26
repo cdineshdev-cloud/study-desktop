@@ -249,8 +249,8 @@ function nativeTextSelection(){
  if(!anchor||!focus)return null
  const editor=nativeEditableTarget(anchor),scope=anchor.closest<HTMLElement>('dialog[open],.window.active:not([hidden])')
  if(!scope||!scope.contains(focus)||anchor.closest('[data-private],[data-sensitive],[data-clipboard-private],[hidden],[inert]'))return null
- if(editor&&editor===nativeEditableTarget(focus)&&editor instanceof HTMLElement)return {target:editor,rect:selected.getRangeAt(0).getBoundingClientRect()}
- if(readableTextTarget(anchor)&&readableTextTarget(focus)&&readingSelection(scope))return {target:anchor,rect:selected.getRangeAt(0).getBoundingClientRect()}
+ if(editor&&editor===nativeEditableTarget(focus)&&editor instanceof HTMLElement)return {target:editor,rect:selected.getRangeAt(0).getBoundingClientRect?.()??anchor.getBoundingClientRect()}
+ if(readableTextTarget(anchor)&&readableTextTarget(focus)&&readingSelection(scope))return {target:anchor,rect:selected.getRangeAt(0).getBoundingClientRect?.()??anchor.getBoundingClientRect()}
  return null
 }
 // Mobile text actions live in existing document chrome, not over text or
@@ -306,7 +306,7 @@ export default function AppContextFallback(){
    return element&&readableTextTarget(element)?element.closest(readableTextSelector):null
   })
   let chipFrame=0
-  const scheduleChip=()=>{cancelAnimationFrame(chipFrame);chipFrame=requestAnimationFrame(()=>{chipFrame=0;setChip(old=>{const next=nativeTouch.nativeEditorSelection()&&!current.current&&!document.querySelector(textMenuSelector)?locateTextChip():null;return old?.target===next?.target&&old?.portal===next?.portal?old:next})})}
+  const scheduleChip=()=>{cancelAnimationFrame(chipFrame);chipFrame=requestAnimationFrame(()=>{chipFrame=0;setChip(old=>{const next=(nativeTouch.nativeEditorSelection()||window.matchMedia?.('(pointer:fine)').matches)&&!current.current&&!document.querySelector(textMenuSelector)?locateTextChip():null;return old?.target===next?.target&&old?.portal===next?.portal?old:next})})}
 
   let touchActivation:{id:number;control:Element;start:number;end?:number}|undefined
   let readHold:{id:number;target:HTMLElement;x:number;y:number;start:number;epoch:number}|undefined,readTimer=0,epoch=0
@@ -335,16 +335,36 @@ export default function AppContextFallback(){
    if(e.defaultPrevented||!(e.target instanceof HTMLElement||e.target instanceof SVGElement)||!ownSurface(e.target))return
    const target=e.target instanceof HTMLElement?e.target:e.target.closest<HTMLElement>('button,[role=button]')??e.target.parentElement;if(!target)return
    if(nativeTouch.nativeContext(e,target)){clearHold();clearReadHold();if(current.current)close(false);scheduleChip();return}
-   if(readableTextTarget(target)){
-    // Desktop right-click must not expose browser Inspect/file actions.
-    // Meaning/Copy belong only to a real selection covering that point.
-    // Never reuse an unrelated range or infer a word from an unselected click.
-    e.preventDefault();clearHold();clearReadHold()
-    if(!readableSelectionAtPoint(e.clientX,e.clientY))return
-    route(target,e.clientX,e.clientY,false);return
+   // Always preserve the browser's native Copy / Cut / Paste / Select All menu
+   // inside editable controls, readable text, or whenever any text is selected.
+   const activeSel=window.getSelection()
+   const hasActiveSel=!!(activeSel&&!activeSel.isCollapsed&&activeSel.toString().trim())
+   if(nativeEditableTarget(target)||readableTextTarget(target)||hasActiveSel){
+    clearHold();clearReadHold();if(current.current)close(false);return
    }
-   e.preventDefault();clearHold();if(accidentalTouchContext(e,target)||performance.now()<trailing.current||handledMenu(!!nativeEditableTarget(target)))return
-   route(target,e.clientX,e.clientY,(e as PointerEvent).pointerType==='touch')
+   clearHold();if(accidentalTouchContext(e,target)||performance.now()<trailing.current||handledMenu(false)){e.preventDefault();return}
+   const isTouch=(e as PointerEvent).pointerType==='touch'
+   if(current.current)close(false)
+   if(desktopContext(target,e.clientX,e.clientY)){e.preventDefault();return}
+   const next=selectRequest(target,e.clientX,e.clientY,isTouch)
+   if(next){e.preventDefault();show(next)}
+  }
+  // A keyboard shortcut may land on a focusable card around the selected
+  // words. Give that exact selection priority over the card's file actions.
+  const selectedKeys=(e:KeyboardEvent)=>{
+   if(e.defaultPrevented||current.current||!(e.target instanceof HTMLElement)||!ownSurface(e.target)||!(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'))return
+   if(handledMenu(true))return
+   // Inline Rename and some modal forms stop bubbling key events.
+   if(nativeEditableTarget(e.target)){
+    const rect=e.target.getBoundingClientRect(),next=selectRequest(e.target,rect.left,rect.bottom)
+    if(next&&(next.label==='Text actions'||next.label==='Editor actions')){e.preventDefault();e.stopPropagation();show(next)}
+    return
+   }
+   const selected=nativeTextSelection()
+   if(!selected||!readableTextTarget(selected.target)||!e.target.contains(selected.target))return
+   const next=selectRequest(selected.target,selected.rect.left,selected.rect.bottom)
+   if(!next)return
+   e.preventDefault();e.stopPropagation();show(next)
   }
   const keys=(e:KeyboardEvent)=>{
    if(current.current&&e.key==='Escape'&&!e.defaultPrevented){e.preventDefault();e.stopPropagation();close(true);return}
@@ -395,9 +415,9 @@ export default function AppContextFallback(){
   }
   const click=(e:MouseEvent)=>{if(e.detail!==0&&performance.now()<trailing.current){e.preventDefault();e.stopImmediatePropagation();trailing.current=0}}
   document.addEventListener('selectionchange',scheduleChip);document.addEventListener('pointerup',scheduleChip,true);document.addEventListener('scroll',scheduleChip,true);window.addEventListener('resize',scheduleChip);window.visualViewport?.addEventListener('resize',scheduleChip);window.visualViewport?.addEventListener('scroll',scheduleChip)
-  document.addEventListener('pointerdown',trackPointer,true);document.addEventListener('pointerup',trackEnd,true);document.addEventListener('pointercancel',trackEnd,true);document.addEventListener('keydown',trackKeyboard,true)
+  document.addEventListener('pointerdown',trackPointer,true);document.addEventListener('pointerup',trackEnd,true);document.addEventListener('pointercancel',trackEnd,true);document.addEventListener('keydown',trackKeyboard,true);document.addEventListener('keydown',selectedKeys,true)
   document.addEventListener('contextmenu',context);document.addEventListener('keydown',keys);document.addEventListener('pointerdown',down);document.addEventListener('pointermove',move);document.addEventListener('pointerup',up);document.addEventListener('pointercancel',cancel);document.addEventListener('scroll',clearReadHold,true);document.addEventListener('click',click,true)
-  return()=>{cancelAnimationFrame(chipFrame);document.removeEventListener('selectionchange',scheduleChip);document.removeEventListener('pointerup',scheduleChip,true);document.removeEventListener('scroll',scheduleChip,true);window.removeEventListener('resize',scheduleChip);window.visualViewport?.removeEventListener('resize',scheduleChip);window.visualViewport?.removeEventListener('scroll',scheduleChip);cancel();document.removeEventListener('pointerdown',trackPointer,true);document.removeEventListener('pointerup',trackEnd,true);document.removeEventListener('pointercancel',trackEnd,true);document.removeEventListener('keydown',trackKeyboard,true);document.removeEventListener('contextmenu',context);document.removeEventListener('keydown',keys);document.removeEventListener('pointerdown',down);document.removeEventListener('pointermove',move);document.removeEventListener('pointerup',up);document.removeEventListener('pointercancel',cancel);document.removeEventListener('scroll',clearReadHold,true);document.removeEventListener('click',click,true)}
+  return()=>{cancelAnimationFrame(chipFrame);document.removeEventListener('selectionchange',scheduleChip);document.removeEventListener('pointerup',scheduleChip,true);document.removeEventListener('scroll',scheduleChip,true);window.removeEventListener('resize',scheduleChip);window.visualViewport?.removeEventListener('resize',scheduleChip);window.visualViewport?.removeEventListener('scroll',scheduleChip);cancel();document.removeEventListener('pointerdown',trackPointer,true);document.removeEventListener('pointerup',trackEnd,true);document.removeEventListener('pointercancel',trackEnd,true);document.removeEventListener('keydown',trackKeyboard,true);document.removeEventListener('keydown',selectedKeys,true);document.removeEventListener('contextmenu',context);document.removeEventListener('keydown',keys);document.removeEventListener('pointerdown',down);document.removeEventListener('pointermove',move);document.removeEventListener('pointerup',up);document.removeEventListener('pointercancel',cancel);document.removeEventListener('scroll',clearReadHold,true);document.removeEventListener('click',click,true)}
  },[])
  useLayoutEffect(()=>{if(!request||!menu.current)return;placeFixedOverlay(menu.current,(r,b)=>({x:request.x,y:request.y+r.height>b.bottom?request.y-r.height:request.y}));menu.current.querySelector<HTMLElement>('button')?.focus({preventScroll:true})},[request])
  useEffect(()=>{if(!request)return;const outside=(e:PointerEvent)=>{if(e.target instanceof Node&&!menu.current?.contains(e.target)&&!shield.current?.contains(e.target))close(false)};const resize=()=>close(true)

@@ -35,11 +35,12 @@ function assertSettledLayout(actual,expected){
 async function assertLively(page,pill,face,activation,tag){
  await activation();await page.getByRole('region',{name:'Activity and focus timer'}).waitFor();await activation();await face.waitFor()
  await page.waitForFunction(()=>document.querySelector('.island-idle-cat')?.dataset.motion==='running')
- const start=await face.evaluate(()=>performance.now());await settledPill(page);const initial=await box(pill),layout=await fixedLayout(pill),samples=[]
+ const start=await face.evaluate(()=>performance.now());await settledPill(page)
+ const [initial,layout,clip]=await Promise.all([box(pill),fixedLayout(pill),box(face)]),samples=[]
  while(true){
   const elapsed=await face.evaluate(()=>performance.now()-0)-start;if(elapsed>=940)break
   const state=await face.evaluate(el=>{const eye=el.querySelector('.island-cat-blink-eye'),move=el.querySelector('.island-cat-pupil-motion');return{expression:el.dataset.expression,shape:eye?getComputedStyle(eye).transform:'none',glance:move?getComputedStyle(move).transform:'none',animations:el.getAnimations({subtree:true}).filter(a=>a.playState==='running').length}})
-  const png=await face.screenshot({animations:'allow'});samples.push({elapsed, ...state,png,hash:createHash('sha256').update(png).digest('hex')})
+  const png=await page.screenshot({animations:'allow',clip});samples.push({elapsed, ...state,png,hash:createHash('sha256').update(png).digest('hex')})
   await page.waitForTimeout(25)
  }
  const stable=samples.filter(s=>s.expression==='calm'),changed=stable.find(s=>s.hash!==stable[0]?.hash)
@@ -59,7 +60,7 @@ async function assertLively(page,pill,face,activation,tag){
 let browser
 try{
  browser=await chromium.launch({headless:true})
- const context=await browser.newContext({viewport:{width:1280,height:800},reducedMotion:'no-preference'})
+ const context=await browser.newContext({viewport:{width:1280,height:800},colorScheme:'light',reducedMotion:'no-preference'})
  const page=await context.newPage();page.setDefaultTimeout(30000);await page.goto(url)
  const pill=page.locator('.island-pill'),face=pill.locator('.island-idle-cat'),panel=page.getByRole('region',{name:'Activity and focus timer'})
  const key='study-desktop.island-idle-animation.v1'
@@ -67,42 +68,62 @@ try{
  assert.equal(await pill.getAttribute('aria-label'),'Dynamic Island: Focus');assert.equal(await face.getAttribute('aria-hidden'),'true')
  const initial=await box(pill),faceBounds=await box(face)
  assert.equal(initial.width,100);assert.equal(initial.height,34);assert.ok(faceBounds.width<initial.width&&faceBounds.height<initial.height)
- await face.evaluate(el=>{window.__idleCycle=[el.dataset.expression];window.__idleCycleObserver=new MutationObserver(()=>{const mood=el.dataset.expression;if(mood!==window.__idleCycle.at(-1))window.__idleCycle.push(mood)});window.__idleCycleObserver.observe(el,{attributes:true,attributeFilter:['data-expression']})})
- const seen=[],signatures=new Set()
- const expected=['calm','look-left','look-right','look-up','look-down','curious','surprised','sleepy','wink-left','wink-right','side-eye-left','side-eye-right','glare','thoughtful','shy','sad','smile','content','excited','confused','unimpressed','skeptical','worried','playful','determined','dreamy','laugh','embarrassed','serene','blink']
- assert.equal(expected.length,30);assert.equal(new Set(expected).size,30)
- for(const expression of expected){
-  await page.waitForFunction(m=>document.querySelector('.island-idle-cat')?.dataset.expression===m,expression,{timeout:15000})
-  assert.deepEqual(await box(pill),initial,'Idle expression must not shift pill geometry')
-  seen.push(expression)
-  // Distinct path/shape/eye positions, not just data-expression labels.
-  const signature=await face.evaluate(el=>el.innerHTML)
-  assert.ok(!signatures.has(signature),'Reaction must have distinct authored visible vector geometry: '+expression)
-  signatures.add(signature)
-  if(expression!=='blink')await snap(page,'idle-desktop-'+expression)
+ const expected=['calm','blink','look-left','look-right','curious-left','curious-right','perk-up','happy']
+ const reactionCount=Number(await face.getAttribute('data-reaction-count'))
+ assert.ok(reactionCount>=100,'Robot face must provide 100+ reactions, got '+reactionCount)
+ await face.evaluate(el=>{
+  window.__idleCycle=[]
+  const capture=()=>{const mood=el.dataset.expression;if(mood===window.__idleCycle.at(-1)?.mood)return
+   const rect=el.closest('button').getBoundingClientRect()
+   window.__idleCycle.push({mood,signature:el.innerHTML,geometry:{x:rect.x,y:rect.y,width:rect.width,height:rect.height}})
+  }
+  capture();window.__idleCycleObserver=new MutationObserver(capture);window.__idleCycleObserver.observe(el,{attributes:true,attributeFilter:['data-expression']})
+ })
+ if(screens){
+  // Observe the sequence independently so saving screenshots cannot hide a short blink.
+  for(const mood of expected.filter(m=>m!=='blink')){
+   await page.waitForFunction(m=>window.__idleCycle.some(r=>r.mood===m),mood,{timeout:15000})
+   if(await face.getAttribute('data-expression')===mood)await snap(page,'idle-desktop-'+mood)
+  }
  }
- assert.equal(signatures.size,30);assert.deepEqual(seen,expected)
- await page.waitForFunction(()=>document.querySelector('.island-idle-cat')?.dataset.expression==='calm')
- const actualCycle=await page.evaluate(()=>{window.__idleCycleObserver.disconnect();return window.__idleCycle});assert.deepEqual(actualCycle,[...expected,'calm'],'No duplicate or intervening reaction before complete cycle')
+ await page.waitForFunction(expected=>expected.every(m=>window.__idleCycle.some(r=>r.mood===m)),expected,{timeout:30000})
+ const sequence=await page.evaluate(()=>window.__idleCycle)
+ assert.deepEqual(sequence.slice(0,expected.length).map(r=>r.mood),expected)
+ assert.equal(new Set(sequence.slice(0,expected.length).map(r=>r.signature)).size,expected.length)
+ for(const frame of sequence.slice(0,expected.length))assert.deepEqual(frame.geometry,initial,'Idle expression must not shift pill geometry')
+ await page.evaluate(()=>window.__idleCycleObserver.disconnect())
+ console.log('IDLE_REACTION_SEQUENCE',JSON.stringify(sequence.slice(0,expected.length).map(({signature,...rest})=>rest)))
  await assertLively(page,pill,face,()=>pill.click(),'1280')
  await page.emulateMedia({reducedMotion:'reduce'})
  await page.waitForFunction(()=>document.querySelector('.island-idle-cat')?.dataset.motion==='paused')
  await page.waitForTimeout(4500);assert.equal(await face.getAttribute('data-expression'),'calm');assert.equal(await face.evaluate(e=>e.getAnimations({subtree:true}).length),0)
  // Original minimalist eyes, mouth and the two requested side hair
  // paths must retain both foreground and pupil contrast in forced colors.
- const catPaint=()=>face.evaluate(c=>{const style=e=>getComputedStyle(e),p=c.closest('button'),eye=c.querySelector('[data-cat-part="eye"]'),pupil=c.querySelector('[data-cat-part="pupil"]'),mouth=c.querySelector('[data-cat-part="mouth"]'),hair=[...c.querySelectorAll('[data-cat-part="side-hair"]')],actual=style(p),pseudo=getComputedStyle(p,'::before');return {eye:style(eye).fill,pupil:style(pupil).fill,mouth:style(mouth).stroke,leftHair:style(hair[0]).stroke,rightHair:style(hair[1]).stroke,pill:pseudo.content==='none'||pseudo.content==='normal'?actual.backgroundColor:pseudo.backgroundColor,forcedAdjust:style(c).forcedColorAdjust,artwork:c.dataset.artwork,viewBox:c.getAttribute('viewBox'),hair:hair.map(h=>({side:h.dataset.side,path:h.getAttribute('d')})),headOrNose:c.querySelector('path[d^="M8.5 14.5"],path[d^="M21.8 21.5"]')!==null}})
+ const catPaint=()=>face.evaluate(c=>{const style=e=>getComputedStyle(e),p=c.closest('button'),eye=c.querySelector('[data-cat-part="eye"]'),pupil=c.querySelector('[data-cat-part="pupil"]'),frames=[...c.querySelectorAll('[data-robot-frame]')],actual=style(p),pseudo=getComputedStyle(p,'::before');return {eye:style(eye).fill,pupil:style(pupil).fill,leftFrame:style(frames[0]).stroke,rightFrame:style(frames[1]).stroke,pill:pseudo.content==='none'||pseudo.content==='normal'?actual.backgroundColor:pseudo.backgroundColor,forcedAdjust:style(c).forcedColorAdjust,artwork:c.dataset.artwork,viewBox:c.getAttribute('viewBox'),reactionCount:Number(c.dataset.reactionCount)}})
 
  const luminance=v=>{const rgb=v.startsWith('color(srgb')?v.match(/(?:\d*\.)?\d+/g).slice(-3).map(Number):v.match(/\d+/g).slice(0,3).map(n=>Number(n)/255);return rgb.map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0)}
  const ratio=(a,b)=>{const x=luminance(a),y=luminance(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05)}
- const ordinary=await catPaint()
- assert.equal(ordinary.artwork,'minimal-face-side-hair');assert.equal(ordinary.viewBox,'0 0 68 24');assert.equal(ordinary.headOrNose,false)
- assert.deepEqual(ordinary.hair,[{side:'left',path:'M1 15.5 L6.5 17 M1 19.5 L6.5 18.5'},{side:'right',path:'M67 15.5 L61.5 17 M67 19.5 L61.5 18.5'}])
- assert.ok(Math.min(ratio(ordinary.eye,ordinary.pill),ratio(ordinary.pupil,ordinary.eye),ratio(ordinary.mouth,ordinary.pill),ratio(ordinary.leftHair,ordinary.pill),ratio(ordinary.rightHair,ordinary.pill))>=3,'Ordinary minimalist art contrast '+JSON.stringify(ordinary))
- for(const colorScheme of ['dark','light']){
-  await page.emulateMedia({forcedColors:'active',colorScheme,reducedMotion:'reduce'});await page.waitForFunction(()=>matchMedia('(forced-colors:active)').matches&&document.querySelector('.island-idle-cat')?.dataset.motion==='paused')
-  const paint=await catPaint(),ratios=[ratio(paint.eye,paint.pill),ratio(paint.pupil,paint.eye),ratio(paint.mouth,paint.pill),ratio(paint.leftHair,paint.pill),ratio(paint.rightHair,paint.pill)];assert.ok(Math.min(...ratios)>=3&&paint.forcedAdjust!=='none','Forced-color cat paint '+JSON.stringify({colorScheme,paint,ratios}));assert.equal(await face.evaluate(e=>e.getAnimations({subtree:true}).length),0);await snap(page,'idle-forced-'+colorScheme);console.log('IDLE_FORCED_COLOR '+JSON.stringify({colorScheme,paint,ratios}))
+ // Media emulation updates the browser before the app receives the change
+ // event. Wait for the System theme and paused face before comparing paints.
+ const setPalette=async(forcedColors,colorScheme)=>{
+  await page.emulateMedia({forcedColors,colorScheme,reducedMotion:'reduce'})
+  await page.waitForFunction(({forcedColors,colorScheme})=>{
+   const root=document.documentElement
+   return matchMedia('(forced-colors: '+forcedColors+')').matches&&
+    matchMedia('(prefers-color-scheme: '+colorScheme+')').matches&&
+    root.dataset.theme==='System'&&root.classList.contains('dark')===(colorScheme==='dark')&&
+    document.querySelector('.island-idle-cat')?.dataset.motion==='paused'
+  },{forcedColors,colorScheme})
  }
- await page.emulateMedia({forcedColors:'none',colorScheme:'light',reducedMotion:'reduce'});assert.deepEqual(await catPaint(),ordinary,'Normal palette must remain unchanged')
+ await setPalette('none','light')
+ const ordinary=await catPaint()
+ assert.equal(ordinary.artwork,'robot-face-v2');assert.equal(ordinary.viewBox,'0 0 68 24');assert.ok(ordinary.reactionCount>=100)
+ assert.ok(Math.min(ratio(ordinary.eye,ordinary.pill),ratio(ordinary.pupil,ordinary.eye),ratio(ordinary.leftFrame,ordinary.pill),ratio(ordinary.rightFrame,ordinary.pill))>=3,'Ordinary robot art contrast '+JSON.stringify(ordinary))
+ for(const colorScheme of ['dark','light']){
+  await setPalette('active',colorScheme)
+  const paint=await catPaint(),ratios=[ratio(paint.eye,paint.pill),ratio(paint.pupil,paint.eye),ratio(paint.leftFrame,paint.pill),ratio(paint.rightFrame,paint.pill)];assert.ok(Math.min(...ratios)>=3&&paint.forcedAdjust!=='none','Forced-color robot paint '+JSON.stringify({colorScheme,paint,ratios}));assert.equal(await face.evaluate(e=>e.getAnimations({subtree:true}).length),0);await snap(page,'idle-forced-'+colorScheme);console.log('IDLE_FORCED_COLOR '+JSON.stringify({colorScheme,paint,ratios}))
+ }
+ await setPalette('none','light');assert.deepEqual(await catPaint(),ordinary,'Normal palette must remain unchanged')
  await page.emulateMedia({reducedMotion:'no-preference'})
  // Headless pages may never actually background; explicitly simulate only
  // the browser visibility signal, not application mood/timer state.
@@ -141,7 +162,7 @@ try{
  await btn(display,'Apply').click();await display.waitFor({state:'hidden'});await closeSettingsWindow(page)
  await page.waitForFunction(()=>document.querySelector('.island-idle-cat')?.dataset.motion==='paused')
  await page.waitForTimeout(4500);assert.equal(await face.getAttribute('data-expression'),'calm');assert.equal(await face.evaluate(e=>e.getAnimations({subtree:true}).length),0)
- console.log('IDLE_DESKTOP '+JSON.stringify({seen,distinctGeometry:signatures.size,cycleReturnsToCalm:true,initial,faceBounds,persisted:true,osReduce:true,appReduce:true,simulatedHiddenVisibility:true,actualTimerWithAnimationOff:true}))
+ console.log('IDLE_DESKTOP '+JSON.stringify({seen:sequence.slice(0,expected.length).map(r=>r.mood),distinctGeometry:new Set(sequence.slice(0,expected.length).map(r=>r.signature)).size,reactionCount,initial,faceBounds,persisted:true,osReduce:true,appReduce:true,simulatedHiddenVisibility:true,actualTimerWithAnimationOff:true}))
  await context.close()
  for(const width of [320,390]){
   const mobile=await browser.newContext({viewport:{width,height:844},hasTouch:true,isMobile:true,reducedMotion:'no-preference'})

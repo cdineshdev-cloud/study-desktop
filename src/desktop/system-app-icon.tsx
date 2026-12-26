@@ -1,6 +1,6 @@
 import {useId} from 'react'
 
-export type SystemAppKind='Settings'|'Trash'|'Shortcuts'|'Flowchart Documentation'|'Favourites'|'Pod'
+export type SystemAppKind='Settings'|'Trash'|'Shortcuts'|'Flowchart Documentation'|'Favourites'|'Pod'|'Browser'
 
 /** Original dimensional vector artwork, shared by desktop and Dock. */
 export default function SystemAppIcon({kind}:{kind:SystemAppKind}){

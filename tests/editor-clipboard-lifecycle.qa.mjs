@@ -77,7 +77,7 @@ try{
  await test('mounted context field delayed paste '+eventName,async()=>{
   field.value='Alpha Beta Gamma';field.focus();field.setSelectionRange(0,5)
   let release;Object.defineProperty(navigator,'clipboard',{configurable:true,value:{readText:()=>new Promise(r=>release=r)}})
-  field.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:30,clientY:30}))
+  const native=new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:30,clientY:30});field.dispatchEvent(native);assert.equal(native.defaultPrevented,false);field.dispatchEvent(new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true}))
   const b=await until(()=>[...document.querySelectorAll('[role=menuitem]')].find(x=>x.textContent==='Paste'));b.click();await until(()=>release)
   await sleep(100)
   assert.equal(document.activeElement,field);assert.equal(field.selectionStart,0);assert.equal(field.selectionEnd,5)

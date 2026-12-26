@@ -1,7 +1,9 @@
-import React,{useState} from 'react'
-import {Grid2X2,MoveHorizontal,PanelsTopLeft,Accessibility,Rotate3D,CloudDownload,ChevronRight} from 'lucide-react'
+import React,{useEffect,useState} from 'react'
+import {Grid2X2,MoveHorizontal,PanelsTopLeft,Accessibility,Rotate3D,CloudDownload,ChevronRight,Volume2} from 'lucide-react'
 import {prefs} from '../storage/store'
 import {flashcardMotionOverride} from '../shared/flashcard-motion-preference'
+import {listSpeechVoiceSummary,pronunciationOnlineAllowed} from '../shared/pronunciation-preference'
+import {pronounceLocal} from '../shared/concept-assist'
 import OfflinePreparationStatus,{useOfflinePreparation} from '../pwa/offline-status'
 
 type RangeSettings={name:'size'|'gap'|'opacity';label:string;min:number;max:number;value:number;unit:'px'|'%';onChange:(value:number)=>void;icon:React.ReactNode;low:string;high:string}
@@ -20,10 +22,20 @@ function DisplayRange({name,label,min,max,value,unit,onChange,icon,low,high}:Ran
  * Offline UI reads the verified PWA state; it never downloads or restarts
  * automatically and does not alter the app's backup/storage contract. */
 export default function DisplayOfflinePanel({onSoftwareUpdate}:{onSoftwareUpdate:()=>void}){
- const [size,setSize]=useState(prefs.size),[gap,setGap]=useState(prefs.gap),[opacity,setOpacity]=useState(prefs.opacity),[reduce,setReduce]=useState(prefs.reduce),[rotate,setRotate]=useState(flashcardMotionOverride)
+ const [size,setSize]=useState(prefs.size),[gap,setGap]=useState(prefs.gap),[opacity,setOpacity]=useState(prefs.opacity),[reduce,setReduce]=useState(prefs.reduce),[rotate,setRotate]=useState(flashcardMotionOverride),[onlineVoices,setOnlineVoices]=useState(pronunciationOnlineAllowed)
+ const [voices,setVoices]=useState(listSpeechVoiceSummary)
+ useEffect(()=>{
+  const refresh=()=>setVoices(listSpeechVoiceSummary())
+  refresh()
+  const synth=(()=>{try{return window.speechSynthesis}catch{return undefined}})()
+  if(!synth||typeof synth.addEventListener!=='function')return
+  synth.addEventListener('voiceschanged',refresh)
+  return()=>synth.removeEventListener('voiceschanged',refresh)
+ },[])
  const state=useOfflinePreparation()
- const changed=size!==prefs.size||gap!==prefs.gap||opacity!==prefs.opacity||reduce!==prefs.reduce||rotate!==flashcardMotionOverride()
+ const changed=size!==prefs.size||gap!==prefs.gap||opacity!==prefs.opacity||reduce!==prefs.reduce||rotate!==flashcardMotionOverride()||onlineVoices!==pronunciationOnlineAllowed()
  const status={ready:'Ready offline',preparing:'Preparing','update-waiting':'Update ready','not-ready':'Not verified',unsupported:'Unavailable'}[state]
+ const isLinux=typeof navigator!=='undefined'&&/linux/i.test(navigator.userAgent||'')&&!/android/i.test(navigator.userAgent||'')
  return <div className="display-offline-settings">
   <section aria-labelledby="display-desktop-heading" className="display-setting-section">
    <h3 id="display-desktop-heading">Desktop</h3>
@@ -47,6 +59,25 @@ export default function DisplayOfflinePanel({onSoftwareUpdate}:{onSoftwareUpdate
      <input type="checkbox" name="flashcardMotion" aria-label="Always rotate flashcards" checked={rotate} onChange={e=>setRotate(e.target.checked)} aria-describedby="flashcard-motion-local"/>
     </label>
     <small id="flashcard-motion-local" className="display-update-help muted">This device only. Reduce motion always takes priority.</small>
+   </div>
+  </section>
+  <section aria-labelledby="display-pronunciation-heading" className="display-setting-section">
+   <h3 id="display-pronunciation-heading">Pronunciation</h3>
+   <div className="display-setting-card">
+    <label className="display-setting-row display-reduce-row">
+     <span aria-hidden="true" className="display-setting-icon"><Volume2/></span>
+     <span className="display-motion-copy"><strong>Allow online browser voices</strong><small>Use browser online voices when no offline English or Tamil voice is installed on this device.</small></span>
+     <input type="checkbox" name="onlineVoices" aria-label="Allow online browser voices" checked={onlineVoices} onChange={e=>setOnlineVoices(e.target.checked)} aria-describedby="pronunciation-voice-status"/>
+    </label>
+    <div className="display-setting-row" style={{justifyContent:'space-between',alignItems:'center',gap:'10px',flexWrap:'wrap'}}>
+     <small id="pronunciation-voice-status" className="display-update-help muted" style={{margin:0}}>
+      {!voices.supported?'Speech synthesis is unavailable in this browser.':
+       voices.total===0?'No system voices detected in this browser yet.':
+       `Detected voices — English: ${voices.localEnglish} offline, ${voices.onlineEnglish} online · Tamil: ${voices.localTamil} offline, ${voices.onlineTamil} online.`}
+     </small>
+     <button type="button" className="btn" onClick={e=>pronounceLocal('Hello',e.currentTarget,{allowOnline:onlineVoices})}>Test voice</button>
+    </div>
+    {voices.supported&&voices.localEnglish===0&&<small className="display-update-help muted">{isLinux?'Linux offline voices: install speech-dispatcher and espeak-ng, then restart your browser.':'To pronounce offline, install an English or Tamil voice in your device Text-to-Speech settings.'}</small>}
    </div>
   </section>
   <section aria-labelledby="display-offline-heading" className="display-setting-section">

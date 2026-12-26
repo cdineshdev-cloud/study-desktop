@@ -88,8 +88,8 @@ try{
  await open('Study — Folder');await open('Selected Notes.notes — Notes File',active());await click('Open note Selection QA',active())
  const choose=async()=>{
   const text=await until(()=>document.querySelector('.notes-reading .rich p')?.firstChild,'source text');const range=document.createRange();range.setStart(text,0);range.setEnd(text,10);window.getSelection().removeAllRanges();window.getSelection().addRange(range)
-  text.parentElement.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:100,clientY:130}))
-  const action=await until(()=>document.querySelector('.selection-terms-action'),'Add to Terms');action.click()
+  const native=new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:100,clientY:130});text.parentElement.dispatchEvent(native);assert.equal(native.defaultPrevented,false);text.parentElement.dispatchEvent(new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true}))
+  const action=await until(()=>[...document.querySelectorAll('.app-context-menu [role=menuitem]')].find(item=>item.textContent.trim()==='Add to Terms'),'Add to Terms');action.click()
   const d=await until(()=>dialog()?.getAttribute('aria-label')==='Add to Terms'&&dialog(),'destination')
   const sel=d.querySelector('select[name=destination]');sel.value=terms.id;sel.dispatchEvent(new Event('change',{bubbles:true}));await submit('Continue')
   const form=await until(()=>document.querySelector('dialog.term-editor-dialog[open]'),'Term form')
