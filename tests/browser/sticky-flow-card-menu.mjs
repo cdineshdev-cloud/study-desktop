@@ -33,6 +33,16 @@ async function openCardMenu(page,card,touch){
  }else{const before=await page.evaluate(()=>window.__cardContextEvents.length);if(padding)await page.mouse.click(padding.x,padding.y,{button:'right'});else await card.click({button:'right',position:{x:15,y:15}});await menu(page).waitFor({state:'visible'});await page.waitForFunction(before=>window.__cardContextEvents.slice(before).some(x=>x.trusted&&x.prevented),before)}
  return menu(page)
 }
+// Right-click stays native. The explicit keyboard shortcut opens Study actions.
+async function nativeTextContext(page,click,tag){
+ const before=await page.evaluate(()=>window.__cardContextEvents.length)
+ await click()
+ await page.waitForFunction(n=>window.__cardContextEvents.length>n,before)
+ const event=await page.evaluate(n=>window.__cardContextEvents[n],before)
+ assert.deepEqual(event,{trusted:true,prevented:false,target:tag})
+ assert.equal(await menu(page).count(),0)
+ assert.equal(await page.locator('.app-context-menu[role=menu]').count(),0)
+}
 async function choose(page,name,touch){await tapOrClick(menu(page).getByRole('menuitem',{name,exact:true}),touch);await menu(page).waitFor({state:'detached'})}
 async function database(page){
  return page.evaluate(async()=>{const pointer=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null');const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(pointer?.active.name||'study-desktop');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onupgradeneeded=()=>{r.transaction.abort();reject(Error('Unexpected database creation'))}})
@@ -131,7 +141,30 @@ try{
   // Flowchart: whole saved card menu with separate preview toggle, source,
   // visual export, exact copy and reversible Trash.
   win=await open('Flow QA.flowchart — Flowchart File','flows');card=win.locator('.collection-flow-card').filter({has:page.getByRole('heading',{name:'Alpha flow',exact:true})})
-  if(!touch){const heading=card.getByRole('heading',{name:'Alpha flow',exact:true}),before=await page.evaluate(()=>window.__cardContextEvents.length);const oldHandle=card.locator('button[aria-label^="Edit "],button[aria-label^="Open "]').first(),oldTarget=await oldHandle.count()?oldHandle:card;console.log('OLD_FLOW_CONTEXT_HIT '+JSON.stringify(await oldTarget.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.left+15,r.top+15);return{label:el.getAttribute('aria-label'),hit:hit?.outerHTML.slice(0,180),userSelect:hit&&getComputedStyle(hit).userSelect}})));assert.equal(await heading.evaluate(el=>getComputedStyle(el).userSelect),'text');await heading.click({button:'right'});await page.waitForFunction(n=>window.__cardContextEvents.length>n,before);const native=await page.evaluate(()=>window.__cardContextEvents.at(-1));assert.ok(native.trusted&&native.prevented,'Unselected heading must suppress browser default options without opening a card/text menu');assert.equal(await menu(page).count(),0);assert.equal(await page.locator('.app-context-menu[role=menu]').count(),0);const wordPoint=await heading.evaluate(el=>{const node=el.firstChild,range=document.createRange();range.setStart(node,0);range.setEnd(node,5);const r=range.getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}});await page.mouse.dblclick(wordPoint.x,wordPoint.y);assert.equal(await page.evaluate(()=>window.getSelection()?.toString()),'Alpha');const selectedBefore=await page.evaluate(()=>window.__cardContextEvents.length);await page.mouse.click(wordPoint.x,wordPoint.y,{button:'right'});const selectedMenu=page.locator('.app-context-menu[role=menu]');await selectedMenu.waitFor({state:'visible'});assert.deepEqual(await selectedMenu.getByRole('menuitem').allTextContents(),['Copy','Meaning / Dictionary']);assert.equal(await menu(page).count(),0);await page.waitForFunction(n=>window.__cardContextEvents.slice(n).some(e=>e.trusted&&e.prevented),selectedBefore);await page.keyboard.press('Escape');await selectedMenu.waitFor({state:'hidden'});assert.equal(await page.evaluate(()=>window.getSelection()?.toString()),'Alpha');console.log('FLOW_READ_TEXT_CONTEXT_PASS')}
+  if(!touch){
+   const heading=card.getByRole('heading',{name:'Alpha flow',exact:true})
+   assert.equal(await heading.evaluate(el=>getComputedStyle(el).userSelect),'text')
+   await nativeTextContext(page,()=>heading.click({button:'right'}),'H3')
+   const wordPoint=await heading.evaluate(el=>{
+    const node=el.firstChild,range=document.createRange()
+    range.setStart(node,0);range.setEnd(node,5)
+    const r=range.getBoundingClientRect()
+    return{x:r.left+r.width/2,y:r.top+r.height/2}
+   })
+   await page.mouse.dblclick(wordPoint.x,wordPoint.y)
+   const selection=()=>page.evaluate(()=>window.getSelection()?.toString())
+   assert.equal(await selection(),'Alpha')
+   await nativeTextContext(page,()=>page.mouse.click(wordPoint.x,wordPoint.y,{button:'right'}),'H3')
+   assert.equal(await selection(),'Alpha')
+   await page.keyboard.press('Shift+F10')
+   const selectedMenu=page.locator('.app-context-menu[role=menu]')
+   await selectedMenu.waitFor({state:'visible'})
+   assert.deepEqual(await selectedMenu.getByRole('menuitem').allTextContents(),['Copy','Meaning / Dictionary'])
+   assert.equal(await menu(page).count(),0)
+   await page.keyboard.press('Escape');await selectedMenu.waitFor({state:'hidden'})
+   assert.equal(await selection(),'Alpha')
+   console.log('FLOW_READ_TEXT_CONTEXT_PASS')
+  }
   await openCardMenu(page,card,touch);assert.ok(await menu(page).getByRole('menuitem',{name:'Open details',exact:true}).isVisible())
   assert.ok(await menu(page).getByRole('menuitem',{name:'Copy Mermaid code',exact:true}).isVisible());assert.ok(await menu(page).getByRole('menuitem',{name:/^(Hide preview|Preview)$/}).isVisible())
   const preview=menu(page).getByRole('menuitem',{name:/^(Hide preview|Preview)$/}),previewName=await preview.innerText();await choose(page,previewName,touch)
@@ -141,7 +174,7 @@ try{
   data=await waitForDatabase(page,d=>d.entries.some(r=>r.name==='Alpha flow copy'));const flowCopy=data.entries.find(r=>r.name==='Alpha flow copy');assert.equal(flowCopy.answer,source);assert.equal(flowCopy.parentId,'flows');assert.deepEqual(data.entries.find(r=>r.id===flow.id),flow)
   copyCard=win.locator('.collection-flow-card').filter({has:page.getByRole('heading',{name:'Alpha flow copy',exact:true})});await openCardMenu(page,copyCard,touch);await choose(page,'Delete',touch);remove=page.getByRole('dialog',{name:'Move flowchart to Trash?',exact:true});await tapOrClick(btn(remove,'Move to Trash'),touch);await remove.waitFor({state:'hidden'});data=await waitForDatabase(page,d=>d.entries.find(r=>r.id===flowCopy.id)?.trash)
   assert.deepEqual(data.entries.find(r=>r.id===flow.id),flow)
-  await openCardMenu(page,card,touch);await choose(page,'Open details',touch);await btn(win,'Edit flowchart').waitFor();await tapOrClick(btn(win,'Edit flowchart'),touch);const editor=win.getByRole('textbox',{name:'Flowchart code'});await editor.waitFor();await editor.fill(source);await editor.click({button:'right'});assert.equal(await menu(page).count(),0,'Editor normal context must not become card actions');const textMenu=page.locator('.app-context-menu[role=menu]');await textMenu.waitFor({state:'visible'});assert.equal(await textMenu.getByRole('menuitem',{name:'Select All',exact:false}).count(),1,'Editor must have its own text actions');await page.waitForFunction(()=>window.__cardContextEvents.some(x=>x.target==='TEXTAREA'&&x.trusted&&x.prevented));await page.keyboard.press('Escape');await textMenu.waitFor({state:'hidden'})
+  await openCardMenu(page,card,touch);await choose(page,'Open details',touch);await btn(win,'Edit flowchart').waitFor();await tapOrClick(btn(win,'Edit flowchart'),touch);const editor=win.getByRole('textbox',{name:'Flowchart code'});await editor.waitFor();await editor.fill(source);await nativeTextContext(page,()=>editor.click({button:'right'}),'TEXTAREA');await editor.press('Shift+F10');const textMenu=page.locator('.app-context-menu[role=menu]');await textMenu.waitFor({state:'visible'});assert.equal(await textMenu.getByRole('menuitem',{name:'Select All',exact:false}).count(),1,'Editor must have its own text actions');assert.equal(await menu(page).count(),0);await page.keyboard.press('Escape');await textMenu.waitFor({state:'hidden'})
   await tapOrClick(btn(win,'Cancel flowchart edit'),touch);await btn(win,'All flowcharts').waitFor();await close(win)
   assert.deepEqual(errors,[]);console.log('STICKY_FLOW_CARD_MENU_PASS '+JSON.stringify({width,touch,selectedOnlyPdfPng:true,exactCopyAssetsLinks:true,cancelAndConfirmedTrash:true,existingEditorContext:true}))
   await context.close();context=null

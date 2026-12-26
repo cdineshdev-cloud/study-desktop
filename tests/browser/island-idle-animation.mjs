@@ -60,7 +60,7 @@ async function assertLively(page,pill,face,activation,tag){
 let browser
 try{
  browser=await chromium.launch({headless:true})
- const context=await browser.newContext({viewport:{width:1280,height:800},reducedMotion:'no-preference'})
+ const context=await browser.newContext({viewport:{width:1280,height:800},colorScheme:'light',reducedMotion:'no-preference'})
  const page=await context.newPage();page.setDefaultTimeout(30000);await page.goto(url)
  const pill=page.locator('.island-pill'),face=pill.locator('.island-idle-cat'),panel=page.getByRole('region',{name:'Activity and focus timer'})
  const key='study-desktop.island-idle-animation.v1'
@@ -103,14 +103,27 @@ try{
 
  const luminance=v=>{const rgb=v.startsWith('color(srgb')?v.match(/(?:\d*\.)?\d+/g).slice(-3).map(Number):v.match(/\d+/g).slice(0,3).map(n=>Number(n)/255);return rgb.map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0)}
  const ratio=(a,b)=>{const x=luminance(a),y=luminance(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05)}
+ // Media emulation updates the browser before the app receives the change
+ // event. Wait for the System theme and paused face before comparing paints.
+ const setPalette=async(forcedColors,colorScheme)=>{
+  await page.emulateMedia({forcedColors,colorScheme,reducedMotion:'reduce'})
+  await page.waitForFunction(({forcedColors,colorScheme})=>{
+   const root=document.documentElement
+   return matchMedia('(forced-colors: '+forcedColors+')').matches&&
+    matchMedia('(prefers-color-scheme: '+colorScheme+')').matches&&
+    root.dataset.theme==='System'&&root.classList.contains('dark')===(colorScheme==='dark')&&
+    document.querySelector('.island-idle-cat')?.dataset.motion==='paused'
+  },{forcedColors,colorScheme})
+ }
+ await setPalette('none','light')
  const ordinary=await catPaint()
  assert.equal(ordinary.artwork,'robot-face-v2');assert.equal(ordinary.viewBox,'0 0 68 24');assert.ok(ordinary.reactionCount>=100)
  assert.ok(Math.min(ratio(ordinary.eye,ordinary.pill),ratio(ordinary.pupil,ordinary.eye),ratio(ordinary.leftFrame,ordinary.pill),ratio(ordinary.rightFrame,ordinary.pill))>=3,'Ordinary robot art contrast '+JSON.stringify(ordinary))
  for(const colorScheme of ['dark','light']){
-  await page.emulateMedia({forcedColors:'active',colorScheme,reducedMotion:'reduce'});await page.waitForFunction(()=>matchMedia('(forced-colors:active)').matches&&document.querySelector('.island-idle-cat')?.dataset.motion==='paused')
+  await setPalette('active',colorScheme)
   const paint=await catPaint(),ratios=[ratio(paint.eye,paint.pill),ratio(paint.pupil,paint.eye),ratio(paint.leftFrame,paint.pill),ratio(paint.rightFrame,paint.pill)];assert.ok(Math.min(...ratios)>=3&&paint.forcedAdjust!=='none','Forced-color robot paint '+JSON.stringify({colorScheme,paint,ratios}));assert.equal(await face.evaluate(e=>e.getAnimations({subtree:true}).length),0);await snap(page,'idle-forced-'+colorScheme);console.log('IDLE_FORCED_COLOR '+JSON.stringify({colorScheme,paint,ratios}))
  }
- await page.emulateMedia({forcedColors:'none',colorScheme:'light',reducedMotion:'reduce'});assert.deepEqual(await catPaint(),ordinary,'Normal palette must remain unchanged')
+ await setPalette('none','light');assert.deepEqual(await catPaint(),ordinary,'Normal palette must remain unchanged')
  await page.emulateMedia({reducedMotion:'no-preference'})
  // Headless pages may never actually background; explicitly simulate only
  // the browser visibility signal, not application mood/timer state.
