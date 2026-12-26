@@ -9,6 +9,7 @@ import SystemSettings from '../desktop/system-settings'
 import {openWorkspaceHtmlExport} from '../shared/html-export-action'
 import DisplayOfflinePanel from '../desktop/display-offline-panel'
 import {setFlashcardMotionOverride,syncFlashcardMotionPreference} from '../shared/flashcard-motion-preference'
+import {setPronunciationOnlineAllowed} from '../shared/pronunciation-preference'
 import SystemInfo from '../desktop/system-info'
 import SystemAppIcon from '../desktop/system-app-icon'
 import {isInlineStickyDraftOwner} from '../features/sticky/sticky'
@@ -34,6 +35,7 @@ import {openRestartPrompt} from '../pwa/restart-review'
 import {fitPosition,transformPosition,displayPosition,fitSplitBoundary,splitBoundaryBounds,snapTarget,snappedPosition,floatingPosition,resizeEdges,type ResizeEdge,type SnapTarget} from '../desktop/window-geometry'
 import {DockWindowButton,DockDesktopButton,DockContextMenu,type DockMenuRequest,type DockAction} from '../desktop/dock-menu'
 const PodWindow=lazy(()=>import('../desktop/pod-window'))
+const GuestBrowserWindow=lazy(()=>import('../desktop/guest-browser-window'))
 const NotesCollection=lazy(()=>import('../features/notes/notes-collection'))
 const StandaloneNoteWindow=lazy(()=>import('../features/notes/notes-collection').then(m=>({default:m.StandaloneNoteWindow})))
 const ConceptsCollection=lazy(()=>import('../features/concepts/concepts-collection'))
@@ -47,7 +49,7 @@ const mobile=()=>matchMedia('(max-width:650px), (max-height:480px) and (pointer:
 // snapped rectangles remain relative to the usable window workspace, and
 // the saved geometry is never mutated merely by entering/leaving fullscreen.
 function windowViewport(){const top=!mobile()&&document.fullscreenElement===document.documentElement?currentSafeInsets().top:0;return {width:innerWidth,height:Math.max(1,innerHeight-top),top}}
-type SystemWindow="Settings"|"Trash"|"Shortcuts"|"Flowchart Documentation"|"Favourites"|"Pod"
+type SystemWindow="Settings"|"Trash"|"Shortcuts"|"Flowchart Documentation"|"Favourites"|"Pod"|"Browser"
 const systemSlug=(system:SystemWindow)=>system.toLowerCase().replaceAll(' ','-')
 type FlowDocumentationOrigin={ownerId:string,childId?:string,mode:'collection'|'editor',token:string}
 type FlowDocumentationRoute={detail:FlowDocumentationOrigin,windowKey:string}
@@ -115,11 +117,11 @@ function historyIndex(ids:string[]){for(let i=ids.length-1;i>=0;i--)if(available
 function historyTarget(ids:string[]){const index=historyIndex(ids);return index<0?undefined:ids[index]}
 const WALLPAPER_PRESETS={Lake:'url("lake.svg")',Midnight:'linear-gradient(145deg,#111a38,#30365d 50%,#151825)',Ocean:'linear-gradient(155deg,#0b3460,#237aab 60%,#40c7bf)','Blue Glass':'url("blue-glass.svg")','Flower Meadow':'url("flower-meadow.svg")',Sand:'linear-gradient(155deg,#9a7862,#b8997e 45%,#d5c1a0)',Paper:'linear-gradient(155deg,#bcc2ca,#e9edf2)'} as const
 let wallpaperUrl='',wallpaperAssetId='',wallpaperGeneration=0,wallpaperUploadInProgress=false
-let committedChromeTheme:ChromeTheme|undefined
-const refreshSystemChrome=()=>applyThemeChrome(committedChromeTheme??readThemePaintHint())
+let committedChromeTheme:ChromeTheme|undefined,podChromeActive=false
+const refreshSystemChrome=()=>applyThemeChrome(committedChromeTheme??readThemePaintHint(),false,podChromeActive)
 function appearance(){
  const root=document.documentElement
- committedChromeTheme=applyThemeChrome(prefs.theme,true);root.classList.toggle('reduce-motion',prefs.reduce);syncFlashcardMotionPreference()
+ committedChromeTheme=applyThemeChrome(prefs.theme,true,podChromeActive);root.classList.toggle('reduce-motion',prefs.reduce);syncFlashcardMotionPreference()
  root.style.setProperty('--icon-size',prefs.size+'px');root.style.setProperty('--grid-gap',prefs.gap+'px');root.style.setProperty('--window-opacity',String(prefs.opacity/100))
  const custom=prefs.wall==='Custom'?prefs.custom:'',generation=++wallpaperGeneration
  // Theme/spacing changes and resize do not manufacture another URL for the
@@ -233,7 +235,7 @@ function wallpapers(){
 function softwareUpdate(){modal('Software Update',close=><OfflinePreparationStatus softwareUpdate onRestart={()=>{close();setTimeout(openRestartPrompt,0)}}/>,undefined,undefined,false,'software-update-dialog')}
 function preferences(){
  if(!settingsAvailable())return
- modal('Display & Offline',close=><DisplayOfflinePanel onSoftwareUpdate={()=>{close();setTimeout(softwareUpdate,0)}}/>,'Apply',async f=>{await applySettings({size:Number(f.get('size')),gap:Number(f.get('gap')),opacity:Number(f.get('opacity')),reduce:f.has('reduce')});if(!setFlashcardMotionOverride(f.has('flashcardMotion')))toast('Flashcard rotation applies for this session; your browser blocked saving the setting.')},false,'wallpaper-dialog display-offline-dialog')
+ modal('Display & Offline',close=><DisplayOfflinePanel onSoftwareUpdate={()=>{close();setTimeout(softwareUpdate,0)}}/>,'Apply',async f=>{await applySettings({size:Number(f.get('size')),gap:Number(f.get('gap')),opacity:Number(f.get('opacity')),reduce:f.has('reduce')});if(!setFlashcardMotionOverride(f.has('flashcardMotion')))toast('Flashcard rotation applies for this session; your browser blocked saving the setting.');if(!setPronunciationOnlineAllowed(f.has('onlineVoices')))toast('Voice setting applies for this session; your browser blocked saving the setting.')},false,'wallpaper-dialog display-offline-dialog')
 }
 
 function RecoveryStartup({onOpen}:{onOpen:(id:string)=>void}){
@@ -794,7 +796,8 @@ function App(){
   void flushAll().catch(()=>{});setDockOpen(false)
   setWins(a=>{const existing=a.find(w=>w.system===system);return existing?a.map(w=>w.key===existing.key?{...w,min:false,z:++serial}:w):[...a,{key:crypto.randomUUID(),id:'',system,back:[],forward:[],min:false,z:++serial,p:systemPositions.current.get(system)??initialPos('system-'+system,undefined,system)}]})
  },[])
- const settings=useCallback(()=>openSystem('Settings'),[openSystem]),trash=useCallback(()=>openSystem('Trash'),[openSystem]),favourites=useCallback(()=>openSystem('Favourites'),[openSystem]),pod=useCallback(()=>openSystem('Pod'),[openSystem]),shortcuts=useCallback(()=>openSystem('Shortcuts'),[openSystem]),flowDocumentation=useCallback(()=>{setFlowOrigin(null);openSystem('Flowchart Documentation')},[openSystem])
+ const settings=useCallback(()=>openSystem('Settings'),[openSystem]),trash=useCallback(()=>openSystem('Trash'),[openSystem]),favourites=useCallback(()=>openSystem('Favourites'),[openSystem]),pod=useCallback(()=>openSystem('Pod'),[openSystem]),browser=useCallback(()=>openSystem('Browser'),[openSystem]),shortcuts=useCallback(()=>openSystem('Shortcuts'),[openSystem]),flowDocumentation=useCallback(()=>{setFlowOrigin(null);openSystem('Flowchart Documentation')},[openSystem])
+ useEffect(()=>{const openPod=()=>pod(),openBrowser=()=>browser();window.addEventListener('study-open-pod',openPod);window.addEventListener('study-open-browser',openBrowser);return()=>{window.removeEventListener('study-open-pod',openPod);window.removeEventListener('study-open-browser',openBrowser)}},[pod,browser])
  useEffect(()=>{
   const launch=(event:Event)=>{
    const origin=(event as CustomEvent<FlowDocumentationOrigin>).detail
@@ -881,6 +884,8 @@ function App(){
   ...wins.filter(w=>w.key!==menuWin.key&&get(w.id)?.type===menuEntry?.type&&!!get(w.id)).map(w=>({label:'Show '+displayPath(w.id),icon:<FileText/>,run:()=>{raise(w.key);focusActiveWindow()}})),
   {label:'Close window',icon:<X/>,run:()=>close(menuWin.key)}
  ]:[]
+ const podSurfaceActive=top?.system==='Pod'
+ useEffect(()=>{podChromeActive=podSurfaceActive;refreshSystemChrome();return()=>{if(podChromeActive){podChromeActive=false;refreshSystemChrome()}}},[podSurfaceActive])
  useEffect(()=>{if(dockMenu&&(!dockShown||!menuWin))setDockMenu(null)},[dockMenu,dockShown,menuWin])
  useEffect(()=>{if(!dockOpen)return;const pointer=(e:PointerEvent)=>{if(!(e.target instanceof Element)||!e.target.closest('#dock-shell,.dock-context-menu'))setDockOpen(false)};const escape=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!dockMenu&&!document.querySelector('dialog[open]')){setDockOpen(false);requestAnimationFrame(()=>document.querySelector<HTMLElement>('#dock-trigger')?.focus({preventScroll:true}));e.preventDefault()}};window.addEventListener('pointerdown',pointer);window.addEventListener('keydown',escape);return()=>{window.removeEventListener('pointerdown',pointer);window.removeEventListener('keydown',escape)}},[dockOpen,phone,dockMenu])
  if(error)return <div className="startup"><h1>Study Desktop</h1><p>{error}</p><B label="Retry" cls="primary" on={()=>location.reload()}>Retry</B><p>No local database was cleared during this startup failure.</p><LazyOutletBoundary label="Retained library recovery"><Suspense fallback={<p role="status">Opening recovery options…</p>}><StartupLibraryRecovery startup/></Suspense></LazyOutletBoundary></div>
@@ -896,7 +901,7 @@ function App(){
  <strong className="truncate">{w.system??(x?displayFileName(x):'Desktop')}</strong><B cls="phone phone-minimize" label="Minimize window" on={showDesktop}><Minus/></B><B cls="phone" label="Close window" on={()=>close(w.key)}><X/></B></header>
  <div className="panel">
  {tabs.length>1&&tabKey&&<FinderTabs tabs={tabs} active={tabKey} onSwitch={(key,keyboard)=>switchFolderTab(w.key,key,keyboard)} onClose={key=>closeFolderTab(w.key,key)}/>}
- {w.system==='Settings'?<SystemSettings onThemes={themes} onWallpapers={wallpapers} onBackup={backups} onDisplay={preferences} onInfo={()=>modal('Info',<SystemInfo/>)} onShortcuts={shortcuts} onSoftwareUpdate={softwareUpdate} onExportHtml={openWorkspaceHtmlExport}/>:w.system==='Trash'?<TrashWindow/>:w.system==='Favourites'?<FavouritesWindow onOpen={open}/>:w.system==='Pod'?<LazyOutletBoundary label="Pod"><Suspense fallback={<p role="status">Opening Pod…</p>}><PodWindow active={active}/></Suspense></LazyOutletBoundary>:w.system==='Shortcuts'?<div className="system-shortcuts-window"><ShortcutsContent/></div>:w.system==='Flowchart Documentation'?<LazyOutletBoundary label="Flowchart Documentation"><Suspense fallback={<p role="status">Opening documentation…</p>}><FlowchartDocumentation active={active} onUseExample={flowSource?useFlowExample:undefined}/></Suspense></LazyOutletBoundary>:<WindowContent key={w.id} id={w.id} standaloneNote={w.standaloneNote} noteEditRequest={w.noteEditRequest} onOpenNoteWindow={openNoteWindow} onEditNote={editNoteInCollection} childId={w.childId} termPrefill={w.termPrefill} windowKey={w.key} flowActive={x?.type==='flowchart'&&active} collectionActive={isCollection(x?.type)&&active} back={back} forward={forward} onOpen={open} onOpenFolderTab={openFolderTab} folderTabPanel={tabs.length>1?tabKey:undefined} onNav={nav} onChild={onChild} onMinimize={minimize} {...callbacks}/>}</div>
+ {w.system==='Settings'?<SystemSettings onThemes={themes} onWallpapers={wallpapers} onBackup={backups} onDisplay={preferences} onInfo={()=>modal('Info',<SystemInfo/>)} onShortcuts={shortcuts} onSoftwareUpdate={softwareUpdate} onExportHtml={openWorkspaceHtmlExport}/>:w.system==='Trash'?<TrashWindow/>:w.system==='Favourites'?<FavouritesWindow onOpen={open}/>:w.system==='Pod'?<LazyOutletBoundary label="Pod"><Suspense fallback={<p role="status">Opening Pod…</p>}><PodWindow active={active}/></Suspense></LazyOutletBoundary>:w.system==='Browser'?<LazyOutletBoundary label="Browser"><Suspense fallback={<p role="status">Opening Guest Browser…</p>}><GuestBrowserWindow/></Suspense></LazyOutletBoundary>:w.system==='Shortcuts'?<div className="system-shortcuts-window"><ShortcutsContent/></div>:w.system==='Flowchart Documentation'?<LazyOutletBoundary label="Flowchart Documentation"><Suspense fallback={<p role="status">Opening documentation…</p>}><FlowchartDocumentation active={active} onUseExample={flowSource?useFlowExample:undefined}/></Suspense></LazyOutletBoundary>:<WindowContent key={w.id} id={w.id} standaloneNote={w.standaloneNote} noteEditRequest={w.noteEditRequest} onOpenNoteWindow={openNoteWindow} onEditNote={editNoteInCollection} childId={w.childId} termPrefill={w.termPrefill} windowKey={w.key} flowActive={x?.type==='flowchart'&&active} collectionActive={isCollection(x?.type)&&active} back={back} forward={forward} onOpen={open} onOpenFolderTab={openFolderTab} folderTabPanel={tabs.length>1?tabKey:undefined} onNav={nav} onChild={onChild} onMinimize={minimize} {...callbacks}/>}</div>
  {!phone&&!w.p.max&&!w.p.snap&&resizeEdges.map(edge=>edge==='se'?<button key={edge} type="button" className="resize-handle resize-se" data-resize-edge={edge} aria-label="Resize window with arrow keys" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown" title="Resize window; arrow keys, Shift for fine adjustment" onPointerDown={e=>drag(e,w,edge)} onKeyDown={e=>resizeWithKeyboard(e,w)}/>:<div key={edge} className={'resize-handle resize-'+edge} data-resize-edge={edge} aria-hidden="true" onPointerDown={e=>drag(e,w,edge)}/>)}</section>
  })}{dividerPair&&<div className="split-window-divider" role="separator" tabIndex={0} aria-label="Resize split panes" aria-orientation="vertical" aria-controls={'window-'+dividerPair.left+' window-'+dividerPair.right} aria-valuemin={splitBoundaryBounds(viewport.width).min} aria-valuemax={splitBoundaryBounds(viewport.width).max} aria-valuenow={dividerX} aria-valuetext={dividerX+' pixels left, '+(viewport.width-dividerX)+' pixels right'} aria-keyshortcuts="ArrowLeft ArrowRight Home End" title="Drag to resize both panes; arrow keys adjust" style={{left:dividerX,zIndex:Math.max(...orderedVisible.slice(0,2).map(w=>w.z))+1}} onPointerDown={resizeSplit} onKeyDown={dividerKeyboard}/>}</div>
 

@@ -2,6 +2,7 @@ import CollectionSearch from '../shared/collection-search'
 import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
 import SystemAppIcon from './system-app-icon'
+import {clampSystemIconPos,loadSystemIconPositions,saveSystemIconPositions,type SystemIconPosMap} from './system-icon-positions'
 import AppGroups,{createAppGroup} from './app-groups'
 import {appGroupEvent,readGroupLayout,moveFilesIntoAppGroup,autoGroupEligible,createAutoDesktopGroup,type GroupShortcut} from './app-groups-state'
 import {APP_GROUP_HOVER_MS,groupHoverReady,type GroupHover,type GroupProjection} from './app-group-membership'
@@ -757,6 +758,52 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
    return group?<div key={i} role="group" aria-label={group} className="finder-menu-group"><div aria-hidden="true" className="finder-menu-heading">{group}</div>{controls}</div>:<React.Fragment key={i}>{controls}</React.Fragment>
   })}</div>
  }
+ const [sysIconPos,setSysIconPos]=useState<SystemIconPosMap>(()=>desktop?loadSystemIconPositions():{})
+ const sysDrag=useRef<{name:string;pointerId:number;startX:number;startY:number;origX:number;origY:number;w:number;h:number;moved:boolean}|null>(null)
+ const sysSuppressClick=useRef(0)
+ const startSysDrag=(e:React.PointerEvent<HTMLButtonElement>,name:string)=>{
+  if(e.button!==0||e.isPrimary===false)return
+  e.stopPropagation()
+  const rect=e.currentTarget.getBoundingClientRect()
+  sysDrag.current={name,pointerId:e.pointerId,startX:e.clientX,startY:e.clientY,origX:rect.left,origY:rect.top,w:rect.width||72,h:rect.height||74,moved:false}
+  try{e.currentTarget.setPointerCapture(e.pointerId)}catch{/* ignore */}
+ }
+ const moveSysDrag=(e:React.PointerEvent<HTMLButtonElement>)=>{
+  const d=sysDrag.current;if(!d||d.pointerId!==e.pointerId)return
+  const dx=e.clientX-d.startX,dy=e.clientY-d.startY
+  if(!d.moved&&Math.hypot(dx,dy)<6)return
+  d.moved=true
+  const next=clampSystemIconPos({x:d.origX+dx,y:d.origY+dy},d.w,d.h)
+  setSysIconPos(old=>({...old,[d.name]:next}))
+ }
+ const endSysDrag=(e:React.PointerEvent<HTMLButtonElement>,cancelled=false)=>{
+  const d=sysDrag.current;if(!d||d.pointerId!==e.pointerId)return
+  sysDrag.current=null
+  try{if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId)}catch{/* ignore */}
+  if(d.moved&&!cancelled){
+   sysSuppressClick.current=performance.now()+400
+   const next=clampSystemIconPos({x:d.origX+(e.clientX-d.startX),y:d.origY+(e.clientY-d.startY)},d.w,d.h)
+   setSysIconPos(old=>{const updated={...old,[d.name]:next};saveSystemIconPositions(updated);return updated})
+  }
+ }
+ const sysButtonProps=(name:string,openFn:()=>void)=>({
+  draggable:false as const,
+  'data-system-icon':name,
+  'data-moved':sysIconPos[name]?'true':undefined,
+  style:sysIconPos[name]?{position:'fixed' as const,left:`${clampSystemIconPos(sysIconPos[name]).x}px`,top:`${clampSystemIconPos(sysIconPos[name]).y}px`,zIndex:4}:undefined,
+  onPointerDown:(e:React.PointerEvent<HTMLButtonElement>)=>startSysDrag(e,name),
+  onPointerMove:moveSysDrag,
+  onPointerUp:(e:React.PointerEvent<HTMLButtonElement>)=>endSysDrag(e,false),
+  onPointerCancel:(e:React.PointerEvent<HTMLButtonElement>)=>endSysDrag(e,true),
+  onContextMenu:(e:React.MouseEvent<HTMLButtonElement>)=>{
+   e.preventDefault();e.stopPropagation()
+   const acts:Action[]=[{label:'Open '+name,run:openFn}]
+   if(sysIconPos[name])acts.push({label:'Reset icon position',run:()=>{setSysIconPos(old=>{const next={...old};delete next[name];saveSystemIconPositions(next);return next})}})
+   if(Object.keys(sysIconPos).length>0)acts.push({label:'Reset all built-in icons',run:()=>{setSysIconPos({});saveSystemIconPositions({})}})
+   showMenu(e.clientX,e.clientY,acts)
+  },
+  onClick:(e:React.MouseEvent<HTMLButtonElement>)=>{e.stopPropagation();if(performance.now()<sysSuppressClick.current)return;openFn()}
+ })
  const menuUI=menu&&createPortal(<><div className="finder-menu-dismiss-shield" aria-hidden="true" onPointerDown={e=>{
   e.stopPropagation();menuDismissArmed.current=true;freshPointer()
  }} onPointerUp={e=>e.stopPropagation()} onPointerCancel={e=>{e.stopPropagation();if(menuDismissArmed.current)closeMenu(false)}} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{
@@ -803,12 +850,12 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
   </>}
   {touchGhost&&createPortal(<div ref={ghostRef} className="desktop-icon-drag-ghost" aria-hidden style={{transform:'translate3d('+touchGhost.x+'px,'+touchGhost.y+'px,0)'}}><Icon x={touchGhost.entry}/><span>{displayFileName(touchGhost.entry)}</span></div>,document.body)}
   {desktop&&Object.entries(groupLaunchers.systems).some(([name,open])=>!!open&&systemIconVisible(name))&&<div className="desktop-system-shortcuts" role="group" aria-label="System applications">
-   {onTrash&&systemIconVisible('Trash')&&<button className="desktop-trash-shortcut" type="button" aria-label="Trash" title="Open Trash" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onTrash()}}><span className="desktop-trash-art" aria-hidden="true"><SystemAppIcon kind="Trash"/></span><span>Trash</span></button>}
-   {onSettings&&systemIconVisible('Settings')&&<button className="desktop-settings-shortcut" type="button" aria-label="Settings" title="Open Settings" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onSettings()}}><span className="desktop-settings-art" aria-hidden="true"><SystemAppIcon kind="Settings"/></span><span>Settings</span></button>}
-   {onShortcuts&&systemIconVisible('Shortcuts')&&<button className="desktop-shortcuts-shortcut" type="button" aria-label="Shortcuts" title="Open Shortcuts" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onShortcuts()}}><span className="desktop-shortcuts-art" aria-hidden="true"><SystemAppIcon kind="Shortcuts"/></span><span>Shortcuts</span></button>}
-   {onFlowDocumentation&&systemIconVisible('Flowchart Documentation')&&<button className="desktop-flowchart-documentation-shortcut" type="button" aria-label="Flowchart Documentation" title="Open Flowchart Documentation" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onFlowDocumentation()}}><span className="desktop-flowchart-documentation-art" aria-hidden="true"><SystemAppIcon kind="Flowchart Documentation"/></span><span className="desktop-flowchart-shortcut-label">Flowchart<br/>Docs</span></button>}
-   {onFavourites&&systemIconVisible('Favourites')&&<button className="desktop-favourites-shortcut" type="button" aria-label="Favourites" title="Open Favourites" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onFavourites()}}><span className="desktop-favourites-art" aria-hidden="true"><SystemAppIcon kind="Favourites"/></span><span>Favourites</span></button>}
-   {onPod&&systemIconVisible('Pod')&&<button className="desktop-pod-shortcut" type="button" aria-label="Pod" title="Open Pod" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onPod()}}><span className="desktop-pod-art" aria-hidden="true"><SystemAppIcon kind="Pod"/></span><span>Pod</span></button>}
+   {onTrash&&systemIconVisible('Trash')&&<button className="desktop-trash-shortcut" type="button" aria-label="Trash" title="Open Trash (drag to move)" {...sysButtonProps('Trash',onTrash)}><span className="desktop-trash-art" aria-hidden="true"><SystemAppIcon kind="Trash"/></span><span>Trash</span></button>}
+   {onSettings&&systemIconVisible('Settings')&&<button className="desktop-settings-shortcut" type="button" aria-label="Settings" title="Open Settings (drag to move)" {...sysButtonProps('Settings',onSettings)}><span className="desktop-settings-art" aria-hidden="true"><SystemAppIcon kind="Settings"/></span><span>Settings</span></button>}
+   {onShortcuts&&systemIconVisible('Shortcuts')&&<button className="desktop-shortcuts-shortcut" type="button" aria-label="Shortcuts" title="Open Shortcuts (drag to move)" {...sysButtonProps('Shortcuts',onShortcuts)}><span className="desktop-shortcuts-art" aria-hidden="true"><SystemAppIcon kind="Shortcuts"/></span><span>Shortcuts</span></button>}
+   {onFlowDocumentation&&systemIconVisible('Flowchart Documentation')&&<button className="desktop-flowchart-documentation-shortcut" type="button" aria-label="Flowchart Documentation" title="Open Flowchart Documentation (drag to move)" {...sysButtonProps('Flowchart Documentation',onFlowDocumentation)}><span className="desktop-flowchart-documentation-art" aria-hidden="true"><SystemAppIcon kind="Flowchart Documentation"/></span><span className="desktop-flowchart-shortcut-label">Flowchart<br/>Docs</span></button>}
+   {onFavourites&&systemIconVisible('Favourites')&&<button className="desktop-favourites-shortcut" type="button" aria-label="Favourites" title="Open Favourites (drag to move)" {...sysButtonProps('Favourites',onFavourites)}><span className="desktop-favourites-art" aria-hidden="true"><SystemAppIcon kind="Favourites"/></span><span>Favourites</span></button>}
+   {onPod&&systemIconVisible('Pod')&&<button className="desktop-pod-shortcut" type="button" aria-label="Pod" title="Open Pod (drag to move)" {...sysButtonProps('Pod',onPod)}><span className="desktop-pod-art" aria-hidden="true"><SystemAppIcon kind="Pod"/></span><span>Pod</span></button>}
   </div>}
   {menuUI}
  </div>
