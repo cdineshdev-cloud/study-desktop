@@ -2122,18 +2122,21 @@ body:has(#toast:not([hidden])) #root:has(.window.active:not([hidden])) .dynamic-
 .finder-shortcuts dt,.finder-shortcuts dd{margin:0;padding:8px 0;border-bottom:1px solid var(--line);font-size:.82rem;overflow-wrap:anywhere;min-width:0}
 .finder-shortcuts dd{color:var(--sub)}
 .finder-shortcuts kbd{display:inline-block;background:var(--soft);color:var(--ink);border:1px solid var(--edge);border-radius:5px;padding:2px 4px;font:inherit;font-size:.74rem;line-height:1.1}
-/* The five system applications share one safe-area-aware desktop row.
-   Grid files retain their existing saved slots and scroll clearance. */
-.desktop-system-shortcuts{position:fixed;z-index:3;left:calc(10px + var(--safe-left));bottom:calc(10px + var(--safe-bottom));width:min(435px,calc(100vw - 20px - var(--safe-left) - var(--safe-right)));display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+/* The six system applications share one safe-area-aware desktop row.
+   Grid files retain their existing saved slots and scroll clearance.
+   On narrow non-mobile desktops keep useful room for the Dock; never
+   shrink the six cells below their 44px hit areas plus five gaps. */
+:root{--desktop-system-strip-width:min(522px,max(284px,calc(100vw - 220px - var(--safe-left) - var(--safe-right))))}
+.desktop-system-shortcuts{position:fixed;z-index:3;left:calc(10px + var(--safe-left));bottom:calc(10px + var(--safe-bottom));width:var(--desktop-system-strip-width);display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
 #desktop .desktop-system-shortcuts>button{min-width:44px;min-height:66px;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:3px;border:0;border-radius:9px;padding:4px;background:transparent;color:white;font-size:.75rem;font-weight:600;line-height:1.1;text-shadow:0 1px 4px #000,0 0 7px #00112b9a;touch-action:manipulation;text-align:center;overflow-wrap:normal}
 #desktop .desktop-system-shortcuts .desktop-flowchart-shortcut-label{white-space:nowrap}
 #desktop .desktop-system-shortcuts>button:hover,#desktop .desktop-system-shortcuts>button:focus-visible{background:#1c324780}
-.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art{width:44px;height:44px;border-radius:10px;display:grid;place-items:center;background:linear-gradient(155deg,#f8f9fb,#adb5bd);box-shadow:0 2px 5px #0005;color:#39404a;text-shadow:none;flex:none}
+.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art,.desktop-pod-art{width:44px;height:44px;border-radius:10px;display:grid;place-items:center;background:linear-gradient(155deg,#f8f9fb,#adb5bd);box-shadow:0 2px 5px #0005;color:#39404a;text-shadow:none;flex:none}
 .desktop-shortcuts-art{background:linear-gradient(145deg,#eff5fc,#c6d9ee);color:#354c77}
 .desktop-flowchart-documentation-art,.desktop-favourites-art{background:linear-gradient(145deg,#d7f9f1,#53afba);color:#165c79}
-:is(.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art) svg{width:29px;height:29px}
-#dock .dock-window :is(.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art){width:32px;height:32px;border-radius:8px}
-#dock .dock-window :is(.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art) svg{width:23px;height:23px}
+:is(.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art,.desktop-pod-art) svg{width:29px;height:29px}
+#dock .dock-window :is(.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art,.desktop-pod-art){width:32px;height:32px;border-radius:8px}
+#dock .dock-window :is(.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art,.desktop-pod-art) svg{width:23px;height:23px}
 #root #desktop:has(.desktop-system-shortcuts){padding-bottom:calc(94px + var(--safe-bottom));scroll-padding-bottom:calc(94px + var(--safe-bottom))}
 .system-favourites{flex:1;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:16px}
 .system-favourites .collection-search{margin:12px 0}
@@ -2141,16 +2144,16 @@ body:has(#toast:not([hidden])) #root:has(.window.active:not([hidden])) .dynamic-
 @media(pointer:coarse){.system-favourites .trash-row button{min-height:44px;min-width:44px}}
 .system-shortcuts-window{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:16px}
 @media(max-width:650px),(max-height:480px) and (pointer:coarse){
- .desktop-system-shortcuts{left:calc(6px + var(--safe-left));bottom:calc(6px + var(--safe-bottom));width:min(435px,calc(100vw - 12px - var(--safe-left) - var(--safe-right)));gap:3px}
+ .desktop-system-shortcuts{left:calc(6px + var(--safe-left));bottom:calc(6px + var(--safe-bottom));width:min(522px,calc(100vw - 12px - var(--safe-left) - var(--safe-right)));gap:3px}
  /* A retained mobile window always reserves the same fixed-position shortcut
     offset, whether the Dock is expanded or just its gesture handle is shown.
     Do not change desktop padding, file slots, window bounds or scroll metrics. */
  #root:has(>#dock-shell.mobile-dock) #desktop .desktop-system-shortcuts{bottom:calc(82px + var(--safe-bottom))}
  #desktop .desktop-system-shortcuts>button{min-height:62px;font-size:.66rem;padding-inline:2px}
- :is(.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art){width:40px;height:40px}
- :is(.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art) svg{width:26px;height:26px}
+ :is(.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art,.desktop-pod-art){width:40px;height:40px}
+ :is(.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art,.desktop-pod-art) svg{width:26px;height:26px}
 }
-@media(forced-colors:active){:is(.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art),#desktop .desktop-system-shortcuts>button{color:ButtonText;background:ButtonFace;border:1px solid ButtonText;text-shadow:none}}
+@media(forced-colors:active){:is(.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art,.desktop-pod-art),#desktop .desktop-system-shortcuts>button{color:ButtonText;background:ButtonFace;border:1px solid ButtonText;text-shadow:none}}
 
 /* Appearance: actual theme palettes, lightweight previews, native radio selection. */
 dialog.wallpaper-dialog .appearance-themes{margin-bottom:18px}
@@ -2986,8 +2989,8 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
 .concept-entry-editor .collection-rich-editor .editor-surface>:is(.tiptap,.ProseMirror)>p:last-child{margin-bottom:0}
 
 /* System artwork is an original vector shared with the Dock; no generic tile behind Trash. */
-:is(.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art):has(>svg[data-system-art]){background:transparent;box-shadow:none}
-:is(.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art) svg[data-system-art],#dock .dock-window :is(.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art) svg[data-system-art]{width:100%;height:100%;filter:drop-shadow(0 2px 2px #0003)}
+:is(.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art,.desktop-pod-art):has(>svg[data-system-art]){background:transparent;box-shadow:none}
+:is(.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art,.desktop-pod-art) svg[data-system-art],#dock .dock-window :is(.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art,.desktop-pod-art) svg[data-system-art]{width:100%;height:100%;filter:drop-shadow(0 2px 2px #0003)}
 @media(forced-colors:active){svg[data-system-art]{forced-color-adjust:none}}
 
 
@@ -3564,13 +3567,13 @@ dialog:has(.portable-backup-settings) .operation-dialog-header{
 }
 :root[data-theme="Bubble Glass" i] .fileicon:is([data-icon-kind="folder"],[data-icon-kind="note"],[data-icon-kind="deck"],[data-icon-kind="card"],[data-icon-kind="concept"],[data-icon-kind="flowchart"],[data-icon-kind="sticky"])>.fileicon-art{display:none}
 :root[data-theme="Bubble Glass" i] .fileicon[data-icon-kind]::before,
-:root[data-theme="Bubble Glass" i] :is(.desktop-settings-art,.desktop-trash-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art):has(>svg[data-system-art])::before{
+:root[data-theme="Bubble Glass" i] :is(.desktop-settings-art,.desktop-trash-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art,.desktop-pod-art):has(>svg[data-system-art])::before{
  content:"";position:absolute;inset:21%;background:var(--bubble-ink);pointer-events:none;z-index:0;
  -webkit-mask:var(--bubble-glyph) center/contain no-repeat;mask:var(--bubble-glyph) center/contain no-repeat
 }
 :root[data-theme="Bubble Glass" i] .fileicon[data-icon-kind].folder>b{color:var(--bubble-ink);top:67%;font-size:clamp(7px,calc(var(--icon-size) * .15),11px)}
 :root[data-theme="Bubble Glass" i] .fileicon[data-icon-kind]>.fav{z-index:1}
-:root[data-theme="Bubble Glass" i] :is(.desktop-settings-art,.desktop-trash-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art):has(>svg[data-system-art]),
+:root[data-theme="Bubble Glass" i] :is(.desktop-settings-art,.desktop-trash-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art,.desktop-pod-art):has(>svg[data-system-art]),
 :root[data-theme="Bubble Glass" i] :is(.dock-system-icon,.system-settings-art){
  position:relative;isolation:isolate;border-radius:28%;background:var(--bubble-icon);box-shadow:var(--bubble-icon-shadow);color:var(--bubble-ink)
 }
@@ -3600,7 +3603,7 @@ dialog:has(.portable-backup-settings) .operation-dialog-header{
  :root[data-theme="Bubble Glass" i]{--ink:CanvasText;--sub:CanvasText;--sheet:Canvas;--base:Canvas;--glass:Canvas;--soft:Canvas;--active:Highlight;--blue:Highlight;--red:CanvasText;--edge:CanvasText;--ui-chrome:Canvas;--ui-field:Canvas;--ui-field-border:CanvasText;--ui-divider:CanvasText;--bubble-ink:CanvasText;--bubble-icon-shadow:none}
  :root[data-theme="Bubble Glass" i] :is(.term-card,.collection-concept-card,.notes-card,.collection-flow-card,.system-settings-tile){border-color:CanvasText;box-shadow:none}
  :root[data-theme="Bubble Glass" i] .primary{background:Highlight;color:HighlightText}
- :root[data-theme="Bubble Glass" i] :is(.fileicon[data-icon-kind],.desktop-settings-art,.desktop-trash-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art){outline:1px solid CanvasText}
+ :root[data-theme="Bubble Glass" i] :is(.fileicon[data-icon-kind],.desktop-settings-art,.desktop-trash-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art,.desktop-pod-art){outline:1px solid CanvasText}
 }
 :root[data-theme="Bubble Glass" i] .fileicon[data-icon-kind="folder"]{--bubble-glyph:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M3%207h7l2%203h9v9H3zM3%2010h18%22%2F%3E%3C%2Fsvg%3E")}
 :root[data-theme="Bubble Glass" i] .fileicon[data-icon-kind="note"]{--bubble-glyph:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M6%203h8l4%204v14H6zM14%203v5h4M9%2011h6M9%2015h6M9%2018h4%22%2F%3E%3C%2Fsvg%3E")}
@@ -3622,7 +3625,7 @@ dialog:has(.portable-backup-settings) .operation-dialog-header{
 @supports not ((mask-image:linear-gradient(black,black)) or (-webkit-mask-image:linear-gradient(black,black))){
  :root[data-theme="Bubble Glass" i] .fileicon[data-icon-kind]>.fileicon-art{display:block}
  :root[data-theme="Bubble Glass" i] .fileicon[data-icon-kind]::before,
- :root[data-theme="Bubble Glass" i] :is(.desktop-settings-art,.desktop-trash-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art)::before{display:none}
+ :root[data-theme="Bubble Glass" i] :is(.desktop-settings-art,.desktop-trash-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art,.desktop-pod-art)::before{display:none}
  :root[data-theme="Bubble Glass" i] svg[data-system-art]{opacity:1}
 }
 
@@ -3769,7 +3772,7 @@ dialog.app-group-popover{width:min(430px,calc(100vw - 24px - var(--safe-left) - 
  flex:0 0 auto;width:auto;min-width:64px;max-width:118px;height:44px;min-height:44px;
  flex-direction:row;justify-content:flex-start;gap:5px;padding:3px 6px 7px 4px
 }
-#dock-shell:not(.mobile-dock) #dock .dock-items>button :is(.fileicon,.dock-system-icon,.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art){
+#dock-shell:not(.mobile-dock) #dock .dock-items>button :is(.fileicon,.dock-system-icon,.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art,.desktop-pod-art){
  flex:none;width:34px;height:34px
 }
 #dock-shell:not(.mobile-dock) #dock .dock-items>button .dock-label{
@@ -3782,18 +3785,18 @@ dialog.app-group-popover{width:min(430px,calc(100vw - 24px - var(--safe-left) - 
 #dock-shell:not(.mobile-dock) #dock .dock-window.min{
  opacity:1
 }
-#dock-shell:not(.mobile-dock) #dock .dock-window.min> :is(.fileicon,.dock-system-icon,.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art){
+#dock-shell:not(.mobile-dock) #dock .dock-window.min> :is(.fileicon,.dock-system-icon,.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art,.desktop-pod-art){
  opacity:.82
 }
 #dock-shell:not(.mobile-dock) #dock .dock-window.min:after{
  background:transparent;border:1px solid var(--sub)
 }
-/* Avoid covering the five fixed system shortcuts. Keep centered whenever
-   possible; shift only the portion required for actual Dock width. A wide
-   open-window list scrolls inside the remaining safe desktop width. */
+/* Avoid covering the six fixed system shortcuts. Share the actual row
+   width with the Dock instead of relying on the old five-icon constants.
+   Keep centered when possible and scroll long window lists safely. */
 #dock-shell:not(.mobile-dock):has(>#dock:not([hidden])){
- max-width:calc(100% - 461px - var(--safe-left) - var(--safe-right));
- transform:translateX(max(-50%,calc(453px - 50vw + (var(--safe-left) + var(--safe-right)) / 2)))
+ max-width:calc(100% - var(--desktop-system-strip-width) - 26px - var(--safe-left) - var(--safe-right));
+ transform:translateX(max(-50%,calc(var(--desktop-system-strip-width) + 18px - 50vw + (var(--safe-left) + var(--safe-right)) / 2)))
 }
 
 
@@ -3958,9 +3961,9 @@ dialog.app-group-popover{width:min(430px,calc(100vw - 24px - var(--safe-left) - 
    target and active/expanded status rendering are unchanged. */
 .dynamic-island.idle:not(.expanded) .island-pill:has(>.island-idle-cat){padding-block:2px}
 .dynamic-island.idle:not(.expanded) .island-pill>.island-idle-cat{
- width:40px;height:28px;max-width:100%;max-height:28px;min-width:0;flex:0 1 40px;
- color:#fff4e5;color:color-mix(in srgb,#fff4e5 92%,var(--island-focus));
- --island-cat-pupil:#252932;pointer-events:none;
+ width:64px;height:20px;max-width:100%;max-height:20px;min-width:0;flex:0 1 64px;
+ color:var(--island-ink);color:color-mix(in srgb,var(--island-focus) 65%,var(--island-ink));
+ --island-cat-pupil:var(--island-surface);pointer-events:none;
 }
 .island-idle-cat[data-motion=running] .island-cat-pupil{transition:transform .17s ease-out}
 /* The first small glance is visible immediately; soft paired blinks do
@@ -3974,7 +3977,7 @@ dialog.app-group-popover{width:min(430px,calc(100vw - 24px - var(--safe-left) - 
 .reduce-motion .island-idle-cat :is(.island-cat-pupil-motion,.island-cat-blink-eye){animation:none!important}
 @media(prefers-reduced-motion:reduce){.island-idle-cat .island-cat-pupil{transition:none!important}.island-idle-cat :is(.island-cat-pupil-motion,.island-cat-blink-eye){animation:none!important}}
 @media(max-width:650px),(max-height:480px) and (pointer:coarse){
- .dynamic-island.idle:not(.expanded) .island-pill>.island-idle-cat{height:28px;max-height:28px}
+ .dynamic-island.idle:not(.expanded) .island-pill>.island-idle-cat{height:22px;max-height:22px;color:#d8f1ff;--island-cat-pupil:#111113}
 }
 .dynamic-island .island-panel .island-idle-toggle{
  display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;min-height:44px;
@@ -4071,3 +4074,26 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
    behavior; desktop icons, window chrome and controls remain nonselectable. */
 :is(.rich,.term-details,.term-card h3,.term-trick-only,.collection-concept-card .collection-memory,.collection-prewrap,.collection-turn-face h3,.collection-extra,.sticky-collection-hit,.notes-reader-heading,.notes-linked-paper>strong,.collection-source-excerpt,.collection-code,.flow-collection-detail .collection-list-header h2,.collection-flow-card>h3,[data-study-readable]){user-select:text;-webkit-user-select:text;-webkit-touch-callout:default;cursor:text}
 :is(.rich,.term-details,.term-card h3,.term-trick-only,.collection-concept-card .collection-memory,.collection-prewrap,.collection-turn-face h3,.collection-extra,.sticky-collection-hit,.notes-reader-heading,.notes-linked-paper>strong,.collection-source-excerpt,.collection-code,.flow-collection-detail .collection-list-header h2,.collection-flow-card>h3,[data-study-readable]) :is(button,[role=button]){user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:pointer}
+
+/* Pod is one lazily mounted system window. Its iframe survives minimize. */
+.pod-system-window{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;overflow:hidden;background:var(--sheet);color:var(--ink)}
+.pod-system-window iframe{display:block;flex:1;min-height:0;width:100%;border:0;background:var(--sheet)}
+.pod-system-message{padding:12px 16px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:.84rem;color:var(--ink);overflow-wrap:anywhere}
+.pod-system-message a{color:var(--blue);text-decoration:underline;min-height:44px;display:inline-flex;align-items:center}
+.pod-system-message button{min-height:44px;padding:8px 12px}
+.pod-system-window:not([data-connected="true"]) iframe{visibility:hidden;pointer-events:none}
+:root[data-theme="Bubble Glass" i] .desktop-pod-art{--bubble-glyph:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M4 14v-3a8 8 0 0 1 16 0v3'/%3E%3Crect x='3' y='13' width='5' height='7' rx='2' fill='black'/%3E%3Crect x='16' y='13' width='5' height='7' rx='2' fill='black'/%3E%3C/svg%3E")}
+@media(max-width:420px){#desktop .desktop-system-shortcuts>button{font-size:.60rem}}
+/* Six full labels share one row even with different platform font metrics.
+   Give intrinsically wider labels a little extra room only in narrow strips;
+   artwork, touch targets, visual font size, and the Dock lane stay unchanged.
+   Equal tracks remain the default on every wider viewport. */
+@media(max-width:350px){
+ .desktop-system-shortcuts{left:calc(2px + var(--safe-left));width:calc(100vw - 4px - var(--safe-left) - var(--safe-right));gap:1px;grid-template-columns:repeat(6,minmax(min-content,1fr))}
+ #desktop .desktop-system-shortcuts>button{padding-inline:2px}
+ #desktop .desktop-system-shortcuts>:is(.desktop-flowchart-documentation-shortcut,.desktop-favourites-shortcut){min-width:58px}
+}
+@media(min-width:651px) and (max-width:710px) and (min-height:481px),(min-width:651px) and (max-width:710px) and (pointer:fine){
+ .desktop-system-shortcuts{grid-template-columns:repeat(6,minmax(min-content,1fr))}
+ #desktop .desktop-system-shortcuts>.desktop-favourites-shortcut{min-width:76px}
+}

@@ -2,18 +2,17 @@ import React,{useSyncExternalStore} from 'react'
 import {Download,Share} from 'lucide-react'
 import {modal} from '../shared/common'
 import {toast} from '../storage/store'
+import {observeInstallDisplayContext} from './install-display-context'
 
 type InstallPrompt=Event&{prompt:()=>Promise<unknown>;userChoice:Promise<{outcome:'accepted'|'dismissed'}>}
 type Availability='hidden'|'guide'|'prompt'
-const coarse=window.matchMedia('(pointer: coarse)')
-const standalone=window.matchMedia('(display-mode: standalone)')
 let deferred:InstallPrompt|undefined,installed=false,prompting=false
 const listeners=new Set<()=>void>()
 const publish=()=>{for(const listener of listeners)listener()}
 const subscribe=(listener:()=>void)=>{listeners.add(listener);return()=>{listeners.delete(listener)}}
+const browserEligible=observeInstallDisplayContext(publish)
 const available=():Availability=>{
- const iosStandalone=(navigator as Navigator&{standalone?:boolean}).standalone
- if(installed||standalone.matches||iosStandalone||!coarse.matches||!(navigator.maxTouchPoints>0))return 'hidden'
+ if(installed||!browserEligible())return 'hidden'
  return deferred&&!prompting?'prompt':'guide'
 }
 // Registered when the shell module loads, before workspace initialization.
@@ -25,11 +24,6 @@ window.addEventListener('beforeinstallprompt',event=>{
  event.preventDefault();deferred=candidate;publish()
 })
 window.addEventListener('appinstalled',()=>{installed=true;deferred=undefined;publish()})
-for(const query of [coarse,standalone]){
- if(typeof query.addEventListener==='function')query.addEventListener('change',publish)
- else if(typeof query.addListener==='function')query.addListener(publish)
-}
-window.addEventListener('pageshow',publish)
 export const useInstallAvailability=()=>useSyncExternalStore(subscribe,available,()=> 'hidden' as Availability)
 
 function installGuide(){

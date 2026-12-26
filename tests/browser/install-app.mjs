@@ -15,21 +15,31 @@ const url='http://127.0.0.1:'+server.address().port+'/'
 let browser
 try{
  browser=await chromium.launch({headless:true})
- for(const mode of ['desktop','narrow-desktop','android-guide','android-prompt','ios-guide','installed']){
+ for(const mode of ['desktop','narrow-desktop','android-guide','android-prompt','ios-guide','installed','android-installed']){
   const touch=!mode.includes('desktop'),ios=mode==='ios-guide'
   const context=await browser.newContext({viewport:{width:mode==='desktop'?1280:mode==='android-guide'?320:390,height:844},hasTouch:touch,isMobile:touch,...(ios?{userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1'}:{})})
-  await context.addInitScript(({installed})=>{
+  await context.addInitScript(({installed,androidInstalled,androidGuide})=>{
    window.promptCalls=0;window.nativePromptObserved=false
    if(installed)Object.defineProperty(navigator,'standalone',{value:true})
+   if(androidInstalled||androidGuide){
+    const original=window.matchMedia.bind(window),modes=new Map();let display=androidInstalled?'fullscreen':'browser'
+    window.matchMedia=condition=>{const mode=/^\(display-mode: ([a-z-]+)\)$/.exec(condition)?.[1];if(!mode)return original(condition);if(!modes.has(mode)){const m=new EventTarget();Object.defineProperty(m,'matches',{get:()=>display===mode});Object.defineProperty(m,'media',{value:condition});modes.set(mode,m)}return modes.get(mode)}
+    window.setFixtureDisplay=next=>{display=next;for(const m of modes.values())m.dispatchEvent(new Event('change'))}
+   }
    // Don't actually display a system installation dialog in CI. Observe
    // genuine event availability separately from the deterministic API test.
    window.addEventListener('beforeinstallprompt',e=>{if(e.isTrusted){window.nativePromptObserved=true;e.preventDefault();e.stopImmediatePropagation()}},true)
-  },{installed:mode==='installed'})
+  },{installed:mode==='installed',androidInstalled:mode==='android-installed',androidGuide:mode==='android-guide'})
   const page=await context.newPage();page.setDefaultTimeout(10000);await page.goto(url)
   const desktop=page.locator('#desktop');await desktop.getByRole('button',{name:'Settings',exact:true}).waitFor()
   const install=desktop.getByRole('button',{name:'Install App',exact:true})
-  const visible=touch&&mode!=='installed'
+  const visible=touch&&mode!=='installed'&&mode!=='android-installed'
   assert.equal(await install.count(),visible?1:0,mode)
+  if(mode==='android-installed'){
+   for(const display of ['standalone','fullscreen','minimal-ui','standalone']){await page.evaluate(v=>window.setFixtureDisplay(v),display);await install.waitFor({state:'detached'})}
+  }else if(mode==='android-guide'){
+   await page.evaluate(()=>window.setFixtureDisplay('fullscreen'));await install.waitFor({state:'detached'});await page.evaluate(()=>window.setFixtureDisplay('browser'));await install.waitFor({state:'visible'})
+  }
   const grid=desktop.locator('#files')
   // Actual stationary touch hold (not a synthetic contextmenu event).
   if(touch){const point=await grid.evaluate(el=>{const r=el.getBoundingClientRect();return {x:r.left+20,y:Math.min(r.bottom-20,r.top+120)}});const cdp=await context.newCDPSession(page);try{await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});await page.getByRole('menuitem',{name:'New Folder',exact:true}).waitFor();await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})}finally{await cdp.detach()}}

@@ -106,7 +106,7 @@ try{
    const art=await icon.evaluate(el=>{const s=getComputedStyle(el),p=getComputedStyle(el,'::before');return{gradient:s.backgroundImage,radius:s.borderRadius,mask:p.maskImage,old:getComputedStyle(el.querySelector('.fileicon-art')).display}})
    assert.match(art.gradient,/radial-gradient/);assert.match(art.mask,/data:image/);assert.equal(art.old,'none')
    const masks=await page.locator('#desktop .desktop-system-shortcuts svg[data-system-art]').evaluateAll(nodes=>nodes.map(n=>({key:n.dataset.systemArt,mask:getComputedStyle(n.parentElement,'::before').maskImage,opacity:getComputedStyle(n).opacity})))
-   assert.equal(masks.length,5);assert.ok(masks.every(v=>v.opacity==='0'&&v.mask.includes('data:image')));assert.equal(new Set(masks.map(v=>v.mask)).size,5)
+   assert.equal(masks.length,6);assert.ok(masks.every(v=>v.opacity==='0'&&v.mask.includes('data:image')));assert.equal(new Set(masks.map(v=>v.mask)).size,6)
    if(width===390||width===1280)await shot(page,'Bubble-Glass-desktop-'+width)
   }
   await openTile(page,'Glass folder — Folder',touch);let win=await named(page,'Glass folder')

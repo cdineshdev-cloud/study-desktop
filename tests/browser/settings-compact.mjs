@@ -24,17 +24,38 @@ try{
   await page.goto(url)
   const desktop=page.locator('#desktop'),setting=btn(desktop,'Settings'),doc=btn(desktop,'Flowchart Documentation')
   await setting.waitFor()
+  await page.evaluate(async()=>{await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))})
   const labelGeometry=await doc.evaluate(button=>{
    const label=button.lastElementChild,walker=document.createTreeWalker(label,NodeFilter.SHOW_TEXT),words=[]
    while(walker.nextNode()){const n=walker.currentNode,text=n.textContent;for(const m of text.matchAll(/\S+/g)){const r=document.createRange();r.setStart(n,m.index);r.setEnd(n,m.index+m[0].length);words.push({text:m[0],rects:Array.from(r.getClientRects(),b=>({x:b.x,y:b.y,width:b.width,height:b.height}))})}}
    const buttonRect=button.getBoundingClientRect()
    return {words,button:{x:buttonRect.x,y:buttonRect.y,width:buttonRect.width,height:buttonRect.height},accessible:button.getAttribute('aria-label')}
   })
+  console.log('SYSTEM_SHORTCUT_LABEL_GEOMETRY '+JSON.stringify({width,height,...labelGeometry}))
   assert.equal(labelGeometry.accessible,'Flowchart Documentation')
   if(!baseline){
    assert.deepEqual(labelGeometry.words.map(w=>w.text),['Flowchart','Docs'])
    assert.ok(labelGeometry.words.every(w=>w.rects.length===1&&w.rects[0].x>=labelGeometry.button.x&&w.rects[0].x+w.rects[0].width<=labelGeometry.button.x+labelGeometry.button.width),'System shortcut broken or overflowing label')
    assert.ok(labelGeometry.words[1].rects[0].y>labelGeometry.words[0].rects[0].y,'Expected deliberate two lines')
+   const strip=await desktop.locator('.desktop-system-shortcuts').evaluate(el=>{
+    const b=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,right:r.right,bottom:r.bottom}}
+    return {row:b(el),controls:[...el.querySelectorAll('button')].map(button=>{
+     const bounds=b(button),labelEl=button.lastElementChild,label=b(labelEl),art=b(button.firstElementChild),hit=document.elementFromPoint(bounds.x+bounds.width/2,bounds.y+bounds.height/2)
+     const range=document.createRange();range.selectNodeContents(labelEl);const textRects=[...range.getClientRects()].filter(r=>r.width>0).map(r=>({x:r.x,right:r.right,width:r.width}))
+     const style=getComputedStyle(labelEl)
+     return {name:button.getAttribute('aria-label'),bounds,label,art,textRects,font:style.fontFamily,fontSize:style.fontSize,labelScroll:labelEl.scrollWidth,labelClient:labelEl.clientWidth,hit:!!hit&&button.contains(hit)}
+    })}
+   })
+   console.log('SYSTEM_SHORTCUT_STRIP_GEOMETRY '+JSON.stringify({width,height,...strip}))
+   assert.equal(strip.controls.length,6)
+   assert.ok(strip.controls.every(c=>c.bounds.width>=44&&c.bounds.height>=44&&c.label.x>=c.bounds.x-.5&&c.label.right<=c.bounds.right+.5&&c.hit&&c.textRects.length&&c.textRects.every(r=>r.x>=c.bounds.x-.5&&r.right<=c.bounds.right+.5)&&Math.abs(c.art.width-strip.controls[0].art.width)<.1&&Math.abs(c.art.height-strip.controls[0].art.height)<.1&&Math.abs(c.bounds.y-strip.controls[0].bounds.y)<.1),JSON.stringify(strip))
+   // Equal icon art always; narrow text tracks may grow rather than clip.
+   if(width<=350){
+    for(const name of ['Flowchart Documentation','Favourites']){
+     const c=strip.controls.find(c=>c.name===name);assert.ok(c.bounds.width>=58&&c.bounds.width-Math.max(...c.textRects.map(r=>r.width))>=2,JSON.stringify({width,name,c}))
+    }
+   }else assert.ok(strip.controls.every(c=>Math.abs(c.bounds.width-strip.controls[0].bounds.width)<.1),JSON.stringify(strip))
+   assert.ok(strip.row.x>=0&&strip.row.right<=width+.5&&strip.controls.every((c,i)=>i===0||c.bounds.x>=strip.controls[i-1].bounds.right-.1),JSON.stringify(strip))
   }
   await snap(page,'desktop-'+width)
   if(touch)await setting.tap();else{await setting.focus();await setting.press('Enter')}
