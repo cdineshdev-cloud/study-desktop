@@ -20,7 +20,7 @@ const settings:readonly SettingDefinition[]=[
   {key:'info',label:'Info',action:'onInfo',Icon:Info},
   {key:'shortcuts',label:'Shortcuts',action:'onShortcuts',Icon:Keyboard},
   {key:'display',label:'Display & Offline',action:'onDisplay',Icon:Monitor},
-  {key:'html',label:'Export HTML',action:'onExportHtml',Icon:FileCode2}
+  {key:'html',label:'Export study content',action:'onExportHtml',Icon:FileCode2}
 ]
 
 /** A real system window's content, not a file record or a context menu. */

@@ -172,3 +172,6 @@ body:has(.window:not([hidden])) .window{padding-bottom:55px}
  .study{gap:4px;padding-block:4px}
  .face{min-height:95px;gap:4px;padding:6px}
 }
+
+/* The app shell suppresses touch callouts; actual text editors must not. */
+:is(input,textarea,[contenteditable=""],[contenteditable=true],[contenteditable=plaintext-only]){-webkit-touch-callout:default;user-select:text;-webkit-user-select:text}

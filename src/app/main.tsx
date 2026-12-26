@@ -141,12 +141,12 @@ async function uploadWallpaper(file:File,close:()=>void){
   // nested guard). Backup/restore and the unload guard cannot overtake it.
   const id=await storeFile(file,true),previous={wall:prefs.wall,custom:prefs.custom}
   Object.assign(prefs,{wall:'Custom',custom:id})
-  try{await setPrefs()}catch(error){
+  try{await setPrefs(['wall','custom'])}catch(error){
    Object.assign(prefs,previous)
    // If storage recovers, clear the dirty preference flag by restoring the
    // previous settings before reporting the original failure. Never delete an
    // uploaded binary, which might also be referenced by a note.
-   await Promise.resolve().then(setPrefs).catch(()=>{});throw error
+   await Promise.resolve().then(()=>setPrefs(['wall','custom'])).catch(()=>{});throw error
   }
   appearance();changed();close();toast('Custom wallpaper saved')
  }finally{wallpaperUploadInProgress=false;end()}
@@ -219,7 +219,7 @@ async function applySettings(next:Partial<typeof prefs>){
  if(wallpaperUploadInProgress)throw Error('Wait for the wallpaper to finish saving.')
  const previousTheme=prefs.theme
  Object.assign(prefs,next)
- try{await setPrefs()}catch(error){if(next.theme!==undefined&&prefs.theme===next.theme)prefs.theme=previousTheme;throw error}
+ try{await setPrefs(Object.keys(next) as Array<keyof typeof prefs>)}catch(error){if(next.theme!==undefined&&prefs.theme===next.theme)prefs.theme=previousTheme;throw error}
  appearance();changed()
 }
 function themes(){
@@ -248,7 +248,7 @@ function BackupPanel({close}:{close:()=>void}){
  <section className="backup-settings-card backup-settings-other" aria-label="Other backup options">
   <header className="backup-group-heading"><span aria-hidden="true" className="backup-setting-icon backup-icon-history"><Settings/></span><h3>Other backup options</h3></header>
   <div className="backup-list-row"><span aria-hidden="true" className="backup-setting-icon backup-icon-history"><FileText/></span><div className="backup-row-copy"><strong>Recovery drafts</strong><small>Review unsaved work recovered after an interruption.</small></div><div className="backup-row-actions"><B label="Review recovery drafts" disabled={blocked} on={()=>{close();void import('../recovery/recovery-review').then(mod=>mod.showRecoveryReview()).catch(e=>toast((e as Error).message))}}>Review drafts</B></div></div>
-  <div className="backup-list-row"><span aria-hidden="true" className="backup-setting-icon backup-icon-download"><FileText/></span><div className="backup-row-copy"><strong>Export HTML</strong><small>One offline, read-only copy of saved study content. Separate from .dc backup.</small></div><div className="backup-row-actions"><B label="Export HTML" disabled={blocked} on={()=>{close();setTimeout(openWorkspaceHtmlExport,0)}}>Export HTML</B></div></div>
+  <div className="backup-list-row"><span aria-hidden="true" className="backup-setting-icon backup-icon-download"><FileText/></span><div className="backup-row-copy"><strong>Export study content</strong><small>PDF, PNG or offline HTML of saved study content. Separate from .dc backup.</small></div><div className="backup-row-actions"><B label="Export study content" disabled={blocked} on={()=>{close();setTimeout(openWorkspaceHtmlExport,0)}}>Export study content</B></div></div>
   <small>Your folders, notes, cards and attachments stay in this browser. Keep a .dc backup before clearing browser data or switching devices.</small>
  </section></>
 }
@@ -824,7 +824,7 @@ function App(){
  };window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key)},[ready,search,settings])
  useEffect(()=>{if(!ready)return;setWins(a=>{let changed=false;const b:Win[]=[];for(const w of a){if(w.tabs){const tabs=folderTabs(w),valid=tabs.filter(t=>availableFolder(t.id));if(valid.length!==tabs.length){changed=true;if(valid.length)b.push(activateFolderTab(w,valid,valid.find(t=>t.key===w.activeTab)?.key??valid[0].key));continue}}if(w.id&&(!get(w.id)||trashed(w.id))){changed=true;continue}b.push(w)}return changed?b:a})},[tick,ready])
  const top=wins.filter(w=>!w.min).sort((a,b)=>b.z-a.z)[0]
- const inDockTapTarget=(el:HTMLButtonElement,x:number)=>{const box=el.getBoundingClientRect();return Math.abs(x-(box.x+box.width/2))<=35}
+ const inDockTapTarget=(el:HTMLButtonElement,x:number)=>{const dash=el.querySelector('.dock-handle-dash')?.getBoundingClientRect(),box=dash?.width?dash:el.getBoundingClientRect();return Math.abs(x-(box.x+box.width/2))<=35}
  const startDockGesture=(e:React.PointerEvent<HTMLButtonElement>)=>{
   if(e.button!==0||e.isPrimary===false||dockGesture.current)return
   const center=inDockTapTarget(e.currentTarget,e.clientX)

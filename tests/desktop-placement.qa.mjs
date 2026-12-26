@@ -106,6 +106,26 @@ try{
   const ptr=(type,x,y)=>{const e=new MouseEvent(type,{bubbles:true,cancelable:true,clientX:x,clientY:y,button:0});Object.defineProperties(e,{pointerType:{value:'touch'},pointerId:{value:88},isPrimary:{value:true}});tile().dispatchEvent(e)}
   hit=tile();ptr('pointerdown',40,150);await sleep(380);hit=grid();ptr('pointermove',40,250);await until(()=>document.querySelector('.desktop-icon-drag-ghost'),'touch ghost');ptr('pointercancel',40,250);await until(()=>!document.querySelector('.desktop-icon-drag-ghost'),'cancel ghost cleared');assert.deepEqual(await snapshot(),before)
  })
+
+ await test('Manual desktop drag refuses a newer durable moved row without erasing name, star or slots',async()=>{
+  await sort('Manual');const stale=module.get(first.id),external={...stale,name:'External durable name',star:true};await module.db.entries.put(external)
+  assert.equal(module.get(first.id).name,stale.name);const otherBefore=await module.db.entries.get(second.id)
+  hit=grid();const d=dt();drag('dragstart',tile(),d);drag('drop',grid(),d,40,250);await until(()=>document.querySelector('#toast').textContent.includes('Nothing was moved'),'drag CAS refusal')
+  await module.flushWrites();const actual=await module.db.entries.get(first.id);assert.deepEqual(await module.db.entries.get(second.id),otherBefore);console.log('DESKTOP_SLOT_STALE_DURABLE',JSON.stringify({stale,external,actual,otherUnchanged:true}));assert.deepEqual(actual,external)
+  await module.db.entries.put(stale)
+ })
+ await test('Occupied positional swap refuses newer peer; new, moved, trashed siblings and stale sort cause atomic refusal',async()=>{
+  // Reset only synthetic fixture slots to make the occupied-target scenario
+  // independent of the previous positive drag and stale-moved-row case.
+  await module.put({...module.get(first.id),slot:0},{...module.get(second.id),slot:3});await module.flushWrites();hit=grid()
+  const before=await snapshot(),peer={...before[1],star:true},pref=await module.db.preferences.get('prefs');assert.deepEqual(before.map(x=>x.slot),[0,3])
+  const refusal=async(y)=>{const toast=document.querySelector('#toast');toast.textContent='';toast.hidden=true;const d=dt();drag('dragstart',tile(),d);assert.ok(d.types.length,'actual drag payload exists');drag('drop',grid(),d,40,y);await until(()=>!toast.hidden&&toast.textContent.includes('Nothing was moved'),'new visible stale placement refusal',10000);await module.flushWrites()}
+  await module.db.entries.put(peer);await refusal(150);assert.deepEqual(await module.db.entries.get(first.id),before[0]);assert.deepEqual(await module.db.entries.get(second.id),peer);console.log('DESKTOP_SLOT_REFUSED_PEER',JSON.stringify({peer,actual:await module.db.entries.get(second.id)}));await module.db.entries.put(before[1])
+  const extra={...module.fresh('folder','','Extra durable'),id:'extra-durable-slot',slot:10};await module.db.entries.put(extra);await refusal(250);assert.deepEqual(await snapshot(),before);assert.deepEqual(await module.db.entries.get(extra.id),extra);console.log('DESKTOP_SLOT_REFUSED_NEW',JSON.stringify(extra));await module.db.entries.delete(extra.id)
+  const moved={...before[1],parentId:first.id};await module.db.entries.put(moved);await refusal(250);assert.deepEqual(await module.db.entries.get(first.id),before[0]);assert.deepEqual(await module.db.entries.get(second.id),moved);console.log('DESKTOP_SLOT_REFUSED_MOVED',JSON.stringify(moved));await module.db.entries.put(before[1])
+  const trashed={...before[1],trash:Date.now()};await module.db.entries.put(trashed);await refusal(250);assert.deepEqual(await module.db.entries.get(first.id),before[0]);assert.deepEqual(await module.db.entries.get(second.id),trashed);console.log('DESKTOP_SLOT_REFUSED_TRASHED',JSON.stringify(trashed));await module.db.entries.put(before[1])
+  await module.db.preferences.put({...pref,sort:'Name'});await refusal(250);assert.deepEqual(await snapshot(),before);assert.deepEqual(await module.db.preferences.get('prefs'),{...pref,sort:'Name'});await module.db.preferences.put(pref);console.log('SLOT_PEER_NEW_MOVED_TRASHED_SORT_REFUSED')
+ })
 }catch(e){console.error(e);results.push({name:'Setup',status:'FAIL',error:String(e.stack||e)})}finally{
  module?.db.close();dom.window.close();await rm(bundleDir,{recursive:true,force:true})
  const failed=results.filter(x=>x.status==='FAIL').length;console.log(JSON.stringify({results,passed:results.length-failed,failed},null,2));process.exit(failed?1:0)

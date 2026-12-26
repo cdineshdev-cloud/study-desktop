@@ -1,3 +1,4 @@
+import {legacyImageRecovery} from './legacy-rich-image-fixture.mjs'
 /** Actual React UI integration with synthetic JSDOM + fake IndexedDB. */
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
@@ -94,7 +95,7 @@ try{
  await symlink(join(checkout,'node_modules'),join(bundleDir,'node_modules'),'dir')
  await build({entryPoints:[join(checkout,'src/workers/flow-worker.ts')],platform:'node',format:'esm',bundle:true,external:['mermaid'],outfile:workerBundle,logLevel:'error'})
  await writeFile(workerBridge,"import{parentPort}from'node:worker_threads';globalThis.postMessage=x=>parentPort.postMessage(x);let ready=false;const queued=[];parentPort.on('message',data=>ready?globalThis.onmessage({data}):queued.push(data));await import('./flow-worker.mjs');ready=true;for(const data of queued)globalThis.onmessage({data});")
- const harness=`import Dexie from 'dexie';export const holdTransaction=promise=>Dexie.waitFor(promise);import React,{useState} from 'react';import{createRoot}from'react-dom/client';import{ConceptsCollection}from'./src/features/concepts/concepts-collection';import{FlowchartsCollection}from'./src/features/flowcharts/flowcharts-collection';import StickyCollection from'./src/features/sticky/sticky-collection';import{canLeaveCollection}from'./src/desktop/collection-routing';import{init,fresh,put}from'./src/storage/store';export * from './src/storage/store';export * from './src/desktop/collection-routing';export * from './src/recovery/notes-recovery';export * from './src/features/media/image-codecs';export * from './src/features/media/image-adaptive';
+ const harness=`import Dexie from 'dexie';export const holdTransaction=promise=>Dexie.waitFor(promise);import React,{useState} from 'react';import{createRoot}from'react-dom/client';import{ConceptsCollection}from'./src/features/concepts/concepts-collection';import{FlowchartsCollection}from'./src/features/flowcharts/flowcharts-collection';import StickyCollection from'./src/features/sticky/sticky-collection';import{canLeaveCollection}from'./src/desktop/collection-routing';import{init,fresh,put}from'./src/storage/store';export * from './src/storage/store';export * from './src/desktop/collection-routing';export * from './src/recovery/notes-recovery';export {prepareStagedAttachment} from './src/shared/common';export * from './src/features/media/image-codecs';export * from './src/features/media/image-adaptive';
  export async function start(){
   await init();const c=fresh('concepts','','QA Concepts'),f=fresh('flowcharts','','QA Flowcharts'),s=fresh('stickies','','QA Sticky');await put(c,f,s)
   function Harness({startOwner}:{startOwner:string}){const [owner,setOwner]=useState(startOwner),[childId,setChild]=useState<string|undefined>()
@@ -167,10 +168,8 @@ try{
   await click('Cancel concept edit',active());await until(()=>button('Add concept',active()),'stale partial canceled');assert.deepEqual(await module.db.entries.get(row.id),externally);assert.equal(module.unsaved(),false)
  })
  await test('Staged WebP asset survives held partial commit, rebased crash checkpoint, Restore and exact same-ID retry',async()=>{
-  await until(()=>button('Add concept',active()),'concept list');await click('Add concept',active());await field('Concept text','Media late recovery');await field('Concept memory trick','memory')
-  const ed=await until(editor,'concept rich');ed.commands.setContent('<p>Earlier Tamil media</p>',{emitUpdate:true})
-  await click('Insert image',active());await selectFile(new File([png],'qa-late.png',{type:'image/png'}));await saveImageChoice()
-  await until(()=>ed.getHTML().includes('figure data-asset'),'actual staged WebP');const first=ed.getHTML();const ref=new DOMParser().parseFromString(first,'text/html').querySelector('figure[data-asset]').getAttribute('data-asset')
+  await until(()=>button('Add concept',active()),'concept list');const legacy={...module.fresh('concept',c.id,'Media late recovery'),trick:'memory',html:'<p>Earlier Tamil media</p>'};await legacyImageRecovery(module,c,{row:legacy},new File([png],'qa-late.png',{type:'image/png'}));remount(c.id);await until(()=>button('Restore recovery draft',active()),'historic media recovery offer');await click('Restore recovery draft',active());const ed=await until(editor,'historical rich editor');assert.equal(button('Insert image',active()),null)
+  await until(()=>ed.getHTML().includes('figure data-asset'),'restored actual staged WebP');const first=ed.getHTML();const ref=new DOMParser().parseFromString(first,'text/html').querySelector('figure[data-asset]').getAttribute('data-asset')
   assert.equal(await module.db.assets.count(),0);const held=await holdSave(c.id);let result,later
   try{await until(()=>active().querySelector('.collection-rich-editor')?.hasAttribute('inert'),'held media Save');ed.commands.insertContentAt(ed.state.doc.content.size,{type:'paragraph',content:[{type:'text',text:'Later தமிழ் recovery'}]});later=ed.getHTML();assert.ok(later.includes(ref)&&later.includes('Later தமிழ் recovery'))}finally{result=await held.finish()}
   assert.equal(result,false);const row=module.kids(c.id).find(x=>x.name==='Media late recovery');assert.equal(row.html,first);assert.equal(await module.db.assets.count(),1)

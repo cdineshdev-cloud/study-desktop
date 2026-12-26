@@ -15,6 +15,8 @@ import Highlight from '@tiptap/extension-highlight'
 import {TextStyleKit} from '@tiptap/extension-text-style'
 import {TaskList,TaskItem} from '@tiptap/extension-list'
 import {CompactToolbar,compactMarks,selectedEditorColors} from '../../shared/editor/compact-toolbar'
+import {captureFormatSelection,restoreFormatSelection,editorColorMarks,type FormatSelection} from '../../shared/editor/format-selection'
+import {prepareClipboardHtml,clipboardContainsMedia} from '../../shared/editor/clipboard-html'
 import {type Entry,type Asset,db,clean,get,kids,chain,norm,title,trashed,unsaved,toast,fresh,transfer,patch,markDraftPending,markDraftSaved,stickyLinkedNoteId,linkedNote,linkedStickyRows} from '../../storage/store'
 import {STICKY_LABEL,isSticky} from './sticky'
 import {OptionalStickyNoteLink} from './sticky-linked-picker'
@@ -67,25 +69,48 @@ function StickyPaperPreview({html}:{html:string}){
 }
 export function StickyFormat({initial,onChange,disabled,onReadHtml,compact=false}:{initial:string;onChange:(html:string)=>void;disabled:boolean;compact?:boolean;onReadHtml?:(read:(()=>string)|undefined)=>void}){
  const host=useRef<HTMLDivElement>(null),editor=useRef<Editor|null>(null),change=useRef(onChange);change.current=onChange
+ const formatSelection=useRef<FormatSelection|undefined>(undefined),lastEditorSelection=useRef<FormatSelection|undefined>(undefined),formattingGesture=useRef<object|null>(null)
+ const trackFocusedSelection=(ed:Editor)=>{if(ed.view.hasFocus()){const current={doc:ed.state.doc,selection:ed.state.selection};if(!formattingGesture.current){lastEditorSelection.current=current;formatSelection.current=current}}}
+ const [colorMarks,setColorMarks]=useState({clearTextColor:false,clearHighlight:false})
  const [ready,setReady]=useState(false),[marks,setMarks]=useState<string[]>([]),[heading,setHeading]=useState('p'),[textColor,setTextColor]=useState('#222222'),[highlightColor,setHighlightColor]=useState('#fff090')
  useEffect(()=>{
-  const syncColors=(ed:Editor)=>{const colors=selectedEditorColors(ed);setTextColor(colors.textColor);setHighlightColor(colors.highlightColor)}
+  const syncColors=(ed:Editor)=>{const colors=selectedEditorColors(ed);setTextColor(colors.textColor);setHighlightColor(colors.highlightColor);const found=editorColorMarks(ed);setColorMarks(previous=>previous.clearTextColor===found.clearTextColor&&previous.clearHighlight===found.clearHighlight?previous:found)}
   const sync=(ed:Editor)=>{syncColors(ed);setMarks(compactMarks.filter(m=>ed.isActive(m)));const level=ed.getAttributes('heading').level;setHeading(ed.isActive('heading')&&level>=1&&level<=6?String(level):'p')}
   const ed=new Editor({element:host.current!,extensions:[StarterKit.configure({trailingNode:false,codeBlock:false,code:false,horizontalRule:false,link:false}),TextStyleKit,Highlight.configure({multicolor:true}),TaskList,TaskItem.configure({nested:true})],content:clean(initial||'<p></p>'),parseOptions:{preserveWhitespace:'full'},
    editorProps:{attributes:{class:'sticky-collection-editor',role:'textbox','aria-label':'Sticky text','aria-multiline':'true'},handleDOMEvents:{copy(view,event){
     if(event.isTrusted&&event.target instanceof Element&&!event.target.closest('input,textarea,select,[contenteditable=false]')&&!view.state.selection.empty){const sel=view.state.selection,text=view.state.doc.textBetween(sel.from,sel.to,'\n');recordNativeClipboardText(event,text)}return false
-   }},handlePaste(view,event){event.preventDefault();const text=event.clipboardData?.getData('text/plain')||'';if(text)view.dispatch(view.state.tr.insertText(text.replace(/\r\n?/g,'\n')));return true},handleDrop(){return true}},
-   onUpdate:({editor:ed})=>{change.current(ed.getHTML());sync(ed)},onSelectionUpdate:({editor:ed})=>sync(ed),onTransaction:({editor:ed,transaction})=>{if(transaction.storedMarksSet&&!transaction.docChanged&&!transaction.selectionSet)syncColors(ed)}})
-  editor.current=ed;const unregister=registerManualPasteTarget({element:ed.view.dom,accepts:['text'],label:()=>ed.view.dom.closest('.window,dialog')?.getAttribute('aria-label')||'Sticky editor',available:()=>!ed.isDestroyed&&ed.isEditable,insert:async(clip,guard)=>{
+   }},handlePaste(view,event,slice){
+    const text=event.clipboardData?.getData('text/plain')||'',files=Array.from(event.clipboardData?.files??[])
+    if(files.length||clipboardContainsMedia(event.clipboardData?.getData('text/html')??'')){
+     if(slice.content.textBetween(0,slice.content.size,'\n').trim())return false
+     if(text.trim()){view.pasteText(text);return true}
+     toast('Images are not available in this text editor.');return true
+    }
+    return false
+   },transformPastedHTML:html=>prepareClipboardHtml(html,clean,false),handleDrop(){return true}},
+   onUpdate:({editor:ed})=>{trackFocusedSelection(ed);change.current(ed.getHTML());sync(ed)},onSelectionUpdate:({editor:ed})=>{trackFocusedSelection(ed);sync(ed)},onTransaction:({editor:ed,transaction})=>{if(transaction.storedMarksSet&&!transaction.docChanged&&!transaction.selectionSet)sync(ed)}})
+  editor.current=ed
+  const ownToolbar=(node:EventTarget|null)=>node instanceof Element&&!!node.closest('.sticky-collection-toolbar')&&node.closest('.sticky-collection-format')===host.current?.closest('.sticky-collection-format')
+  const abandonFormat=(event:PointerEvent|KeyboardEvent)=>{if(!ownToolbar(event.target)){formattingGesture.current=null;formatSelection.current=undefined;if(!(event.target instanceof Node&&ed.view.dom.contains(event.target)))lastEditorSelection.current=undefined}}
+  const abandonFocus=(event:FocusEvent)=>{const target=event.target;if(target instanceof HTMLElement&&target!==document.body&&target!==document.documentElement&&!ownToolbar(target)&&!ed.view.dom.contains(target)){formattingGesture.current=null;formatSelection.current=undefined;lastEditorSelection.current=undefined}}
+  const endFormattingGesture=()=>{const token=formattingGesture.current;if(token)setTimeout(()=>{if(formattingGesture.current===token)formattingGesture.current=null},0)}
+  document.addEventListener('pointerup',endFormattingGesture,true);document.addEventListener('pointercancel',endFormattingGesture,true)
+  document.addEventListener('pointerdown',abandonFormat,true);document.addEventListener('keydown',abandonFormat,true);document.addEventListener('focusin',abandonFocus,true)
+  const unregister=registerManualPasteTarget({element:ed.view.dom,accepts:['text'],label:()=>ed.view.dom.closest('.window,dialog')?.getAttribute('aria-label')||'Sticky editor',available:()=>!ed.isDestroyed&&ed.isEditable,insert:async(clip,guard)=>{
    if(clip.kind!=='text')return false;guard()
    const lines=clip.text.split(/\r\n?|\n/),content=lines.length===1?{type:'text',text:clip.text}:lines.map(text=>({type:'paragraph',content:text?[{type:'text',text}]:[]}))
    return ed.commands.insertContentAt(ed.state.selection.to,content)
-  }});sync(ed);onReadHtml?.(()=>ed.getHTML());setReady(true);return()=>{unregister();onReadHtml?.(undefined);editor.current=null;ed.destroy()}
+  }});sync(ed);onReadHtml?.(()=>ed.getHTML());setReady(true);return()=>{formattingGesture.current=null;document.removeEventListener('pointerup',endFormattingGesture,true);document.removeEventListener('pointercancel',endFormattingGesture,true);document.removeEventListener('pointerdown',abandonFormat,true);document.removeEventListener('keydown',abandonFormat,true);document.removeEventListener('focusin',abandonFocus,true);formatSelection.current=undefined;lastEditorSelection.current=undefined;unregister();onReadHtml?.(undefined);editor.current=null;ed.destroy()}
  },[])
  useEffect(()=>{editor.current?.setEditable(!disabled,false);notifyClipboardTarget()},[disabled])
- const run=(f:(e:Editor)=>unknown)=>{if(editor.current&&!disabled)f(editor.current)}
- return <div className="sticky-collection-format"><span className="sticky-collection-label">Sticky text</span>{!compact&&<div role="toolbar" aria-label="Sticky formatting" className="sticky-collection-toolbar basic-editor-tools">
- <CompactToolbar active={marks} heading={heading} textColor={textColor} highlightColor={highlightColor} disabled={!ready||disabled} run={run}/></div>}<div ref={host}/></div>
+ const rememberFormatting=()=>{const ed=editor.current;if(ed&&!ed.isDestroyed&&ed.isEditable&&!disabled)formatSelection.current=captureFormatSelection(ed,formatSelection.current??lastEditorSelection.current)}
+ const toolbarTarget=(target:EventTarget|null)=>target instanceof Element&&!!target.closest('.sticky-collection-toolbar')
+ const startFormatting=(event:React.PointerEvent<HTMLDivElement>)=>{if(!toolbarTarget(event.target)||event.button!==0||event.isPrimary===false)return;rememberFormatting();formattingGesture.current={};if(event.target instanceof Element&&event.target.closest('button')&&formatSelection.current)event.preventDefault()}
+ const focusFormatting=(event:React.FocusEvent<HTMLDivElement>)=>{if(toolbarTarget(event.target)&&!formatSelection.current)rememberFormatting()}
+ const blurFormatting=(event:React.FocusEvent<HTMLDivElement>)=>{if(toolbarTarget(event.relatedTarget)&&!formatSelection.current)rememberFormatting()}
+ const run=(f:(e:Editor)=>unknown)=>{const ed=editor.current;if(!ed||ed.isDestroyed||disabled||!ed.isEditable)return;const held=formatSelection.current??captureFormatSelection(ed,lastEditorSelection.current);if(!restoreFormatSelection(ed,held)){formatSelection.current=undefined;toast('Text selection changed. Select the text again.');return}f(ed);formatSelection.current={doc:ed.state.doc,selection:ed.state.selection};lastEditorSelection.current=formatSelection.current}
+ return <div className="sticky-collection-format" onPointerDownCapture={startFormatting} onFocusCapture={focusFormatting} onBlurCapture={blurFormatting}><span className="sticky-collection-label">Sticky text</span>{!compact&&<div role="toolbar" aria-label="Sticky formatting" className="sticky-collection-toolbar basic-editor-tools">
+ <CompactToolbar active={marks} heading={heading} textColor={textColor} highlightColor={highlightColor} {...colorMarks} disabled={!ready||disabled} run={run}/></div>}<div ref={host}/></div>
 }
 function liveChild(id:string,owner:string){const x=get(id);return x&&x.parentId===owner&&isSticky(x)&&!trashed(id)?x:undefined}
 const matchStickySearch=(x:Entry,q:string)=>norm(x.name+' '+textOf(x.html||'')+' '+(linkedNote(x)?.name??'')).includes(q)
@@ -233,9 +258,9 @@ export default function StickyCollection({id,childId,onOpenChild,onOpenFile,acti
  }
  return <section className="sticky-collection panel" aria-label="Sticky Notes"><div className="row sticky-collection-head sticky-collection-list-head"><strong className="sr-only">Sticky Notes</strong><CollectionSearch label="Search sticky notes" value={query} onChange={value=>{setQuery(value);setPage(0)}}/><div className="collection-toolbar-actions"><CollectionExportButton ownerId={id} buildRow={buildStickyExportRow} compact/><B cls="primary" label="Add sticky" disabled={blockedRecovery} on={add}><Plus/>Add sticky</B></div></div>
  <CollectionRecoveryBanner recovery={recovery} onRestore={restoreSticky}/>
- 
+ <small className="sticky-collection-count" role="status">{searching?'Searching sticky notes…':<>{filtered.length} {filtered.length===1?'sticky note':'sticky notes'}</>}</small>
  <div className="scroll sticky-collection-scroll" aria-busy={searching}>{error&&<p role="alert">{error}<B label="Return to sticky list" on={finish}>Back</B></p>}
- {searching?<p className="muted" role="status">Searching sticky notes…</p>:!filtered.length?<div className="empty"><StickyNote/><p>{query?'No matching sticky notes.':'No sticky notes yet.'}</p></div>:<>{[...groups].map(([key,group])=><section key={key} className="sticky-linked-group"><div className="row sticky-linked-group-heading"><div><strong>{group.note?title(group.note):group.linked?'Linked note unavailable':'Standalone sticky notes'}</strong>{group.note&&<small className="sticky-linked-destination" title={displayPath(group.note.parentId)}><Link2 size={13} aria-hidden="true"/> Linked · {displayPath(group.note.parentId)}</small>}</div>{group.note&&<B label={'Open linked note '+title(group.note)} disabled={!onOpenFile} on={()=>onOpenFile?.(group.note!.id)}><ExternalLink size={14}/>Open note</B>}</div><div className="sticky-collection-grid">{group.entries.map(x=><article key={x.id} data-sticky-id={x.id} className="sticky-collection-paper" data-colour={colour(x.color)} tabIndex={-1} aria-label={title(x)} {...context.cardProps(x)}>
+ {searching?null:!filtered.length?<div className="empty"><StickyNote/><p>{query?'No matching sticky notes.':'No sticky notes yet.'}</p></div>:<>{[...groups].map(([key,group])=><section key={key} className="sticky-linked-group"><div className="row sticky-linked-group-heading"><div><strong>{group.note?title(group.note):group.linked?'Linked note unavailable':'Standalone sticky notes'}</strong>{group.note&&<small className="sticky-linked-destination" title={displayPath(group.note.parentId)}><Link2 size={13} aria-hidden="true"/> Linked · {displayPath(group.note.parentId)}</small>}</div>{group.note&&<B label={'Open linked note '+title(group.note)} disabled={!onOpenFile} on={()=>onOpenFile?.(group.note!.id)}><ExternalLink size={14}/>Open note</B>}</div><div className="sticky-collection-grid">{group.entries.map(x=><article key={x.id} data-sticky-id={x.id} className="sticky-collection-paper" data-colour={colour(x.color)} tabIndex={-1} aria-label={title(x)} {...context.cardProps(x)}>
   <div className="sticky-collection-hit" data-study-readable>{showPaperTitle(x)&&<strong>{title(x)}</strong>}<StickyPaperPreview html={x.html||''}/></div>
   <div className="row sticky-collection-card-actions"><B label={'Edit sticky: '+title(x)} disabled={blockedRecovery} on={()=>open(x)}><Edit3/></B><B label={'Duplicate '+title(x)} disabled={blockedRecovery||busy} on={()=>duplicate(x)}><Copy/></B><B label={'Move '+title(x)+' to Trash'} disabled={blockedRecovery||busy} on={()=>trash(x)}><Trash2/></B></div></article>)}</div></section>)}</>}
  </div>{last>0&&<div className="row sticky-collection-pages"><B label="Previous sticky page" disabled={p===0} on={()=>setPage(p-1)}><ChevronLeft/></B><span>Page {p+1} of {last+1}</span><B label="Next sticky page" disabled={p===last} on={()=>setPage(p+1)}><ChevronRight/></B></div>}{context.menu}</section>

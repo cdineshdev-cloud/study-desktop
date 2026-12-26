@@ -91,12 +91,21 @@ async function nativeSelect(page,loc,word,{touch,cdp,drag=false}){
  assert.equal(await page.locator(testMenu).count(),0,'read text opened card menu');assert.equal(await page.locator('.saved-term-preview').count(),0,'Term hover/tap preview obstructed selection')
  const fallback=page.getByRole('menu',{name:'Selected text',exact:true})
  if(touch){const observed=await page.evaluate(start=>window.__nativeContexts.slice(start),start);assert.ok(observed.every(e=>!e.prevented),'native touch context was prevented');const usedFallback=await fallback.isVisible();assert.ok(selected.includes(word),JSON.stringify({word,selected,usedFallback,observed,p,diagnostics:await page.evaluate(()=>window.__readPointerEvents.slice(-12))}));assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),previous,'Long hold must not automatically copy')
-  if(usedFallback){assert.deepEqual(await fallback.getByRole('menuitem').allTextContents(),['Copy','Copy text block']);await fallback.getByRole('menuitem',{name:'Copy',exact:true}).tap();await fallback.waitFor({state:'hidden'});await page.waitForFunction(word=>navigator.clipboard.readText().then(t=>t===word),word);console.log('READ_TOUCH_COPY '+JSON.stringify({word,selected,contexts:observed,fallback:true}));return true}
+  if(usedFallback){const labels=await fallback.getByRole('menuitem').allTextContents();assert.ok(labels.includes('Copy')&&labels.includes('Copy text block')&&labels.includes('Meaning / Dictionary'));assert.ok(labels.every(label=>['Copy','Copy text block','Meaning / Dictionary','Add to Terms'].includes(label)),JSON.stringify(labels));await fallback.getByRole('menuitem',{name:'Copy',exact:true}).tap();await fallback.waitFor({state:'hidden'});await page.waitForFunction(word=>navigator.clipboard.readText().then(t=>t===word),word);console.log('READ_TOUCH_COPY '+JSON.stringify({word,selected,contexts:observed,fallback:true}));return true}
   console.log('READ_TOUCH_COPY '+JSON.stringify({word,selected,contexts:observed,fallback:false}))
  }else assert.equal(await page.locator('.app-context-menu').count(),0,'read text opened fallback menu')
  assert.ok(selected.includes(word),JSON.stringify({word,selected,drag,touch}))
- if(!touch){await page.mouse.click(p.x,p.y,{button:'right'});await page.waitForFunction(count=>window.__nativeContexts.length>count,start);assert.equal((await page.evaluate(()=>window.__nativeContexts.at(-1))).prevented,false);assert.equal(await page.locator(testMenu).count(),0);assert.equal(await page.locator('.app-context-menu').count(),0)}
- await page.keyboard.press('Control+c');assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),selected)
+ if(!touch){
+  await page.mouse.click(p.x,p.y,{button:'right'});await page.waitForFunction(count=>window.__nativeContexts.length>count,start)
+  assert.equal((await page.evaluate(()=>window.__nativeContexts.at(-1))).prevented,true,'Desktop reader context must not expose browser Inspect')
+  assert.equal(await page.locator(testMenu).count(),0)
+  const appMenu=page.getByRole('menu',{name:'Selected text',exact:true});await appMenu.waitFor()
+  const labels=await appMenu.getByRole('menuitem').allTextContents()
+  assert.ok(labels.includes('Copy')&&labels.every(label=>['Copy','Meaning / Dictionary','Add to Terms'].includes(label)),JSON.stringify(labels))
+  if(drag){await page.keyboard.press('Escape');await appMenu.waitFor({state:'hidden'});await page.keyboard.press('Control+c')}
+  else await appMenu.getByRole('menuitem',{name:'Copy',exact:true}).click()
+ }else await page.keyboard.press('Control+c')
+ assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),selected)
  console.log('READ_NATIVE_COPY '+JSON.stringify({word,selected,touch,drag}));return true
 }
 const browser=await chromium.launch({headless:true})

@@ -1,10 +1,11 @@
 import CollectionSearch from '../shared/collection-search'
 /** Read-only source selection; no clipboard, network or durable writes. */
 import React,{useEffect,useRef,useState} from 'react'
-import {get,items,trashed,norm} from '../storage/store'
+import {get,items,trashed,norm,toast} from '../storage/store'
 import {modal,field} from '../shared/common'
 import {displayPath} from './collection-routing'
 import {readableTextTarget,hasReadableSelection} from '../shared/readable-text'
+import {createTouchSelectionTracker,nativeEditableTarget} from './native-touch-selection'
 import {actionWidth,actionHeight,selectionActionPosition,type ActionRect} from './selection-terms-position'
 type SelectionInfo={text:string;folder:string;source:HTMLElement;x:number;y:number;bounds:ActionRect}
 function sourceWindow(node:Node|null){
@@ -15,7 +16,7 @@ function sourceWindow(node:Node|null){
  if(element.closest('button,select,header,.editor-tools,.collection-list-controls,.notes-search'))return null
  return {win,row}
 }
-function selection():SelectionInfo|null{
+function selection(suppressNativeEditor=false):SelectionInfo|null{
  const input=document.activeElement
  let text='',anchor:Node|null=null,end:Node|null=null,rect:DOMRect|undefined
  if(input instanceof HTMLInputElement||input instanceof HTMLTextAreaElement){
@@ -26,6 +27,7 @@ function selection():SelectionInfo|null{
   const s=window.getSelection();if(!s||s.isCollapsed||!s.rangeCount)return null
   text=s.toString();anchor=s.anchorNode;end=s.focusNode;rect=s.getRangeAt(0).getBoundingClientRect()
  }
+ if(suppressNativeEditor&&(nativeEditableTarget(anchor)||nativeEditableTarget(end)||readableTextTarget(anchor)||readableTextTarget(end)))return null
  const start=sourceWindow(anchor),finish=sourceWindow(end),trimmed=text.trim()
  if(!start||!finish||start.win!==finish.win||!trimmed||trimmed.length>10000||!rect)return null
  return {text:trimmed,source:start.win,folder:start.row.parentId,x:rect.left+rect.width/2,y:rect.top,bounds:{left:rect.left,top:rect.top,right:rect.right,bottom:rect.bottom}}
@@ -44,18 +46,27 @@ export default function SelectionTerms({onOpen}:{onOpen:(id:string,text:string)=
  const [picked,setPicked]=useState<SelectionInfo|null>(null),[context,setContext]=useState(false)
  const current=useRef<SelectionInfo|null>(null),button=useRef<HTMLButtonElement>(null)
  const assign=(value:SelectionInfo|null)=>{current.current=value;setPicked(value)}
+ const openRef=useRef(onOpen);openRef.current=onOpen
+ const startAdd=(s:SelectionInfo)=>{if(!s.source.isConnected)return;assign(null);setContext(false);modal('Add to Terms',<Destinations folder={s.folder} text={s.text}/>,'Continue',f=>{const id=field(f,'destination'),row=get(id);if(!row||row.type!=='deck'||trashed(id))throw Error('Choose an available Terms file.');openRef.current(id,s.text)})}
+
  useEffect(()=>{
   let frame=0
-  const changed=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{if(document.activeElement===button.current&&current.current)return;if(document.querySelector('dialog[open],.app-context-menu[role=menu]')){assign(null);return}const s=selection();assign(s);setContext(false)})}
-  const right=(e:MouseEvent)=>{if(document.querySelector('dialog[open]')||readableTextTarget(e.target)||hasReadableSelection())return;const s=selection();if(!s||!s.source.contains(e.target as Node))return;e.preventDefault();e.stopPropagation();assign({...s,x:e.clientX,y:e.clientY});setContext(true);requestAnimationFrame(()=>button.current?.focus({preventScroll:true}))}
-  const key=(e:KeyboardEvent)=>{if(e.key==='Escape'&&current.current){assign(null);setContext(false);return}if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){if(hasReadableSelection())return;const s=selection();if(s&&!document.querySelector('dialog[open]')){e.preventDefault();assign(s);setContext(true);requestAnimationFrame(()=>button.current?.focus({preventScroll:true}))}}}
-  const down=(e:PointerEvent)=>{if(!button.current?.contains(e.target as Node)){assign(null);setContext(false)}}
-  document.addEventListener('selectionchange',changed);document.addEventListener('contextmenu',right,true);document.addEventListener('keydown',key);document.addEventListener('pointerdown',down,true)
-  window.addEventListener('resize',changed);document.addEventListener('scroll',changed,true)
-  return()=>{cancelAnimationFrame(frame);document.removeEventListener('selectionchange',changed);document.removeEventListener('contextmenu',right,true);document.removeEventListener('keydown',key);document.removeEventListener('pointerdown',down,true);window.removeEventListener('resize',changed);document.removeEventListener('scroll',changed,true)}
+  const nativeTouch=createTouchSelectionTracker()
+  const changed=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{if(document.activeElement===button.current&&current.current)return;if(document.querySelector('dialog[open],.app-context-menu[role=menu]')){assign(null);return}const s=selection(nativeTouch.nativeEditorSelection());assign(s);setContext(false)})}
+  // The consolidated app-native text menu owns explicit desktop context;
+  // keep Add to Terms available as a real action but never steal that menu
+  // or the mobile browser's live selection handles.
+  const right=(e:MouseEvent)=>{if(current.current?.source.contains(e.target as Node)){assign(null);setContext(false)}}
+  const key=(e:KeyboardEvent)=>{nativeTouch.keyboard(e);if((e.key==='Escape'||e.key==='ContextMenu'||e.shiftKey&&e.key==='F10')&&current.current){assign(null);setContext(false)}}
+  const addFromMenu=(e:Event)=>{const value=(e as CustomEvent<{anchor:HTMLElement;text:string}>).detail,s=selection(false);if(!s||!value||!s.source.contains(value.anchor)||s.text!==value.text.trim()){toast('Text selection changed. Select the text again.');return}startAdd(s)}
+  const down=(e:PointerEvent)=>{nativeTouch.pointerDown(e);if(!button.current?.contains(e.target as Node)){assign(null);setContext(false)}}
+  const end=(e:PointerEvent)=>nativeTouch.pointerEnd(e)
+  document.addEventListener('pointerup',end,true);document.addEventListener('pointercancel',end,true);document.addEventListener('selectionchange',changed);document.addEventListener('contextmenu',right,true);document.addEventListener('keydown',key);document.addEventListener('pointerdown',down,true)
+  window.addEventListener('resize',changed);window.addEventListener('study-add-selected-term',addFromMenu);document.addEventListener('scroll',changed,true)
+  return()=>{cancelAnimationFrame(frame);document.removeEventListener('pointerup',end,true);document.removeEventListener('pointercancel',end,true);document.removeEventListener('selectionchange',changed);document.removeEventListener('contextmenu',right,true);document.removeEventListener('keydown',key);document.removeEventListener('pointerdown',down,true);window.removeEventListener('resize',changed);window.removeEventListener('study-add-selected-term',addFromMenu);document.removeEventListener('scroll',changed,true)}
  },[])
  if(!picked||!picked.source.isConnected)return null
- const add=()=>{const s=current.current;if(!s||!s.source.isConnected)return;assign(null);setContext(false);modal('Add to Terms',<Destinations folder={s.folder} text={s.text}/>,'Continue',f=>{const id=field(f,'destination'),row=get(id);if(!row||row.type!=='deck'||trashed(id))throw Error('Choose an available Terms file.');onOpen(id,s.text)})}
+ const add=()=>{const s=current.current;if(s)startAdd(s)}
  const css=getComputedStyle(document.documentElement),L=parseFloat(css.getPropertyValue('--safe-left'))||0,R=parseFloat(css.getPropertyValue('--safe-right'))||0,T=parseFloat(css.getPropertyValue('--safe-top'))||0,B=parseFloat(css.getPropertyValue('--safe-bottom'))||0
  const vv=window.visualViewport,vl=vv?.offsetLeft??0,vt=vv?.offsetTop??0
  const viewport={left:Math.max(L+8,vl+8),top:Math.max(T+8,vt+8),right:Math.min(innerWidth-R-8,vl+(vv?.width??innerWidth)-8),bottom:Math.min(innerHeight-B-8,vt+(vv?.height??innerHeight)-8)}

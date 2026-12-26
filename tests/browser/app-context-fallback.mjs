@@ -44,13 +44,13 @@ try{
   // Actual Rename field native Ctrl+C and explicit app context Copy capture
   // once each, while native clipboard behavior and Cancel stay unchanged.
   await finder.getByRole('menuitem',{name:'Rename',exact:true}).click()
-  const rename=page.getByRole('dialog',{name:'Rename Terms File'}),renameField=rename.locator('input[name=name]')
+  const rename=page.getByRole('form',{name:'Rename Terms File'}),renameField=rename.locator('input[name=name]');await rename.waitFor();assert.equal(await page.locator('dialog[open]').count(),0);assert.equal(await renameField.evaluate(el=>document.activeElement===el),true)
   const copiedByKey='தமிழ் rename keyboard',copiedByMenu='தமிழ் rename context',cutByKey='தமிழ் rename cut'
   await renameField.fill(copiedByKey);await renameField.press('Control+a');await renameField.press('Control+c');assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),copiedByKey)
   await btn(rename,'Cancel').click();await rename.waitFor({state:'hidden'});await checkHistory(copiedByKey,1)
   await tile.click({button:'right'});await finder.getByRole('menuitem',{name:'Rename',exact:true}).click();await renameField.fill(copiedByMenu);await renameField.press('Control+a');await renameField.click({button:'right',position:{x:20,y:15}});await menu().waitFor();await item('Copy').click();assert.equal(await renameField.inputValue(),copiedByMenu)
   await btn(rename,'Cancel').click();await rename.waitFor({state:'hidden'});await checkHistory(copiedByMenu,2)
-  await tile.click({button:'right'});await finder.getByRole('menuitem',{name:'Rename',exact:true}).click();await renameField.fill(cutByKey);await renameField.press('Control+a');await renameField.press('Control+x');await page.waitForFunction(()=>document.querySelector('dialog[open] input[name=name]').value==='');await btn(rename,'Cancel').click();await rename.waitFor({state:'hidden'});await checkHistory(cutByKey,3)
+  await tile.click({button:'right'});await finder.getByRole('menuitem',{name:'Rename',exact:true}).click();await renameField.fill(cutByKey);await renameField.press('Control+a');await renameField.press('Control+x');await page.waitForFunction(()=>document.querySelector('.finder-inline-rename input[name=name]').value==='');await btn(rename,'Cancel').click();await rename.waitFor({state:'hidden'});await checkHistory(cutByKey,3)
   // An explicit native copy from outside the app, or a marked private field,
   // remains normal OS clipboard behavior and adds no Study Clipboard row.
   for(const privateField of [false,true]){

@@ -1,9 +1,9 @@
 import {measurePreparedArticle,VISUAL_EXPORT_MAX_HEIGHT} from '../notes/note-export'
 /** Preserve card groups and identical detached theme on every sheet. Never
  * crop a card: long rows are split at safe authored block boundaries. */
-export async function termVisualPages(article:HTMLElement,format:'pdf'|'png',signal:AbortSignal,stillCurrent:()=>boolean){
+export async function termVisualPages(article:HTMLElement,format:'pdf'|'png',signal:AbortSignal,stillCurrent:()=>boolean,maxOverride?:number){
  const check=()=>{signal.throwIfAborted();if(!stillCurrent())throw Error('Collection changed during export. Nothing was downloaded.')}
- const max=format==='pdf'?1100:VISUAL_EXPORT_MAX_HEIGHT,layout=await measurePreparedArticle(article);check()
+ const max=Math.min(maxOverride??VISUAL_EXPORT_MAX_HEIGHT,format==='pdf'?1100:VISUAL_EXPORT_MAX_HEIGHT),layout=await measurePreparedArticle(article);check()
  if(layout.height<=max)return [article]
  const rows=Array.from(article.children) as HTMLElement[]
  if(layout.blocks.length!==rows.length)throw Error('Terms export layout mismatch.')

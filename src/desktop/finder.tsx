@@ -3,11 +3,13 @@ import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
 import SystemAppIcon from './system-app-icon'
 import AppGroups,{createAppGroup} from './app-groups'
+import {appGroupEvent,readGroupLayout,moveFilesIntoAppGroup,autoGroupEligible,createAutoDesktopGroup,type GroupShortcut} from './app-groups-state'
+import {APP_GROUP_HOVER_MS,groupHoverReady,type GroupHover,type GroupProjection} from './app-group-membership'
 import {scanFinderChunk} from './finder-scan'
 import {OfflineUpdateCue} from '../pwa/offline-status'
 import {InstallAppButton,requestAppInstall,useInstallAvailability} from '../pwa/install-app'
 import {initialOverlayStyle,placeFixedOverlay,overlayBounds,currentSafeInsets} from './safe-area'
-import {desktopSlotPlan,movedDesktopSlots,desktopGridShape,desktopSlotAt,createTrailingClickGate,sparseDesktopTarget} from './desktop-grid'
+import {desktopSlotPlan,movedDesktopSlots,desktopGridShape,desktopSlotAt,createTrailingClickGate,sparseDesktopTarget,adjacentDesktopSlot,type DesktopStep} from './desktop-grid'
 import {Image as ImageIcon,ArrowLeft,ArrowRight,ChevronRight,Grid2X2,List,Search,Plus,MoreHorizontal,FolderPlus,FileText,Layers3,Check,Star,Trash2,Palette,Download,Copy,Clipboard,Scissors,Info,Folder,Edit3,Move,Settings,ArrowUpDown,X,StickyNote,Lightbulb,GitBranch,Keyboard} from 'lucide-react'
 import {Icon,B,modal,field} from '../shared/common'
 import {clipboard as sessionClipboard,copyFiles,pasteFiles} from './clipboard'
@@ -15,10 +17,11 @@ import {flushAll} from '../shared/editor/drafts'
 import StickyBoard,{isSticky} from '../features/sticky/sticky'
 import {displayFileName,displayPath,collectionInputName,displayKindName} from './collection-routing'
 import {fileNameParts,FileNameParts} from './file-name-label'
-import {type Entry,type Kind,type StudyChange,names,isCollection,collectionExtensions,nameTaken,items,prefs,get,kids,chain,path,tree,topIds,trashed,transfer,validParent,fresh,norm,title,uniqueName,put,setPrefs,toast,changed,match} from '../storage/store'
+import {type Entry,type Kind,type StudyChange,names,isCollection,collectionExtensions,nameTaken,items,prefs,get,kids,chain,path,tree,topIds,trashed,transfer,validParent,fresh,norm,title,uniqueName,put,createFinderEntry,renameEntryManual,editEntryMetadataManual,arrangeFinderEntriesManual,positionDesktopSlotsManual,setFinderRootSettingManual,toast,changed,match} from '../storage/store'
 
 export type FinderProps={id:string,onOpen:(id:string)=>void,onOpenTab?:(id:string)=>void,folderTabPanel?:string,onBack?:()=>void,onForward?:()=>void,canBack?:boolean,canForward?:boolean,onNavigate:(id:string)=>void,desktop?:boolean,onTrash?:()=>void,onFavourites?:()=>void,onPod?:()=>void,onSettings?:()=>void,onShortcuts?:()=>void,onFlowDocumentation?:()=>void,onAppearance?:()=>void,onSoftwareUpdate?:()=>void,onThemes?:()=>void,onWallpapers?:()=>void,onBackup?:()=>void,onSpotlight?:()=>void}
 type Action={label:string,run?:()=>unknown,submenu?:Action[],icon?:React.ReactNode,disabled?:boolean,danger?:boolean,group?:string}
+type DesktopTouchDrag={pointer:number;entry:string;x:number;y:number;lastX:number;lastY:number;timer:number;armed:boolean;moving:boolean;scrolling:boolean;groupHover?:(GroupHover&{timer:number})}
 let dragged:string[]=[]
 let dragCancelled=false
 // Opening on stationary touch pointerup can move a new window underneath
@@ -66,12 +69,21 @@ function ordered(entries:Entry[],sort:Sort,desktop=false){
   return (desktop?(a.slot??a.order)-(b.slot??b.order):a.order-b.order)||name(a,b)
  })
 }
+// A path copied from the breadcrumb or displayed destination can use
+// slash or arrow separators. Preserve the original name search as well.
+const destinationPathQuery=(value:string)=>norm(value.replace(/\s*(?:\/|→|›)\s*/g,' / '))
 function DestinationPicker({choices}:{choices:string[]}){
- const [selected,setSelected]=useState(choices[0]??''),[query,setQuery]=useState(''),[page,setPage]=useState(0)
- const q=norm(query),filtered=useMemo(()=>choices.filter(id=>!q||norm(id?title(get(id)!):'Desktop').includes(q)),[choices,q])
- const maxPage=Math.max(0,Math.ceil(filtered.length/72)-1),p=Math.min(page,maxPage),pageIds=filtered.slice(p*72,(p+1)*72)
- return <><label>Search destination<input aria-label="Search destination folders" value={query} onChange={e=>{setQuery(e.target.value);setPage(0)}} placeholder="Folder name"/></label><input type="hidden" name="destination" value={selected}/><div className="finder-destination-list" role="group" aria-label="Destination folders">{pageIds.map(id=><button type="button" key={id} className={'match '+(selected===id?'pressed':'')} aria-pressed={selected===id} onClick={()=>setSelected(id)}><Folder/><span className="truncate">{id?title(get(id)!):'Desktop'}<small>{id?path(id):'Root'}</small></span>{selected===id&&<Check/>}</button>)}</div>{!pageIds.length&&<p className="muted">No matching destinations.</p>}{maxPage>0&&<div className="row"><B label="Previous destinations" disabled={!p} on={()=>setPage(p-1)}><ArrowLeft/></B><span>{p+1}/{maxPage+1}</span><B label="Next destinations" disabled={p===maxPage} on={()=>setPage(p+1)}><ArrowRight/></B></div>}<p className="muted">Selected: {selected?path(selected):'Desktop'}</p></>
+ const [selected,setSelected]=useState(choices[0]??''),[query,setQuery]=useState(''),[page,setPage]=useState(0),[revision,setRevision]=useState(0)
+ useEffect(()=>{const refresh=(event:Event)=>{const detail=(event as CustomEvent<StudyChange>).detail;if(!detail||detail.kind==='entries')setRevision(r=>r+1)};window.addEventListener('study-change',refresh);return()=>window.removeEventListener('study-change',refresh)},[])
+ // Keep live labels, not dereferences of stale IDs captured by the menu.
+ // The displayed selection is never silently switched to Desktop.
+ const rows=useMemo(()=>choices.flatMap(id=>{if(!id)return [{id,label:'Desktop'}];const entry=get(id);return entry?.type==='folder'&&!trashed(id)?[{id,label:title(entry)}]:[]}),[choices,revision])
+ const q=norm(query),pathQ=destinationPathQuery(query),pathSearch=/[\/→›]/.test(query)
+ const filtered=useMemo(()=>rows.filter(row=>!q||norm(row.label).includes(q)||pathSearch&&destinationPathQuery(path(row.id)).includes(pathQ)),[rows,q,pathQ,pathSearch])
+ const maxPage=Math.max(0,Math.ceil(filtered.length/72)-1),p=Math.min(page,maxPage),pageRows=filtered.slice(p*72,(p+1)*72),selectedAvailable=rows.some(row=>row.id===selected)
+ return <><label>Search destination<input aria-label="Search destination folders" value={query} onChange={e=>{setQuery(e.target.value);setPage(0)}} placeholder="Folder name or path"/></label><input type="hidden" name="destination" value={selected}/><div className="finder-destination-list" role="group" aria-label="Destination folders">{pageRows.map(row=><button type="button" key={row.id} className={'match '+(selected===row.id?'pressed':'')} aria-pressed={selected===row.id} onClick={()=>setSelected(row.id)}><Folder/><span className="truncate">{row.label}<small>{row.id?path(row.id):'Root'}</small></span>{selected===row.id&&<Check/>}</button>)}</div>{!pageRows.length&&<p className="muted">No matching destinations.</p>}{maxPage>0&&<div className="row"><B label="Previous destinations" disabled={!p} on={()=>setPage(p-1)}><ArrowLeft/></B><span>{p+1}/{maxPage+1}</span><B label="Next destinations" disabled={p===maxPage} on={()=>setPage(p+1)}><ArrowRight/></B></div>}<p className="muted" aria-live="polite">{selectedAvailable?'Selected: '+(selected?path(selected):'Desktop'):'Selected destination unavailable. Choose another folder.'}</p></>
 }
+
 export function createItem(parent:string,kind:Exclude<Kind,'card'>,onCreate?:(entry:Entry)=>void){
  if(!canWrite(parent)){toast('Choose an existing folder.');return}
  if(kind!=='folder'&&!isCollection(kind)){toast('Choose a collection file type.');return}
@@ -82,7 +94,7 @@ export function createItem(parent:string,kind:Exclude<Kind,'card'>,onCreate?:(en
   const e=fresh(kind,parent,uniqueName(n,parent,'',kind))
   if(kind==='folder')e.symbol=''
   if(parent===''){e.slot=kids('').reduce((max,x)=>Math.max(max,Number.isFinite(x.slot)?x.slot!:-1),-1)+1}
-  await put(e);onCreate?.(e)
+  const created=await createFinderEntry(e);onCreate?.(created)
  })
 }
 
@@ -92,6 +104,7 @@ export function ShortcutsContent(){
    <dt>New folder</dt><dd><kbd>Ctrl / ⌘</kbd> + <kbd>Shift</kbd> + <kbd>N</kbd></dd>
    <dt>Open actions</dt><dd><kbd>Shift</kbd> + <kbd>F10</kbd> or <kbd>Context menu</kbd></dd>
    <dt>Navigate focused files</dt><dd><kbd>Arrow keys</kbd> or <kbd>Home</kbd> / <kbd>End</kbd></dd>
+   <dt>Position focused desktop icon (Manual sort)</dt><dd><kbd>Ctrl / ⌘</kbd> + <kbd>Shift</kbd> + <kbd>Arrow keys</kbd> — moves one cell; occupied cell swaps positions.</dd>
    <dt>Extend selection</dt><dd><kbd>Shift</kbd> + <kbd>Arrow keys</kbd></dd>
    <dt>Open focused file</dt><dd><kbd>Enter</kbd></dd>
    <dt>Toggle selection</dt><dd><kbd>Space</kbd></dd>
@@ -124,8 +137,11 @@ function DesktopCreationHint({empty}:{empty:boolean}){
 }
 function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,canForward,onNavigate,desktop=false,onTrash,onFavourites,onPod,onSettings,onShortcuts,onFlowDocumentation,onAppearance,onSoftwareUpdate,onThemes,onWallpapers,onBackup,onSpotlight}:FinderProps){
  const installAvailability=useInstallAvailability()
- const groupLaunchers={onOpen,systems:{Settings:onSettings,Trash:onTrash,Shortcuts:onShortcuts,'Flowchart Documentation':onFlowDocumentation,Favourites:onFavourites}}
- const [rev,setRev]=useState(0),[,setClipboardRev]=useState(0)
+ const groupLaunchers={onOpen,systems:{Settings:onSettings,Trash:onTrash,Shortcuts:onShortcuts,'Flowchart Documentation':onFlowDocumentation,Favourites:onFavourites,Pod:onPod}}
+ const [rev,setRev]=useState(0),[,setClipboardRev]=useState(0),[groupRev,setGroupRev]=useState(0)
+ useEffect(()=>{const refresh=()=>setGroupRev(n=>n+1);for(const event of [appGroupEvent,'study-change','storage'])window.addEventListener(event,refresh);return()=>{for(const event of [appGroupEvent,'study-change','storage'])window.removeEventListener(event,refresh)}},[])
+ const groupLayout=useMemo<GroupProjection>(()=>{try{return readGroupLayout(name=>!!groupLaunchers.systems[name as keyof typeof groupLaunchers.systems])}catch{return {groups:[],owners:new Map()}}},[groupRev,onSettings,onTrash,onShortcuts,onFlowDocumentation,onFavourites,onPod])
+ const systemIconVisible=(name:string)=>!groupLayout.owners.has(`system:${name}` as GroupShortcut)
  useEffect(()=>{const update=(event:Event)=>{
   const detail=(event as CustomEvent<StudyChange>).detail
   // Preferences/global restore retain the broad invalidation. Entry mutations
@@ -134,6 +150,10 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
  },clipboardUpdate=()=>setClipboardRev(n=>n+1);window.addEventListener('study-change',update);window.addEventListener('study-clipboard',clipboardUpdate);return()=>{window.removeEventListener('study-change',update);window.removeEventListener('study-clipboard',clipboardUpdate)}},[id])
  const [selection,setSelection]=useState<Set<string>>(new Set()),anchor=useRef('')
  const [focusedId,setFocusedId]=useState('')
+ const [renaming,setRenaming]=useState<{entry:Entry,value:string,error:string,busy:boolean}|null>(null)
+ const renameInput=useRef<HTMLInputElement>(null),renameLock=useRef(false),renameLive=useRef(true)
+ useEffect(()=>{renameLive.current=true;return()=>{renameLive.current=false}},[])
+ useLayoutEffect(()=>{if(!renaming)return;renameInput.current?.focus({preventScroll:true});renameInput.current?.select()},[renaming?.entry.id])
  const [q,setQ]=useState(''),[page,setPage]=useState(0),[selecting,setSelecting]=useState(false),[favorites,setFavorites]=useState(false)
  const [searchOpen,setSearchOpen]=useState(false)
 
@@ -147,25 +167,27 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
  const menuRef=useRef<HTMLDivElement>(null),submenuRef=useRef<HTMLDivElement>(null),menuReturn=useRef<HTMLElement|null>(null),menuDismissArmed=useRef(false), hold=useRef<{timer:number,x:number,y:number}|null>(null), contextSuppressUntil=useRef(0), container=useRef<HTMLDivElement>(null)
  const [dropTarget,setDropTarget]=useState<string|null>(null)
  const trailingClick=useMemo(()=>createTrailingClickGate(),[])
- const touchDrag=useRef<{pointer:number;entry:string;x:number;y:number;lastY:number;timer:number;armed:boolean;moving:boolean;scrolling:boolean}|null>(null),ghostRef=useRef<HTMLDivElement>(null)
+ const touchDrag=useRef<DesktopTouchDrag|null>(null),ghostRef=useRef<HTMLDivElement>(null)
  const [touchGhost,setTouchGhost]=useState<{entry:Entry;x:number;y:number}|null>(null)
  const [columns,setColumns]=useState(1)
+ const keyboardSlotBusy=useRef(false)
  const clipboard=sessionClipboard.currentFile(),cutIds=useMemo(()=>new Set(clipboard?.cut?clipboard.ids:[]),[clipboard])
  const scrollRef=useRef<HTMLDivElement>(null)
- const stickies=useMemo(()=>desktop?ordered(kids('').filter(x=>isSticky(x)&&!trashed(x.id)),'Manual',true):[],[desktop,rev])
+ const stickies=useMemo(()=>desktop?ordered(kids('').filter(x=>isSticky(x)&&!trashed(x.id)&&!groupLayout.owners.has(`file:${x.id}`)),'Manual',true):[],[desktop,rev,groupLayout])
  // Storage still owns the in-memory source. Avoid re-sorting an unchanged folder
  // on unrelated document saves and do not rescan content on selection/clipboard.
  const orderCache=useRef<{folder:string,sort:Sort,desktop:boolean,source:Entry[],ordered:Entry[]}|null>(null)
  const entries=useMemo(()=>{
-  const source=kids(id).filter(x=>x.type!=='card'&&(!desktop||!isSticky(x)))
+  const source=kids(id).filter(x=>x.type!=='card'&&(!desktop||!isSticky(x))&&!groupLayout.owners.has(`file:${x.id}`))
   const cached=orderCache.current
   if(cached&&cached.folder===id&&cached.sort===sort&&cached.desktop===desktop&&sameEntries(cached.source,source))return cached.ordered
   const list=ordered(source,orderNames.includes(sort)?sort:'Manual',desktop)
   orderCache.current={folder:id,sort,desktop,source,ordered:list};return list
- },[id,rev,sort,desktop])
+ },[id,rev,sort,desktop,groupLayout])
  const positions=useMemo(()=>new Map(entries.map((x,i)=>[x.id,i])),[entries])
  const candidates=useMemo(()=>favorites?entries.filter(x=>x.star):entries,[entries,favorites])
  const query=norm(q)
+ const visibleGroups=groupLayout.groups.filter(g=>g.parentId===id&&!favorites&&(!query||norm(g.name).includes(query)||g.shortcuts.some(key=>key.startsWith('system:')?norm(key.slice(7)).includes(query):!!get(key.slice(5))&&norm(displayFileName(get(key.slice(5))!)).includes(query))))
  const [result,setResult]=useState<{source:Entry[],query:string,matches:Entry[]}|null>(null)
  // Bounded, cancellable per-tick scan. Never present old-query results as new ones.
  useEffect(()=>{
@@ -237,11 +259,11 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
  // Clear immediately after changing filters, so clearing the search cannot revive stale selections.
  useLayoutEffect(()=>{setSelection(new Set());anchor.current='';setFocusedId('');setMenu(null)},[query,favorites])
  useEffect(()=>{if(scrollRef.current)scrollRef.current.scrollTop=0},[id,pageIndex,view,query,favorites,sort])
- useLayoutEffect(()=>{setSelection(new Set());anchor.current='';setQ('');setSearchOpen(false);setPage(0);setFavorites(false);setSelecting(false);setMenu(null)},[id])
+ useLayoutEffect(()=>{setSelection(new Set());anchor.current='';setQ('');setSearchOpen(false);setPage(0);setFavorites(false);setSelecting(false);setMenu(null);setRenaming(null)},[id])
  useLayoutEffect(()=>{setPage(0)},[q,favorites,sort])
  useEffect(()=>{
   const clearVisual=()=>{setDropTarget(null)}
-  const cancel=()=>{dragged=[];dragCancelled=true;clearVisual();clearHold();const g=touchDrag.current;if(g){touchDrag.current=null;window.clearTimeout(g.timer);setTouchGhost(null);armTrailingClick()}}
+  const cancel=()=>{dragged=[];dragCancelled=true;clearVisual();clearHold();const g=touchDrag.current;if(g){touchDrag.current=null;window.clearTimeout(g.timer);clearGroupHover(g);setTouchGhost(null);armTrailingClick()}}
   const leave=(e:DragEvent)=>{if(!e.relatedTarget)clearVisual()}
   // Native HTML dragstart itself cancels the initiating mouse PointerEvent.
   // That is not a drag cancellation: only an actual captured touch gesture
@@ -252,7 +274,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
   // dragend. Blur/cancel/escape abort the gesture across every Finder surface.
   document.addEventListener('drop',clearVisual,true);document.addEventListener('dragend',cancel,true);document.addEventListener('dragleave',leave,true)
   document.addEventListener('pointercancel',pointerCancel,true);document.addEventListener('keydown',escape,true);window.addEventListener('blur',cancel)
-  return()=>{document.removeEventListener('drop',clearVisual,true);document.removeEventListener('dragend',cancel,true);document.removeEventListener('dragleave',leave,true);document.removeEventListener('pointercancel',pointerCancel,true);document.removeEventListener('keydown',escape,true);window.removeEventListener('blur',cancel);if(hold.current)window.clearTimeout(hold.current.timer);if(touchDrag.current)window.clearTimeout(touchDrag.current.timer)}
+  return()=>{document.removeEventListener('drop',clearVisual,true);document.removeEventListener('dragend',cancel,true);document.removeEventListener('dragleave',leave,true);document.removeEventListener('pointercancel',pointerCancel,true);document.removeEventListener('keydown',escape,true);window.removeEventListener('blur',cancel);if(hold.current)window.clearTimeout(hold.current.timer);if(touchDrag.current){window.clearTimeout(touchDrag.current.timer);clearGroupHover(touchDrag.current)}}
  },[])
  const mobile=()=>window.matchMedia('(pointer:coarse)').matches||window.innerWidth<=650
  function select(e:Entry,extend=false,toggle=false){
@@ -267,15 +289,36 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
  }
  function newItem(kind:Exclude<Kind,'card'>){createItem(id,kind,e=>{setSelection(new Set([e.id]));anchor.current=e.id;if(e.type!=='folder')onOpen(e.id)})}
  async function changeSetting(key:'sort'|'view',value:string){
-  await flush();if(!id||desktop){const old=prefs[key];prefs[key]=value;try{await setPrefs()}catch(e){prefs[key]=old;throw e}changed()}else {const x=get(id);if(!x||trashed(id))throw Error('This folder is no longer available.');await put({...x,[key]:value})}
+  await flush();if(!id||desktop){await setFinderRootSettingManual(key,value)}else {const x=get(id);if(!x||trashed(id))throw Error('This folder is no longer available.');await editEntryMetadataManual(x,{[key]:value},x.updated)}
  }
  function rename(entry:Entry){
-  modal('Rename '+(isSticky(entry)?'Sticky Note':displayKindName(entry.type)),<label>Name<input name="name" required maxLength={160} defaultValue={title(entry)} autoComplete="off"/>{isCollection(entry.type)&&<small>File extension: {fileNameParts(displayFileName(entry),entry.type).suffix}</small>}</label>,'Rename',async f=>{
-   await flush();const x=get(entry.id);if(!x||trashed(x.id))throw Error('This item no longer exists.')
-   const raw=field(f,'name'),name=raw===x.name?raw:collectionInputName(raw,x.type);if(!name)throw Error('Enter a name.')
-   if(nameTaken(name,x.parentId,x.id,x.type))throw Error('This name is already used here.')
-   await put({...x,name,updated:now()})
+  if(renameLock.current)return
+  setFocusedId(entry.id);setSelection(new Set([entry.id]));setRenaming({entry,value:title(entry),error:'',busy:false})
+ }
+ function finishRename(entryId:string){
+  const previous=document.activeElement
+  setRenaming(null)
+  requestAnimationFrame(()=>{
+   if(!renameLive.current||document.activeElement!==document.body&&document.activeElement!==previous)return
+   const tile=Array.from(container.current?.querySelectorAll<HTMLElement>('[data-file-id] .file-tile')??[]).find(el=>el.closest<HTMLElement>('[data-file-id]')?.dataset.fileId===entryId)
+   tile?.focus({preventScroll:true})
   })
+ }
+ async function commitRename(){
+  const current=renaming
+  if(!current||renameLock.current)return
+  renameLock.current=true;setRenaming({...current,busy:true,error:''})
+  try{
+   await flush();const x=get(current.entry.id)
+   if(!x||trashed(x.id))throw Error('This item no longer exists.')
+   if(x.name!==current.entry.name||x.parentId!==current.entry.parentId)throw Error('This item changed. Cancel and rename the current item again.')
+   const raw=current.value.trim(),name=raw===x.name?raw:collectionInputName(raw,x.type)
+   if(!name)throw Error('Enter a name.')
+   if(nameTaken(name,x.parentId,x.id,x.type))throw Error('This name is already used here.')
+   if(name!==x.name)await renameEntryManual(current.entry,name,now())
+   if(renameLive.current)finishRename(x.id)
+  }catch(e){if(renameLive.current)setRenaming(old=>old?.entry.id===current.entry.id?{...old,busy:false,error:e instanceof Error?e.message:'Could not rename this item.'}:old)}
+  finally{renameLock.current=false}
  }
  function properties(entry:Entry){
   const isFolder=entry.type==='folder'
@@ -283,13 +326,13 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
    await flush();const x=get(entry.id);if(!x||trashed(x.id))throw Error('This item no longer exists.')
    const raw=field(f,'name'),name=raw===x.name?raw:collectionInputName(raw,x.type);if(!name)throw Error('Enter a name.')
    if(nameTaken(name,x.parentId,x.id,x.type))throw Error('This name is already used here.')
-   await put({...x,name,star:f.has('favorite'),updated:now()})
+   await editEntryMetadataManual(entry,{name,star:f.has('favorite')},now())
   })
  }
  function folderAppearance(entry:Entry){
   modal('Folder appearance',<><label>Colour<select name="color" defaultValue={entry.color??'0'}>{[['0','Blue'],['-70','Green'],['-130','Yellow'],['-170','Orange'],['125','Pink'],['60','Purple'],['180','Red'],['270','Teal']].map(([n,label])=><option key={n} value={n}>{label}</option>)}</select></label><label>Icon / emoji (optional)<input name="symbol" defaultValue={entry.symbol??''} placeholder="📚" maxLength={16}/></label><p className="muted">Leave the icon blank to use the plain folder.</p></>,'Apply',async f=>{
    await flush();const x=get(entry.id);if(!x||x.type!=='folder'||trashed(x.id))throw Error('Folder not found.')
-   await put({...x,color:field(f,'color'),symbol:field(f,'symbol'),updated:now()})
+   await editEntryMetadataManual(entry,{color:field(f,'color'),symbol:field(f,'symbol')},now())
   })
  }
  function mark(ids:string[],value:boolean){
@@ -310,7 +353,9 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
   const roots=topIds(ids),excluded=new Set(tree(roots)), choices=['',...Array.from(items.values()).filter(x=>x.type==='folder'&&!excluded.has(x.id)&&!trashed(x.id)).map(x=>x.id)]
   if(!roots.length||!choices.length){toast('No valid destination.');return}
   modal('Move '+roots.length+' item(s)',<DestinationPicker choices={choices}/>,'Move',async f=>{
-   await flush();await transfer(roots,field(f,'destination'));setSelection(new Set());toast('Moved')
+   const to=field(f,'destination')
+   const validate=()=>{if(!canWrite(to)||roots.some(key=>{const entry=get(key);return !entry||trashed(key)||!validParent(entry,to)}))throw Error('The source or destination changed. Choose an available folder.')}
+   await flush();validate();await transfer(roots,to,false,validate);setSelection(new Set());toast('Moved')
   })
  }
  function duplicate(ids:string[]){
@@ -324,7 +369,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
   },true)
  }
  async function arrange(mode:Sort){
-  await flush();const list=ordered(kids(id).filter(x=>x.type!=='card'&&!trashed(x.id)),mode,desktop);if(!list.length){toast('No items to arrange');return}await put(...list.map((x,index)=>({...x,order:index,...(desktop?{slot:index}:{})})));await changeSetting('sort','Manual');toast('Arranged')
+  await flush();const list=ordered(kids(id).filter(x=>x.type!=='card'&&!trashed(x.id)),mode,desktop);if(!list.length){toast('No items to arrange');return}await arrangeFinderEntriesManual(list,id,desktop);toast('Arranged')
  }
  function itemActions(entry:Entry,ids:string[]):Action[]{
   const single=ids.length===1,anyUnstarred=ids.some(k=>!get(k)?.star)
@@ -462,45 +507,81 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
  function moveHold(e:React.PointerEvent){if(hold.current&&(Math.abs(e.clientX-hold.current.x)>10||Math.abs(e.clientY-hold.current.y)>10))clearHold()}
  /** The grid has an actual bounded slot, not a compact list index. The
   * transaction re-reads committed entries after the legacy draft flush. */
- async function positionDesktopIcon(idToMove:string,slot:number){
+ async function positionDesktopIcon(idToMove:string,slot:number,keyboard?:{columns:number;visible:ReadonlyMap<string,number>;origin:number}){
   await flush();const x=get(idToMove)
   if(!x||x.parentId!==''||trashed(x.id)||isSticky(x))throw Error('The desktop item is no longer available.')
   const current=ordered(kids('').filter(y=>!isSticky(y)&&y.type!=='card'),'Manual',true)
   if(current.length>pageSize||orderNames.includes(prefs.sort as Sort)&&prefs.sort!=='Manual')throw Error('Choose Sort by → Manual on Desktop to move icons.')
-  const plan=movedDesktopSlots(current,x.id,slot);if(!plan)return
-  const updates=current.filter(y=>y.slot!==plan.get(y.id)).map(y=>({...y,slot:plan.get(y.id)}))
-  if(!updates.length)return
-  await put(...updates);toast('Icon moved')
+  if(keyboard){
+   const shape=scrollRef.current&&desktopGridShape(scrollRef.current)
+   const owners=readGroupLayout(name=>!!groupLaunchers.systems[name as keyof typeof groupLaunchers.systems]).owners
+   const fresh=desktopSlotPlan(current.filter(y=>!owners.has(`file:${y.id}`))),durablePlan=desktopSlotPlan(current)
+   const occupant=(plan:ReadonlyMap<string,number>)=>[...plan].find(([,cell])=>cell===slot)?.[0]
+   // A grouped legacy row can make the hidden storage plan differ from
+   // the visible projection. Never move/swap an invisible peer by keyboard.
+   const changed=fresh.size!==keyboard.visible.size||[...fresh].some(([k,v])=>keyboard.visible.get(k)!==v)
+   if(changed||shape?.widths.length!==keyboard.columns||durablePlan.get(x.id)!==keyboard.origin||occupant(fresh)!==occupant(durablePlan))
+    throw Error('Desktop icons changed while moving. Nothing was moved. Try again.')
+  }
+  const plan=movedDesktopSlots(current,x.id,slot);if(!plan){if(keyboard)toast('Icon is already at that cell.');return}
+  const updates=current.filter(y=>y.slot!==plan.get(y.id))
+  if(!updates.length){if(keyboard)toast('Icon is already at that cell.');return}
+  await positionDesktopSlotsManual(current,plan);toast(keyboard?'Icon moved to row '+(Math.floor(slot/keyboard.columns)+1)+', column '+(slot%keyboard.columns+1)+'.':'Icon moved')
  }
- function desktopDropAt(x:number,y:number,entryId:string):{folder:string}|{slot:number}|null{
+ function desktopDropAt(x:number,y:number,entryId:string):{group:string}|{folder:string}|{slot:number}|null{
   const surface=scrollRef.current,hit=document.elementFromPoint(x,y)
-  if(!surface||!hit||!surface.contains(hit))return null
-  const id=hit.closest<HTMLElement>('[data-file-id]')?.dataset.fileId,target=id?get(id):undefined,entry=get(entryId)
+  if(!hit)return null
+  const tile=hit.closest<HTMLElement>('[data-app-group-id]')
+  if(tile&&container.current?.contains(tile)&&tile.dataset.appGroupId&&visibleGroups.some(g=>g.id===tile.dataset.appGroupId)&&get(entryId)?.parentId===id)return {group:tile.dataset.appGroupId}
+  if(!surface||!surface.contains(hit))return null
+  const targetId=hit.closest<HTMLElement>('[data-file-id]')?.dataset.fileId,target=targetId?get(targetId):undefined,entry=get(entryId)
   if(target?.type==='folder'&&target.id!==entryId&&entry&&validParent(entry,target.id))return {folder:target.id}
   // The source icon itself can be dropped on its own cell; that is a no-op.
   const shape=desktopGridShape(surface),slot=shape?desktopSlotAt(shape,x,y):null
   return slotMode&&slot!==null?{slot}:null
+ }
+ // Grouping is a deliberate touch-only hover over a second direct
+ // collection icon in the manual Home grid, never a mouse drop or a folder.
+ function autoGroupTargetAt(source:string,x:number,y:number){
+  if(!desktop||!slotMode||!autoGroupEligible(source))return undefined
+  const hit=document.elementFromPoint(x,y)?.closest<HTMLElement>('.file-tile')
+  if(!hit||!scrollRef.current?.contains(hit))return undefined
+  const target=hit.closest<HTMLElement>('[data-file-id]')?.dataset.fileId
+  return target&&target!==source&&autoGroupEligible(target)?target:undefined
+ }
+ function clearGroupHover(g:DesktopTouchDrag){
+  if(g.groupHover){window.clearTimeout(g.groupHover.timer);g.groupHover=undefined}
+ }
+ function updateGroupHover(g:DesktopTouchDrag,target:string|undefined){
+  if(g.groupHover?.target===target)return
+  clearGroupHover(g);if(!target)return
+  const hover:GroupHover&{timer:number}={target,since:performance.now(),ready:false,timer:0}
+  g.groupHover=hover;hover.timer=window.setTimeout(()=>{
+   if(touchDrag.current!==g||g.groupHover!==hover||!g.moving||g.scrolling||autoGroupTargetAt(g.entry,g.lastX,g.lastY)!==target)return
+   hover.ready=true;setDropTarget('$auto:'+target)
+  },APP_GROUP_HOVER_MS)
  }
  function touchStart(e:React.PointerEvent<HTMLButtonElement>,entry:Entry){
   if(!touchDrag.current)freshPointer()
   if(selecting||!desktopTouchMode||e.pointerType!=='touch'){startHold(e,entry);return}
   if(e.button!==0||touchDrag.current)return
   clearHold();const pointer=e.pointerId,x=e.clientX,y=e.clientY
-  const gesture={pointer,entry:entry.id,x,y,lastY:y,timer:0,armed:false,moving:false,scrolling:false}
+  const gesture:DesktopTouchDrag={pointer,entry:entry.id,x,y,lastX:x,lastY:y,timer:0,armed:false,moving:false,scrolling:false}
   gesture.timer=window.setTimeout(()=>{if(touchDrag.current===gesture&&!gesture.scrolling)gesture.armed=true},330)
   touchDrag.current=gesture;e.currentTarget.setPointerCapture?.(pointer)
  }
  function touchMove(e:React.PointerEvent<HTMLButtonElement>){
   const g=touchDrag.current;if(!g||g.pointer!==e.pointerId){moveHold(e);return}
-  const delta=Math.hypot(e.clientX-g.x,e.clientY-g.y),dy=e.clientY-g.lastY;g.lastY=e.clientY
+  const delta=Math.hypot(e.clientX-g.x,e.clientY-g.y),dy=e.clientY-g.lastY;g.lastX=e.clientX;g.lastY=e.clientY
   if(!g.armed&&delta>10){window.clearTimeout(g.timer);g.scrolling=true}
   if(g.scrolling){const desktopEl=document.getElementById('desktop');if(desktopEl)desktopEl.scrollTop-=dy;e.preventDefault();return}
   if(!g.armed||delta<7&&!g.moving)return
   e.preventDefault()
   if(!g.moving){const x=get(g.entry);if(!x)return;g.moving=true;setSelection(new Set([g.entry]));setTouchGhost({entry:x,x:e.clientX,y:e.clientY})}
   else if(ghostRef.current)ghostRef.current.style.transform='translate3d('+e.clientX+'px,'+e.clientY+'px,0)'
+  const candidate=autoGroupTargetAt(g.entry,e.clientX,e.clientY);updateGroupHover(g,candidate)
   const destination=desktopDropAt(e.clientX,e.clientY,g.entry)
-  setDropTarget(destination&&'folder' in destination?destination.folder:null)
+  setDropTarget(groupHoverReady(g.groupHover,candidate,performance.now())?'$auto:'+candidate:destination&&'group' in destination?'$group:'+destination.group:destination&&'folder' in destination?destination.folder:null)
  }
  function activateTile(entry:Entry,e:{shiftKey:boolean;metaKey:boolean;ctrlKey:boolean},touchOrKeyboard:boolean){
   if(selecting||e.metaKey||e.ctrlKey||e.shiftKey){select(entry,e.shiftKey,e.metaKey||e.ctrlKey);return}
@@ -508,12 +589,15 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
  }
  function touchEnd(e:React.PointerEvent<HTMLButtonElement>,cancelled=false){
   const g=touchDrag.current;if(!g||g.pointer!==e.pointerId){clearHold();return}
-  touchDrag.current=null;window.clearTimeout(g.timer);setTouchGhost(null);setDropTarget(null)
+  const candidate=autoGroupTargetAt(g.entry,e.clientX,e.clientY),autoCreate=groupHoverReady(g.groupHover,candidate,performance.now())
+  touchDrag.current=null;window.clearTimeout(g.timer);clearGroupHover(g);setTouchGhost(null);setDropTarget(null)
   if(g.moving||g.scrolling||g.armed)armTrailingClick();else trailingClick.arm(performance.now())
   if(cancelled||g.scrolling)return
   if(g.moving){
+   if(autoCreate&&candidate){asyncAction(()=>{createAutoDesktopGroup(g.entry,candidate);setSelection(new Set());toast('App Group created')});return}
    const destination=desktopDropAt(e.clientX,e.clientY,g.entry);if(!destination){const hit=document.elementFromPoint(e.clientX,e.clientY);if(hit&&scrollRef.current?.contains(hit))toast(sort!=='Manual'?'Choose Sort by → Manual on Desktop to move icons.':'No available desktop cell here. Move to a visible empty cell.');return}
-   if('folder' in destination)asyncAction(async()=>{await flush();const x=get(g.entry);if(!x||x.parentId!==''||trashed(x.id)||!validParent(x,destination.folder))throw Error('Choose another destination.');await transfer([g.entry],destination.folder);setSelection(new Set());toast('Moved')})
+   if('group' in destination)asyncAction(()=>moveIntoGroup(destination.group,[g.entry]))
+   else if('folder' in destination)asyncAction(async()=>{await flush();const x=get(g.entry);if(!x||x.parentId!==''||trashed(x.id)||!validParent(x,destination.folder))throw Error('Choose another destination.');await transfer([g.entry],destination.folder);setSelection(new Set());toast('Moved')})
    else asyncAction(()=>positionDesktopIcon(g.entry,destination.slot))
    return
   }
@@ -534,6 +618,26 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
  }
  function dragIds(e:React.DragEvent){try{const raw=e.dataTransfer.getData(mime);if(raw){const v:unknown=JSON.parse(raw);if(Array.isArray(v)&&v.every(x=>typeof x==='string'))return topIds(v)}}catch{}return dragged}
  const isLocalDrag=(e:React.DragEvent)=>!dragCancelled&&e.dataTransfer.types.includes(mime)
+ function moveIntoGroup(groupId:string,ids:string[]){
+  moveFilesIntoAppGroup(id,groupId,ids);setSelection(new Set());toast('Moved icons to App Group')
+ }
+ function groupDragOver(e:React.DragEvent,groupId:string){
+  if(!isLocalDrag(e)||!dragged.length)return
+  e.preventDefault();e.stopPropagation()
+  const accepted=!e.altKey&&dragged.every(key=>get(key)?.parentId===id&&!trashed(key))
+  e.dataTransfer.dropEffect=accepted?'move':'none';setDropTarget(accepted?'$group:'+groupId:null)
+ }
+ function groupDragLeave(e:React.DragEvent,groupId:string){
+  if(e.relatedTarget instanceof Node&&e.currentTarget.contains(e.relatedTarget))return
+  setDropTarget(current=>current==='$group:'+groupId?null:current)
+ }
+ function groupDrop(e:React.DragEvent,groupId:string){
+  if(!isLocalDrag(e)||!dragged.length)return
+  e.preventDefault();e.stopPropagation();setDropTarget(null)
+  const ids=dragIds(e),local=dragged;dragged=[]
+  if(e.altKey||ids.length!==local.length||ids.some(key=>!local.includes(key)))return
+  asyncAction(()=>moveIntoGroup(groupId,ids))
+ }
  function dragOver(e:React.DragEvent,target:string){if(!isLocalDrag(e))return;e.preventDefault();e.stopPropagation();e.dataTransfer.dropEffect=e.altKey?'copy':'move';setDropTarget(desktop&&target==='$background'?null:target)}
  async function drop(e:React.DragEvent,target?:Entry){
   if(!isLocalDrag(e))return
@@ -587,6 +691,22 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
   if(!container.current?.contains(target)||target.closest('input,textarea,select,[contenteditable]:not([contenteditable=false])'))return
   const tile=target.closest<HTMLElement>('.file-tile'),entryId=tile?.closest<HTMLElement>('[data-file-id]')?.dataset.fileId,focused=visible.find(x=>x.id===entryId)
   const focusTile=(next:Entry)=>{setFocusedId(next.id);const node=Array.from(container.current!.querySelectorAll<HTMLButtonElement>('.file-tile')).find(el=>el.closest<HTMLElement>('[data-file-id]')?.dataset.fileId===next.id);node?.focus();node?.scrollIntoView({block:'nearest',inline:'nearest'})}
+  if(desktop&&focused&&!e.nativeEvent.isComposing&&e.shiftKey&&(e.ctrlKey||e.metaKey)&&!e.altKey&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){
+   e.preventDefault();e.stopPropagation();if(e.repeat||keyboardSlotBusy.current)return
+   if(selecting||visibleSelection.size>1){toast('Choose one desktop icon to position.');return}
+   if(sort!=='Manual'){toast('Choose Sort by → Manual on Desktop to move icons.');return}
+   if(!slotMode){toast('Show all desktop items to position icons.');return}
+   const shape=scrollRef.current&&desktopGridShape(scrollRef.current),origin=slots.get(focused.id)
+   if(!shape||origin===undefined){toast('No available desktop cell here.');return}
+   const cols=shape.widths.length,destination=adjacentDesktopSlot(origin,cols,e.key as DesktopStep)
+   if(destination===null){toast('Icon is at the desktop grid boundary.');return}
+   const tileAtStart=tile,expected=new Map(slots)
+   keyboardSlotBusy.current=true
+   asyncAction(async()=>{try{
+    await positionDesktopIcon(focused.id,destination,{columns:cols,visible:expected,origin})
+    requestAnimationFrame(()=>{if(tileAtStart?.isConnected&&document.activeElement===tileAtStart)tileAtStart.scrollIntoView({block:'nearest',inline:'nearest'})})
+   }finally{keyboardSlotBusy.current=false}});return
+  }
   if(focused&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
    const i=visible.indexOf(focused)
    if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key)){
@@ -643,7 +763,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
   e.preventDefault();e.stopPropagation();if(menuDismissArmed.current){menuDismissArmed.current=false;closeMenu()}
  }}/>{menu.side&&menu.parent?<>{menuPanel(menu.parent.actions,menu.parent.label,menuRef)}{menuPanel(menu.actions,menu.label,submenuRef,true)}</>:menuPanel(menu.actions,menu.label,menuRef,!!menu.parent)}</>,document.body)
  return <div ref={container} data-finder-id={id} data-sort={sort} className={'finder '+(desktop?'finder-desktop'+(stickies.length?' has-stickies':''):'finder-window panel'+(searchOpen?' finder-search-expanded':''))} tabIndex={0} id={folderTabPanel?'finder-tabpanel-'+folderTabPanel:undefined} role={desktop?'region':folderTabPanel?'tabpanel':undefined} aria-labelledby={folderTabPanel?'finder-tab-'+folderTabPanel:undefined} aria-label={desktop?'Desktop':folder?title(folder):'Desktop'} aria-describedby={desktop?'desktop-creation-help':undefined} aria-keyshortcuts={desktop?'Shift+F10 ContextMenu Control+Shift+N Meta+Shift+N Control+K Meta+K Control+Space Meta+Space':undefined} onKeyDown={keydown}>
-  {desktop?<><DesktopCreationHint empty={!entries.length&&!stickies.length}/><InstallAppButton availability={installAvailability}/><div className="desktop-actions">{onSoftwareUpdate&&<OfflineUpdateCue onOpen={onSoftwareUpdate}/>}</div></>:<>
+  {desktop?<><DesktopCreationHint empty={!entries.length&&!stickies.length&&!visibleGroups.length}/><InstallAppButton availability={installAvailability}/><div className="desktop-actions">{onSoftwareUpdate&&<OfflineUpdateCue onOpen={onSoftwareUpdate}/>}</div></>:<>
    <div className="path finder-breadcrumb finder-history-bar" role="group" aria-label="Folder history">
     {onBack&&<B label="Back" on={onBack} disabled={!canBack}><ArrowLeft/></B>}{onForward&&<B label="Forward" on={onForward} disabled={!canForward}><ArrowRight/></B>}
    </div>
@@ -656,34 +776,39 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
    <CollectionSearch key={id} className="finder-search row" size="medium" label="Search this folder" placeholder="Search" openLabel="Search folder" clearLabel="Clear search" closeLabel="Close search" clearAndClose textInput value={q} onChange={setQ} onExpandedChange={setSearchOpen}/>
   </>}
   {desktop&&selectionUI}
+  {renaming&&<form className="finder-inline-rename" data-rename-id={renaming.entry.id} aria-label={'Rename '+(isSticky(renaming.entry)?'Sticky Note':displayKindName(renaming.entry.type))} onSubmit={e=>{e.preventDefault();e.stopPropagation();void commitRename()}} onKeyDown={e=>{e.stopPropagation();if(e.key==='Escape'&&!renaming.busy){e.preventDefault();finishRename(renaming.entry.id)}}}>
+   <label>Name<input ref={renameInput} aria-label="Name" name="name" required maxLength={160} autoComplete="off" value={renaming.value} disabled={renaming.busy} onChange={e=>setRenaming(old=>old?{...old,value:e.target.value,error:''}:old)}/>{isCollection(renaming.entry.type)&&<small>File extension: {fileNameParts(displayFileName(renaming.entry),renaming.entry.type).suffix}</small>}</label>
+   <div className="row finder-inline-rename-actions"><button type="button" disabled={renaming.busy} onClick={()=>finishRename(renaming.entry.id)}>Cancel</button><button type="submit" className="primary" disabled={renaming.busy}>{renaming.busy?'Renaming…':'Rename'}</button></div>
+   {renaming.error&&<p className="delete" role="alert">{renaming.error}</p>}
+  </form>}
   {favorites&&<div className="finder-selection finder-favourites row"><span>Favourites</span><B label="Show all items" on={()=>setFavorites(false)}><X/></B></div>}
   {desktop&&<StickyBoard entries={stickies} onOpen={onOpen} focusId=""/>}
   <div ref={scrollRef} id={desktop?'files':undefined} aria-busy={searching} className={(desktop?'':'scroll ')+(view==='list'?'finder-list list':'finder-grid grid')+(slotMode?' desktop-slot-grid':'')+(desktopTouchMode?' desktop-touch-grid':'')+(!desktop&&dropTarget==='$background'?' finder-drop-background':'')} onClick={e=>{if(e.target===e.currentTarget){if(trailingClick.consume(e.detail,performance.now()))return;setSelection(new Set())}}} onContextMenu={e=>{e.preventDefault();e.stopPropagation();if(touchDrag.current||performance.now()<contextSuppressUntil.current)return;showMenu(e.clientX,e.clientY,backgroundActions())}} onPointerDown={e=>{if(!(e.target as HTMLElement).closest('.finder-item'))startHold(e)}} onPointerMove={moveHold} onPointerUp={clearHold} onPointerCancel={clearHold} onDragOver={e=>dragOver(e,'$background')} onDragLeave={e=>{if(!(e.relatedTarget instanceof Node)||!e.currentTarget.contains(e.relatedTarget))setDropTarget(null)}} onDrop={e=>asyncAction(()=>drop(e))}>
-   {visible.map(entry=><div key={entry.id} data-file-id={entry.id} style={slotMode&&slots.has(entry.id)?{gridColumnStart:slots.get(entry.id)!%columns+1,gridRowStart:Math.floor(slots.get(entry.id)!/columns)+1}:undefined} className={'item finder-item'+(visibleSelection.has(entry.id)?' selected':'')+(cutIds.has(entry.id)?' finder-cut':'')+(dropTarget===entry.id?' finder-drop-target':'')} onContextMenu={e=>{if(touchDrag.current||performance.now()<contextSuppressUntil.current){e.preventDefault();e.stopPropagation()}else itemMenu(e,entry)}} onDragOver={e=>dragOver(e,entry.id)} onDrop={e=>asyncAction(()=>drop(e,entry))}>
-    <button type="button" className="tile file-tile" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} aria-label={displayFileName(entry)+' — '+(isSticky(entry)?'Sticky Note':displayKindName(entry.type))} title={displayFileName(entry)} role={selecting?'checkbox':undefined} aria-checked={selecting?visibleSelection.has(entry.id):undefined} aria-pressed={selecting?undefined:visibleSelection.has(entry.id)} draggable={!selecting} onDragStart={e=>dragStart(e,entry)} onDragEnd={()=>{dragged=[];dragCancelled=true;setDropTarget(null)}} onPointerDown={e=>touchStart(e,entry)} onPointerMove={touchMove} onPointerUp={e=>touchEnd(e)} onPointerCancel={e=>touchEnd(e,true)} onLostPointerCapture={e=>{if(touchDrag.current?.pointer===e.pointerId)touchEnd(e,true)}} onClick={e=>{
+   {visible.map(entry=><div key={entry.id} data-file-id={entry.id} data-auto-group-ready={dropTarget==='$auto:'+entry.id?'true':undefined} style={slotMode&&slots.has(entry.id)?{gridColumnStart:slots.get(entry.id)!%columns+1,gridRowStart:Math.floor(slots.get(entry.id)!/columns)+1}:undefined} className={'item finder-item'+(visibleSelection.has(entry.id)?' selected':'')+(cutIds.has(entry.id)?' finder-cut':'')+(dropTarget===entry.id||dropTarget==='$auto:'+entry.id?' finder-drop-target':'')} onContextMenu={e=>{if(touchDrag.current||performance.now()<contextSuppressUntil.current){e.preventDefault();e.stopPropagation()}else itemMenu(e,entry)}} onDragOver={e=>dragOver(e,entry.id)} onDrop={e=>asyncAction(()=>drop(e,entry))}>
+    <button type="button" className="tile file-tile" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} aria-keyshortcuts={desktop&&!selecting?'Control+Shift+ArrowLeft Control+Shift+ArrowRight Control+Shift+ArrowUp Control+Shift+ArrowDown Meta+Shift+ArrowLeft Meta+Shift+ArrowRight Meta+Shift+ArrowUp Meta+Shift+ArrowDown':undefined} aria-label={displayFileName(entry)+' — '+(isSticky(entry)?'Sticky Note':displayKindName(entry.type))} title={dropTarget==='$auto:'+entry.id?'Release to create App Group':displayFileName(entry)} role={selecting?'checkbox':undefined} aria-checked={selecting?visibleSelection.has(entry.id):undefined} aria-pressed={selecting?undefined:visibleSelection.has(entry.id)} draggable={!selecting} onDragStart={e=>dragStart(e,entry)} onDragEnd={()=>{dragged=[];dragCancelled=true;setDropTarget(null)}} onPointerDown={e=>touchStart(e,entry)} onPointerMove={touchMove} onPointerUp={e=>touchEnd(e)} onPointerCancel={e=>touchEnd(e,true)} onLostPointerCapture={e=>{if(touchDrag.current?.pointer===e.pointerId)touchEnd(e,true)}} onClick={e=>{
      e.stopPropagation();if(trailingClick.consume(e.detail,performance.now()))return
      activateTile(entry,e,mobile()||e.detail===0)
-    }} onDoubleClick={e=>{e.preventDefault();if(!selecting&&!mobile())open(entry)}}><FinderIcon x={entry}/><span className={'file-name'+(isCollection(entry.type)?' file-name-with-extension':'')}>{isCollection(entry.type)?<FileNameParts name={displayFileName(entry)} kind={entry.type}/>:displayFileName(entry)}</span>{view==='list'&&<small>{isSticky(entry)?'Sticky Note':entry.type==='concept'?names.concept+(entry.label?' · '+entry.label:''):entry.type==='folder'?displayKindName(entry.type):entry.label||displayKindName(entry.type)}</small>}{selecting&&<span className={'finder-check'+(visibleSelection.has(entry.id)?' checked':'')} aria-hidden="true">{visibleSelection.has(entry.id)&&<Check/>}</span>}</button>
+    }} onDoubleClick={e=>{e.preventDefault();if(!selecting&&!mobile())open(entry)}}><FinderIcon x={entry}/><span className={'file-name'+(isCollection(entry.type)?' file-name-with-extension':'')}>{isCollection(entry.type)?<FileNameParts name={displayFileName(entry)} kind={entry.type}/>:displayFileName(entry)}</span>{view==='list'&&<small>{isSticky(entry)?'Sticky Note':entry.type==='concept'?names.concept+(entry.label?' · '+entry.label:''):entry.type==='folder'?displayKindName(entry.type):entry.label||displayKindName(entry.type)}</small>}{selecting&&<span className={'finder-check'+(visibleSelection.has(entry.id)?' checked':'')} aria-hidden="true">{visibleSelection.has(entry.id)&&<Check/>}</span>}</button>{dropTarget==='$auto:'+entry.id&&<span className="sr-only" role="status">Release to create an App Group.</span>}
     <button type="button" className="more file-actions" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} title={'Actions for '+displayFileName(entry)} aria-label={'Actions for '+displayFileName(entry)} aria-haspopup="menu" onPointerDown={e=>actionTouchStart(e,entry)} onPointerMove={actionTouchMove} onPointerUp={e=>actionTouchEnd(e,entry)} onPointerCancel={e=>actionTouchEnd(e,entry,true)} onLostPointerCapture={e=>actionTouchEnd(e,entry,true)} onContextMenu={e=>itemMenu(e,entry,undefined,undefined,true)} onClick={e=>{e.stopPropagation();actionAtButton(e.currentTarget,entry)}}><MoreHorizontal/></button>
    </div>)}
    {searching&&<div className="finder-empty empty finder-searching" role="status"><Search/><b>Searching this folder…</b><p>Results appear when the search is complete.</p></div>}
-   {!searching&&!filtered.length&&!desktop&&<div className="finder-empty empty"><Folder/><b>{q?'No matching items':favorites?'No favourites':'This folder is empty'}</b><p>{q?'Try a different search.':favorites?'Star an item from its menu.':'Create a folder or a .terms, .notes, .concept, .flowchart or .sticky file.'}</p>{!q&&!favorites&&<B label="Create an item" cls="finder-empty-create" on={e=>viaButton(e,creationActions())}><Plus aria-hidden="true"/></B>}</div>}
+   {!searching&&!filtered.length&&!visibleGroups.length&&!desktop&&<div className="finder-empty empty"><Folder/><b>{q?'No matching items':favorites?'No favourites':'This folder is empty'}</b><p>{q?'Try a different search.':favorites?'Star an item from its menu.':'Create a folder or a .terms, .notes, .concept, .flowchart or .sticky file.'}</p>{!q&&!favorites&&<B label="Create an item" cls="finder-empty-create" on={e=>viaButton(e,creationActions())}><Plus aria-hidden="true"/></B>}</div>}
   </div>
-  <AppGroups parentId={id} desktop={desktop} launchers={groupLaunchers} suppressTouchClick={suppressDirectTouchClick}/>
+  <AppGroups groups={visibleGroups} desktop={desktop} launchers={groupLaunchers} suppressTouchClick={suppressDirectTouchClick} dropTarget={dropTarget?.startsWith('$group:')?dropTarget.slice(7):null} onDragOver={groupDragOver} onDragLeave={groupDragLeave} onDrop={groupDrop}/>
   {!desktop&&selectionUI}
   {lastPage>0&&<div className="finder-pagination row"><B label="Previous page" disabled={pageIndex===0} on={()=>setPage(p=>Math.max(0,p-1))}><ArrowLeft/></B><span role="status">Page {pageIndex+1} of {lastPage+1} <small>({pageIndex*pageSize+1}–{Math.min(filtered.length,(pageIndex+1)*pageSize)} of {filtered.length})</small></span><B label="Next page" disabled={pageIndex===lastPage} on={()=>setPage(p=>Math.min(lastPage,p+1))}><ArrowRight/></B></div>}
   {!desktop&&<>
    <nav className="path finder-path-bar" aria-label="Folder path">{id?<button type="button" onClick={()=>onNavigate('')}>Desktop</button>:<span className="finder-path-current" aria-current="page">Desktop</span>}{chain(id).map(x=><React.Fragment key={x.id}><ChevronRight aria-hidden="true"/>{x.id===id?<span className="finder-path-current" aria-current="page" title={title(x)}>{title(x)}</span>:<button type="button" title={title(x)} onClick={()=>onNavigate(x.id)}>{title(x)}</button>}</React.Fragment>)}</nav>
-   <footer>{searching?'Searching…':filtered.length+' '+(filtered.length===1?'item':'items')}{ids.length>0?' · '+ids.length+' selected':''}</footer>
+   <footer>{searching?'Searching…':(filtered.length+visibleGroups.length)+' '+(filtered.length+visibleGroups.length===1?'item':'items')}{ids.length>0?' · '+ids.length+' selected':''}</footer>
   </>}
   {touchGhost&&createPortal(<div ref={ghostRef} className="desktop-icon-drag-ghost" aria-hidden style={{transform:'translate3d('+touchGhost.x+'px,'+touchGhost.y+'px,0)'}}><Icon x={touchGhost.entry}/><span>{displayFileName(touchGhost.entry)}</span></div>,document.body)}
-  {desktop&&(onTrash||onSettings||onShortcuts||onFlowDocumentation||onFavourites||onPod)&&<div className="desktop-system-shortcuts" role="group" aria-label="System applications">
-   {onTrash&&<button className="desktop-trash-shortcut" type="button" aria-label="Trash" title="Open Trash" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onTrash()}}><span className="desktop-trash-art" aria-hidden="true"><SystemAppIcon kind="Trash"/></span><span>Trash</span></button>}
-   {onSettings&&<button className="desktop-settings-shortcut" type="button" aria-label="Settings" title="Open Settings" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onSettings()}}><span className="desktop-settings-art" aria-hidden="true"><SystemAppIcon kind="Settings"/></span><span>Settings</span></button>}
-   {onShortcuts&&<button className="desktop-shortcuts-shortcut" type="button" aria-label="Shortcuts" title="Open Shortcuts" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onShortcuts()}}><span className="desktop-shortcuts-art" aria-hidden="true"><SystemAppIcon kind="Shortcuts"/></span><span>Shortcuts</span></button>}
-   {onFlowDocumentation&&<button className="desktop-flowchart-documentation-shortcut" type="button" aria-label="Flowchart Documentation" title="Open Flowchart Documentation" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onFlowDocumentation()}}><span className="desktop-flowchart-documentation-art" aria-hidden="true"><SystemAppIcon kind="Flowchart Documentation"/></span><span className="desktop-flowchart-shortcut-label">Flowchart<br/>Docs</span></button>}
-   {onFavourites&&<button className="desktop-favourites-shortcut" type="button" aria-label="Favourites" title="Open Favourites" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onFavourites()}}><span className="desktop-favourites-art" aria-hidden="true"><SystemAppIcon kind="Favourites"/></span><span>Favourites</span></button>}
-   {onPod&&<button className="desktop-pod-shortcut" type="button" aria-label="Pod" title="Open Pod" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onPod()}}><span className="desktop-pod-art" aria-hidden="true"><SystemAppIcon kind="Pod"/></span><span>Pod</span></button>}
+  {desktop&&Object.entries(groupLaunchers.systems).some(([name,open])=>!!open&&systemIconVisible(name))&&<div className="desktop-system-shortcuts" role="group" aria-label="System applications">
+   {onTrash&&systemIconVisible('Trash')&&<button className="desktop-trash-shortcut" type="button" aria-label="Trash" title="Open Trash" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onTrash()}}><span className="desktop-trash-art" aria-hidden="true"><SystemAppIcon kind="Trash"/></span><span>Trash</span></button>}
+   {onSettings&&systemIconVisible('Settings')&&<button className="desktop-settings-shortcut" type="button" aria-label="Settings" title="Open Settings" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onSettings()}}><span className="desktop-settings-art" aria-hidden="true"><SystemAppIcon kind="Settings"/></span><span>Settings</span></button>}
+   {onShortcuts&&systemIconVisible('Shortcuts')&&<button className="desktop-shortcuts-shortcut" type="button" aria-label="Shortcuts" title="Open Shortcuts" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onShortcuts()}}><span className="desktop-shortcuts-art" aria-hidden="true"><SystemAppIcon kind="Shortcuts"/></span><span>Shortcuts</span></button>}
+   {onFlowDocumentation&&systemIconVisible('Flowchart Documentation')&&<button className="desktop-flowchart-documentation-shortcut" type="button" aria-label="Flowchart Documentation" title="Open Flowchart Documentation" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onFlowDocumentation()}}><span className="desktop-flowchart-documentation-art" aria-hidden="true"><SystemAppIcon kind="Flowchart Documentation"/></span><span className="desktop-flowchart-shortcut-label">Flowchart<br/>Docs</span></button>}
+   {onFavourites&&systemIconVisible('Favourites')&&<button className="desktop-favourites-shortcut" type="button" aria-label="Favourites" title="Open Favourites" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onFavourites()}}><span className="desktop-favourites-art" aria-hidden="true"><SystemAppIcon kind="Favourites"/></span><span>Favourites</span></button>}
+   {onPod&&systemIconVisible('Pod')&&<button className="desktop-pod-shortcut" type="button" aria-label="Pod" title="Open Pod" draggable={false} onContextMenu={e=>{e.preventDefault();e.stopPropagation()}} onClick={e=>{e.stopPropagation();onPod()}}><span className="desktop-pod-art" aria-hidden="true"><SystemAppIcon kind="Pod"/></span><span>Pod</span></button>}
   </div>}
   {menuUI}
  </div>

@@ -52,7 +52,8 @@ async function geometry(win,phase,touch,{expanded=false,withStatus=false}={}){
 }
 async function expandCheck(page,win,phase,touch){
  await btn(win,'Open search terms').click();const input=win.getByRole('searchbox',{name:'Search terms'});await input.waitFor();await input.fill('Tamil')
- await page.waitForFunction(()=>document.querySelector('.window[data-entry-id="terms"] .term-status-row small')?.textContent.includes('1 matches'))
+ await page.waitForFunction(()=>document.querySelector('.window[data-entry-id="terms"] .term-status-row small')?.textContent==='1 match · 2 terms')
+ assert.deepEqual(await win.locator('.term-card').evaluateAll(cards=>cards.map(card=>card.dataset.cardId)),['alpha'],'exact filtered term identity')
  await geometry(win,phase+' expanded',touch,{expanded:true})
  await input.press('Escape');await btn(win,'Open search terms').waitFor();assert.match(await btn(win,'Open search terms').getAttribute('aria-description'),/Current filter: Tamil/)
  await btn(win,'Open search terms').click();await btn(win,'Clear search terms').click();await input.press('Escape');await page.waitForFunction(()=>document.querySelector('.window[data-entry-id="terms"] .term-status-row small')?.textContent==='2 terms')

@@ -2,7 +2,7 @@ import {lookupDictionary,dictionaryStatus,dictionaryFailure,dictionaryDetails,at
 import {createStudyRecoveryJournal,releaseRecoveryReservation} from '../../recovery/notes-recovery'
 import type {RestoredCollectionDraft} from '../../recovery/collection-recovery'
 import {saveCollectionItemWithProgress} from '../../shared/manual-save-progress'
-import React,{lazy,Suspense,useEffect,useRef,useState} from 'react'
+import React,{lazy,Suspense,useEffect,useId,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
 import {BookOpen,Copy,Minus,X} from 'lucide-react'
 import {prepareStagedAttachment,DialogOperationPill} from '../../shared/common'
@@ -23,6 +23,7 @@ export function TermEditor({ownerId,childId,onClose,active=true,onMinimize,initi
  const staged=useRef(new Map<string,Asset>(recovered?.edit.assets)),dirty=useRef(!!recovered),busy=useRef(false),mounted=useRef(true),dialog=useRef<HTMLDialogElement>(null),input=useRef<HTMLInputElement>(null),extra=useRef<HTMLDivElement>(null)
  const trickRef=useRef(trick)
  const lookupAbort=useRef<AbortController|null>(null),previous=useRef<HTMLElement|null>(null)
+ const lookupDisclosureId=useId(),lookupButton=useRef<HTMLButtonElement>(null),appliedDictionaryQueries=useRef(new Set<string>())
  const liveForm=useRef<HTMLFormElement>(null),draftName=useRef(text),saveAction=useRef<()=>Promise<boolean>>(async()=>false)
  const journal=useRef<ReturnType<typeof createStudyRecoveryJournal>|null>(null),[recoveryStatus,setRecoveryStatus]=useState(recovered?'Recovery restored into an unsaved draft. Save to commit.':'')
  const readRecovery=()=>{
@@ -82,7 +83,7 @@ export function TermEditor({ownerId,childId,onClose,active=true,onMinimize,initi
  function snippet(label:string){extra.current?.querySelector('.editor-surface')?.dispatchEvent(new CustomEvent('insert-study-snippet',{detail:label}))}
  async function lookUp(){
   const q=draftName.current.trim();if(!q||q.length>80||lookupAbort.current)return
-  setLooking(true);setLookup(null);setLookupApplied(false);setLookupStatus('Looking up online…')
+  setLooking(true);setLookup(null);setLookupApplied(appliedDictionaryQueries.current.has(q));setLookupStatus('Looking up online…')
   const controller=new AbortController();lookupAbort.current=controller
   const current=()=>mounted.current&&lookupAbort.current===controller&&draftName.current.trim()===q
   const timer=window.setTimeout(()=>controller.abort(),8000)
@@ -115,7 +116,7 @@ export function TermEditor({ownerId,childId,onClose,active=true,onMinimize,initi
   const surface=extra.current?.querySelector('.editor-surface');if(!surface)return
   const rows=dictionaryDetails(lookup)
   if(surface.dispatchEvent(new CustomEvent('insert-study-dictionary',{detail:rows,cancelable:true})))return
-  setLookupApplied(true)
+  appliedDictionaryQueries.current.add(lookup.query);setLookupApplied(true)
  }
  async function copyPrompt(){
   const prompt='Word: '+draftName.current.trim()+'\n\nAutomatically correct spelling mistakes and return only the following:\n\nTamil: Short Tamil meaning.\nSynonyms: 3–4 words.\nAntonyms: 2–3 words.\nExamples: One simple English sentence with its Tamil translation.\nMemory trick: One short, easy-to-remember phrase.\n\nKeep everything short, accurate, and beginner-friendly. Do not include introductions, additional explanations, extra sections, or follow-up questions. If no direct antonym exists, mention contextual opposites or N/A.'
@@ -128,15 +129,25 @@ export function TermEditor({ownerId,childId,onClose,active=true,onMinimize,initi
   <header className="term-editor-header"><h2>{base?'Edit term':'Add term'}</h2><div className="row">{onMinimize&&<button type="button" aria-label="Minimize Terms window" title="Minimize Terms window" onClick={onMinimize} disabled={saving||attachmentBusy}><Minus/></button>}<button type="button" aria-label="Close term editor" onClick={requestClose} disabled={saving||attachmentBusy}><X/></button></div><DialogOperationPill/></header>
   <div className="term-editor-scroll scroll" inert={saving}>
    <label className="term-input-label">Text <span aria-hidden="true">*</span><input ref={input} aria-label="Text" name="termText" required placeholder="Word, concept or phrase" value={text} onChange={e=>changeTermText(e.target.value)}/></label>
-   <div className="term-lookup row"><button type="button" onClick={()=>void lookUp()} disabled={!text.trim()||text.trim().length>80||looking||saving}><BookOpen/> {looking?'Looking up…':'Look up (online)'}</button>{looking&&<button type="button" aria-label="Cancel dictionary lookup" onClick={()=>{lookupAbort.current?.abort()}}>Cancel lookup</button>}<button type="button" onClick={()=>void copyPrompt()} disabled={!text.trim()||saving}><Copy/> AI Prompt</button></div>
-   <small className="muted">{DICTIONARY_DISCLOSURE}</small>
-   {lookupStatus&&<small role="status">{lookupStatus}</small>}
-   {lookup&&lookup.query===text.trim()&&<div className="term-lookup-result"><strong>{lookup.definition}</strong>{lookup.source&&<p className="muted"><a href={lookup.source.url} target="_blank" rel="noopener noreferrer">Source: Wiktionary contributors</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>; formatted as plain text.</p>}{lookup.examples.length>0&&<p>Examples: {lookup.examples.join(' • ')}</p>}{lookup.synonyms.length>0&&<p>Synonyms: {lookup.synonyms.join(', ')}</p>}{lookup.antonyms.length>0&&<p>Antonyms: {lookup.antonyms.join(', ')}</p>}<button type="button" onClick={()=>{if(lookup.query!==draftName.current.trim())return;setMeaning(attributedDefinition(lookup));touch()}}>Use definition in Meaning</button><button type="button" disabled={!ready||lookupApplied||saving||attachmentBusy} onClick={insertDictionaryDetails}>{lookupApplied?'Details added':'Add dictionary details to Extra'}</button></div>}
-   {copyStatus&&<small role="status" className="term-copy-status">{copyStatus}</small>}
+   <section className="term-assist" aria-label="Dictionary and AI prompt">
+    <div className="term-lookup row"><button ref={lookupButton} type="button" aria-describedby={lookupDisclosureId} onClick={()=>void lookUp()} disabled={!text.trim()||text.trim().length>80||looking||saving}><BookOpen aria-hidden="true"/> {looking?'Looking up…':'Look up (online)'}</button>{looking&&<button type="button" aria-label="Cancel dictionary lookup" onClick={()=>{lookupAbort.current?.abort()}}>Cancel lookup</button>}<button type="button" aria-describedby={lookupDisclosureId} onClick={()=>void copyPrompt()} disabled={!text.trim()||saving}><Copy aria-hidden="true"/> AI Prompt</button></div>
+    <small id={lookupDisclosureId} className="muted term-lookup-disclosure">{DICTIONARY_DISCLOSURE}</small>
+    {lookupStatus&&<small role="status" className="term-lookup-status">{lookupStatus}</small>}
+    {lookup&&lookup.query===text.trim()&&<section className="term-lookup-result" aria-label="Dictionary suggestion">
+     <header className="term-lookup-heading"><strong>Dictionary</strong><button type="button" aria-label="Dismiss dictionary suggestion" title="Dismiss dictionary suggestion" onClick={()=>{setLookup(null);setLookupStatus('');lookupButton.current?.focus({preventScroll:true})}}><X aria-hidden="true" size={16}/></button></header>
+     <div className="term-lookup-content" role="region" aria-label="Dictionary result text" tabIndex={0}>
+      <strong>{lookup.definition}</strong>
+      {lookup.source&&<p className="muted"><a href={lookup.source.url} target="_blank" rel="noopener noreferrer">Source: Wiktionary contributors</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>; formatted as plain text.</p>}
+      {lookup.examples.length>0&&<p>Examples: {lookup.examples.join(' • ')}</p>}{lookup.synonyms.length>0&&<p>Synonyms: {lookup.synonyms.join(', ')}</p>}{lookup.antonyms.length>0&&<p>Antonyms: {lookup.antonyms.join(', ')}</p>}
+     </div>
+     <div className="term-lookup-actions"><button type="button" aria-label="Use in Meaning (dictionary definition)" onClick={()=>{if(lookup.query!==draftName.current.trim())return;setMeaning(attributedDefinition(lookup));touch()}}>Use in Meaning</button><button type="button" aria-label={lookupApplied?'Details added':'Add to Extra (dictionary details)'} disabled={!ready||lookupApplied||saving||attachmentBusy} onClick={insertDictionaryDetails}>{lookupApplied?'Details added':'Add to Extra'}</button></div>
+    </section>}
+    {copyStatus&&<small role="status" className="term-copy-status">{copyStatus}</small>}
+   </section>
    <label className="term-input-label">Meaning<textarea aria-label="Meaning" name="termMeaning" placeholder="தமிழ் / meaning in your own words" rows={2} value={meaning} onChange={e=>{setMeaning(e.target.value);touch()}}/></label>
    <div className="term-required"><label className="term-input-label">Memory Trick <span aria-hidden="true">*</span><textarea aria-label="Memory Trick" name="termTrick" required rows={3} placeholder="A short memory hook" value={trick} onChange={e=>{trickRef.current=e.target.value;setTrick(e.target.value);touch()}}/></label><small>This is the only answer on the flashcard.</small></div>
    <section ref={extra} className="term-extra"><h3>Extra</h3><div className="term-extra-chips row" aria-label="Insert into Extra">{['Meaning','Examples','Synonyms','Antonyms'].map(label=><button key={label} type="button" disabled={!ready||saving} onClick={()=>snippet(label)}>{label}</button>)}</div>
-    <Suspense fallback={<p role="status">Opening editor…</p>}><RichEditor toolbarMode="basic" initial={recovered?.edit.html??draft.html??''} onChange={value=>{htmlRef.current=value;htmlEdited.current=true;touch()}} onReadHtml={read=>{readHtml.current=read;if(read&&normalizedInitial.current===undefined)normalizedInitial.current=read()}} onPlainTextPaste={pasteMemory} storeAttachment={storeAttachment} resolveAttachment={resolveAttachment} onReady={setReady} onAttachmentBusy={value=>{busy.current=value;setAttachmentBusy(value)}}/></Suspense>
+    <Suspense fallback={<p role="status">Opening editor…</p>}><RichEditor toolbarMode="basic" allowImages={false} allowTables initial={recovered?.edit.html??draft.html??''} onChange={value=>{htmlRef.current=value;htmlEdited.current=true;touch()}} onReadHtml={read=>{readHtml.current=read;if(read&&normalizedInitial.current===undefined)normalizedInitial.current=read()}} onPlainTextPaste={pasteMemory} storeAttachment={storeAttachment} resolveAttachment={resolveAttachment} onReady={setReady} onAttachmentBusy={value=>{busy.current=value;setAttachmentBusy(value)}}/></Suspense>
    </section>
    {error&&<p role="alert" className="delete">{error}</p>}
    {recoveryStatus&&<small role="status" className="muted">{recoveryStatus}</small>}

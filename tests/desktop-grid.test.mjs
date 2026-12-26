@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {desktopSlotPlan,movedDesktopSlots,desktopSlotAt,createTrailingClickGate,sparseDesktopTarget} from '../src/desktop/desktop-grid.ts'
+import {desktopSlotPlan,movedDesktopSlots,desktopSlotAt,createTrailingClickGate,sparseDesktopTarget,adjacentDesktopSlot} from '../src/desktop/desktop-grid.ts'
 test('one folder can occupy an actual blank slot rather than compacting to index 0',()=>{
  const rows=[{id:'a',slot:0}],next=movedDesktopSlots(rows,'a',7)
  assert.equal(next.get('a'),7)
@@ -53,4 +53,17 @@ test('sparse direction is deterministic under equal distances and no wrap',()=>{
  assert.equal(sparseDesktopTarget(slots,'origin',3,'ArrowDown'),'left-below')
  assert.equal(sparseDesktopTarget(slots,'origin',3,'ArrowRight'),'right-same')
  assert.equal(sparseDesktopTarget(slots,'right-same',3,'ArrowRight'),'right-same')
+})
+
+test('keyboard slot steps are exact and bounded, never wrap a row',()=>{
+ assert.equal(adjacentDesktopSlot(0,7,'ArrowLeft'),null)
+ assert.equal(adjacentDesktopSlot(0,7,'ArrowUp'),null)
+ assert.equal(adjacentDesktopSlot(6,7,'ArrowRight'),null)
+ assert.equal(adjacentDesktopSlot(7,7,'ArrowLeft'),null)
+ assert.equal(adjacentDesktopSlot(287,7,'ArrowDown'),null)
+ assert.equal(adjacentDesktopSlot(287,7,'ArrowRight'),null)
+ assert.equal(adjacentDesktopSlot(285,7,'ArrowRight'),286)
+ assert.equal(adjacentDesktopSlot(3,7,'ArrowDown'),10)
+ assert.equal(adjacentDesktopSlot(10,7,'ArrowUp'),3)
+ assert.equal(adjacentDesktopSlot(288,7,'ArrowLeft'),null)
 })

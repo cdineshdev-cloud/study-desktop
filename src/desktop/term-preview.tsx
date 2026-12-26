@@ -4,7 +4,7 @@ import {displayFileName,displayPath} from './collection-routing'
 import {beginDelayedOperationProgress} from '../shared/operation-progress'
 import {hasReadableSelection,readableTextTarget} from '../shared/readable-text'
 import {addTerm,buildTermIndex,matchTerms,type TermMatch,type TermDefinition} from '../features/terms/term-match'
-import {termReaderBlock,projectReaderBlock,readerOffset,readerRange,type ReaderProjection} from '../features/terms/term-reader-projection'
+import {termReaderBlock,projectReaderBlock,projectReaderPoint,readerOffset,readerRange,type ReaderProjection} from '../features/terms/term-reader-projection'
 const excluded='a,code,pre,button,input,textarea,select,script,style,svg,iframe,figure,[contenteditable=false],.editor-tools'
 function content(node:Node|null){
  const el=node instanceof Element?node:node?.parentElement,win=el?.closest<HTMLElement>('.window.active:not([hidden])[data-entry-id]'),entry=win&&get(win.dataset.entryId||'')
@@ -23,6 +23,16 @@ export default function TermPreview({onOpen}:{onOpen:(id:string)=>void}){
   let live=true,sequence=0,index=buildTermIndex([]),cache=new WeakMap<HTMLElement,{projection:ReaderProjection;matches:TermMatch[]}|null>(),frame=0,paintTimer=0,rebuildTimer=0,hideTimer=0,indexDirty=true
   const highlights=(globalThis.CSS as any)?.highlights,HighlightClass=(globalThis as any).Highlight
   const getMatches=(block:HTMLElement)=>{if(cache.has(block))return cache.get(block);const projection=projectReaderBlock(block);const value=projection?{projection,matches:matchTerms(projection.text,index,20000)}:null;cache.set(block,value);return value}
+  let pointCache=new WeakMap<HTMLElement,{projection:ReaderProjection;matches:TermMatch[];center:number}>()
+  const getMatchesAt=(block:HTMLElement,node:Text,offset:number)=>{
+   const full=getMatches(block);if(full)return full
+   const previous=pointCache.get(block),at=previous&&readerOffset(previous.projection,node,offset)
+   // Reuse a local projection while the pointer stays near its center.
+   if(previous&&at!==undefined&&Math.abs(at-previous.center)<1024)return previous
+   const projection=projectReaderPoint(block,node,offset),center=projection&&readerOffset(projection,node,offset)
+   if(!projection||center===undefined||center===null)return null
+   const value={projection,matches:matchTerms(projection.text,index,20000),center};pointCache.set(block,value);return value
+  }
   const reader=()=>document.querySelector<HTMLElement>('.window.active:not([hidden]) :is(.notes-reading,.concepts-collection)')
   let paintProgress:ReturnType<typeof beginDelayedOperationProgress>|undefined,indexProgress:ReturnType<typeof beginDelayedOperationProgress>|undefined
   const finishPaint=()=>{paintProgress?.end();paintProgress=undefined}
@@ -66,22 +76,22 @@ export default function TermPreview({onOpen}:{onOpen:(id:string)=>void}){
     const task=beginDelayedOperationProgress('prepare','Preparing highlights',fileName(root));indexProgress=task
     const nextIndex=buildTermIndex([])
     try{await db.entries.where('type').equals('card').until(()=>!live||token!==sequence).each(row=>{if(!live||token!==sequence)return;const owner=get(row.parentId);if(owner?.type==='deck'&&!row.trash&&!trashed(owner.id)&&row.name.trim())addTerm(nextIndex,{id:row.id,text:row.name,meaning:row.answer??'',trick:row.trick??'',path:displayPath(owner.id)})})
-     if(live&&token===sequence&&reader()===root){index=nextIndex;indexDirty=false;cache=new WeakMap();setShown(null);paint()}
-    }catch{if(live&&token===sequence){index=buildTermIndex([]);cache=new WeakMap();highlights?.delete('study-saved-term');setShown(null)}}finally{task.end();if(indexProgress===task)indexProgress=undefined}
+     if(live&&token===sequence&&reader()===root){index=nextIndex;indexDirty=false;cache=new WeakMap();pointCache=new WeakMap();setShown(null);paint()}
+    }catch{if(live&&token===sequence){index=buildTermIndex([]);cache=new WeakMap();pointCache=new WeakMap();highlights?.delete('study-saved-term');setShown(null)}}finally{task.end();if(indexProgress===task)indexProgress=undefined}
    },120)
   }
   const changed=(e:Event)=>{const d=(e as CustomEvent<StudyChange>).detail;if(!d||d.kind==='entries'&&(d.structure||d.parents.some(id=>get(id)?.type==='deck')||d.ids.some(id=>get(id)?.type==='card'||get(id)?.type==='deck'))){
-   indexDirty=true;index=buildTermIndex([]);cache=new WeakMap();highlights?.delete('study-saved-term');setShown(null);rebuild()
+   indexDirty=true;index=buildTermIndex([]);cache=new WeakMap();pointCache=new WeakMap();highlights?.delete('study-saved-term');setShown(null);rebuild()
   }}
   const show=(projection:ReaderProjection,match:TermMatch,x:number,y:number)=>{const text=projection.text.slice(match.from,match.to);setShown(old=>old?.text===text&&old.definitions===match.definitions?old:{text,definitions:match.definitions,x,y})}
-  const at=(x:number,y:number)=>{if(!reader())return false;const p=caret(x,y);if(!p||!(p.node instanceof Text)||!content(p.node))return false;const block=termReaderBlock(p.node),value=block&&getMatches(block);if(!value)return false;const offset=readerOffset(value.projection,p.node,p.offset);if(offset===undefined)return false;const m=value.matches.find(m=>offset>=m.from&&offset<m.to);if(!m)return false;show(value.projection,m,x,y);return true}
+  const at=(x:number,y:number)=>{if(!reader())return false;const p=caret(x,y);if(!p||!(p.node instanceof Text)||!content(p.node))return false;const block=termReaderBlock(p.node),value=block&&getMatchesAt(block,p.node,p.offset);if(!value)return false;const offset=readerOffset(value.projection,p.node,p.offset);if(offset===undefined)return false;const m=value.matches.find(m=>offset>=m.from&&offset<m.to);if(!m)return false;show(value.projection,m,x,y);return true}
   let touchRead:{id:number;x:number;y:number;start:number}|undefined
   const down=(e:PointerEvent)=>{if(panel.current?.contains(e.target as Node)||!readableTextTarget(e.target))return;clearTimeout(hideTimer);cancelAnimationFrame(frame);setShown(null);touchRead=e.pointerType==='touch'?{id:e.pointerId,x:e.clientX,y:e.clientY,start:performance.now()}:undefined}
   const cancelTouch=()=>{touchRead=undefined}
   const move=(e:PointerEvent)=>{if(e.pointerType!=='mouse'||!reader())return;clearTimeout(hideTimer);cancelAnimationFrame(frame);if(panel.current?.contains(e.target as Node)||document.querySelector('dialog[open]'))return;if(e.buttons||hasReadableSelection()){setShown(null);return}frame=requestAnimationFrame(()=>{if(!at(e.clientX,e.clientY))hideTimer=window.setTimeout(()=>setShown(null),220)})}
   const tap=(e:PointerEvent)=>{const p=touchRead;touchRead=undefined;if(panel.current?.contains(e.target as Node))return;if(p&&p.id===e.pointerId&&(performance.now()-p.start>=450||Math.hypot(e.clientX-p.x,e.clientY-p.y)>10)||hasReadableSelection()){setShown(null);return}if(!reader()||e.pointerType==='mouse'||panel.current?.contains(e.target as Node)||document.querySelector('dialog[open]'))return;if(!at(e.clientX,e.clientY))setShown(null)}
-  const key=(e:KeyboardEvent)=>{if(e.key==='Escape'){setShown(null);return}if(!reader()||!(e.altKey&&e.key==='Enter'))return;const s=window.getSelection();if(!s||s.isCollapsed||!(s.anchorNode instanceof Text)||!(s.focusNode instanceof Text)||!content(s.anchorNode)||!content(s.focusNode))return;const block=termReaderBlock(s.anchorNode);if(!block||termReaderBlock(s.focusNode)!==block)return;const value=getMatches(block);if(!value)return;const a=readerOffset(value.projection,s.anchorNode,s.anchorOffset),b=readerOffset(value.projection,s.focusNode,s.focusOffset);if(a===undefined||b===undefined)return;const m=value.matches.find(m=>m.from===Math.min(a,b)&&m.to===Math.max(a,b));if(!m)return;e.preventDefault();const r=s.getRangeAt(0).getBoundingClientRect();show(value.projection,m,r.left,r.bottom);requestAnimationFrame(()=>panel.current?.querySelector<HTMLElement>('button')?.focus({preventScroll:true}))}
-  let lastReader=reader();const observer=new MutationObserver(()=>{const next=reader();if(next!==lastReader){cancelIndex();if(next&&indexDirty)rebuild()}if(next||lastReader){cache=new WeakMap();paint()}lastReader=next});const windows=document.getElementById('windows');if(windows)observer.observe(windows,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['class','hidden']})
+  const key=(e:KeyboardEvent)=>{if(e.key==='Escape'){setShown(null);return}if(!reader()||!(e.altKey&&e.key==='Enter'))return;const s=window.getSelection();if(!s||s.isCollapsed||!(s.anchorNode instanceof Text)||!(s.focusNode instanceof Text)||!content(s.anchorNode)||!content(s.focusNode))return;const block=termReaderBlock(s.anchorNode);if(!block||termReaderBlock(s.focusNode)!==block)return;const value=getMatchesAt(block,s.anchorNode,s.anchorOffset);if(!value)return;const a=readerOffset(value.projection,s.anchorNode,s.anchorOffset),b=readerOffset(value.projection,s.focusNode,s.focusOffset);if(a===undefined||b===undefined)return;const m=value.matches.find(m=>m.from===Math.min(a,b)&&m.to===Math.max(a,b));if(!m)return;e.preventDefault();const r=s.getRangeAt(0).getBoundingClientRect();show(value.projection,m,r.left,r.bottom);requestAnimationFrame(()=>panel.current?.querySelector<HTMLElement>('button')?.focus({preventScroll:true}))}
+  let lastReader=reader();const observer=new MutationObserver(()=>{const next=reader();if(next!==lastReader){cancelIndex();if(next&&indexDirty)rebuild()}if(next||lastReader){cache=new WeakMap();pointCache=new WeakMap();paint()}lastReader=next});const windows=document.getElementById('windows');if(windows)observer.observe(windows,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['class','hidden']})
   window.addEventListener('study-change',changed);document.addEventListener('scroll',paint,true);window.addEventListener('resize',paint);document.addEventListener('pointerdown',down);document.addEventListener('pointercancel',cancelTouch);document.addEventListener('pointermove',move);document.addEventListener('pointerup',tap);document.addEventListener('keydown',key);rebuild()
   return()=>{live=false;++sequence;finishIndex();finishPaint();clearTimeout(rebuildTimer);clearTimeout(paintTimer);clearTimeout(hideTimer);cancelAnimationFrame(frame);observer.disconnect();highlights?.delete('study-saved-term');window.removeEventListener('study-change',changed);document.removeEventListener('scroll',paint,true);window.removeEventListener('resize',paint);document.removeEventListener('pointerdown',down);document.removeEventListener('pointercancel',cancelTouch);document.removeEventListener('pointermove',move);document.removeEventListener('pointerup',tap);document.removeEventListener('keydown',key)}
  },[])

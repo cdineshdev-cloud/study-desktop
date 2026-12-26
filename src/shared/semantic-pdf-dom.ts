@@ -269,7 +269,13 @@ export async function compilePreparedPdfArticle(article:HTMLElement,title:string
     return
    }
    if(['SCRIPT','STYLE','IFRAME','OBJECT','EMBED','VIDEO','AUDIO'].includes(el.tagName))throw Error('Unsafe prepared PDF element.')
-   drawBox(el,b)
+   // Inline highlights have a disconnected rectangle on each wrapped line.
+   // Painting the enclosing box floods the line gaps and unmarked text.
+   if(el.tagName==='MARK'){
+    const fragments=Array.from(el.getClientRects()).filter(r=>r.width>0&&r.height>0)
+    if(fragments.length)for(const fragment of fragments)drawBox(el,box(fragment))
+    else drawBox(el,b)
+   }else drawBox(el,b)
    if(el.tagName==='LI')marker(el,b)
    if(el.tagName==='FIGURE'&&b.height<=capacity)addProtection(b)
    if(el.tagName==='TR'&&b.height<=capacity)addProtection(b)

@@ -8,10 +8,12 @@ import {createBackupCodec} from './backup-codec'
 import {tryOpfsOutput,offerTemporaryDownload,type OpfsOutput} from './opfs-download'
 export const MEMORY_DOWNLOAD_LIMIT=64*1024*1024
 const LAST_BACKUP_KEY='study.desktop.last-portable-backup.v1'
-export type LastPortableBackup={version:1;preparedAt:number;name:string;bytes:number;mode:'direct'|'opfs'|'memory';downloadOffered:boolean}
+export type LastPortableBackup={version:1;preparedAt:number;name:string;bytes:number;mode:'direct'|'opfs'|'memory';downloadOffered:boolean;rawBytes?:number}
 export function readLastPortableBackup():LastPortableBackup|null{
  try{const raw=localStorage.getItem(LAST_BACKUP_KEY);if(!raw)return null;const r=JSON.parse(raw) as LastPortableBackup
-  return r.version===1&&Number.isSafeInteger(r.preparedAt)&&r.preparedAt>=0&&Number.isSafeInteger(r.bytes)&&r.bytes>0&&isPortableBackupName(r.name)&&['direct','opfs','memory'].includes(r.mode)&&typeof r.downloadOffered==='boolean'?r:null
+  if(!(r.version===1&&Number.isSafeInteger(r.preparedAt)&&r.preparedAt>=0&&Number.isSafeInteger(r.bytes)&&r.bytes>0&&isPortableBackupName(r.name)&&['direct','opfs','memory'].includes(r.mode)&&typeof r.downloadOffered==='boolean'))return null
+  const {rawBytes,...base}=r
+  return typeof rawBytes==='number'&&Number.isSafeInteger(rawBytes)&&rawBytes>0?{...base,rawBytes}:base
  }catch{return null}
 }
 function recordPreparation(value:Omit<LastPortableBackup,'version'|'preparedAt'>):LastPortableBackup{
@@ -93,7 +95,7 @@ export async function exportPortable(destination:Destination,signal:AbortSignal,
    // browser download does not remove it. The user can retry without re-export.
    try{if(!signal.aborted){notify({phase:'Offering file-backed download',totalRecords,totalMediaBytes});await offerTemporaryDownload(temp.id);downloadOffered=true}}catch(e){offerError=e instanceof Error?e.message:'Browser could not open the download.'}
   }else if(memory){signal.throwIfAborted();download(memory.blob(),destination.name);downloadOffered=true}
-  const last=recordPreparation({name:destination.name,bytes:report.archiveBytes,mode,downloadOffered})
+  const last=recordPreparation({name:destination.name,bytes:report.archiveBytes,rawBytes:report.rawBytes,mode,downloadOffered})
   let clearReceipt:PortableClearReceipt|undefined
   if(offerClear&&!signal.aborted){clearReceipt=Object.freeze({name:destination.name,bytes:report.archiveBytes,transcript:report.transcript,selection:frozen.expected});portableClearReceipts.add(clearReceipt)}
   return {report,name:destination.name,direct:mode==='direct',mode,downloadOffered,offerError,last,clearReceipt}

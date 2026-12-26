@@ -8,7 +8,7 @@ import {openItemHtmlExport} from '../../shared/html-export-action'
 import {NotesExportButton} from './notes-export-button'
 import type {CollectionExportBuilder} from '../../shared/collection-export'
 import React,{lazy,Suspense,useCallback,useEffect,useId,useMemo,useRef,useState} from 'react'
-import {ArrowLeft,Download,FileText,Paperclip,Pencil,Plus,Trash2,Copy,AppWindow,StickyNote as StickyIcon,ExternalLink,Link2} from 'lucide-react'
+import {ArrowLeft,Download,FileText,Paperclip,Pencil,Plus,Trash2,Copy,AppWindow,StickyNote as StickyIcon,ExternalLink,Link2,ChevronRight,X} from 'lucide-react'
 import {B,Rich,prepareStagedAttachment,rasterMime} from '../../shared/common'
 import {type Asset,type Entry,db,fresh,get,kids,chain,linkedStickyRows,clean,stickyNoteMarker,STICKY_LABEL,markDraftPending,markDraftSaved,match,norm,patch,title,toast,trashed,transfer,type StudyChange} from '../../storage/store'
 import LazyOutletBoundary from '../../shared/lazy-outlet-boundary'
@@ -17,6 +17,39 @@ import {registerCollectionGuard,registerCollectionDraftActions,notifyCollectionD
 const LinkedStickyDialog=lazy(()=>import('../sticky/linked-sticky-dialog'))
 const QueuedStickyEditor=lazy(()=>import('../sticky/queued-sticky-editor'))
 const Editor=lazy(()=>import('../../shared/editor/editor'))
+/** Saved reader outline derived only from the rendered sanitized note.
+ * Never writes heading IDs or navigation metadata to the saved document. */
+function NoteReaderBody({html,active=true,id}:{html:string;active?:boolean;id?:string}){
+ const body=useRef<HTMLDivElement>(null),details=useRef<HTMLDetailsElement>(null),frame=useRef(0)
+ const [headings,setHeadings]=useState<Array<{index:number;level:number;label:string}>>([]),[limit,setLimit]=useState(80)
+ const selector='.rich > h1,.rich > h2,.rich > h3,.rich > h4,.rich > h5,.rich > h6'
+ useEffect(()=>{
+  const current=body.current
+  setLimit(80);if(details.current)details.current.open=false
+  const headings=active&&current?Array.from(current.querySelectorAll<HTMLElement>(selector)).flatMap((el,index)=>{
+   const label=(el.textContent||'').replace(/\s+/g,' ').trim()
+   return label?[{index,level:Number(el.tagName.slice(1)),label}]:[]
+  }):[]
+  setHeadings(headings)
+  return()=>{if(frame.current)cancelAnimationFrame(frame.current);frame.current=0}
+ },[html,active])
+ const go=(index:number)=>{
+  if(frame.current)cancelAnimationFrame(frame.current)
+  if(details.current)details.current.open=false
+  frame.current=requestAnimationFrame(()=>{
+   frame.current=0
+   const heading=body.current?.querySelectorAll<HTMLElement>(selector)[index]
+   if(!heading?.isConnected)return
+   const scroll=body.current?.closest('.notes-collection'),toolbar=body.current?.closest('.notes-reading')?.querySelector('.notes-detail-toolbar')
+   const margin=scroll&&toolbar?Math.max(14,toolbar.getBoundingClientRect().bottom-scroll.getBoundingClientRect().top+14):14
+   const previous=heading.style.scrollMarginBlockStart
+   heading.tabIndex=-1;heading.style.scrollMarginBlockStart=margin+'px'
+   heading.focus({preventScroll:true});heading.scrollIntoView({block:'start',behavior:'auto'})
+   heading.style.scrollMarginBlockStart=previous
+  })
+ }
+ return <>{headings.length>1&&<details ref={details} className="notes-reader-outline"><summary>Contents ({headings.length})</summary><nav aria-label="Note contents"><ol>{headings.slice(0,limit).map(h=><li key={h.index} style={{paddingInlineStart:Math.min(3,Math.max(0,h.level-1))*8}}><button type="button" onClick={()=>go(h.index)}>{h.label}</button></li>)}</ol>{headings.length>limit&&<button type="button" onClick={()=>setLimit(n=>n+80)}>Show more headings</button>}</nav></details>}<div ref={body} className="notes-reader-body" id={id}>{active&&<Rich html={html}/>}</div></>
+}
 type Props={id:string;childId?:string;onOpenNoteWindow?:(id:string)=>void;noteEditRequest?:string;onOpenChild:(id?:string)=>void;onOpenFile?:(id:string)=>void;active?:boolean}
 type Edit=RecoveryEdit
 const draftChanged=(edit:Edit)=>edit.assets.size>0||edit.queued.length>0||!!edit.queueOpen||edit.row.name!==(edit.base?.name??'')||(edit.row.label??'')!==(edit.base?.label??'')||edit.html!==(edit.base?.html??'')
@@ -66,13 +99,14 @@ function NoteDate({updated}:{updated:number}){
  if(!Number.isFinite(date.getTime()))return <span>Unknown date</span>
  return <time dateTime={date.toISOString()}>{date.toLocaleDateString()}</time>
 }
-function NoteCard({entry,onOpen,menuProps}:{entry:Entry;onOpen:()=>void;menuProps?:React.HTMLAttributes<HTMLButtonElement>}){
+function NoteCard({entry,onOpen,menuProps}:{entry:Entry;onOpen:()=>void;menuProps?:React.HTMLAttributes<HTMLElement>}){
  const info=useMemo(()=>describe(entry.html??''),[entry.html])
- return <button type="button" className="notes-card" onClick={onOpen} {...menuProps} aria-label={'Open note '+title(entry)}>
+ return <article className="notes-card" tabIndex={0} onClick={onOpen} {...menuProps} aria-label={title(entry)+' note preview'}>
   {info.cover&&<Cover asset={info.cover}/>}
-  <strong>{title(entry)}</strong><span className="notes-excerpt">{info.excerpt||'Open note to view its content.'}</span>
+  <div className="notes-card-title-row"><strong data-study-readable>{title(entry)}</strong><button type="button" className="notes-card-open" onClick={onOpen} aria-label={'Open note '+title(entry)} title="Open note"><ChevronRight size={18} aria-hidden="true"/></button></div>
+  <span className="notes-excerpt" data-study-readable>{info.excerpt||'Open note to view its content.'}</span>
   <span className="notes-meta"><NoteDate updated={entry.updated}/>{info.count>0&&<span><Paperclip size={13} aria-hidden="true"/> {info.count}</span>}</span>
- </button>
+ </article>
 }
 const buildNotesExportRow:CollectionExportBuilder=async(row,{signal})=>{signal.throwIfAborted();return {id:row.id,title:title(row),richHtml:row.html??''}}
 export default function NotesCollection({id,childId,onOpenChild,onOpenFile,onOpenNoteWindow,noteEditRequest,active=true}:Props){
@@ -99,6 +133,16 @@ export default function NotesCollection({id,childId,onOpenChild,onOpenFile,onOpe
  const resolvePreview=useCallback(async (asset:string)=>editRef.current?.assets.get(asset),[])
  const [saving,setSaving]=useState(false),busyRef=useRef(false),[attachmentBusy,setAttachmentBusy]=useState(false),attachmentRef=useRef(false),[ready,setReady]=useState(false),[error,setError]=useState('')
  const listId=useId(),root=useRef<HTMLElement>(null),readyRef=useRef(false),saveRef=useRef<()=>Promise<boolean>>(async()=>false)
+ const documentEditing=!!editing&&!editing.linkedOnly
+ useEffect(()=>{
+  const host=root.current;if(!host||!documentEditing)return
+  let frame=0
+  const measure=()=>{frame=0;const vv=window.visualViewport,r=host.getBoundingClientRect(),top=vv?.offsetTop??0,bottom=top+(vv?.height??window.innerHeight);host.toggleAttribute('data-short-writing-area',Math.min(r.bottom,bottom)-Math.max(r.top,top)<260)}
+  const schedule=()=>{if(!frame)frame=requestAnimationFrame(measure)}
+  measure();window.addEventListener('resize',schedule);window.visualViewport?.addEventListener('resize',schedule);window.visualViewport?.addEventListener('scroll',schedule)
+  return()=>{cancelAnimationFrame(frame);window.removeEventListener('resize',schedule);window.visualViewport?.removeEventListener('resize',schedule);window.visualViewport?.removeEventListener('scroll',schedule);host.removeAttribute('data-short-writing-area')}
+ },[documentEditing])
+
  const readHtml=useRef<(()=>string)|undefined>(undefined),normalizedInitial=useRef<string|undefined>(undefined),htmlEdited=useRef(false),committingNote=useRef(false)
  const resetEditorSnapshot=()=>{readHtml.current=undefined;normalizedInitial.current=undefined;htmlEdited.current=false}
  const bindEditorSnapshot=(read:(()=>string)|undefined)=>{readHtml.current=read;if(read&&normalizedInitial.current===undefined)normalizedInitial.current=read()}
@@ -282,28 +326,33 @@ export default function NotesCollection({id,childId,onOpenChild,onOpenFile,onOpe
   catch(e){setRecoveryStatus((e as Error).message)}
   finally{busyRef.current=false;setRecoveryBusy(false)}
  }
- return <section className="notes-collection scroll" ref={root} aria-label="Notes collection">
+ const queuedReturn=useRef<{note:string;top:number}|null>(null)
+ const addQueuedSticky=()=>{const d=editRef.current;if(d&&!d.queueOpen&&!busyRef.current){queuedReturn.current={note:d.row.id,top:root.current?.scrollTop??0};update({...d,queueOpen:true,nestedSticky:{destination:"",name:"",colour:randomLinkedColour(),html:"<p></p>"}})}}
+ const returnQueuedFocus=()=>{const last=queuedReturn.current;queuedReturn.current=null;if(!last)return;requestAnimationFrame(()=>{const d=editRef.current,host=root.current;if(!host||!d||d.row.id!==last.note||d.queueOpen)return;host.scrollTop=last.top;host.querySelector<HTMLElement>('[aria-label="Add sticky (queued linked draft)"]')?.focus({preventScroll:true})})}
+ return <section className="notes-collection scroll" data-note-editor-mode={editing&&!editing.linkedOnly?'true':undefined} ref={root} aria-label="Notes collection">
   {!editing&&offer&&<section className="notes-recovery" aria-label="Recovery draft"><strong>Recovery draft · {offer.summary.title||'Untitled note'}</strong><p>{offer.restorable?'A local checkpoint is available. It may not contain changes made just before the app closed. Restore opens an unsaved draft.':offer.reason}</p><div className="row flex-wrap">{offer.restorable&&<B label="Restore recovery draft" cls="primary" disabled={recoveryBusy} on={()=>void recoverDraft()}>Restore</B>}<B label="Discard recovery draft" disabled={recoveryBusy} on={()=>void discardRecovery()}>Discard</B></div></section>}
   {recoveryStatus&&!editing?.linkedOnly&&<p className="notes-meta" role="status">{recoveryStatus}</p>}
 
   {editing&&!editing.linkedOnly?<div className="notes-edit" data-unsaved={draftChanged(editing)?'true':undefined} key={editing.row.id} onKeyDown={e=>{if((e.metaKey||e.ctrlKey)&&!e.altKey&&e.key.toLowerCase()==='s'){e.preventDefault();e.stopPropagation();if(!saving&&!recoveryBusy&&!attachmentBusy&&ready&&!editing.queueOpen)void save()}}}>
-   <header className="notes-editor-header"><B label="Cancel note editing" disabled={saving||attachmentBusy||recoveryBusy} on={()=>void canLeave()}>Cancel</B><B label={preview?'Edit draft':'Preview draft'} disabled={saving||attachmentBusy||!ready} on={()=>setPreview(v=>!v)}>{preview?'Edit':'Preview'}</B><B label="Save note" cls="primary" disabled={saving||recoveryBusy||attachmentBusy||!ready||editing.queueOpen} on={()=>void save()}>{saving?'Saving…':'Save'}</B></header>
-   <div className="notes-page-heading">
+   <header className="notes-editor-header">
     <input className="notes-title-input" aria-label="Note title" placeholder="Untitled note" value={editing.row.name} maxLength={180} disabled={saving} onChange={e=>updateField({name:e.target.value})}/>
+    <B label="Cancel note editing" disabled={saving||attachmentBusy||recoveryBusy} on={()=>void canLeave()}><X aria-hidden="true"/><span className="notes-editor-cancel-label">Cancel</span></B>
+    <B label="Save note" cls="primary" disabled={saving||recoveryBusy||attachmentBusy||!ready||editing.queueOpen} on={()=>void save()}>{saving?'Saving…':'Save'}</B></header>
+   <div className="notes-page-heading">
     <label className="notes-topic-field">Topic / tags<input aria-label="Topic / tags" list={listId} value={editing.row.label??''} maxLength={500} disabled={saving} placeholder="Optional" onChange={e=>updateField({label:e.target.value})}/></label>
     <datalist id={listId}>{topics.map(t=><option key={t} value={t}/>)}</datalist>
    </div>
-   <fieldset className="notes-editor-fields" disabled={saving||recoveryBusy} inert={saving||recoveryBusy||preview} style={preview?{display:'none'}:undefined}><LazyOutletBoundary label="Note editor"><Suspense fallback={<p role="status">Opening editor…</p>}><Editor toolbarMode="notes" initial={editing.html} flowchartLinkOwner={id} onChange={updateHtml} onReadHtml={bindEditorSnapshot} storeAttachment={stage} resolveAttachment={async asset=>editRef.current?.assets.get(asset)} onAttachmentBusy={setAttachment} onReady={editorReady}/></Suspense></LazyOutletBoundary></fieldset>{preview&&<section className="notes-draft-preview" aria-label="Note draft preview" data-reading-scale={readingScale}><Rich html={editing.html} resolveAttachment={resolvePreview}/></section>}
+   <fieldset className="notes-editor-fields" disabled={saving||recoveryBusy} inert={saving||recoveryBusy}><LazyOutletBoundary label="Note editor"><Suspense fallback={<p role="status">Opening editor…</p>}><Editor toolbarMode="notes" initial={editing.html} flowchartLinkOwner={id} onChange={updateHtml} onReadHtml={bindEditorSnapshot} storeAttachment={stage} resolveAttachment={async asset=>editRef.current?.assets.get(asset)} onAttachmentBusy={setAttachment} onReady={editorReady} previewDraft={preview} onPreviewDraft={()=>setPreview(v=>!v)} previewDraftDisabled={saving||attachmentBusy||!ready} onAddQueuedSticky={addQueuedSticky} queuedStickyDisabled={saving||editing.queueOpen} previewContent={preview?<section className="notes-draft-preview" aria-label="Note draft preview" data-reading-scale={readingScale}><Rich html={editing.html} resolveAttachment={resolvePreview}/></section>:undefined}/></Suspense></LazyOutletBoundary></fieldset>
    <section className="notes-linked-stickies" aria-label="Queued linked stickies">
-    <div className="row notes-linked-heading"><h2>New sticky drafts ({editing.queued.length})</h2><B label="Add sticky (queued linked draft)" disabled={saving||editing.queueOpen} on={()=>{const d=editRef.current;if(d&&!d.queueOpen&&!busyRef.current)update({...d,queueOpen:true,nestedSticky:{destination:"",name:"",colour:randomLinkedColour(),html:"<p></p>"}})}}>Add sticky</B></div>
+    <div className="row notes-linked-heading"><h2>New sticky drafts ({editing.queued.length})</h2></div>
     {editing.queued.map(x=><div className="notes-linked-paper" data-colour={x.color||'yellow'} key={x.id}><strong>{title(x)}</strong><div dangerouslySetInnerHTML={{__html:clean(x.html||'')}}/><small className="notes-linked-destination"><Link2 size={13} aria-hidden="true"/> {x.parentId?displayPath(x.parentId):"Saved with this note"}</small><B label={'Remove queued sticky '+title(x)} disabled={saving} on={()=>{const d=editRef.current;if(d&&!busyRef.current)update({...d,queued:d.queued.filter(y=>y.id!==x.id)})}}>Remove draft</B></div>)}
-    {editing.queueOpen&&<LazyOutletBoundary label="Sticky draft editor"><Suspense fallback={<p>Opening sticky editor…</p>}><QueuedStickyEditor draft={editing.nestedSticky!} onChange={nestedSticky=>{const d=editRef.current;if(d?.queueOpen&&!busyRef.current)update({...d,nestedSticky})}} noteId={editing.row.id} notesOwnerId={id} currentFolder={get(id)?.parentId} onQueue={entry=>{const d=editRef.current;if(d?.queueOpen&&!busyRef.current)update({...d,queued:[...d.queued,entry],queueOpen:false,nestedSticky:undefined})}} onCancel={()=>{const d=editRef.current;if(d&&!busyRef.current)update({...d,queueOpen:false,nestedSticky:undefined})}}/></Suspense></LazyOutletBoundary>}
+    {editing.queueOpen&&<LazyOutletBoundary label="Sticky draft editor"><Suspense fallback={<p>Opening sticky editor…</p>}><QueuedStickyEditor focusOnOpen draft={editing.nestedSticky!} onChange={nestedSticky=>{const d=editRef.current;if(d?.queueOpen&&!busyRef.current)update({...d,nestedSticky})}} noteId={editing.row.id} notesOwnerId={id} currentFolder={get(id)?.parentId} onQueue={entry=>{const d=editRef.current;if(d?.queueOpen&&!busyRef.current)update({...d,queued:[...d.queued,entry],queueOpen:false,nestedSticky:undefined});returnQueuedFocus()}} onCancel={()=>{const d=editRef.current;if(d&&!busyRef.current)update({...d,queueOpen:false,nestedSticky:undefined});returnQueuedFocus()}}/></Suspense></LazyOutletBoundary>}
    </section>
    <p className="notes-meta" role="status">{attachmentBusy?'Preparing attachment locally…':saving?'Saving locally…':'Changes are kept only when you select Save.'}</p>
   </div>:selected?<article className="notes-reading" data-reading-scale={readingScale}>
    <header className="notes-detail-toolbar"><B label="All notes" on={()=>{setError('');onOpenChild(undefined)}}><ArrowLeft size={16}/> All notes</B><div className="row"><div className="reading-scale-group" role="group" aria-label="Reading text size"><button type="button" aria-label="Compact reading text" aria-pressed={readingScale==='compact'} onClick={()=>changeReadingScale('compact')}>A−</button><button type="button" aria-label="Standard reading text" aria-pressed={readingScale==='comfortable'} onClick={()=>changeReadingScale('comfortable')}>A</button><button type="button" aria-label="Large reading text" aria-pressed={readingScale==='large'} onClick={()=>changeReadingScale('large')}>A+</button></div><NotesExportButton ownerId={id} note={selected} buildRow={buildNotesExportRow} disabled={exportBusy}/><B label="Edit note" disabled={!recoveryReady||!!offer||recoveryBusy} on={()=>start(selected)}><Pencil size={15}/> Edit</B><B label="Move note to Trash" disabled={saving} on={()=>void remove(selected)}><Trash2 size={15}/></B></div></header>
    <div className="notes-page-heading notes-reader-heading"><h1>{title(selected)}</h1><div className="notes-meta"><NoteDate updated={selected.updated}/>{selected.label&&<span>{selected.label}</span>}</div></div>
-   {exportBusy||exportStatus?<p className="notes-meta" role="status">{exportBusy?'Preparing local export…':exportStatus}</p>:null}<div className="notes-reader-body" id={listId+'-body'}>{active&&<Rich html={selected.html??''}/>}</div>
+   {exportBusy||exportStatus?<p className="notes-meta" role="status">{exportBusy?'Preparing local export…':exportStatus}</p>:null}<NoteReaderBody key={selected.id} id={listId+'-body'} html={selected.html??''} active={active}/>
    {active&&<section className="notes-linked-stickies" aria-label="Linked sticky notes"><div className="row notes-linked-heading"><h2>Linked Sticky Notes ({linked.length})</h2><B label="Add sticky (linked to this note)" disabled={linkDialogBusy||!recoveryReady||!!offer||recoveryBusy||!!editing} on={()=>addLinked(selected)}><StickyIcon size={15}/>Add sticky</B></div>
     {linked.length>0&&<div className="notes-linked-grid">{linked.slice(0,linkedLimit).map(x=><article className="notes-linked-paper" data-colour={x.color||'yellow'} key={x.id}>{showPaperTitle(x)&&<strong>{title(x)}</strong>}<Rich html={x.html||''}/><small className="notes-linked-destination" title={displayPath(x.parentId)}><Link2 size={13} aria-hidden="true"/> Linked · {displayPath(x.parentId)}</small><B label={'Open linked sticky '+title(x)} disabled={!onOpenFile} on={()=>onOpenFile?.(x.id)}><ExternalLink size={14}/>Open sticky</B></article>)}</div>}
     {linked.length>linkedLimit&&<B label="Show more linked stickies" on={()=>setLinkedLimit(n=>n+24)}>Show more</B>}
@@ -337,7 +386,7 @@ export function StandaloneNoteWindow({id,onOpenFile,onOpenCollection,onEdit}:{id
  return <section className="notes-collection scroll standalone-note-reader" aria-label="Saved note reader"><article className="notes-reading" data-reading-scale={scale}>
   <header className="notes-detail-toolbar"><B label="Open containing Notes file" on={onOpenCollection}><ArrowLeft size={16}/> Notes file</B><div className="row"><div className="reading-scale-group" role="group" aria-label="Reading text size"><button type="button" aria-label="Compact reading text" aria-pressed={scale==='compact'} onClick={()=>setScale('compact')}>A−</button><button type="button" aria-label="Standard reading text" aria-pressed={scale==='comfortable'} onClick={()=>setScale('comfortable')}>A</button><button type="button" aria-label="Large reading text" aria-pressed={scale==='large'} onClick={()=>setScale('large')}>A+</button></div><NotesExportButton ownerId={row.parentId!} note={row} buildRow={buildNotesExportRow}/><B label="Edit note in Notes file" on={onEdit}><Pencil size={15}/> Edit</B></div></header>
   <div className="notes-page-heading notes-reader-heading"><h1>{title(row)}</h1><div className="notes-meta"><NoteDate updated={row.updated}/>{row.label&&<span>{row.label}</span>}</div></div>
-  <div className="notes-reader-body"><Rich html={row.html??''}/></div>
+  <NoteReaderBody key={row.id} html={row.html??''}/>
   <section className="notes-linked-stickies" aria-label="Linked sticky notes"><div className="row notes-linked-heading"><h2>Linked Sticky Notes ({linked.length})</h2></div>
   {linked.length>0&&<div className="notes-linked-grid">{linked.slice(0,limit).map(x=><article className="notes-linked-paper" data-colour={x.color||'yellow'} key={x.id}>{showPaperTitle(x)&&<strong>{title(x)}</strong>}<Rich html={x.html||''}/><small className="notes-linked-destination" title={displayPath(x.parentId)}><Link2 size={13} aria-hidden="true"/> Linked · {displayPath(x.parentId)}</small><B label={'Open linked sticky '+title(x)} on={()=>onOpenFile(x.id)}><ExternalLink size={14}/>Open sticky</B></article>)}</div>}
   {linked.length>limit&&<B label="Show more linked stickies" on={()=>setLimit(n=>n+24)}>Show more</B>}</section>

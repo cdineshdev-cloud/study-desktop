@@ -24,7 +24,7 @@ try{
  act=module.act
  const calls=[]
  const actions=['onThemes','onWallpapers','onBackup','onInfo','onShortcuts','onDisplay','onExportHtml','onSoftwareUpdate']
- const labels=['Themes','Wallpapers','Backup & Restore','Info','Shortcuts','Display & Offline','Export HTML','Software Update']
+ const labels=['Themes','Wallpapers','Backup & Restore','Info','Shortcuts','Display & Offline','Export study content','Software Update']
  const props=Object.fromEntries(actions.map(key=>[key,()=>calls.push(key)]))
  root=module.createRoot(document.getElementById('root'))
  await act(async()=>root.render(module.createElement(module.SystemSettings,props)))

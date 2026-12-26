@@ -146,7 +146,7 @@ try{
   await menu(page,'Copy').tap()
   await btn(finder,'Folder actions').tap();assert.ok(await menu(page,'Paste').isEnabled());await page.keyboard.press('Escape')
   await actions.tap();await menu(page,'Rename').tap()
-  const rename=page.getByRole('dialog',{name:'Rename Terms File',exact:true});await rename.waitFor();assert.equal(await rename.locator('input[name=name]').inputValue(),'Terms')
+  const rename=page.getByRole('form',{name:'Rename Terms File',exact:true});await rename.waitFor();assert.equal(await page.locator('dialog[open]').count(),0);assert.equal(await rename.locator('input[name=name]').inputValue(),'Terms');assert.equal(await rename.locator('input[name=name]').evaluate(el=>document.activeElement===el),true)
   await btn(rename,'Cancel').tap();await rename.waitFor({state:'detached'})
   assert.equal(await page.locator('.app-context-menu').count(),0,'ordinary native touch Cancel must not open fallback context')
   assert.ok(await terms.isVisible(),'Cancel must retain exact original file')
@@ -187,7 +187,7 @@ try{
  // display the full new filename in the actual title-bar tooltip.
  const longTile=btn(finder,longName+'.flowchart — Flowchart File'),previousId=await longTile.evaluate(e=>e.closest('[data-file-id]').dataset.fileId)
  await holdFile(page,longTile);await btn(finder,'Selected item actions').tap();await menu(page,'Rename').tap()
- const longRename=page.getByRole('dialog',{name:'Rename Flowchart File'});await longRename.waitFor()
+ const longRename=page.getByRole('form',{name:'Rename Flowchart File'});await longRename.waitFor()
  assert.equal(await longRename.locator('input[name=name]').inputValue(),longName);assert.match(await longRename.innerText(),/File extension: \.flowchart/)
  const renamedName='தமிழ் Revised long recovery filename';await longRename.locator('input[name=name]').fill(renamedName+'.flowchart');await btn(longRename,'Rename').tap();await longRename.waitFor({state:'hidden'})
  const renamed=btn(finder,renamedName+'.flowchart — Flowchart File');await renamed.waitFor();assert.equal(await renamed.evaluate(e=>e.closest('[data-file-id]').dataset.fileId),previousId);assert.equal(await renamed.getAttribute('title'),renamedName+'.flowchart')

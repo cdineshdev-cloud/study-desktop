@@ -247,6 +247,12 @@ jobs:
         env:
           STUDY_MOBILE_ICON_SCREENSHOTS: ${{ runner.temp }}/study-finder-qa/mobile-icons
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/mobile-icons.mjs dist
+      - name: Equal mobile Home file, utility and App Group icons across icon-size preferences
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          STUDY_HOME_EQUAL_ICONS_SCREENSHOTS: ${{ runner.temp }}/study-finder-qa/home-icon-equality
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/home-icon-equality.mjs dist
       - name: Trusted desktop icon placement and cancelled/sorted drop protection
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 8
@@ -309,14 +315,24 @@ jobs:
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/editor-color-state.mjs dist
+      - name: Native partial-range rich formatting and touch toolbar regression
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 8
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/editor-partial-selection.mjs dist
       - name: Native local App Groups in desktop and nested Finder
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
-        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/app-groups.mjs dist
+        run: |
+          STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/app-groups.mjs dist
+          STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/app-groups-auto-create.mjs dist
       - name: Native selectable reading text and real clipboard across learning types
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/read-text-selection.mjs dist
+      - name: Native scoped text actions and explicit mocked dictionary lookup
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/app-native-text-menu.mjs dist
       - name: Native reference Terms PDF PNG and HTML visual evidence
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
@@ -399,6 +415,12 @@ jobs:
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/workspace-html-export.mjs dist
+      - name: Native whole workspace selectable PDF, PNG ZIP and HTML at mobile and desktop widths
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 12
+        run: |
+          STUDY_WIDTH=320 STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/workspace-visual-export.mjs dist
+          STUDY_WIDTH=1280 STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/workspace-visual-export.mjs dist
       - name: Native downloaded HTML default highlight contrast and coarse touch targets
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
@@ -461,6 +483,14 @@ jobs:
         env:
           STUDY_NOTES_SCREENSHOTS: ${{ runner.temp }}/study-finder-qa/notes
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/notes-writing-canvas.mjs dist
+      - name: Native saved-note Contents navigation and sticky-toolbar clearance
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          export STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright"
+          for width in 320 1280; do
+            STUDY_WIDTH="$width" STUDY_PROOF="${{ runner.temp }}/study-finder-qa/outline-$width" node tests/browser/notes-reader-outline.mjs dist
+          done
       - name: Upload synthetic Finder screenshots for PR visual review
         if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.browser_tooling.outcome == 'success' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

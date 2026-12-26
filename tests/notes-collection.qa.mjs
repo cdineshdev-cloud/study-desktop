@@ -122,8 +122,8 @@ try{
  await test('Finite legacy timestamps outside Date range render safely without changing data',async()=>{
   const unusual={...module.fresh('note',module.owner.id,'Historic timestamp'),updated:1e100,html:'<p>Legacy note retained</p>'}
   await module.put(unusual)
-  const tile=await until(()=>button('Open note Historic timestamp'),'legacy note tile')
-  assert.match(tile.textContent,/Unknown date/);assert.equal(tile.querySelector('time'),null)
+  const open=await until(()=>button('Open note Historic timestamp'),'legacy note tile'),tile=open.closest('.notes-card')
+  assert.ok(tile&&open.tagName==='BUTTON');assert.match(tile.textContent,/Unknown date/);assert.equal(tile.querySelector('time'),null)
   await click('Open note Historic timestamp')
   const article=await until(()=>document.querySelector('.notes-reading'),'legacy note detail')
   assert.match(article.textContent,/Unknown date/);assert.equal(article.querySelector('time'),null)

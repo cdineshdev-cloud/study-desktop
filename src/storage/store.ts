@@ -1,6 +1,8 @@
+import {projectSearchTexts,searchProjectionIncludes,searchProjectionSize,visibleSearchQuery,type SearchProjections} from './search-projection'
 import {buildBodyWorker,queryBodyWorker,dropBodyWorker,bodyWorkerVersion,bodyIndexCapabilityAllows} from './body-index-client'
 import {rasterIdentity,exactStoredRaster} from './asset-dedup'
 import {DEFAULT_WORKSPACE_PREFERENCES,withDestinationUi} from './workspace-preferences'
+import {DESKTOP_SLOT_LIMIT} from '../desktop/desktop-grid'
 import Dexie,{type Table} from 'dexie'
 import DOMPurify from 'dompurify'
 import {DEFAULT_LIBRARY,CONTENT_SCHEMA,PORTABLE_SCHEMA,parseSelection,selectionRaw,switchSelection,inspectExistingLibrary,hasVerifiedPortableLibrary,discoverRetainedLibraries,isPortableName,definitelyMissingRetainedRefs,type LibraryRef} from './library-pointer'
@@ -78,6 +80,7 @@ let toastTimer=0
 export function toast(s:string){const box=document.getElementById('toast');if(!box)return;box.textContent=s;box.hidden=false;clearTimeout(toastTimer);toastTimer=window.setTimeout(()=>box.hidden=true,2450)}
 export function warning(s:string){const b=document.getElementById('warning');if(b){b.hidden=false;b.textContent=s}}
 let pending=0,queued=0,prefsDirty=false,attachmentIngestions=0
+const failedPreferenceFields=new Set<keyof typeof prefs>()
 /** Prevent a backup/restore operation from overtaking an image still being
  * verified in the local optimizer worker. Editor drafts remain writable. */
 export function beginAttachmentIngestion(){
@@ -95,9 +98,9 @@ export const safe=(p:PromiseLike<unknown>)=>{pending++;return Promise.resolve(p)
 function enqueue<T>(op:()=>Promise<T>):Promise<T>{
  bodyWriteSerial++;if(bodyBuilding||bodyBuildTimer)stopBodyIndex();queued++;const result=queue.then(op).finally(()=>{queued--;if(!unsaved()){const w=document.getElementById('warning');if(w)w.hidden=true}});queue=result.then(()=>{},()=>{});return result
 }
-function assertNoFailedWrites(){if(attachmentIngestions)throw Error('Wait for attachments to finish saving.');if(recoverableEntries.size||recoverablePatches.size||prefsDirty||dirtyPositions.size||pendingDraftIds.size)throw Error('A local edit is unsaved. Retry saving it or export a backup before changing files.')}
+function assertNoFailedWrites(){if(attachmentIngestions)throw Error('Wait for attachments to finish saving.');if(recoverableEntries.size||recoverablePatches.size||prefsDirty||failedPreferenceFields.size||dirtyPositions.size||pendingDraftIds.size)throw Error('A local edit is unsaved. Retry saving it or export a backup before changing files.')}
 export async function flushWrites(){await queue;assertNoFailedWrites()}
-export function unsaved(){return attachmentIngestions>0||pending>0||queued>0||prefsDirty||dirtyPositions.size>0||recoverableEntries.size>0||recoverablePatches.size>0||pendingDraftIds.size>0}
+export function unsaved(){return attachmentIngestions>0||pending>0||queued>0||prefsDirty||failedPreferenceFields.size||dirtyPositions.size>0||recoverableEntries.size>0||recoverablePatches.size>0||pendingDraftIds.size>0}
 let locked=false,restoring=false
 let releaseWorkspace:()=>void=()=>{},locking:Promise<void>|undefined
 /** One pending acquisition per context; a second init must not release the first lock. */
@@ -138,7 +141,7 @@ export async function clearPortableExportSnapshot(expected:string|null,verify:(f
   try{
    await db.transaction('rw',contentTables(),async()=>{for(const table of contentTables())await table.clear();await db.preferences.put(emptyPreferences)})
    items.clear();groups.clear();stickyNoteIndex.clear();clearTitles();progress.clear();positions.clear();textCache.clear();textUnits=0
-   recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();manualLegacyDraftIds.clear();prefsDirty=false;Object.assign(prefs,emptyPreferences)
+   recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();manualLegacyDraftIds.clear();prefsDirty=false;failedPreferenceFields.clear();Object.assign(prefs,emptyPreferences)
   }catch(e){restoring=false;throw e}
   changed();window.dispatchEvent(new Event('study-library-replaced'))
  }finally{frozen.release()}
@@ -308,21 +311,21 @@ export async function saveUploadedAsset(name:string,blob:Blob,deduplicateRaster=
 
 // Bounded on-demand text cache only. Never build a global trigram index at startup.
 const decoder=document.createElement('textarea')
-function plain(html:string){if(!html)return '';const stripped=html.replace(/<[^>]*>/g,' ');if(!/[&<\r\n\0]/.test(stripped))return stripped;decoder.innerHTML=stripped;return decoder.value}
-function content(x:Entry){return norm([x.name,collectionFilename(x.name,x.type),x.type==='folder'?undefined:x.label,x.answer,x.trick,plain(x.html||'')].join(' '))}
-const textCache=new Map<string,{entry:Entry,text:string}>()
+function decodeSearchText(text:string){if(!/[&<\r\n\0]/.test(text))return text;decoder.innerHTML=text;return decoder.value}
+function content(x:Entry){return projectSearchTexts(x,decodeSearchText)}
+const textCache=new Map<string,{entry:Entry,text:SearchProjections,units:number}>()
 let textUnits=0
 const textLimit=512*1024
-function index(x:Entry,_remove=false){const prior=textCache.get(x.id);if(prior){textUnits-=prior.text.length;textCache.delete(x.id)}}
+function index(x:Entry,_remove=false){const prior=textCache.get(x.id);if(prior){textUnits-=prior.units;textCache.delete(x.id)}}
 export function match(x:Entry,q:string){
- const prior=textCache.get(x.id)
- if(prior?.entry===x){textCache.delete(x.id);textCache.set(x.id,prior);return prior.text.includes(norm(q))}
- index(x);const text=content(x)
- if(text.length<=64*1024){
-  while(textCache.size>=128||textUnits+text.length>textLimit){const first=textCache.keys().next().value as string|undefined;if(first===undefined)break;const old=textCache.get(first)!;textUnits-=old.text.length;textCache.delete(first)}
-  textCache.set(x.id,{entry:x,text});textUnits+=text.length
+ const query=norm(q),visibleQuery=visibleSearchQuery(query),prior=textCache.get(x.id)
+ if(prior?.entry===x){textCache.delete(x.id);textCache.set(x.id,prior);return searchProjectionIncludes(prior.text,query,visibleQuery)}
+ index(x);const text=content(x),units=searchProjectionSize(text)
+ if(units<=64*1024){
+  while(textCache.size>=128||textUnits+units>textLimit){const first=textCache.keys().next().value as string|undefined;if(first===undefined)break;const old=textCache.get(first)!;textUnits-=old.units;textCache.delete(first)}
+  textCache.set(x.id,{entry:x,text,units});textUnits+=units
  }
- return text.includes(norm(q))
+ return searchProjectionIncludes(text,query,visibleQuery)
 }
 /** Compatibility helper for existing callers/tests; interactive Spotlight uses a bounded async cursor. */
 /** Per-search bounded parent visibility memo. Never decode hidden content ahead
@@ -350,7 +353,7 @@ export async function searchTitlePreview(query:string,signal?:AbortSignal):Promi
  return out
 }
 async function searchCommittedPageCursor(query:string,after:SearchCursor|null,limit=50,budget=96,signal?:AbortSignal):Promise<SearchPage>{
- const q=norm(query)
+ const q=norm(query),visibleQuery=visibleSearchQuery(q)
  if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(budget)||budget<1||budget>256)throw Error('Invalid search page')
  const revision=queryRevision,visible=searchVisibleMemo()
  if(after&&(after.query!==q||after.revision!==revision||typeof after.last!=='string'))throw Error('Search continuation changed')
@@ -379,7 +382,7 @@ async function searchCommittedPageCursor(query:string,after:SearchCursor|null,li
    // Refuse inconsistent/unloaded data; never treat absent metadata as visible.
    const committed=get(entry.id)
    if(!committed){failure=Error('Workspace changed during search. Try again.');try{tx.abort()}catch{reject(failure)}return}
-   try{if(!entry.trash&&visible(committed)&&content(entry).includes(q)){
+   try{if(!entry.trash&&visible(committed)&&searchProjectionIncludes(content(entry),q,visibleQuery)){
     const {html:_,answer:__,trick:___,...summary}=entry;rows.push(summary)
    }
    cursor.continue()}catch(e){failure=e;try{tx.abort()}catch{reject(e)}}
@@ -390,7 +393,7 @@ async function searchCommittedPageCursor(query:string,after:SearchCursor|null,li
  * one cursor callback per row, preserve strict continuation and durable values. */
 export async function searchCommittedPage(query:string,after:SearchCursor|null,limit=50,budget=96,signal?:AbortSignal):Promise<SearchPage>{
  if(typeof IDBObjectStore==='undefined'||typeof IDBObjectStore.prototype.getAllKeys!=='function'||typeof IDBObjectStore.prototype.getAll!=='function')return searchCommittedPageCursor(query,after,limit,budget,signal)
- const q=norm(query)
+ const q=norm(query),visibleQuery=visibleSearchQuery(q)
  if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(budget)||budget<1||budget>256)throw Error('Invalid search page')
  const revision=queryRevision
  if(after&&(after.query!==q||after.revision!==revision||typeof after.last!=='string'))throw Error('Search continuation changed')
@@ -430,7 +433,7 @@ export async function searchCommittedPage(query:string,after:SearchCursor|null,l
   let processed=0,start=performance.now()
   for(const entry of page.values){check(false);const committed=get(entry.id);if(!committed)throw Error('Workspace changed during search. Try again.')
    scanned++;processed++;last=entry.id
-   if(!entry.trash&&visible(committed)&&content(entry).includes(q)){const {html:_,answer:__,trick:___,...summary}=entry;rows.push(summary)}
+   if(!entry.trash&&visible(committed)&&searchProjectionIncludes(content(entry),q,visibleQuery)){const {html:_,answer:__,trick:___,...summary}=entry;rows.push(summary)}
    if(scanned===budget||rows.length===limit)break
    if(processed<page.values.length&&performance.now()-start>=4){await new Promise(r=>setTimeout(r,0));check();start=performance.now()}
   }
@@ -471,7 +474,7 @@ export async function searchSelectiveCommittedPage(query:string,after:SearchCurs
  // Spotlight may preflight a ready selective index immediately after title
  // preview. Keep its existing debounce before any full durable cursor scan.
  const fallback=async()=>{if(!signal?.aborted&&beforeFallback)await beforeFallback();return searchCommittedPage(query,after,limit,Number.isSafeInteger(budget)&&budget>=1&&budget<=256?fallbackBudget:budget,signal)}
- const q=norm(query)
+ const q=norm(query),visibleQuery=visibleSearchQuery(q)
  if(q.length<3||q.length>4096||!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(budget)||budget<1||budget>256)return fallback()
  if(!bodyReady||bodyReady.version!==bodyWorkerVersion()){if(bodyReady)stopBodyIndex();scheduleBodyIndex();return fallback()}
  if(!bodyIdle()||signal?.aborted)return fallback()
@@ -499,7 +502,7 @@ export async function searchSelectiveCommittedPage(query:string,after:SearchCurs
     if(!valid())return fallback()
     if(!entry){if(committed||!bodyDirty.has(id))return fallback()}
     else{if(!committed||entry.id!==id||entry.parentId!==committed.parentId||entry.trash!==committed.trash)return fallback()
-     if(!entry.trash&&visible(committed)&&content(entry).includes(q)){const {html:_,answer:__,trick:___,...summary}=entry;rows.push(summary)}
+     if(!entry.trash&&visible(committed)&&searchProjectionIncludes(content(entry),q,visibleQuery)){const {html:_,answer:__,trick:___,...summary}=entry;rows.push(summary)}
     }
     scanned++;last=id;if(rows.length===limit||scanned===budget)break
     if(performance.now()-start>=4){await new Promise(r=>setTimeout(r,0));if(!valid())return fallback();start=performance.now()}
@@ -555,6 +558,33 @@ function validateUpdates(a:Entry[]){
  }
 }
 class MissingAssetError extends Error {}
+class DurableMetadataConflict extends Error {}
+const durableConflict=()=>new DurableMetadataConflict('This item or destination changed while saving. Nothing was changed. Save other drafts and reopen Study Desktop before retrying.')
+function sameDurableEntry(a:Entry|undefined,b:Entry|undefined){return !a||!b?a===b:[...new Set([...Object.keys(a),...Object.keys(b)])].every(k=>Object.is(a[k as keyof Entry],b[k as keyof Entry]))}
+/** A queued in-memory snapshot is not proof of the durable record. Check every
+ * affected row in bounded batches in the same transaction as the write. */
+async function assertDurableRows(expected:ReadonlyMap<string,Entry|undefined>){
+ const ids=[...expected.keys()]
+ for(let offset=0;offset<ids.length;offset+=128){const batch=ids.slice(offset,offset+128),rows=await db.entries.bulkGet(batch);if(batch.some((id,i)=>!sameDurableEntry(rows[i],expected.get(id))))throw durableConflict()}
+}
+/** Hierarchy decisions depend on live parent identity, type, and Trash
+ * markers. A historical orphan may be explicitly restored elsewhere only
+ * when the missing ancestor is missing both durably and locally. */
+async function assertDurableAncestorPath(start:string,allowMissing=false){
+ let at=start;const seen=new Set<string>()
+ while(at){if(seen.has(at))throw durableConflict();seen.add(at)
+  const saved=await db.entries.get(at),known=get(at)
+  if(!saved&&!known&&allowMissing)return
+  if(!saved||!known||saved.parentId!==known.parentId||saved.type!==known.type||saved.trash!==known.trash)throw durableConflict()
+  at=saved.parentId
+ }
+}
+/** Compare the live destination name namespace, not unrelated content. */
+async function assertDurableSiblingNames(parent:string){
+ const cached=new Map(kids(parent).map(x=>[x.id,x]));let count=0
+ await db.entries.where('parentId').equals(parent).filter(x=>!x.trash).each(x=>{count++;const old=cached.get(x.id);if(!old||old.name!==x.name||old.type!==x.type||old.parentId!==x.parentId)throw durableConflict()})
+ if(count!==cached.size)throw durableConflict()
+}
 /** Validate newly referenced BLOBs in the same transaction as the entry write.
  * Existing broken historical refs may be removed/repaired; a new ref may never be dangling. */
 async function validateNewAssetRefs(a:Entry[]){
@@ -575,6 +605,28 @@ function mergeFullRetry(snapshot:Entry,base:Entry|undefined):Entry{
  }
  return next
 }
+/** A Finder creation must never replace an existing row or commit beneath a
+ * stale parent. The dialog stays open on conflict, with its proposed name. */
+export function createFinderEntry(entry:Entry){
+ assertWrite()
+ const row=sanitizeEntry(entry)
+ if(row.type!=='folder'&&!isCollection(row.type)||row.trash||row.html)throw Error('Choose a new folder or collection.')
+ return enqueue(async()=>{
+  assertWrite()
+  if(get(row.id)||trashed(row.parentId))throw durableConflict()
+  validateUpdates([row])
+  await safe(db.transaction('rw',db.entries,async()=>{
+   await assertDurableAncestorPath(row.parentId)
+   const conflict=await db.entries.where('parentId').equals(row.parentId)
+    .filter(other=>!other.trash&&collectionNamesConflict(row,other)).first()
+   if(conflict)throw Error('This name is already used here. Choose another name.')
+   assertWrite()
+   await db.entries.add(row)
+  }))
+  const detail=entryChange([row]);add(row);index(row);changed(detail)
+  return row
+ })
+}
 export function put(...a:Entry[]){
  assertWrite();const snapshots=a.map(sanitizeEntry),base=new Map(snapshots.map(x=>[x.id,get(x.id)]))
  return enqueue(async()=>{
@@ -583,8 +635,8 @@ export function put(...a:Entry[]){
   for(const x of snapshots)if(get(x.id)!==base.get(x.id))throw Error('This item changed while saving. Retry using the latest item.')
   const merged=snapshots.map(x=>mergeFullRetry(x,base.get(x.id)))
   validateUpdates(merged)
-  try{await safe(db.transaction('rw',[db.entries,db.assets],async()=>{await validateNewAssetRefs(merged);await db.entries.bulkPut(merged)}))}
-  catch(e){if(!(e instanceof MissingAssetError))for(const x of merged){recoverableEntries.set(x.id,x);recoverablePatches.delete(x.id)}throw e}
+  try{await safe(db.transaction('rw',[db.entries,db.assets],async()=>{await assertDurableRows(base);await validateNewAssetRefs(merged);await db.entries.bulkPut(merged)}))}
+  catch(e){if(!(e instanceof MissingAssetError)&&!(e instanceof DurableMetadataConflict))for(const x of merged){recoverableEntries.set(x.id,x);recoverablePatches.delete(x.id)}throw e}
   const detail=entryChange(merged);for(const x of merged){add(x);index(x);recoverableEntries.delete(x.id);recoverablePatches.delete(x.id)}
   changed(detail)
  })
@@ -689,6 +741,9 @@ function saveManualItem(entry:Entry,assets:readonly Asset[],expected:Entry|undef
     if(autoQueued)committedQueued=queued.map(row=>row.parentId?row:{...row,parentId:result.id})
     validateUpdates([...(newDestination?[newDestination]:[]),committed,...committedQueued])
    }
+   // An unchanged item may now be under a different or trashed folder.
+   // Read its complete path before committing the item or staged assets.
+   await assertDurableAncestorPath(snapshot.parentId)
    const found=await db.assets.bulkGet(refs),additions:Asset[]=[]
    for(let i=0;i<refs.length;i++){
     const candidate=staged.get(refs[i])
@@ -718,12 +773,145 @@ export function patch(id:string,fields:Partial<Entry>){
   // Merge unsaved whole-record or field edits before applying the newer patch.
   const merged={...recoverablePatches.get(id),...changes},next={...x,...recoverableEntries.get(id),...merged,id}
   validateUpdates([next])
-  try{await safe(db.transaction('rw',[db.entries,db.assets],async()=>{await validateNewAssetRefs([next]);await db.entries.put(next)}))}
-  catch(e){if(!(e instanceof MissingAssetError))recoverablePatches.set(id,merged);throw e}
+  try{await safe(db.transaction('rw',[db.entries,db.assets],async()=>{await assertDurableRows(new Map([[id,x]]));await validateNewAssetRefs([next]);await db.entries.put(next)}))}
+  catch(e){if(!(e instanceof MissingAssetError)&&(!(e instanceof DurableMetadataConflict)||pendingDraftIds.has(id)))recoverablePatches.set(id,merged);throw e}
   const detail=entryChange([next]);add(next);index(next);recoverablePatches.delete(id);recoverableEntries.delete(id);changed(detail)
  })
 }
-export function setPrefs(){assertWrite();const snapshot={...prefs};prefsDirty=true;return enqueue(async()=>{await safe(db.preferences.put(snapshot));if(Object.keys(snapshot).every(k=>snapshot[k as keyof typeof snapshot]===prefs[k as keyof typeof prefs]))prefsDirty=false})}
+/** Atomically apply explicit Finder placement and Manual sort without
+ * replacing durable records that are newer than the mounted Finder. */
+export function arrangeFinderEntriesManual(expected:readonly Entry[],parent:string,desktop:boolean){
+ assertWrite()
+ const entries=[...expected],folder=parent?get(parent):undefined,oldSort=prefs.sort,initial={...prefs}
+ const conflict=()=>Error('This folder or an item changed while arranging. Nothing was arranged. Save other drafts and reopen Study Desktop before retrying.')
+ const same=(a:Entry|undefined,b:Entry)=>!!a&&[...new Set([...Object.keys(a),...Object.keys(b)])].every(k=>Object.is(a[k as keyof Entry],b[k as keyof Entry]))
+ const next=entries.map((x,order)=>({...x,order,...(desktop?{slot:order}:{})}))
+ const nextFolder=folder?{...folder,sort:'Manual'}:undefined
+ return enqueue(async()=>{
+  assertWrite();assertNoFailedWrites()
+  if(desktop&&!!parent||!entries.length||entries.some(x=>x.parentId!==parent||x.type==='card'||get(x.id)!==x||trashed(x.id)))throw conflict()
+  if(parent&&(!folder||folder.type!=='folder'||get(parent)!==folder||trashed(parent)))throw conflict()
+  validateUpdates(nextFolder?[...next,nextFolder]:next)
+  await safe(db.transaction('rw',[db.entries,db.preferences],async()=>{
+   let missingPrefs=false
+   if(folder){
+    if(!same(await db.entries.get(folder.id),folder))throw conflict()
+    let at=folder.parentId;const seen=new Set([folder.id])
+    while(at){const saved=await db.entries.get(at),known=get(at);if(!saved||!known||saved.trash||saved.type!==known.type||saved.parentId!==known.parentId||seen.has(at))throw conflict();seen.add(at);at=saved.parentId}
+   }else {const durable=await db.preferences.get('prefs');missingPrefs=!durable;if(durable?allowedPrefs(durable).sort!==oldSort:activeSelectionRaw!==null||Object.keys(defaults).some(k=>initial[k as keyof typeof prefs]!==defaults[k as keyof typeof prefs]))throw conflict()}
+   const durable=await db.entries.where('parentId').equals(parent).filter(x=>x.type!=='card'&&!x.trash).toArray()
+   const byId=new Map(durable.map(x=>[x.id,x]))
+   if(durable.length!==entries.length||entries.some(x=>!same(byId.get(x.id),x)))throw conflict()
+   // Compare every row before writing any fields, in the same IDB transaction.
+   assertWrite()
+   for(const [order,x] of entries.entries())if(await db.entries.update(x.id,{order,...(desktop?{slot:order}:{})})!==1)throw conflict()
+   if(folder){if(await db.entries.update(folder.id,{sort:'Manual'})!==1)throw conflict()}
+   else if(missingPrefs)await db.preferences.add({...defaults,sort:'Manual'})
+   else if(await db.preferences.update('prefs',{sort:'Manual'})!==1)throw conflict()
+  }))
+  const rows=nextFolder?[...next,nextFolder]:next,detail=entryChange(rows)
+  for(const row of rows){add(row);index(row)}
+  if(!folder)prefs.sort='Manual'
+  changed(detail)
+ })
+}
+/** Apply a manual Desktop slot plan without replaying stale whole records.
+ * Compare the complete live sibling set before moving or swapping any cell. */
+export function positionDesktopSlotsManual(expected:readonly Entry[],plan:ReadonlyMap<string,number>){
+ assertWrite()
+ const entries=[...expected],slots=new Map(plan),oldSort=prefs.sort
+ const conflict=()=>Error('Desktop icons changed while moving. Nothing was moved. Save other drafts and reopen Study Desktop before retrying.')
+ const eligible=(x:Entry)=>x.parentId===''&&x.type!=='card'&&!(x.type==='note'&&x.label===STICKY_LABEL)&&!x.trash
+ const same=(a:Entry|undefined,b:Entry)=>!!a&&[...new Set([...Object.keys(a),...Object.keys(b)])].every(k=>Object.is(a[k as keyof Entry],b[k as keyof Entry]))
+ if(!entries.length||slots.size!==entries.length||new Set(slots.values()).size!==slots.size||entries.some(x=>!eligible(x)||!Number.isInteger(slots.get(x.id))||slots.get(x.id)!<0||slots.get(x.id)!>=DESKTOP_SLOT_LIMIT))throw conflict()
+ const next=entries.filter(x=>x.slot!==slots.get(x.id)).map(x=>({...x,slot:slots.get(x.id)!}))
+ return enqueue(async()=>{
+  assertWrite();assertNoFailedWrites()
+  if(prefs.sort!==oldSort||['Name','Kind','Date modified'].includes(oldSort)||entries.some(x=>get(x.id)!==x))throw conflict()
+  validateUpdates(next)
+  await safe(db.transaction('rw',[db.entries,db.preferences],async()=>{
+   const pref=await db.preferences.get('prefs')
+   if(pref?allowedPrefs(pref).sort!==oldSort:activeSelectionRaw!==null||oldSort!==defaults.sort)throw conflict()
+   const durable=await db.entries.where('parentId').equals('').filter(eligible).toArray(),byId=new Map(durable.map(x=>[x.id,x]))
+   if(durable.length!==entries.length||entries.some(x=>!same(byId.get(x.id),x)))throw conflict()
+   assertWrite()
+   for(const row of next)if(await db.entries.update(row.id,{slot:row.slot})!==1)throw conflict()
+  }))
+  const detail=entryChange(next);for(const row of next){add(row);index(row)}changed(detail)
+ })
+}
+/** A Finder display preference is one field, not a whole stale preference
+ * snapshot. Refuse an inconsistent durable view rather than replacing it. */
+export function setFinderRootSettingManual(key:'sort'|'view',value:string){
+ assertWrite()
+ if(key==='sort'?!['Manual','Name','Kind','Date modified'].includes(value):!['grid','list'].includes(value))throw Error('Invalid Finder setting.')
+ const expected={...prefs},same=(current:typeof prefs)=>Object.keys(expected).every(k=>current[k as keyof typeof prefs]===expected[k as keyof typeof prefs])
+ const conflict=()=>Error('Finder preferences changed. Nothing was changed. Save other drafts and reopen Study Desktop before retrying.')
+ return enqueue(async()=>{
+  assertWrite();assertNoFailedWrites();if(prefs[key]!==expected[key])throw conflict()
+  await safe(db.transaction('rw',db.preferences,async()=>{
+   const durable=await db.preferences.get('prefs')
+   if(prefs[key]!==expected[key]||(durable?!same(allowedPrefs(durable)):activeSelectionRaw!==null||!same(defaults)))throw conflict()
+   if(!durable)await db.preferences.add({...defaults,[key]:value})
+   else if(await db.preferences.update('prefs',{[key]:value})!==1)throw conflict()
+  }))
+  prefs[key]=value;changed()
+ })
+}
+/** Explicit Finder metadata edits. A concurrent committed change must not be
+ * overwritten by a stale Rename, Properties or Folder appearance form. */
+export function editEntryMetadataManual(expected:Entry,fields:Partial<Pick<Entry,'name'|'star'|'color'|'symbol'|'sort'|'view'>>,updated:number):Promise<Entry>{
+ assertWrite()
+ const changes={...fields}
+ if(Object.keys(changes).some(k=>!['name','star','color','symbol','sort','view'].includes(k))||((changes.color!==undefined||changes.symbol!==undefined||changes.sort!==undefined||changes.view!==undefined)&&expected.type!=='folder'))throw Error('Invalid file metadata.')
+ const name=changes.name
+ if(name!==undefined&&(!name.trim()||name!==name.trim()||name.length>160))throw Error('Enter a valid name.')
+ const next={...expected,...changes,updated}
+ return enqueue(async()=>{
+  assertWrite()
+  if(get(expected.id)!==expected||trashed(expected.id)||recoverableEntries.has(expected.id)||recoverablePatches.has(expected.id))throw Error('This item changed. Cancel and reopen the current item before editing.')
+  if(name!==undefined&&nameTaken(name,expected.parentId,expected.id,expected.type))throw Error('This name is already used here.')
+  validateUpdates([next])
+  await safe(db.transaction('rw',db.entries,async()=>{
+   const durable=await db.entries.get(expected.id)
+   const same=!!durable&&[...new Set([...Object.keys(durable),...Object.keys(expected)])].every(k=>Object.is(durable[k as keyof Entry],expected[k as keyof Entry]))
+   if(!same)throw Error('This item changed while saving. Cancel and reopen it; save other drafts and restart safely if needed.')
+   let at=expected.parentId
+   const seen=new Set<string>([expected.id])
+   while(at){
+    const saved=await db.entries.get(at),known=get(at)
+    if(!saved||!known||saved.trash||saved.type!==known.type||saved.parentId!==known.parentId||seen.has(at))throw Error('The containing folder changed. Nothing was renamed.')
+    seen.add(at);at=saved.parentId
+   }
+   if(name!==undefined&&await db.entries.where('parentId').equals(expected.parentId).filter(x=>x.id!==expected.id&&!x.trash&&collectionNamesConflict({name,type:expected.type},x)).first())throw Error('This name is already used here.')
+   // Only deliberately edited fields are written. All stored rich
+   // HTML, links, images, placement, and unrelated metadata remain exact.
+   assertWrite()
+   if(await db.entries.update(expected.id,{...changes,updated})!==1)throw Error('This item changed while saving. Nothing was updated.')
+  }))
+  const detail=entryChange([next]);add(next);index(next);changed(detail);return next
+ })
+}
+export function renameEntryManual(expected:Entry,name:string,updated:number):Promise<Entry>{
+ return editEntryMetadataManual(expected,{name},updated)
+}
+/** Actual settings controls name the fields they changed. Queued theme or
+ * wallpaper edits must not replay a captured older Finder sort preference. */
+export function setPrefs(fields?:readonly (keyof typeof prefs)[]){
+ assertWrite();const snapshot={...prefs}
+ if(!fields){prefsDirty=true;return enqueue(async()=>{await safe(db.preferences.put(snapshot));for(const k of failedPreferenceFields)if(snapshot[k]===prefs[k])failedPreferenceFields.delete(k);if(Object.keys(snapshot).every(k=>snapshot[k as keyof typeof snapshot]===prefs[k as keyof typeof prefs]))prefsDirty=false})}
+ const keys=[...new Set(fields)].filter(k=>k!=='id')
+ const changes=Object.fromEntries(keys.map(k=>[k,snapshot[k]])) as Partial<typeof prefs>
+ return enqueue(async()=>{
+  try{await safe(db.transaction('rw',db.preferences,async()=>{
+   const durable=await db.preferences.get('prefs')
+   if(durable)await db.preferences.update('prefs',changes)
+   else if(activeSelectionRaw===null)await db.preferences.add({...defaults,...changes})
+   else throw Error('The selected library preferences are unavailable. Nothing was changed.')
+  }));for(const k of keys)failedPreferenceFields.delete(k)}
+  catch(error){for(const k of keys)failedPreferenceFields.add(k);throw error}
+ })
+}
 export function pos(p:Position){assertWrite();if(p.id!=='desktop'&&!get(p.id))return;if(![p.x,p.y,p.w,p.h].every(Number.isFinite)||p.w<=0||p.h<=0||typeof p.max!=='boolean'||(p.snap!==undefined&&(p.max||!['left','right'].includes(p.snap))))throw Error('Invalid window position.');const snapshot={...p};positions.set(p.id,snapshot);dirtyPositions.add(p.id);void enqueue(async()=>{if(p.id!=='desktop'&&!get(p.id)){positions.delete(p.id);dirtyPositions.delete(p.id);return}await safe(db.positions.put(snapshot));if(positions.get(p.id)===snapshot)dirtyPositions.delete(p.id)}).catch(()=>{})}
 export function fresh(type:Kind,parentId:string,name:string):Entry{return {id:uid(),name,type,parentId,order:Date.now(),updated:Date.now()}}
 /** Only two distinct explicit collection extensions can share the same raw
@@ -795,7 +983,10 @@ export function restoreTrash(id:string,choice:{name?:string;destination?:string}
   validateUpdates([next])
   // An atomic one-record restore is retryable; a failed write leaves the
   // original trash marker and every related record unchanged.
-  await safe(db.transaction('rw',db.entries,()=>db.entries.put(next)))
+  await safe(db.transaction('rw',db.entries,async()=>{
+   await assertDurableRows(new Map([[id,x]]));await assertDurableAncestorPath(x.parentId,true);if(parent!==x.parentId)await assertDurableAncestorPath(parent)
+   await assertDurableSiblingNames(parent);await db.entries.put(next)
+  }))
   const detail=entryChange([next]);add(next);index(next);changed(detail)
   return next
  })
@@ -819,11 +1010,12 @@ function generatedTransferName(stem:string,suffix:string){
 export async function transfer(ids:string[],to:string,copy=false,guard?:()=>void){
  assertWrite();return enqueue(async()=>{
  assertWrite();assertNoFailedWrites();guard?.();const roots=topIds([...ids]);if(!roots.length||roots.some(id=>trashed(id)||!validParent(get(id)!,to)))throw Error('Choose another destination outside the selection.')
- const out:Entry[]=[],copiedIds=new Map<string,string>(),used=indexedNames(kids(to).filter(x=>copy||!roots.includes(x.id)))
+ const out:Entry[]=[],copiedIds=new Map<string,string>(),source=new Map<string,Entry>(),used=indexedNames(kids(to).filter(x=>copy||!roots.includes(x.id)))
  for(const id of roots){
   const x=get(id)!,map=copy?copiedIds:new Map<string,string>()
   for(const k of copy?tree([id]):[id]){
    const old=get(k)!;if(k!==id&&(old.trash||!map.has(old.parentId)))continue
+   source.set(k,old)
    const y={...old,id:copy?uid():k,parentId:k===id?to:map.get(old.parentId)!,trash:undefined,slot:undefined}
    if(copy)y.session=undefined
    map.set(k,y.id)
@@ -855,7 +1047,20 @@ export async function transfer(ids:string[],to:string,copy=false,guard?:()=>void
    if(remapped)row.html=clean(doc.innerHTML)
   }
  }
- validateUpdates(out);await safe(db.transaction('rw',[db.entries,db.assets],async()=>{await validateNewAssetRefs(out);guard?.();await db.entries.bulkPut(out)}))
+ validateUpdates(out);await safe(db.transaction('rw',[db.entries,db.assets],async()=>{
+  await assertDurableRows(source)
+  await assertDurableAncestorPath(to)
+  for(const parent of new Set(roots.map(id=>source.get(id)!.parentId)))if(parent!==to)await assertDurableAncestorPath(parent,true)
+  await assertDurableSiblingNames(to)
+  if(copy){
+   // Copying creates fresh IDs, but must not omit a new durable live child
+   // or copy a stale body from the selected subtree.
+   const sourceIds=[...source.keys()]
+   for(let offset=0;offset<sourceIds.length;offset+=128){const children=await db.entries.where('parentId').anyOf(sourceIds.slice(offset,offset+128)).filter(x=>!x.trash).primaryKeys();if(children.some(id=>!source.has(id)))throw durableConflict()}
+   await assertDurableRows(new Map(out.map(x=>[x.id,undefined])))
+  }
+  await validateNewAssetRefs(out);guard?.();await db.entries.bulkPut(out)
+ }))
  const detail=entryChange(out);for(const x of out){add(x);index(x);recoverableEntries.delete(x.id)}changed(detail);return out
  })
 }
@@ -880,10 +1085,11 @@ export async function purgeTrash(roots:string[]){assertWrite();const confirmed=[
  // Subtract exact retained references from that candidate set, not a
  // library-wide set of unrelated IDs. Text-only/shared deletions can stop
  // without parsing every other saved document.
- const ids=tree(confirmed),dead=new Set<string>();for(const k of ids)for(const a of assetRefs(get(k)?.html||''))dead.add(a)
+ const ids=tree(confirmed),dead=new Set<string>(),gone=new Set(ids),expected=new Map(ids.map(id=>[id,get(id)!]))
+ for(const k of ids)for(const a of assetRefs(expected.get(k)?.html||''))dead.add(a)
  dead.delete(prefs.custom)
  if(dead.size){
-  const gone=new Set(ids),retain=(id:string,html:string|undefined)=>{if(!gone.has(id))for(const a of assetRefs(html||''))dead.delete(a)}
+  const retain=(id:string,html:string|undefined)=>{if(!gone.has(id))for(const a of assetRefs(html||''))dead.delete(a)}
   for(const x of items.values()){retain(x.id,x.html);if(!dead.size)break}
   if(dead.size)for(const x of recoverableEntries.values()){retain(x.id,x.html);if(!dead.size)break}
   if(dead.size)for(const [id,x] of recoverablePatches){retain(id,x.html);if(!dead.size)break}
@@ -891,7 +1097,38 @@ export async function purgeTrash(roots:string[]){assertWrite();const confirmed=[
  // The recovery queue must stay fenced through the atomic content delete.
  // A checkpoint can contain a shared saved-image reference without a staged
  // copy; never let it arrive between a clean journal check and asset removal.
- const deleteRows=()=>safe(db.transaction('rw',[db.entries,db.assets,db.history,db.progress,db.positions],async()=>{
+ const deleteRows=()=>safe(db.transaction('rw',[db.entries,db.assets,db.history,db.progress,db.positions,db.preferences],async()=>{
+  assertWrite();assertNoFailedWrites()
+  const conflict=()=>Error('Trash changed while deleting. Review current Trash and reopen Study Desktop. No files or attachments were deleted.')
+  const same=(a:Entry|undefined,b:Entry|undefined)=>!!a&&!!b&&[...new Set([...Object.keys(a),...Object.keys(b)])].every(k=>Object.is(a[k as keyof Entry],b[k as keyof Entry]))
+  // The previously confirmed subtree and its durable Trash ancestry must still
+  // be exact. Recheck before any deletion, in the same content transaction.
+  // Fetch bounded batches to avoid duplicating a large library in memory.
+  for(let offset=0;offset<ids.length;offset+=128){
+   const batch=ids.slice(offset,offset+128),durable=await db.entries.bulkGet(batch)
+   if(batch.some((id,i)=>!same(durable[i],expected.get(id))))throw conflict()
+   const children=await db.entries.where('parentId').anyOf(batch).primaryKeys()
+   if(children.some(id=>!gone.has(id)))throw conflict()
+  }
+  for(const root of confirmed){
+   let at=root,inTrash=false;const seen=new Set<string>()
+   while(at){if(seen.has(at))throw conflict();seen.add(at)
+    const saved=await db.entries.get(at),known=get(at)
+    // A historical orphan whose ancestor is missing on both sides may still
+    // be purged if this confirmed path already has a durable Trash marker.
+    if(!saved&&!known&&inTrash)break
+    if(!saved||!known||saved.parentId!==known.parentId||saved.type!==known.type||saved.trash!==known.trash)throw conflict()
+    if(saved.trash)inTrash=true;at=saved.parentId
+   }
+   if(!inTrash)throw conflict()
+  }
+  // A durable-only new/edited survivor (or newly selected wallpaper) may
+  // have acquired this asset since the materialized cache was read. Keep it.
+  // No extra scan for text-only/shared deletes; parse only changed/new HTML.
+  if(dead.size){
+   const durablePrefs=await db.preferences.get('prefs');if(durablePrefs?.custom)dead.delete(durablePrefs.custom)
+   if(dead.size)await db.entries.toCollection().each(row=>{if(dead.size&&!gone.has(row.id)&&row.html!==get(row.id)?.html)for(const asset of assetRefs(row.html||''))dead.delete(asset)})
+  }
   assertWrite();assertNoFailedWrites();await db.entries.bulkDelete(ids);await db.progress.bulkDelete(ids);await db.positions.bulkDelete(ids);await db.history.where('card').anyOf(ids).delete();await db.assets.bulkDelete([...dead])
  }))
  if(dead.size){
@@ -1029,7 +1266,7 @@ export async function clearWorkspace(verified:VerifiedBackupReceipt){
  restoring=true
  try{
   await enqueue(async()=>{
-   if(attachmentIngestions||recoverableEntries.size||recoverablePatches.size||prefsDirty||dirtyPositions.size||pendingDraftIds.size)throw Error('Some edits have not been saved. Export a new backup before clearing.')
+   if(attachmentIngestions||recoverableEntries.size||recoverablePatches.size||prefsDirty||failedPreferenceFields.size||dirtyPositions.size||pendingDraftIds.size)throw Error('Some edits have not been saved. Export a new backup before clearing.')
    const current=await encodeSnapshot(await snapshotRecords())
    if(await revisionOf(current)!==receipt.revision)throw Error('The workspace changed after export. Nothing was cleared; export a new backup.')
    await (await import('../recovery/notes-recovery')).prepareRecoveryReplacement(activeSelectionRaw,true)
@@ -1039,7 +1276,7 @@ export async function clearWorkspace(verified:VerifiedBackupReceipt){
     await db.preferences.put({...defaults,migrated:true})
    })
    items.clear();groups.clear();stickyNoteIndex.clear();clearTitles();progress.clear();positions.clear();textCache.clear();textUnits=0
-   recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();manualLegacyDraftIds.clear();prefsDirty=false;Object.assign(prefs,defaults)
+   recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();manualLegacyDraftIds.clear();prefsDirty=false;failedPreferenceFields.clear();Object.assign(prefs,defaults)
    receipts.delete(receipt)
   })
  }catch(e){restoring=false;throw e}
@@ -1070,5 +1307,5 @@ export async function readBackup(file:File){
  const positionIds=new Set<string>(),progressIds=new Set<string>(),historyIds=new Set<string>();for(const p of d.positions){if(!p||positionIds.has(p.id)||(!map.has(p.id)&&p.id!=='desktop')||![p.x,p.y,p.w,p.h].every(Number.isFinite)||p.w<=0||p.h<=0||typeof p.max!=='boolean'||(p.snap!==undefined&&(p.max||!['left','right'].includes(p.snap))))bad();positionIds.add(p.id)}
  for(const p of d.progress){if(!p||progressIds.has(p.id)||map.get(p.id)?.type!=='card'||!states.includes(p.level)||!Number.isFinite(p.due)||typeof p.wrong!=='boolean')bad();progressIds.add(p.id)}
  for(const h of d.history){if(!h||!ok(h.id)||historyIds.has(h.id)||map.get(h.card)?.type!=='card'||!states.includes(h.level)||!Number.isFinite(h.time)||typeof h.wrong!=='boolean')bad();historyIds.add(h.id)}
- return {count:map.size,restore:async()=>{assertWrite();restoring=true;try{await enqueue(async()=>{assertNoFailedWrites();await (await import('../recovery/notes-recovery')).prepareRecoveryReplacement(activeSelectionRaw,true);return db.transaction('rw',contentTables(),async()=>{for(const t of contentTables())await t.clear();await db.entries.bulkAdd(cleanEntries);await db.assets.bulkAdd(assets);await db.positions.bulkAdd(d.positions);await db.preferences.put(allowedPrefs(d.prefs));await db.progress.bulkAdd(d.progress);await db.history.bulkAdd(d.history)})})}catch(e){restoring=false;throw e}recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();manualLegacyDraftIds.clear();prefsDirty=false;window.dispatchEvent(new Event('study-library-replaced'));location.reload()}}
+ return {count:map.size,restore:async()=>{assertWrite();restoring=true;try{await enqueue(async()=>{assertNoFailedWrites();await (await import('../recovery/notes-recovery')).prepareRecoveryReplacement(activeSelectionRaw,true);return db.transaction('rw',contentTables(),async()=>{for(const t of contentTables())await t.clear();await db.entries.bulkAdd(cleanEntries);await db.assets.bulkAdd(assets);await db.positions.bulkAdd(d.positions);await db.preferences.put(allowedPrefs(d.prefs));await db.progress.bulkAdd(d.progress);await db.history.bulkAdd(d.history)})})}catch(e){restoring=false;throw e}recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();manualLegacyDraftIds.clear();prefsDirty=false;failedPreferenceFields.clear();window.dispatchEvent(new Event('study-library-replaced'));location.reload()}}
 }

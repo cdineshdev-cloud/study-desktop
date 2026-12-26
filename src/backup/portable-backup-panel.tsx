@@ -27,11 +27,12 @@ function useLibraryChoices(startup:boolean,refresh=0){
   void (async()=>{
    let active:string|undefined,expected:{raw:string|null}|null=null
    if(!startup)try{const raw=selectionRaw();active=currentSelection().active.name;if(selectionRaw()===raw)expected={raw}}catch{/* recovery mode: deletion unavailable */}
-   const refs=await discoverRetainedLibraries()
+   const unavailable=new Set<string>()
+   const refs=await discoverRetainedLibraries(name=>{if(name!==active)unavailable.add(name)})
    const choices=await Promise.all(refs.filter(r=>r.name!==active).map(r=>describeLibrary(r).catch(()=>null)))
    if(alive){
     setList(choices.filter((r):r is LibraryDescription=>r!==null))
-    setDescriptionFailures(choices.filter(r=>r===null).length)
+    setDescriptionFailures(unavailable.size+choices.filter(r=>r===null).length)
     if(expected&&selectionRaw()===expected.raw)setSelection(expected)
    }
   })().catch(e=>{if(alive){setList([]);setFailure(textError(e))}}).finally(()=>{if(alive)setLoading(false)})
@@ -80,6 +81,7 @@ export function LibraryRecovery({startup=false,disabled=false,refresh=0,onBusy,o
   <div className="backup-row-actions"><B label={'Open '+libraryName(chosen,index)} disabled={disabled||busy} on={()=>recover(chosen,index)}>Open</B>
   {!startup&&selection&&<B label={'Delete '+libraryName(chosen,index)} cls="backup-delete-action" disabled={disabled||busy} on={()=>remove(chosen,index)}><Trash2/> Delete</B>}</div>
  </div>)}</div>}</>}
+ {list.length>0&&<p className="muted">Per-library disk usage is unavailable in this browser. Device storage estimates include retained libraries and cached assets.</p>}
  {message&&<p role="status">{message}</p>}{error&&<p role="alert">{error}</p>}
  </section>
 }
@@ -114,6 +116,13 @@ function TemporaryBackupDownloads({disabled,refresh,onChange}:{disabled:boolean;
   {error&&<p role="alert">{error}</p>}{message&&<p role="status">{message}</p>}
  </section>
 }
+function compressionReceipt(last:LastPortableBackup){
+ if(!last.rawBytes)return null
+ const difference=last.rawBytes-last.bytes
+ if(!difference)return 'Same size as raw payload'
+ const percentage=Math.abs(difference)*100/last.rawBytes
+ return (percentage<.1?'<0.1':percentage.toFixed(1))+'% '+(difference>0?'smaller':'larger')+' than raw payload'
+}
 function PortableStorageStatus({refresh,last}:{refresh:number;last:LastPortableBackup|null}){
  const [info,setInfo]=useState<StorageOverview|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false)
  useEffect(()=>{let alive=true;void storageOverview().then(value=>{if(alive)setInfo(value)});return()=>{alive=false}},[refresh])
@@ -132,7 +141,8 @@ function PortableStorageStatus({refresh,last}:{refresh:number;last:LastPortableB
    {persistentRequestAvailable()&&info?.persistent!==true&&<div className="backup-row-actions"><B label="Request persistent storage" disabled={busy} on={()=>void persist()}>Request</B></div>}</div>
   {message&&<p role="status">{message}</p>}
   <div className="backup-list-row"><SettingIcon icon={Clock3} tone="history"/><div className="backup-row-copy"><strong>Last portable backup prepared</strong>
-   {last?<><span>{last.name}</span><small>{formatBytes(last.bytes)} · {new Date(last.preparedAt).toLocaleString()} · {last.mode==='direct'?'Direct file saved':last.mode==='opfs'?(last.downloadOffered?'Temporary file prepared; download offered':'Temporary file prepared; download not confirmed'):'Download offered (save not confirmed)'}</small></>:<small>No portable backup preparation recorded yet.</small>}</div></div>
+   {last?<><span>{last.name}</span><small>{formatBytes(last.bytes)} · {new Date(last.preparedAt).toLocaleString()} · {last.mode==='direct'?'Direct file saved':last.mode==='opfs'?(last.downloadOffered?'Temporary file prepared; download offered':'Temporary file prepared; download not confirmed'):'Download offered (save not confirmed)'}</small>
+   {last.rawBytes?<><small>Original data payload: {last.rawBytes.toLocaleString()} bytes</small><small>Prepared archive: {last.bytes.toLocaleString()} bytes · {compressionReceipt(last)}.</small><small>Archive includes format overhead; raw payload is not disk usage.</small></>:<small>Original payload size not recorded for this older backup.</small>}</>:<small>No portable backup preparation recorded yet.</small>}</div></div>
  </section>
 }
 export function PortableBackupPanel({disabled,onBusy}:{disabled:boolean;onBusy:(blocked:boolean)=>void}){

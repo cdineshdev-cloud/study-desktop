@@ -1,3 +1,4 @@
+import {printCollectionRenderer} from './collection-print-renderer-helper.mjs'
 import {chooseVisualFormat} from './visual-export-sheet-helper.mjs'
 import {portableFixture,activateVerifiedFixture} from './portable-fixture-helper.mjs'
 import {collectionSearch} from '../collection-search-helper.mjs'
@@ -59,7 +60,7 @@ try{
   assert.equal(await radio.count(),1,'Missing current theme '+theme)
   await radio.check();await btn(d,'Apply').click();await d.waitFor({state:'hidden'});await closeSettingsWindow(page)
   await btn(page,'QA Concepts.concept — Concept File').dblclick();const win=active(page,'concepts');await win.waitFor();await page.evaluate(()=>window.__cardExports=[])
-  const exportButton=win.getByRole('button',{name:/^Export( collection)?$/});await exportButton.click();await chooseVisualFormat(page.getByRole('dialog',{name:'Export collection'}),'print');await page.waitForFunction(()=>window.__cardExports.some(c=>c.images?.some(i=>i.width===32)))
+  const exportButton=win.getByRole('button',{name:/^Export( collection)?$/});await printCollectionRenderer(page,dist,'concepts');await page.waitForFunction(()=>window.__cardExports.some(c=>c.images?.some(i=>i.width===32)))
   const full=await page.evaluate(()=>window.__cardExports.find(c=>c.images?.some(i=>i.width===32)));verify(full,false)
   const concept=win.locator('[data-card-id="concept-b"]');assert.ok((await concept.innerText()).includes('Memory trick'),'live card labels must remain');await page.evaluate(()=>window.__cardExports=[])
   await concept.locator('button[aria-label^="Edit "]').click({button:'right'});let m=menu(page,'Beta concept');await m.waitFor();await item(m,'Print selectable PDF').click();await page.waitForFunction(()=>window.__cardExports.some(c=>c.images?.some(i=>i.width===32)))

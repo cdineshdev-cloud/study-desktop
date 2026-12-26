@@ -80,7 +80,31 @@ function setValue(input,value){const proto=input.tagName==='TEXTAREA'?dom.window
 const fill=(label,value)=>setValue(dialog().querySelector('[aria-label="'+label+'"]'),value)
 async function formAction(text){const d=await until(dialog,'term modal');const b=await until(()=>[...d.querySelectorAll('button')].find(x=>x.textContent.trim()===text&&!x.disabled),text);b.click();await sleep(60)}
 async function showAdd(){await click('Add term');await until(dialog,'Add term');await until(()=>dialog()?.querySelector('.editor.tiptap')?.editor,'editor ready')}
-async function attach(reject=false){await click('Insert image',dialog());const pick=await until(()=>document.querySelector('input[type=file]'),'file picker');Object.defineProperty(pick,'files',{value:[new File([png],'qa-original.png',{type:'image/png'})],configurable:true});pick.dispatchEvent(new Event('change',{bubbles:true}));const confirmImage=await until(()=>[...document.querySelectorAll('dialog.image-choice-dialog button')].find(b=>b.textContent==='Save'&&!b.disabled),'image choice Save');confirmImage.click();await until(()=>finishImage,'optimizer request');assert.ok(dialog().hasAttribute('data-operation-dialog'));const phase=await until(()=>dialog()?.querySelector('.dialog-operation-island'),'modal compression phase');assert.match(phase.textContent,/Compress.*Converting \/ checking WebP/);assert.match(phase.textContent,/Working…/);assert.ok(!phase.querySelector('progress').hasAttribute('value'));assert.equal(await module.db.assets.count(),0);finishImage(reject);await until(()=>dialog()&&!dialog().querySelector('.dialog-operation-island'),'modal compression finished');if(reject){await until(()=>document.querySelector('#toast')?.textContent.includes('Safe WebP conversion was unavailable'),'safe rejection');assert.equal(dialog().querySelectorAll('.editor.tiptap figure').length,0);assert.equal(await module.db.assets.count(),0);return}await until(()=>dialog()?.querySelector('.editor.tiptap figure[data-asset],.editor.tiptap figure.embed'),'staged figure');await until(()=>![...dialog().querySelectorAll('button')].some(b=>b.textContent.includes('Preparing attachment')),'attachment idle');return true}
+// All new image ingestion is rejected by Terms, even through clipboard and
+// file-selection events. Preserve any existing figure/HTML exactly.
+async function rejectImages(){
+ const scope=dialog(),surface=scope.querySelector('.editor-surface'),ed=scope.querySelector('.editor.tiptap').editor,before=ed.getHTML(),count=await module.db.assets.count()
+ assert.equal(button('Insert image',scope),null)
+ const file=new File([png],'qa-blocked.png',{type:'image/png'})
+ for(const name of ['choose-study-image','insert-study-file'])surface.dispatchEvent(new CustomEvent(name,{detail:file}))
+ for(const [name,key] of [['paste','clipboardData'],['drop','dataTransfer']]){
+  const event=new Event(name,{bubbles:true,cancelable:true})
+  Object.defineProperty(event,key,{value:{files:[file],getData:()=>'',types:['Files'],items:[],dropEffect:'copy'}})
+  ed.view.dom.dispatchEvent(event)
+ }
+ await sleep(80)
+ assert.equal(finishImage,undefined,'No optimizer may start for a text-only editor')
+ assert.equal(document.querySelector('dialog.image-choice-dialog'),null)
+ assert.equal(ed.getHTML(),before)
+ assert.equal(await module.db.assets.count(),count)
+}
+async function historicalAsset(id){
+ const result=await convert(new Blob([png],{type:'image/png'}),'image/png')
+ assert.equal(result.kind,'optimized')
+ const blob=new Blob([result.bytes],{type:'image/webp'})
+ await assertWebp(blob)
+ const asset={id,name:'historical.webp',blob};await module.saveAsset(asset);return asset
+}
 try{
  const source="import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import Deck from './src/features/terms/deck';export * from './src/storage/store';export * from './src/desktop/collection-routing';export * from './src/features/media/image-codecs';export * from './src/features/media/image-adaptive';const root=createRoot(document.getElementById('root'));let activeSetter;export function setActive(value){activeSetter(value)}function Harness({id,initial}){const [child,setChild]=useState(initial),[active,setActive]=useState(true);activeSetter=setActive;return <Deck id={id} childId={child} onOpenChild={setChild} active={active}/>;}export function mount(id,initial){root.render(<Harness key={id+':'+(initial||'')} id={id} initial={initial}/>)}"
  await build({stdin:{contents:source,resolveDir:checkout,loader:'tsx',sourcefile:'terms-qa-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
@@ -88,14 +112,14 @@ try{
  const a=module.fresh('deck','','A terms'),b=module.fresh('deck','','B terms')
  const old1=module.fresh('card',a.id,''),old2=module.fresh('card',a.id,'')
  await module.put(a,b,old1,old2);module.mount(a.id)
- await test('New staged media and dirty form cancel produce no durable record or attachment',async()=>{
+ await test('New images blocked and dirty form cancel produce no durable record or attachment',async()=>{
   await until(()=>document.querySelector('.term-scroll[aria-busy=false]'),'list ready')
   assert.equal((await module.db.entries.count()),4)
   await showAdd();fill('Text','Cancelled தமிழ்');fill('Meaning','Meaning');fill('Memory Trick','Hook')
-  await attach(true);assert.equal(await module.db.entries.count(),4);assert.equal(await module.db.assets.count(),0);assert.equal(await attach(),true);assert.equal(await module.db.assets.count(),0);assert.equal(await module.db.entries.count(),4)
+  await rejectImages();assert.equal(await module.db.entries.count(),4);assert.equal(await module.db.assets.count(),0)
   await assert.rejects(module.freezePortableSnapshot(),/unsaved/i)
   module.setActive(false);await until(()=>!dialog(),'background hides modal');assert.equal(await module.db.assets.count(),0)
-  module.setActive(true);await until(dialog,'restore same draft');assert.equal(dialog().querySelector('[aria-label=Text]').value,'Cancelled தமிழ்');assert.ok(dialog().querySelector('.editor.tiptap figure'),'staged preview survives background')
+  module.setActive(true);await until(dialog,'restore same draft');assert.equal(dialog().querySelector('[aria-label=Text]').value,'Cancelled தமிழ்');assert.equal(dialog().querySelector('.editor.tiptap figure'),null,'blocked images cannot appear after restore')
 
   await formAction('Cancel');await formAction('Keep editing');assert.ok(dialog())
   assert.equal(dialog().querySelector('[aria-label=Text]').value,'Cancelled தமிழ்')
@@ -105,15 +129,23 @@ try{
  })
  await test('Explicit dictionary lookup sends only entered text, no durable changes or automatic fill',async()=>{
   await showAdd();fill('Text','test term');fill('Meaning','Original meaning');fill('Memory Trick','Hook')
+  assertCompactToolbar(dialog(),{images:false,tables:true})
+  const disclosure=dialog().querySelector('.term-lookup-disclosure')
+  assert.match(disclosure.textContent,/Only Text is sent.*Wiktionary.*AI Prompt copies locally/)
+  assert.ok(disclosure.id)
+  assert.ok([...dialog().querySelectorAll('.term-lookup button')].filter(b=>b.getAttribute('aria-describedby')===disclosure.id).length===2)
   const original=globalThis.fetch,calls=[]
   globalThis.fetch=async(url,opts)=>{calls.push({url:String(url),opts});return Response.json([{meanings:[{definitions:[{definition:'Synthetic dictionary definition',example:'A test example',synonyms:['sample'],antonyms:['real']}]}]}])}
   try{
    assert.equal(calls.length,0);await formAction('Look up (online)');await until(()=>dialog()?.textContent.includes('Synthetic dictionary definition'),'lookup suggestion')
+   const result=dialog().querySelector('.term-lookup-result'),content=result.querySelector('.term-lookup-content')
+   assert.equal(content.tabIndex,0);assert.equal(content.getAttribute('aria-label'),'Dictionary result text');assert.match(content.textContent,/Synthetic dictionary definition.*A test example.*sample.*real/s)
+   assert.ok(result.querySelector('button[aria-label="Use in Meaning (dictionary definition)"]'));assert.ok(result.querySelector('button[aria-label="Add to Extra (dictionary details)"]'))
    assert.equal(calls.length,1);assert.equal(calls[0].url,'https://api.dictionaryapi.dev/api/v2/entries/en/test%20term');assert.equal(calls[0].opts.credentials,'omit');assert.equal(calls[0].opts.redirect,'error')
-   assert.equal(dialog().querySelector('[aria-label=Meaning]').value,'Original meaning');await formAction('Use definition in Meaning');assert.equal(dialog().querySelector('[aria-label=Meaning]').value,'Synthetic dictionary definition')
+   assert.equal(dialog().querySelector('[aria-label=Meaning]').value,'Original meaning');await formAction('Use in Meaning');assert.equal(dialog().querySelector('[aria-label=Meaning]').value,'Synthetic dictionary definition')
    assert.equal(await module.db.entries.count(),4);assert.equal(await module.db.assets.count(),0)
    const ed=dialog().querySelector('.editor.tiptap').editor;ed.commands.setContent('<p>Keep my Tamil தமிழ் content</p>',{emitUpdate:true})
-   await formAction('Add dictionary details to Extra')
+   await formAction('Add to Extra')
    assert.match(ed.getHTML(),/Keep my Tamil தமிழ் content/);assert.match(ed.getHTML(),/A test example/);assert.match(ed.getHTML(),/sample/);assert.match(ed.getHTML(),/real/)
    assert.ok([...dialog().querySelectorAll('button')].find(b=>b.textContent==='Details added')?.disabled)
    const before=ed.getHTML();await formAction('Examples');assert.equal(ed.getHTML(),before,'Existing chip heading should focus, not append duplicate')
@@ -121,6 +153,11 @@ try{
    let prompt='';Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>{prompt=value}},configurable:true})
    await formAction('AI Prompt');assert.equal(calls.length,1);assert.match(prompt,/Word: test term/);assert.match(prompt,/Automatically correct spelling mistakes/);assert.match(prompt,/One simple English sentence with its Tamil translation/);assert.match(prompt,/Synonyms: 3–4 words/);assert.match(prompt,/Antonyms: 2–3 words/)
    assert.equal(await module.db.entries.count(),4,'Explicit extra insertion is still only a draft')
+   await click('Dismiss dictionary suggestion',dialog());assert.equal(dialog().querySelector('.term-lookup-result'),null)
+   assert.equal(dialog().querySelector('[aria-label=Meaning]').value,'Synthetic dictionary definition');assert.equal(ed.getHTML(),before,'Dismissing suggestion preserves applied draft and formatting')
+   await formAction('Look up (online)');await until(()=>dialog()?.querySelector('.term-lookup-result'),'reopened suggestion')
+   assert.equal(calls.length,2);assert.ok([...dialog().querySelectorAll('button')].find(b=>b.textContent==='Details added')?.disabled)
+   assert.equal(ed.getHTML(),before,'Looking up again does not duplicate applied dictionary details')
    let release;const stale=[]
    globalThis.fetch=(url,opts)=>{stale.push(opts.signal);return new Promise(r=>{release=()=>r(Response.json([{meanings:[{definitions:[{definition:'Do not show stale meaning'}]}]}]))})}
    fill('Text','old term');await formAction('Look up (online)');await until(()=>release,'lookup request')
@@ -173,8 +210,8 @@ try{
    assert.equal(calls.length,1);assert.equal(calls[0].url,'https://en.wiktionary.org/api/rest_v1/page/definition/'+encodeURIComponent('வணக்கம்'));assert.equal(calls[0].opts.credentials,'omit');assert.equal(calls[0].opts.redirect,'error');assert.equal(calls[0].opts.referrerPolicy,'no-referrer');assert.equal(calls[0].opts.method,'GET');assert.equal(calls[0].opts.mode,'cors');assert.deepEqual([...new Headers(calls[0].opts.headers)],[],'public browser GET must not use author headers triggering CORS preflight')
    assert.equal(dialog().querySelector('[aria-label=Meaning]').value,'Keep my own meaning');assert.match(dialog().querySelector('.term-lookup-result a').href,/en\.wiktionary\.org\/wiki\//);assert.doesNotMatch(dialog().querySelector('.term-lookup-result').textContent,/Incorrect language|hidden text|badScript/)
    const result=dialog().querySelector('.term-lookup-result');assert.equal(result.querySelector('img,script'),null)
-   await formAction('Use definition in Meaning');assert.match(dialog().querySelector('[aria-label=Meaning]').value,/hello & welcome\nSource: Wiktionary contributors/);assert.match(dialog().querySelector('[aria-label=Meaning]').value,/CC BY-SA 4\.0/)
-   const ed=dialog().querySelector('.editor.tiptap').editor;await formAction('Add dictionary details to Extra');assert.match(ed.getHTML(),/Wiktionary contributors/);assert.match(ed.getHTML(),/Example தமிழ்/);assert.doesNotMatch(ed.getHTML(),/badScript|<script|<img/)
+   await formAction('Use in Meaning');assert.match(dialog().querySelector('[aria-label=Meaning]').value,/hello & welcome\nSource: Wiktionary contributors/);assert.match(dialog().querySelector('[aria-label=Meaning]').value,/CC BY-SA 4\.0/)
+   const ed=dialog().querySelector('.editor.tiptap').editor;await formAction('Add to Extra');assert.match(ed.getHTML(),/Wiktionary contributors/);assert.match(ed.getHTML(),/Example தமிழ்/);assert.doesNotMatch(ed.getHTML(),/badScript|<script|<img/)
    fill('Text','கல்வி');await formAction('Look up (online)');await until(()=>dialog()?.textContent.includes('No Tamil dictionary result'),'reject other languages');assert.equal(dialog().querySelector('.term-lookup-result'),null)
    fill('Text','அன்பு');await formAction('Look up (online)');await until(()=>dialog()?.textContent.includes('No Tamil dictionary result'),'missing result')
    fill('Text','நூல்');await formAction('Look up (online)');await until(()=>dialog()?.textContent.includes('result is too large'),'oversized response rejected')
@@ -189,16 +226,27 @@ try{
   }finally{globalThis.fetch=original}
  })
  let saved,second
- await test('Explicit save stages exact attachment atomically, failed save retains dirty form, retry succeeds',async()=>{
+ await test('Explicit save rejects new media, failed save retains dirty form, retry succeeds; historical image remains exact',async()=>{
   await showAdd();fill('Text','Network தமிழ்');fill('Meaning','பிணையம்');fill('Memory Trick','Hook only தமிழ்')
-  const ed=dialog().querySelector('.editor.tiptap').editor;assertCompactToolbar(dialog());ed.commands.setContent('<p><strong>Extra example தமிழ்</strong></p>',{emitUpdate:true})
-  await attach()
+  const ed=dialog().querySelector('.editor.tiptap').editor;assertCompactToolbar(dialog(),{images:false,tables:true});ed.commands.setContent('<p><strong>Extra example தமிழ்</strong></p>',{emitUpdate:true})
+  await rejectImages()
   assert.equal(await module.db.entries.count(),4);assert.equal(await module.db.assets.count(),0)
   const orig=module.db.entries.add;let fail=true;module.db.entries.add=function(...args){if(fail){fail=false;return Promise.reject(new Error('QA disk full'))}return orig.apply(this,args)}
   try{await formAction('Save');await until(()=>dialog()?.querySelector('[role=alert]')?.textContent.includes('QA disk full'),'save error');assert.equal(await module.db.entries.count(),4);assert.equal(await module.db.assets.count(),0);assert.equal(dialog().querySelector('[aria-label=Text]').value,'Network தமிழ்')
   }finally{module.db.entries.add=orig}
   await formAction('Save');await until(()=>!dialog(),'saved modal closed')
   saved=module.kids(a.id).find(x=>x.name==='Network தமிழ்');assert.ok(saved);assert.equal(saved.answer,'பிணையம்');assert.equal(saved.trick,'Hook only தமிழ்');assert.match(saved.html,/Extra example தமிழ்/)
+  assert.equal(await module.db.assets.count(),0,'new image events remain blocked after Save')
+  // Simulate a previously saved/imported image; existing data is not erased
+  // simply because today's editor has become text-only.
+  const legacy=await historicalAsset('qa-historical-term-image')
+  await module.patch(saved.id,{html:saved.html+'<figure data-asset="'+legacy.id+'" data-media="image" data-caption="Historical term image"></figure>'})
+  saved=module.get(saved.id)
+  await click('Edit Network தமிழ்');await until(()=>dialog()?.querySelector('.editor.tiptap')?.editor,'legacy term editor')
+  assert.match(dialog().querySelector('.editor.tiptap').editor.getHTML(),new RegExp(legacy.id))
+  await rejectImages()
+  await formAction('Save');await until(()=>!dialog(),'legacy term saved')
+  saved=module.get(saved.id)
   const frozen=await module.freezePortableSnapshot();frozen.release();assert.equal(await module.db.assets.count(),1);const asset=(await module.db.assets.toArray())[0];await assertWebp(asset.blob);assert.match(saved.html,new RegExp(asset.id))
  })
  await test('Other Terms collection is isolated and per-card flip shows only Memory Trick plus optional detail',async()=>{

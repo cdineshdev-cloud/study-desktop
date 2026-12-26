@@ -1,6 +1,14 @@
 /** Bounded, sparse, deterministic manual desktop slot layout. Legacy entries
  * without usable slots are placed in the first vacant cell. */
 export const DESKTOP_SLOT_LIMIT=288
+export type DesktopStep='ArrowLeft'|'ArrowRight'|'ArrowUp'|'ArrowDown'
+export function adjacentDesktopSlot(origin:number,columns:number,key:DesktopStep,limit=DESKTOP_SLOT_LIMIT):number|null{
+ if(!Number.isSafeInteger(origin)||origin<0||origin>=limit||!Number.isSafeInteger(columns)||columns<1)return null
+ const col=origin%columns
+ if((key==='ArrowLeft'&&col===0)||(key==='ArrowRight'&&col===columns-1))return null
+ const next=origin+(key==='ArrowLeft'?-1:key==='ArrowRight'?1:key==='ArrowUp'?-columns:columns)
+ return next>=0&&next<limit?next:null
+}
 type SlotEntry={id:string;slot?:number}
 export function desktopSlotPlan(entries:readonly SlotEntry[],limit=DESKTOP_SLOT_LIMIT){
  const plan=new Map<string,number>(),used=new Set<number>()

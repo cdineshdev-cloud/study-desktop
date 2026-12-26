@@ -66,3 +66,6 @@ try{
   await c.close()
  }
 }finally{await Promise.allSettled(contexts.map(c=>c.close()));await browser?.close();server.closeAllConnections?.();await new Promise(ok=>server.close(ok))}
+
+// Keyboard-only manual placement shares exactly the same release gate.
+await import('./desktop-keyboard-placement.mjs')

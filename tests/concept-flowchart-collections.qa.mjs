@@ -140,10 +140,10 @@ try{
  const saveFromIsland=owner=>module.saveCollectionDraft(owner)
  const savedCounts=()=>({concepts:module.kids(c.id).length,flows:module.kids(f.id).length})
  let concept,flow,asset,html
- await test('Concept Add creates no entry or attachment until explicit atomic Save; rich Extra preserved',async()=>{
+ await test('Concept Add rejects new image ingestion; only explicit Save commits rich Extra and historical images are retained',async()=>{
   await click('Add concept',active());await until(()=>control('Concept text'),'new concept editor')
   assert.equal(draftRow(c.id),undefined);await field('Concept text','Temporary name');await until(()=>draftRow(c.id)?.childName==='Temporary name','island draft name');await field('Concept text','தமிழ் concept');assert.equal(draftRow(c.id)?.name,'QA Concepts.concept');assert.equal(draftRow(c.id)?.childName,'தமிழ் concept');await field('Concept topic','இணையம்');await field('Concept memory trick','Memory phrase')
-  const ed=await until(editor,'rich concept extra');assertCompactToolbar(active());ed.commands.setContent('<p><strong>தமிழ்</strong> Extra</p>',{emitUpdate:true})
+  const ed=await until(editor,'rich concept extra');assertCompactToolbar(active(),{images:false,tables:true});ed.commands.setContent('<p><strong>தமிழ்</strong> Extra</p>',{emitUpdate:true})
   assert.equal(control('Meaning'),null);assert.equal(control('Tamil Meaning'),null)
   // DC's latest requirement: Concepts is a manual writing tool; dictionary,
   // prompt and template shortcuts are exclusive to Terms. Typing must remain
@@ -152,7 +152,7 @@ try{
   globalThis.fetch=async(...args)=>{calls.push(args);throw Error('Concept typing must not contact a dictionary')}
   try{
    const assertManual=()=>{
-    for(const name of ['AI Prompt','Look up (online)','Cancel dictionary lookup','Add dictionary details to Extra','Insert Definition in Extra','Insert Examples in Extra','Insert Synonyms in Extra','Insert Antonyms in Extra'])assert.equal(button(name,active()),null,name+' must be Terms-only')
+    for(const name of ['AI Prompt','Look up (online)','Cancel dictionary lookup','Add dictionary details to Extra','Add to Extra (dictionary details)','Insert Definition in Extra','Insert Examples in Extra','Insert Synonyms in Extra','Insert Antonyms in Extra'])assert.equal(button(name,active()),null,name+' must be Terms-only')
     assert.equal(active().querySelector('.term-lookup,.term-lookup-result,.term-extra-chips'),null)
     assert.doesNotMatch(active().textContent,/Look up sends only the Text|No dictionary result/)
    }
@@ -161,13 +161,20 @@ try{
    assert.match(ed.getHTML(),/<strong>தமிழ்<\/strong>/);assert.equal(control('Concept memory trick').value,'Memory phrase');assert.equal(await module.db.assets.count(),0);assert.equal(module.kids(c.id).length,0)
   }finally{globalThis.fetch=fetchBefore}
 
-  const before=editor().getHTML();await click('Insert image',active());await selectFile(new File(['not raster'],'example.png',{type:'image/png'}));assert.equal(document.querySelector('dialog[aria-label="Insert image"][open]'),null);await until(()=>document.querySelector('#toast')?.textContent.includes('Choose a supported raster image'),'nonraster rejection');assert.equal(editor().getHTML(),before);assert.equal(await module.db.assets.count(),0)
-  await click('Insert image',active());await selectFile(new File([png],'qa-original.png',{type:'image/png'}));await saveImageChoice()
-  await until(()=>/figure data-asset/.test(editor().getHTML()),'staged attachment visible')
+  const before=editor().getHTML(),surface=active().querySelector('.editor-surface');assert.equal(button('Insert image',active()),null)
+  assert.equal(active().querySelector('.collection-extra-title')?.textContent,'Extra details (rich text, links and tables)');assert.doesNotMatch(active().querySelector('.collection-extra-title')?.textContent,/images|attachments/i)
+  for(const name of ['choose-study-image','insert-study-file'])surface.dispatchEvent(new CustomEvent(name,{detail:new File([png],'qa-blocked-concept.png',{type:'image/png'})}))
+  await sleep(80);assert.equal(document.querySelector('dialog.image-choice-dialog'),null);assert.equal(editor().getHTML(),before);assert.equal(await module.db.assets.count(),0)
   assert.deepEqual(savedCounts(),{concepts:0,flows:0});assert.equal(await module.db.assets.count(),0);await assert.rejects(module.makeBackup(),/Save or cancel|unsaved/i)
   await click('Toggle active');await sleep(100);assert.equal(draftRow(c.id)?.childName,'தமிழ் concept');assert.equal(module.kids(c.id).length,0);const firstSave=saveFromIsland(c.id),secondSave=saveFromIsland(c.id);assert.equal(firstSave,secondSave);assert.equal(await firstSave,true);assert.equal(draftRow(c.id),undefined);await click('Toggle active');await until(()=>module.kids(c.id).length===1,'concept committed');await until(()=>button('Add concept',active()),'concept list')
   concept=module.kids(c.id)[0];assert.equal(concept.name,'தமிழ் concept');assert.equal(concept.label,'இணையம்');assert.equal(concept.trick,'Memory phrase');assert.match(concept.html,/<strong>தமிழ்<\/strong>/)
-  asset=(await module.db.assets.toArray())[0];assert.ok(asset);await assertWebp(asset.blob);assert.ok(concept.html.includes(asset.id));html=concept.html
+  assert.equal(await module.db.assets.count(),0)
+  // Existing/imported figures remain valid even though new image ingestion is
+  // no longer offered in Concept Extra. Seed an historical asset explicitly.
+  const encoded=await convert(new Blob([png],{type:'image/png'}),'image/png');assert.equal(encoded.kind,'optimized')
+  asset={id:'qa-historical-concept-image',name:'historical.webp',blob:new Blob([encoded.bytes],{type:'image/webp'})}
+  await module.saveAsset(asset);await module.patch(concept.id,{html:concept.html+'<figure data-asset="'+asset.id+'" data-media="image" data-caption="Historical concept image"></figure>'})
+  concept=module.get(concept.id);await assertWebp(asset.blob);assert.ok(concept.html.includes(asset.id));html=concept.html
  })
  await test('Flashcard front hides answer, back shows Memory Trick only; Info shows Extra; edit retains exact rich HTML',async()=>{
   const spoken=[],localVoice={localService:true,lang:'ta-IN'},cloudVoice={localService:false,lang:'ta-IN'}

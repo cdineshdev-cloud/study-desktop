@@ -4,8 +4,8 @@ import {IslandFullscreenControl} from './island-fullscreen-control'
 import {FocusBreakOverlay} from '../features/focus/focus-break-overlay'
 import React,{memo,useEffect,useLayoutEffect,useId,useRef,useState,useSyncExternalStore} from 'react'
 import {Clock,Pause,Play,RotateCcw,Save,Download,Upload,Image,ChevronRight} from 'lucide-react'
-import {subscribeOperationProgress,getOperationProgress,getServerOperationProgress,getOperationTasks,getServerOperationTasks} from '../shared/operation-progress'
-import {subscribeCollectionDraftActions,getCollectionDraftActionsSnapshot,saveCollectionDraft,displayPath} from './collection-routing'
+import {subscribeOperationProgress,getOperationProgress,getServerOperationProgress,getOperationTasks,getServerOperationTasks,hasActiveOperations} from '../shared/operation-progress'
+import {subscribeCollectionDraftActions,getCollectionDraftActionsSnapshot,saveCollectionDraft,discardCollectionDraft,canDiscardCollectionDraft,collectionDraftRevision,displayPath,type CollectionDraftAction} from './collection-routing'
 import {draft,draftStatus,saveDraft} from '../shared/editor/drafts'
 import {get,title,trashed} from '../storage/store'
 import {FOCUS_TIMER_KEY,duration,normalizeTimer,advanceTimer,resetTimer,startTimer,pauseTimer,remainingTimer,timerLabel,type FocusTimer,type TimerMode} from '../features/focus/focus-timer'
@@ -20,12 +20,14 @@ function getLegacy(){
  return legacyCache
 }
 function subscribeLegacy(notify:()=>void){window.addEventListener('study-draft-change',notify);window.addEventListener('study-change',notify);return()=>{window.removeEventListener('study-draft-change',notify);window.removeEventListener('study-change',notify)}}
+// Avoid invalidating measured dimensions again when the pixel value has not changed.
+const measuredPx=(el:HTMLElement,name:string,value:number)=>{const css=value+'px';if(el.style.getPropertyValue(name)!==css)el.style.setProperty(name,css)}
 const IDLE_ANIMATION_KEY='study-desktop.island-idle-animation.v1'
 type IdleAnimationChoice='auto'|'on'|'off'
 function loadIdleAnimation():IdleAnimationChoice{try{const value=localStorage.getItem(IDLE_ANIMATION_KEY);return value==='on'||value==='off'?value:'auto'}catch{return 'auto'}}
 function loadTimer():FocusTimer{try{return normalizeTimer(JSON.parse(localStorage.getItem(FOCUS_TIMER_KEY)||'null'))}catch{return resetTimer()}}
 const focusOwner=(ownerId:string)=>window.dispatchEvent(new CustomEvent('study-focus-collection-draft',{detail:{ownerId}}))
-type Row={key:string,ownerId:string,name:string,childName?:string,saving:boolean,manual:boolean}
+type Row={key:string,ownerId:string,name:string,childName?:string,saving:boolean,manual:boolean,record?:CollectionDraftAction}
 const rowPath=(row:Row)=>{const entry=get(row.ownerId);return entry?.parentId?displayPath(entry.parentId):''}
 const rowLabel=(row:Row)=>[row.name+(row.childName&&row.childName!==row.name?' · '+row.childName:''),rowPath(row)].filter(Boolean).join(' — ')
 // Folder renames/moves can change the disambiguating path without changing
@@ -38,7 +40,7 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
  const manual=useSyncExternalStore(subscribeCollectionDraftActions,getCollectionDraftActionsSnapshot,getCollectionDraftActionsSnapshot)
  const legacy=useSyncExternalStore(subscribeLegacy,getLegacy,()=>EMPTY_LEGACY)
  useSyncExternalStore(subscribePaths,getPathSnapshot,()=> '[]')
- const [timer,setTimer]=useState(loadTimer),[now,setNow]=useState(Date.now),[expanded,setExpanded]=useState(false),[savingKey,setSavingKey]=useState(''),[feedback,setFeedback]=useState(''),[idleChoice,setIdleChoice]=useState(loadIdleAnimation)
+ const [timer,setTimer]=useState(loadTimer),[now,setNow]=useState(Date.now),[expanded,setExpanded]=useState(false),[savingKey,setSavingKey]=useState(''),[discardingKey,setDiscardingKey]=useState(''),[feedback,setFeedback]=useState(''),[idleChoice,setIdleChoice]=useState(loadIdleAnimation)
  const idleAnimation=idleChoice!=='off'
  const saveLock=useRef(false),live=useRef(true),host=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null),savedFocus=useRef<string|null>(null),panelId=useId()
  useEffect(()=>{live.current=true;return()=>{live.current=false}},[])
@@ -53,7 +55,7 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
   const measure=()=>{
    const dockRect=shell.getBoundingClientRect(),height=Math.ceil(dockRect.height)
    if(height<=0)return
-   island.style.setProperty('--island-dock-height',height+'px')
+   measuredPx(island,'--island-dock-height',height)
    toastMeasureRef.current(dockRect)
    const insets=currentSafeInsets(),safeTop=insets.top,safeBottom=insets.bottom
    const visibleHeight=Math.min(innerHeight,window.visualViewport?.height??innerHeight)
@@ -63,9 +65,13 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
    }
   }
   measure()
-  const observer=typeof ResizeObserver==='function'?new ResizeObserver(measure):null;observer?.observe(shell)
+  // The observer's measurement writes layout-affecting custom properties.
+  // Deliver those updates on the next frame, outside resize delivery.
+  let resizeFrame=0
+  const scheduleMeasure=()=>{if(!resizeFrame)resizeFrame=requestAnimationFrame(()=>{resizeFrame=0;measure()})}
+  const observer=typeof ResizeObserver==='function'?new ResizeObserver(scheduleMeasure):null;observer?.observe(shell)
   window.addEventListener('resize',measure);window.visualViewport?.addEventListener('resize',measure);window.visualViewport?.addEventListener('scroll',measure)
-  return()=>{observer?.disconnect();window.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('scroll',measure);island.style.removeProperty('--island-dock-height')}
+  return()=>{observer?.disconnect();if(resizeFrame)cancelAnimationFrame(resizeFrame);window.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('scroll',measure);island.style.removeProperty('--island-dock-height')}
  },[dockVisible,expanded])
  
  // The shared toast remains a fixed aria-live status. Observe its real
@@ -79,11 +85,11 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
    if(toast.hidden){island.style.removeProperty('--island-toast-height');island.style.removeProperty('--island-toast-dock-offset');toast.style.removeProperty('--toast-dock-offset');toast.style.removeProperty('--toast-island-height');return}
    const shell=document.getElementById('dock-shell'),dockRect=measuredDock??shell?.getBoundingClientRect()
    const dockOffset=dockRect&&dockRect.height>0?Math.max(0,Math.ceil(innerHeight-dockRect.top)):0
-   island.style.setProperty('--island-toast-dock-offset',dockOffset+'px');toast.style.setProperty('--toast-dock-offset',dockOffset+'px')
+   measuredPx(island,'--island-toast-dock-offset',dockOffset);measuredPx(toast,'--toast-dock-offset',dockOffset)
    const islandHeight=Math.ceil(island.getBoundingClientRect().height)
-   if(islandHeight>0)toast.style.setProperty('--toast-island-height',islandHeight+'px')
+   if(islandHeight>0)measuredPx(toast,'--toast-island-height',islandHeight)
    const height=Math.ceil(toast.getBoundingClientRect().height)
-   if(height>0)island.style.setProperty('--island-toast-height',height+'px')
+   if(height>0)measuredPx(island,'--island-toast-height',height)
    // Extremely short visual viewports cannot contain both interactive
    // popover and status. Only then collapse, retaining trigger focus.
    if(expanded&&height>0){
@@ -96,12 +102,17 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
   }
   const refresh=()=>measure()
   toastMeasureRef.current=dockRect=>{if(!toast.hidden)measure(dockRect)}
-  const resize=typeof ResizeObserver==='function'?new ResizeObserver(refresh):null
+  // An expanded panel's height depends on the toast measurement. It is
+  // itself observed here; synchronously changing it from the callback can
+  // cause a resize notification loop. Coalesce observer-only work per frame.
+  let resizeFrame=0
+  const scheduleRefresh=()=>{if(!resizeFrame)resizeFrame=requestAnimationFrame(()=>{resizeFrame=0;refresh()})}
+  const resize=typeof ResizeObserver==='function'?new ResizeObserver(scheduleRefresh):null
   resize?.observe(toast);resize?.observe(island);const shell=document.getElementById('dock-shell');if(shell&&!dockVisible)resize?.observe(shell)
   const mutation=new MutationObserver(refresh);mutation.observe(toast,{attributes:true,attributeFilter:['hidden'],childList:true,subtree:true,characterData:true})
   refresh()
   window.addEventListener('resize',refresh);window.visualViewport?.addEventListener('resize',refresh)
-  return()=>{toastMeasureRef.current=()=>{};resize?.disconnect();mutation.disconnect();window.removeEventListener('resize',refresh);window.visualViewport?.removeEventListener('resize',refresh);island.style.removeProperty('--island-toast-height');island.style.removeProperty('--island-toast-dock-offset');toast.style.removeProperty('--toast-dock-offset');toast.style.removeProperty('--toast-island-height')}
+  return()=>{toastMeasureRef.current=()=>{};resize?.disconnect();if(resizeFrame)cancelAnimationFrame(resizeFrame);mutation.disconnect();window.removeEventListener('resize',refresh);window.visualViewport?.removeEventListener('resize',refresh);island.style.removeProperty('--island-toast-height');island.style.removeProperty('--island-toast-dock-offset');toast.style.removeProperty('--toast-dock-offset');toast.style.removeProperty('--toast-island-height')}
  },[expanded,dockVisible])
 
  const left=remainingTimer(timer,now),running=timer.deadline!==null&&left>0,complete=timer.deadline===null&&timer.remainingMs===0
@@ -115,7 +126,7 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
   const key=(event:KeyboardEvent)=>{if(event.key==='Escape'&&host.current?.contains(document.activeElement)){if(document.fullscreenElement===document.documentElement){if(event.isTrusted&&typeof document.exitFullscreen==='function')void document.exitFullscreen().catch(()=>{})}else{event.preventDefault();event.stopPropagation()}setExpanded(false);trigger.current?.focus({preventScroll:true})}}
   window.addEventListener('pointerdown',pointer);window.addEventListener('keydown',key,true);return()=>{window.removeEventListener('pointerdown',pointer);window.removeEventListener('keydown',key,true)}
  },[expanded])
- const rows:Row[]=[...manual.map(r=>({key:'manual:'+r.ownerId,ownerId:r.ownerId,name:r.name,childName:r.childName,saving:r.saving,manual:true})),...legacy.filter(r=>!manual.some(m=>m.ownerId===r.id)).map(r=>({key:'legacy:'+r.id,ownerId:r.id,name:r.name,saving:r.saving,manual:false}))]
+ const rows:Row[]=[...manual.map(r=>({key:'manual:'+r.ownerId,ownerId:r.ownerId,name:r.name,childName:r.childName,saving:r.saving,manual:true,record:r})),...legacy.filter(r=>!manual.some(m=>m.ownerId===r.id)).map(r=>({key:'legacy:'+r.id,ownerId:r.id,name:r.name,saving:r.saving,manual:false}))]
  // A successful save removes only its own row. Restore keyboard focus
  // if that disappearing row owned it, but never steal newer deliberate focus.
  useLayoutEffect(()=>{
@@ -141,11 +152,32 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
    // may mount/reopen in the next animation frame before explicit Save.
    focusOwner(row.ownerId)
    await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()))
-   const ok=row.manual?await saveCollectionDraft(row.ownerId):(await saveDraft(row.ownerId),draftStatus(row.ownerId)==='saved')
+   const ok=row.manual?!!row.record&&await saveCollectionDraft(row.ownerId,row.record):(await saveDraft(row.ownerId),draftStatus(row.ownerId)==='saved')
    if(!ok)savedFocus.current=null
    if(live.current)setFeedback(ok?'Saved locally.':'Not saved. Open the file to resolve validation or attachment status, then retry.')
   }catch(error){savedFocus.current=null;if(live.current)setFeedback(error instanceof Error?error.message:'Could not save. Your changes are still pending.')}
   finally{saveLock.current=false;if(live.current)setSavingKey('')}
+ }
+ async function discardRow(row:Row,button:HTMLButtonElement){
+  const record=row.record
+  if(saveLock.current||row.saving||!record||!canDiscardCollectionDraft(record))return
+  const operationBusy=()=>!!document.querySelector('[data-attachment-busy]')||hasActiveOperations()
+  if(operationBusy()){setFeedback('Wait for the current operation to finish.');return}
+  const revision=collectionDraftRevision(record)
+  if(!revision)return
+  if(!window.confirm('Discard unsaved changes to “'+rowLabel(row)+'”?'))return
+  if(!canDiscardCollectionDraft(record)||collectionDraftRevision(record)!==revision||operationBusy()){
+   setFeedback('This item or the current operation changed. Review it again.');return
+  }
+  saveLock.current=true;setDiscardingKey(row.key);setFeedback('');if(document.activeElement===button)savedFocus.current=row.key
+  try{
+   // Do not activate or remount another editor between confirmation and
+   // discard; the registered callback rechecks the exact draft revision.
+   const ok=await discardCollectionDraft(record,revision)
+   if(!ok)savedFocus.current=null
+   if(live.current)setFeedback(ok?'Unsaved changes discarded.':'This item changed or could not be discarded. Open it and review again.')
+  }catch{savedFocus.current=null;if(live.current)setFeedback('Could not discard. Your draft is still pending.')}
+  finally{saveLock.current=false;if(live.current)setDiscardingKey('')}
  }
  const operationLabel=progress?progress.kind==='import'?'Import':progress.kind==='export'?'Export':progress.kind==='save'?'Saving':progress.kind==='prepare'?'Preparing':'Compressing':null
  const measurableLabel=progress?.phase==='Exporting media'?'Media':progress?.phase==='Preparing backup records'?'Records':progress?.phase==='Reading and staging backup file'?'Reading':operationLabel
@@ -169,9 +201,9 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
    </div>
    <section className="island-unsaved" aria-label="Unsaved files"><div className="row island-section-heading"><strong>Unsaved files</strong><span className="island-count">{rows.length}</span></div>
     {rows.length?<ul className="island-unsaved-list" role="list" aria-label="Unsaved draft list">{rows.map(row=>{
-     const label=rowLabel(row),path=rowPath(row),busy=row.saving||savingKey===row.key
+     const label=rowLabel(row),path=rowPath(row),discarding=discardingKey===row.key,busy=!discarding&&(row.saving||savingKey===row.key),actionBusy=!!savingKey||!!discardingKey
      return <li key={row.key} className="island-unsaved-row"><div className="island-unsaved-name" title={label}><strong>{row.name}</strong>{row.childName&&row.childName!==row.name&&<span>{row.childName}</span>}{path&&<small>{path}</small>}</div>
-      <div className="island-unsaved-actions"><button type="button" aria-label={'Open '+label} onClick={()=>{focusOwner(row.ownerId);setExpanded(false)}}><ChevronRight aria-hidden="true"/>Open</button><button type="button" className="primary island-action" disabled={!!savingKey||row.saving} aria-label={(busy?'Saving ':'Save ')+label} onClick={e=>void saveRow(row,e.currentTarget)}><Save aria-hidden="true"/>{busy?'Saving…':'Save'}</button></div>
+      <div className="island-unsaved-actions"><button type="button" aria-label={'Open '+label} disabled={!!discardingKey} onClick={()=>{focusOwner(row.ownerId);setExpanded(false)}}><ChevronRight aria-hidden="true"/>Open</button><button type="button" className="primary island-action" disabled={actionBusy||row.saving} aria-label={(busy?'Saving ':'Save ')+label} onClick={e=>void saveRow(row,e.currentTarget)}><Save aria-hidden="true"/>{busy?'Saving…':'Save'}</button>{row.record&&(discarding||canDiscardCollectionDraft(row.record))&&<button type="button" disabled={actionBusy||row.saving} aria-label={(discarding?'Discarding ':'Discard ')+label} onClick={e=>void discardRow(row,e.currentTarget)}>{discarding?'Discarding…':'Discard'}</button>}</div>
      </li>
     })}</ul>:<p>No unsaved files.</p>}
     {feedback&&<p role="status">{feedback}</p>}

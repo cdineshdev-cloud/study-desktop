@@ -494,6 +494,13 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .finder-list .file-tile[role=checkbox]{padding-left:34px}
 .finder-list .file-tile .finder-check{top:50%;transform:translateY(-50%)}
 .file-tile[role=checkbox]{touch-action:manipulation;cursor:pointer}
+.finder-inline-rename{display:flex;flex-wrap:wrap;align-items:end;gap:8px;min-width:0;width:min(100%,440px);max-width:100%;margin:4px auto;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--base);color:var(--ink);z-index:3}
+.finder-inline-rename>label{flex:1 1 150px;min-width:0;display:grid;gap:2px}
+.finder-inline-rename input{width:100%;min-width:0;font-size:16px;user-select:text;-webkit-user-select:text}
+.finder-inline-rename small{overflow-wrap:anywhere;color:var(--sub)}
+.finder-inline-rename-actions{flex-wrap:wrap;justify-content:end;margin-inline-start:auto}
+.finder-inline-rename>p{flex-basis:100%;margin:0;overflow-wrap:anywhere}
+@media(pointer:coarse),(max-width:650px){.finder-inline-rename :is(input,button){min-height:44px}}
 #desktop #files.desktop-touch-grid .file-tile[role=checkbox]{touch-action:pan-y}
 @media(forced-colors:active){.finder-check{border-color:ButtonText;color:ButtonText;background:ButtonFace}.finder-check.checked{background:Highlight;color:HighlightText;border-color:Highlight}}
 .finder-grid>.finder-empty,.grid>.empty{grid-column:1/-1;align-self:center;min-height:220px}
@@ -1112,11 +1119,23 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .term-required{border:1px solid var(--blue);background:color-mix(in srgb,var(--active) 50%,var(--base));border-radius:9px;padding:9px}
 .term-required small{display:block;margin-top:5px;color:var(--sub);font-size:.76rem}
 .term-required textarea{background:var(--base)}
+.term-assist{display:grid;gap:4px;min-width:0}
 .term-lookup{display:flex;flex-wrap:wrap;gap:5px}.term-lookup button{display:flex;gap:4px;align-items:center;min-height:38px;font-size:.8rem}
 .term-lookup svg{width:15px;height:15px}
+.term-lookup-disclosure,.term-lookup-status{font-size:.76rem;line-height:1.35;overflow-wrap:anywhere}
 .term-copy-status{white-space:pre-wrap;user-select:text}
-.term-lookup-result{border:1px solid var(--line);padding:8px;border-radius:8px;overflow-wrap:anywhere}
-.term-lookup-result p{margin:3px 0;font-size:.85rem}
+.term-lookup-result{display:grid;gap:4px;border:1px solid var(--line);padding:6px;border-radius:8px;min-width:0;overflow-wrap:anywhere}
+.term-lookup-heading{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:.86rem;min-width:0}
+.term-lookup-heading button{display:grid;place-items:center;min-width:32px;min-height:32px;padding:4px;flex:none}
+.term-lookup-content{max-height:min(10rem,30dvh);overflow:auto;min-width:0;font-size:.85rem;line-height:1.45;user-select:text;-webkit-user-select:text;-webkit-touch-callout:default}
+.term-lookup-content:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+.term-lookup-result p{margin:4px 0;font-size:inherit}
+.term-lookup-actions{display:flex;flex-wrap:wrap;gap:4px}
+.term-lookup-actions button{flex:1 1 95px;min-width:0;min-height:38px;padding:6px;font-size:.8rem;white-space:normal}
+@media(max-width:650px),(pointer:coarse){
+ .term-lookup-heading button{min-width:44px;min-height:44px}
+ .term-lookup-actions button{min-height:44px;min-width:44px}
+}
 .term-extra h3{font-size:.9rem;margin:0 0 6px}
 .term-extra-chips{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px}
 .term-extra-chips button{border-radius:99px;padding:5px 8px;font-size:.76rem;min-height:32px}
@@ -1157,6 +1176,11 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .notes-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,180px),1fr));gap:10px;margin:8px 0 14px}
 .notes-card{display:flex;flex-direction:column;align-items:stretch;gap:7px;text-align:start;min-width:0;min-height:110px;padding:10px;overflow:hidden}
 .notes-card strong{overflow-wrap:anywhere;line-height:1.35}
+.notes-card-title-row{display:flex;align-items:center;justify-content:space-between;min-width:0;gap:5px}
+.notes-card-title-row>strong{flex:1;min-width:0}
+.notes-card-open{display:grid;flex:none;place-items:center;min-width:34px;min-height:34px;padding:4px;border:0;background:transparent;box-shadow:none;border-radius:8px}
+@media(max-width:650px),(pointer:coarse){.notes-card-open{min-width:44px;min-height:44px}}
+
 .notes-cover{height:100px;display:grid;place-items:center;overflow:hidden;border-radius:6px}
 .notes-cover img{width:100%;height:100%;object-fit:cover}
 .notes-excerpt{font-size:.84rem;line-height:1.4;opacity:.82;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
@@ -1231,7 +1255,10 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .sticky-collection-head .primary{flex:none;min-height:36px}
 .sticky-collection-search{margin:8px 12px 0;padding:0 9px;border:1px solid var(--line);border-radius:9px;background:var(--base);color:var(--sub);flex:none}
 .sticky-collection-search input{border:0;background:transparent;padding:6px 4px;min-height:36px;box-shadow:none}
+/* Compact list status only: same leading reading gutter as Notes and Terms. */
+.sticky-collection-count{flex:none;margin:4px 12px 0;color:var(--sub);font-size:.78rem;font-weight:650;line-height:1.35;text-align:start;overflow-wrap:anywhere}
 .sticky-collection-scroll{padding:10px 12px}
+.sticky-collection-count+.sticky-collection-scroll{padding-top:4px}
 .sticky-collection-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(175px,100%),1fr));gap:9px;align-items:start}
 .sticky-collection-paper,.sticky-collection-colours button{color:#302e20;background:var(--sticky-paper,#fff3aa)}
 .sticky-collection-paper{overflow:hidden;min-width:0;border:1px solid #68532340;border-radius:8px;box-shadow:0 2px 7px #07163719}
@@ -1419,7 +1446,7 @@ dialog.wallpaper-dialog>form>label{margin:8px 0 5px}
 .island-unsaved-name{display:grid;gap:1px;flex:1 1 108px;min-width:0;overflow-wrap:anywhere;line-height:1.2}
 .island-unsaved-name strong{font-size:.78rem}
 .island-unsaved-name span,.island-unsaved-name small{color:var(--island-muted,#c8d4de);font-size:.7rem}
-.island-unsaved-actions{display:flex;gap:3px;flex:none;margin-left:auto}
+.island-unsaved-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;max-width:100%;min-width:0;gap:3px;flex:none;margin-left:auto}
 .island-panel .island-unsaved-actions button{padding:3px 5px;white-space:nowrap}
 .island-panel .island-unsaved-actions button svg{width:13px;height:13px;flex:none}
 @media(pointer:coarse),(max-width:650px){.island-panel .island-unsaved-actions button{min-height:44px;min-width:44px}}
@@ -1629,8 +1656,14 @@ dialog[data-operation-dialog] .operation-dialog-header:has(.dialog-operation-isl
 
 .sticky-destination-suggestion{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.sticky-destination-suggestion small{overflow-wrap:anywhere;flex:1;min-width:120px}.sticky-destination-suggestion button{min-height:32px}.notes-linked-destination,.sticky-linked-destination{display:flex;align-items:center;gap:4px;font-size:.75rem;overflow-wrap:anywhere;margin-top:5px}.notes-linked-destination{color:#574522}.sticky-linked-destination{color:var(--sub)}.notes-linked-destination svg,.sticky-linked-destination svg{flex:none}@media(max-width:650px),(pointer:coarse){.sticky-destination-suggestion button{min-height:44px}}
 
-.selection-terms-action{position:fixed;z-index:21000;min-height:44px;min-width:132px;padding:7px 11px;background:var(--blue);color:var(--sheet);border-radius:11px;box-shadow:0 3px 12px #0004;white-space:nowrap}
-.selection-terms-action:not(:disabled):hover{background:var(--blue);color:var(--sheet)}
+.selection-terms-action,.native-text-actions-chip{position:fixed;z-index:21000;min-height:44px;min-width:132px;padding:7px 11px;background:var(--blue);color:var(--sheet);border-radius:11px;box-shadow:0 3px 12px #0004;white-space:nowrap}
+.selection-terms-action:not(:disabled):hover,.native-text-actions-chip:not(:disabled):hover{background:var(--blue);color:var(--sheet)}
+.selection-dictionary{display:grid;gap:8px;min-width:0;overflow-wrap:anywhere}
+.selection-dictionary h3,.selection-dictionary p{margin:0}
+.selection-dictionary button{min-height:44px}
+.selection-dictionary dl{display:grid;gap:4px;min-width:0;margin:0}
+.selection-dictionary dd{margin:0 0 8px;white-space:pre-wrap;overflow-wrap:anywhere}
+
 .selection-terms-text{white-space:pre-wrap;overflow:auto;max-height:90px;background:var(--soft);border-radius:8px;padding:7px;overflow-wrap:anywhere}
 
 ::highlight(study-saved-term){text-decoration:underline;text-decoration-color:var(--blue)}
@@ -3057,6 +3090,16 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
  font-size:.76rem;line-height:1.35;color:var(--sub);opacity:1
 }
 .notes-collection .notes-reading>.notes-reader-body>.rich{padding-block-start:4px}
+.notes-reader-outline{min-width:0;margin:7px 0;color:var(--ink);border-block:1px solid var(--ui-divider)}
+.notes-reader-outline summary{display:list-item;cursor:pointer;padding:7px 2px;font-size:.86rem;font-weight:600}
+.notes-reader-outline nav{max-height:min(42dvh,280px);overflow:auto;overscroll-behavior:contain;padding:0 0 6px}
+.notes-reader-outline ol{list-style:none;padding:0;margin:0;min-width:0}
+.notes-reader-outline li{min-width:0}
+.notes-reader-outline button{display:block;width:100%;min-width:0;text-align:start;white-space:normal;overflow-wrap:anywhere;background:transparent;padding:6px 8px;border:0;color:var(--ink)}
+.notes-reader-outline button:hover{background:var(--soft)}
+.notes-reader-outline :is(summary,button):focus-visible,.notes-reader-body .rich :is(h1,h2,h3,h4,h5,h6):focus-visible{outline:2px solid currentColor;outline-offset:1px}
+.notes-reader-body .rich :is(h1,h2,h3,h4,h5,h6){scroll-margin-block-start:14px}
+@media(pointer:coarse),(max-width:650px){.notes-reader-outline :is(summary,button){min-height:44px}}
 
 
 
@@ -3766,21 +3809,19 @@ dialog.app-group-popover{width:min(430px,calc(100vw - 24px - var(--safe-left) - 
 #root:not(:has(#dock-shell)) #desktop:has(.finder-desktop>.desktop-app-groups){padding-bottom:calc(104px + var(--safe-bottom));scroll-padding-bottom:calc(104px + var(--safe-bottom))}
 
 
-/* Desktop Dock: a compact icon-and-name row, not a second/taller taskbar.
-   Keep the existing mobile capsule, gesture targets and overlay geometry. */
+/* Desktop Dock: the owner's SD-213 requires icon-only open-window buttons.
+   Full names remain available through the existing accessible names and
+   path-disambiguated hover/focus tooltip. Keep mobile geometry unchanged. */
 #dock-shell:not(.mobile-dock) #dock .dock-items>button{
- flex:0 0 auto;width:auto;min-width:64px;max-width:118px;height:44px;min-height:44px;
- flex-direction:row;justify-content:flex-start;gap:5px;padding:3px 6px 7px 4px
+ flex:0 0 44px;width:44px;min-width:44px;max-width:44px;height:44px;min-height:44px;
+ flex-direction:column;justify-content:center;align-items:center;gap:0;padding:3px 3px 8px
 }
 #dock-shell:not(.mobile-dock) #dock .dock-items>button :is(.fileicon,.dock-system-icon,.desktop-trash-art,.desktop-settings-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art,.desktop-pod-art){
- flex:none;width:34px;height:34px
+ flex:none;width:32px;height:32px
 }
-#dock-shell:not(.mobile-dock) #dock .dock-items>button .dock-label{
- display:block;min-width:0;max-width:69px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
- font-size:11px;font-weight:600;line-height:1.2;text-align:left
-}
+#dock-shell:not(.mobile-dock) #dock .dock-items>button .dock-label{display:none}
 #dock-shell:not(.mobile-dock) #dock .dock-window:after{
- left:19px;bottom:2px
+ left:calc(50% - 2px);bottom:3px
 }
 #dock-shell:not(.mobile-dock) #dock .dock-window.min{
  opacity:1
@@ -3807,7 +3848,7 @@ dialog.app-group-popover{width:min(430px,calc(100vw - 24px - var(--safe-left) - 
 .notes-primary-format{display:flex;align-items:center;gap:4px;flex:0 0 auto;min-width:0;max-width:100%}
 .notes-primary-format>select{width:104px;min-width:78px;max-width:104px}
 .rich-editor.notes-full-editor .notes-font-size{display:flex;align-items:center;gap:3px;margin:0;min-width:0;font-size:.72rem;font-weight:600}
-.notes-font-size select{width:84px;min-width:84px;max-width:92px;padding-left:7px;padding-right:20px}
+.notes-font-size select{width:max(112px,calc(9ch + 31px));min-width:max(112px,calc(9ch + 31px));max-width:100%;padding-left:7px;padding-right:20px}
 .notes-more-format{white-space:nowrap}
 .notes-format-actions{display:flex;align-items:center;gap:3px;flex:1 1 300px;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;overscroll-behavior-inline:contain}
 .notes-format-actions>button{flex:none;white-space:nowrap}
@@ -3825,13 +3866,69 @@ dialog.app-group-popover{width:min(430px,calc(100vw - 24px - var(--safe-left) - 
 @media(max-width:650px),(pointer:coarse){
  .notes-primary-format{flex:1 0 100%;gap:3px}
  .notes-primary-format>select{flex:1 1 100px;width:auto;min-width:96px;max-width:126px;padding-inline-start:6px}
- .notes-font-size select{width:88px;min-width:88px;max-width:88px;padding-left:7px;padding-right:20px}
  .notes-more-format{margin-left:auto}
  .notes-format-actions{flex-basis:100%}
  .rich-editor.notes-full-editor>.editor-tools.notes-advanced-tools,.notes-collection .notes-editor-fields>.rich-editor.notes-full-editor>.editor-tools.notes-advanced-tools{max-height:36dvh}
  .rich-editor.notes-full-editor .notes-format-group-actions button{min-width:44px;min-height:44px}
 }
-@media(max-width:350px){.notes-more-format>span{display:none}.notes-primary-format>select{max-width:104px}.notes-font-size select{min-width:88px}}
+@media(max-width:350px){.notes-more-format>span{display:none}.notes-primary-format>select{max-width:104px}}
+
+/* Shared editor color controls: palettes expand in normal toolbar flow, never
+   behind a clipped horizontal rail or over the editable text. Keep the color
+   chip separate from themed button backgrounds so it remains accurate. */
+.rich-editor .editor-tools .editor-color-palette{
+ display:flex;align-items:center;flex-wrap:wrap;gap:3px;min-width:0;max-width:100%;flex:0 1 auto
+}
+.rich-editor .editor-tools .editor-color-palette:has(.editor-color-swatches),
+.rich-editor .notes-format-group-actions .editor-color-palette{flex:1 1 100%}
+.rich-editor .editor-tools .editor-color-palette>label{min-width:0;max-width:100%;margin:0}
+.rich-editor .editor-tools .editor-color-palette-toggle{flex:none;min-width:34px;min-height:34px}
+.rich-editor .editor-tools .editor-color-swatches{
+ display:flex;flex:1 1 100%;align-items:center;flex-wrap:wrap;gap:3px;min-width:0;max-width:100%;
+}
+.rich-editor .editor-tools .editor-color-palette .editor-color-swatch{
+ display:grid;place-items:center;flex:0 0 auto;min-width:34px;width:34px;min-height:34px;height:34px;
+ padding:5px;box-sizing:border-box;border-radius:8px
+}
+.rich-editor .editor-tools .editor-color-swatch>span{
+ display:block;width:100%;height:100%;min-width:18px;min-height:18px;
+ border-radius:5px;border:1px solid var(--ui-field-border,var(--line));box-sizing:border-box;pointer-events:none
+}
+.rich-editor .editor-tools .editor-color-swatch[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--blue)}
+.rich-editor .editor-tools :is(.editor-color-palette-toggle,.editor-color-swatch):focus-visible{
+ outline:2px solid var(--blue);outline-offset:-2px
+}
+/* Keep new common actions in the existing horizontally scrollable action row;
+   only the fixed style/size/More group can wrap when a small pane needs it.
+   A keyboard opening should not introduce another fixed overlay. */
+.notes-primary-format{flex-wrap:wrap}
+@media(max-width:650px),(pointer:coarse){
+ .rich-editor .editor-tools .editor-color-palette-toggle,
+ .rich-editor .editor-tools .editor-color-palette>button{min-width:44px;min-height:44px}
+ .rich-editor .editor-tools .editor-color-palette .editor-color-swatch{
+  width:44px;height:44px;min-width:44px;min-height:44px;padding:7px
+ }
+ .rich-editor .editor-tools .editor-color-palette input[type=color]{
+  width:44px;height:44px;min-width:44px;min-height:44px
+ }
+ .rich-editor .editor-tools button,.notes-primary-format>button,.notes-format-actions>button{
+  min-width:44px;min-height:44px
+ }
+ /* Use an actual 16 CSS px floor, not a root-font multiplier that can become
+    smaller under a compact theme. The note title retains its larger type. */
+ .rich-editor .editor-tools select,
+ .term-editor-dialog :is(input:not([type=checkbox]):not([type=radio]),select,textarea),
+ .collection-form :is(input:not([type=checkbox]):not([type=radio]),select,textarea),
+ .sticky-collection-form :is(input:not([type=checkbox]):not([type=radio]),select,textarea),
+ .notes-collection .notes-topic-field>input,.flowchart-source{
+  font-size:max(16px,1rem)
+ }
+ .rich-editor .editor-surface>:is(.tiptap,.ProseMirror),
+ .notes-collection .notes-editor-fields>.rich-editor>.editor-surface>.editor{
+  font-size:max(16px,1rem)
+ }
+}
+
 
 
 /* Waiting worker activation requires actual browser/app-window closure.
@@ -4064,7 +4161,7 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
 .notes-export-field select{min-width:0;width:100%;min-height:36px;border-radius:9px}
 .notes-export-hint{font-size:12px;line-height:1.4;color:var(--muted);margin:0 0 5px}
 .notes-export-footer,.notes-export-actions{display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap}
-.notes-export-footer{margin-top:8px;padding-top:10px;border-top:1px solid var(--line)}
+.notes-export-footer{margin-top:8px;padding-top:10px;border-top:1px solid var(--line);justify-content:flex-end}
 .notes-export-actions{margin-left:auto;justify-content:flex-end}
 .notes-export-button{display:flex;align-items:center;gap:4px;min-width:0;flex-wrap:wrap}
 .notes-export-status{max-width:min(190px,100%);font-size:11px;overflow-wrap:anywhere}
@@ -4096,4 +4193,176 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
 @media(min-width:651px) and (max-width:710px) and (min-height:481px),(min-width:651px) and (max-width:710px) and (pointer:fine){
  .desktop-system-shortcuts{grid-template-columns:repeat(6,minmax(min-content,1fr))}
  #desktop .desktop-system-shortcuts>.desktop-favourites-shortcut{min-width:76px}
+}
+
+/* Short touch viewports must scroll the wrapped Sticky toolbar with its fields;
+   otherwise sticky positioning can cover the following attachment control. */
+@media (max-height:480px) and (pointer:coarse){
+ .sticky-collection-fields .editor-tools.basic-editor-tools{position:static;z-index:auto}
+}
+
+/* Notes writing mode: one scrollport, persistent document actions and two
+   contained tool rails. The header's fixed block-size is the sticky offset
+   (no observers, global layout changes or additional absolute overlays). */
+.notes-collection[data-note-editor-mode]{
+ --note-page:820px;
+ --notes-editor-header-height:54px;
+ scroll-padding-block-start:var(--notes-editor-header-height);
+}
+.notes-collection[data-note-editor-mode] .notes-editor-header{
+ position:sticky;top:0;z-index:6;
+ display:grid;grid-template-columns:minmax(0,1fr) auto auto;
+ align-items:center;gap:4px;
+ height:var(--notes-editor-header-height);box-sizing:border-box;
+ padding:4px 0;background:var(--sheet);
+}
+.notes-collection[data-note-editor-mode] .notes-editor-header>.notes-title-input{
+ width:100%;min-width:0;max-width:100%;font-size:clamp(16px,2.5vw,22px);
+ line-height:1.3;letter-spacing:-.015em;
+}
+.notes-collection[data-note-editor-mode] .notes-editor-header>button{
+ margin:0;justify-self:end;white-space:nowrap;height:44px;min-height:44px;
+}
+.notes-collection[data-note-editor-mode] .notes-editor-header>button svg{width:18px;height:18px}
+.notes-collection[data-note-editor-mode] .notes-page-heading{padding:8px 0}
+.notes-collection[data-note-editor-mode] .notes-editor-fields>.rich-editor.notes-full-editor>.editor-tools.notes-main-tools{
+ position:sticky;top:var(--notes-editor-header-height);z-index:5;
+ display:grid;grid-template-columns:minmax(0,1fr);gap:3px;
+ padding:4px 0;min-width:0;max-width:100%;overflow:visible;
+ background:var(--sheet);border-block-end:1px solid var(--ui-divider);
+}
+.notes-collection[data-note-editor-mode] .notes-toolbar-row{
+ display:flex;align-items:center;flex-wrap:nowrap;gap:3px;
+ min-width:0;max-width:100%;overflow-x:auto;overflow-y:hidden;
+ scrollbar-width:thin;overscroll-behavior-inline:contain;
+}
+.notes-collection[data-note-editor-mode] .notes-toolbar-row>*{flex:none;white-space:nowrap}
+.notes-collection[data-note-editor-mode] .notes-inline-row>select{
+ min-width:96px;width:112px;max-width:none;
+}
+.notes-collection[data-note-editor-mode] .notes-insert-row{
+ display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;
+ min-width:0;gap:4px;
+}
+.notes-collection[data-note-editor-mode] .notes-primary-format{
+ display:flex;flex-wrap:nowrap;align-items:center;gap:3px;min-width:0;
+}
+.notes-collection[data-note-editor-mode] .notes-primary-format>button{
+ flex:none;margin:0;white-space:nowrap;gap:4px;
+}
+/* Preview keeps the actual editor and its toolbar mounted; hide only
+   formatting, editable content and More while exposing the same Edit/sticky
+   controls at the top of the preview page. */
+.notes-collection[data-note-editor-mode] [data-notes-preview] :is(.notes-toolbar-row,.notes-more-format,.notes-advanced-tools,.editor-surface){display:none!important}
+.notes-collection[data-note-editor-mode] [data-notes-preview] .notes-insert-row{grid-template-columns:minmax(0,1fr)}
+.notes-collection[data-note-editor-mode] [data-notes-preview] .notes-primary-format{justify-content:space-between}
+@media(max-width:650px),(pointer:coarse){
+ .notes-collection[data-note-editor-mode] .notes-editor-header>button{padding-inline:8px}
+ .notes-collection[data-note-editor-mode] .notes-editor-cancel-label,
+ .notes-collection[data-note-editor-mode] .notes-primary-format>button>span{display:none}
+ .notes-collection[data-note-editor-mode] .notes-toolbar-row :is(button,select){
+  min-height:44px;min-width:44px;
+ }
+ .notes-collection[data-note-editor-mode] .notes-inline-row>select{min-width:112px}
+}
+
+/* The touch selection entry occupies a real slot in existing window/dialog
+   chrome. It never overlays content or the native OS selection handles. */
+.native-text-actions-chip.native-text-actions-chrome{
+ position:static;z-index:auto;flex:none;display:inline-flex;align-items:center;justify-content:center;gap:4px;
+ min-width:44px;min-height:44px;padding:6px 8px;border-radius:9px;box-shadow:none;
+}
+.native-text-actions-chip.native-text-actions-chrome svg{flex:none;width:18px;height:18px}
+:is(.term-editor-header,.operation-dialog-header,.row.justify-between):has(>.native-text-actions-chrome)>h2{
+ flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+@media(max-width:650px),(pointer:coarse){
+ .native-text-actions-chip.native-text-actions-chrome>span{display:none}
+}
+
+/* In a genuinely short keyboard/landscape writing area, leave the formatting
+   rows in regular scroll flow to expose the caret instead of pinning chrome
+   over the entire visual viewport. Header Save/Cancel stays available. */
+.notes-collection[data-note-editor-mode][data-short-writing-area] .notes-editor-fields>.rich-editor.notes-full-editor>.editor-tools.notes-main-tools{position:relative;top:auto}
+
+/* Notes already reserves a bottom Dock band on phone. Keep the collapsed
+   activity indicator within that band, not above the reader/editor scrollport.
+   Preserve the centered Dock gesture hit area and the expanded Island. */
+@media(max-width:650px),(max-height:480px) and (pointer:coarse){
+ #root:has(.window.active:not([hidden]) .notes-edit):has(>#dock-shell.mobile-dock>#dock[hidden]) .dynamic-island:not(.expanded){
+  --island-bottom:calc(8px + var(--safe-bottom))
+ }
+ #root:has(.window.active:not([hidden]) .notes-edit):has(>#dock-shell.mobile-dock>#dock[hidden]) .dynamic-island:not(.expanded) .island-pill{
+  max-width:min(176px,max(44px,calc((100vw - var(--safe-left) - var(--safe-right)) / 2 - 56px)))
+ }
+}
+
+/* Portrait Notes: the full-width Dock gesture strip and compact activity
+   indicator are both real hit surfaces. Reserve separate vertical bands
+   rather than overlapping their pointer rectangles. The writing pane stops
+   above the activity band; short landscape keeps its established side-band
+   layout and independent center/remaining edge gestures. */
+@media(max-width:650px) and (orientation:portrait){
+ #root:has(>#dock-shell.mobile-dock):has(.dynamic-island) .window.active:not([hidden]):has(.notes-edit){
+  padding-bottom:max(var(--dock-space),calc(98px + var(--safe-bottom)))
+ }
+ #root:has(.window.active:not([hidden]) .notes-edit):has(>#dock-shell.mobile-dock>#dock[hidden]) .dynamic-island:not(.expanded){
+  --island-bottom:calc(50px + var(--safe-bottom))
+ }
+}
+
+/* Short landscape cannot afford another 34px of vertical writing clearance:
+   controls at the natural top would be clipped. Keep the existing writing
+   band and divide its bottom hit surfaces horizontally. The Dock retains the
+   entire remaining safe strip, including both noncentral gestures, while its
+   visible dash stays at the safe viewport midpoint. The expanded Dock and
+   Island retain their normal geometry. */
+@media(pointer:coarse) and (orientation:landscape) and (max-height:480px){
+ #root:has(.window.active:not([hidden]) .notes-edit):has(.dynamic-island:not(.expanded)) #dock-shell.mobile-dock:has(>#dock[hidden]){
+  --notes-activity-clearance:calc(min(176px,max(44px,calc((100vw - var(--safe-left) - var(--safe-right)) / 2 - 56px))) + 8px);
+  width:calc(100% - 12px - var(--safe-left) - var(--safe-right) - var(--notes-activity-clearance));
+  left:calc(50% + (var(--safe-left) - var(--safe-right)) / 2 - var(--notes-activity-clearance) / 2)
+ }
+ #root:has(.window.active:not([hidden]) .notes-edit):has(.dynamic-island:not(.expanded)) #dock-shell.mobile-dock:has(>#dock[hidden]) #dock-trigger .dock-handle-dash{
+  transform:translateX(calc(var(--notes-activity-clearance) / 2))
+ }
+}
+
+/* Keep the system Settings grid inside its fixed desktop window even when
+   fallback fonts wrap longer tile labels to an additional line. */
+@media(min-width:651px){.system-settings{padding-block:12px}}
+
+/* Mobile Home must use one art size for regular files, App Groups and
+   system shortcuts. Cap six fixed system icons to their available lane;
+   keep all existing minimum touch hit areas and full accessible names. */
+@media(max-width:650px),(max-height:480px) and (pointer:coarse){
+ #desktop{--home-mobile-icon-unit:clamp(44px,min(calc(var(--icon-size) * .68),calc((100vw - 27px - var(--safe-left) - var(--safe-right))/6 - 4px)),58px);--home-mobile-icon-label:.66rem}
+ #desktop #files.finder-grid{--mobile-icon-unit:var(--home-mobile-icon-unit)}
+ #desktop #files.finder-grid .file-name,#desktop .desktop-system-shortcuts>button,#desktop .desktop-app-groups .app-group-tile-name{font-size:var(--home-mobile-icon-label);font-weight:500}
+ #desktop .desktop-system-shortcuts>button{padding-block:1px;gap:2px}
+ #desktop .desktop-system-shortcuts>button>span:first-child,#desktop .desktop-app-groups .app-group-preview{width:var(--home-mobile-icon-unit);height:var(--home-mobile-icon-unit)}
+ #desktop .desktop-app-groups .app-group-tile{min-height:max(72px,calc(var(--home-mobile-icon-unit) + 24px))}
+ #desktop .desktop-app-groups .app-group-preview{padding:4px;border-radius:calc(var(--home-mobile-icon-unit)*.23)}
+}
+@media(max-width:350px){
+ #desktop{--home-mobile-icon-unit:44px;--home-mobile-icon-label:.625rem}
+ #desktop .desktop-system-shortcuts>button{padding-inline:1px}
+}
+/* Keep the scrollable advanced palette clear of the sticky manual Save bar.
+   A tall palette otherwise stops at a point underneath the buttons. */
+@media(max-width:650px){
+ .document.scroll:has(>.legacy-manual-actions) .rich-editor.notes-full-editor>.editor-tools.notes-advanced-tools{
+  max-height:min(26dvh,200px)
+ }
+}
+/* A very short desktop window can put the activity pill over Note Save.
+   Keep the collapsed pill beside the Dock, reserving an equal safe gutter. */
+@media(min-width:651px) and (max-height:320px){
+ #root:has(.window.active:not([hidden]) .notes-edit):has(>#dock-shell:not(.mobile-dock)) .dynamic-island:not(.expanded){
+  --island-bottom:calc(12px + var(--safe-bottom))
+ }
+ #root:has(.window.active:not([hidden]) .notes-edit):has(>#dock-shell:not(.mobile-dock)) .dynamic-island:not(.expanded) .island-pill{max-width:152px}
+ #root:has(.window.active:not([hidden]) .notes-edit):has(.dynamic-island:not(.expanded)) #dock-shell:not(.mobile-dock){
+  max-width:calc(100% - 336px - var(--safe-left) - var(--safe-right))
+ }
 }

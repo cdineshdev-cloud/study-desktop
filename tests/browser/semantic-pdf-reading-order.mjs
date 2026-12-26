@@ -34,5 +34,25 @@ try{
  assert.deepEqual(boundary,['Protocol','DNS','HTTPS','தமிழ்'])
  const fonts=execFileSync('pdffonts',[file],{encoding:'utf8'});assert.match(fonts,/Type 3/);assert.match(fonts,/yes\s+(?:yes|no)\s+yes/)
  const images=execFileSync('pdfimages',['-list',file],{encoding:'utf8'});assert.equal(images.trim().split('\n').length,2,'No raster page or image in synthetic text/table fixture')
+ // Wrapped marks may have multiple visual fragments. Ensure no enclosing
+ // fill paints the unselected lead/trail text or the gaps between lines.
+ const wrapped=await page.evaluate(async()=>{
+  const article=document.createElement('article');article.className='note-export-themed'
+  const marker='தமிழ் English highlighted phrase '.repeat(10)+'END MARK'
+  article.innerHTML='<p>UNHIGHLIGHTED LEAD <mark style="background-color:#edc3f5">'+marker+'</mark> UNHIGHLIGHTED TAIL</p>'
+  const model=await window.__compile(article,'Wrapped highlight',new AbortController().signal,()=>true)
+  const commands=model.pages.flatMap(p=>p.commands)
+  const rects=commands.filter(x=>x.kind==='rect'&&x.fill==='#edc3f5')
+  const bytes=await window.__render(model);return {rects,bytes:Array.from(bytes)}
+ })
+ assert.ok(wrapped.rects.length>=3,JSON.stringify(wrapped.rects))
+ assert.ok(wrapped.rects.every(r=>r.height<45&&r.width>0),JSON.stringify(wrapped.rects))
+ assert.ok(new Set(wrapped.rects.map(r=>Math.round(r.y))).size>=3)
+ assert.ok(wrapped.rects[0].x>wrapped.rects[1].x+15,'Leading unhighlighted text must not be painted')
+ assert.ok(wrapped.rects.at(-1).width<Math.max(...wrapped.rects.map(r=>r.width)),'Trailing unhighlighted text must not be painted')
+ const wrappedFile=join(out,'wrapped-highlight.pdf');await writeFile(wrappedFile,Uint8Array.from(wrapped.bytes))
+ const wrappedText=execFileSync('pdftotext',['-raw',wrappedFile,'-'],{encoding:'utf8'})
+ assert.match(wrappedText,/தமிழ்/);assert.match(wrappedText,/UNHIGHLIGHTED LEAD/);assert.match(wrappedText,/END MARK UNHIGHLIGHTED TAIL/)
+ console.log('SEMANTIC_WRAPPED_MARK_NATIVE '+JSON.stringify({fragments:wrapped.rects.length,selectableTamil:true}))
  console.log('SEMANTIC_READING_ORDER_NATIVE '+JSON.stringify({boundaries:boundary,exactRawIndentation:true,logicalOrder:true,vectorText:true}))
 }finally{await browser?.close();server.closeAllConnections?.();await new Promise(ok=>server.close(ok))}
