@@ -323,6 +323,10 @@ jobs:
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/read-text-selection.mjs dist
+      - name: Native scoped text actions and explicit mocked dictionary lookup
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 5
+        run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/app-native-text-menu.mjs dist
       - name: Native reference Terms PDF PNG and HTML visual evidence
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
@@ -405,6 +409,12 @@ jobs:
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5
         run: STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/workspace-html-export.mjs dist
+      - name: Native whole workspace selectable PDF, PNG ZIP and HTML at mobile and desktop widths
+        if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
+        timeout-minutes: 12
+        run: |
+          STUDY_WIDTH=320 STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/workspace-visual-export.mjs dist
+          STUDY_WIDTH=1280 STUDY_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/qa/browser/node_modules/playwright" node tests/browser/workspace-visual-export.mjs dist
       - name: Native downloaded HTML default highlight contrast and coarse touch targets
         if: ${{ !cancelled() && steps.browser_tooling.outcome == 'success' }}
         timeout-minutes: 5

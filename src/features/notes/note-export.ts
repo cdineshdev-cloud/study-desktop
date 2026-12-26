@@ -105,7 +105,14 @@ article.note-export-themed input[type=checkbox]{accent-color:var(--note-accent)}
  .linked-paper{break-inside:auto}
  body{print-color-adjust:exact;-webkit-print-color-adjust:exact}
 }
-`+TERM_VISUAL_EXPORT_STYLE+NOTES_BOOK_EXPORT_STYLE+STICKY_VISUAL_EXPORT_STYLE+FLOWCHART_VISUAL_EXPORT_STYLE
+`+TERM_VISUAL_EXPORT_STYLE+NOTES_BOOK_EXPORT_STYLE+STICKY_VISUAL_EXPORT_STYLE+FLOWCHART_VISUAL_EXPORT_STYLE+`
+article.workspace-visual-export{padding:0;background:var(--note-paper);color:var(--note-ink)}
+.workspace-visual-export>article{margin:0 0 12px;min-width:0;box-sizing:border-box}
+.workspace-visual-file-heading{grid-column:1/-1;display:flow-root;margin:0 0 12px;padding:12px 14px;border:1px solid var(--note-line);border-radius:12px;background:var(--note-soft);color:var(--note-ink);break-after:avoid;overflow-wrap:anywhere}
+.workspace-visual-export>.workspace-visual-file-heading{margin:12px 24px 0}
+article .workspace-visual-file-heading h2{margin:0 0 3px;font-size:14pt;line-height:1.3;color:inherit}
+article .workspace-visual-file-heading p{margin:0;font-size:10.5pt;color:inherit}
+`
 const CSS_PROPS=['color','background-color','font-size','font-weight','font-style','text-decoration','text-align','margin-left','font-family','white-space'] as const
 const safeFile=(name:string,ext:string)=>(name.trim().replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g,'_').slice(0,120)||'Note')+'.'+ext
 function bounded<T>(p:Promise<T>,message:string,ms=15000){let alarm:ReturnType<typeof setTimeout>;return Promise.race([p,new Promise<never>((_,reject)=>{alarm=setTimeout(()=>reject(Error(message)),ms)})]).finally(()=>clearTimeout(alarm!))}

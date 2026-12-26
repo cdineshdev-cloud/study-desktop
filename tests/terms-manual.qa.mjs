@@ -129,7 +129,7 @@ try{
  })
  await test('Explicit dictionary lookup sends only entered text, no durable changes or automatic fill',async()=>{
   await showAdd();fill('Text','test term');fill('Meaning','Original meaning');fill('Memory Trick','Hook')
-  assertCompactToolbar(dialog(),{images:false})
+  assertCompactToolbar(dialog(),{images:false,tables:true})
   const disclosure=dialog().querySelector('.term-lookup-disclosure')
   assert.match(disclosure.textContent,/Only Text is sent.*Wiktionary.*AI Prompt copies locally/)
   assert.ok(disclosure.id)
@@ -228,7 +228,7 @@ try{
  let saved,second
  await test('Explicit save rejects new media, failed save retains dirty form, retry succeeds; historical image remains exact',async()=>{
   await showAdd();fill('Text','Network தமிழ்');fill('Meaning','பிணையம்');fill('Memory Trick','Hook only தமிழ்')
-  const ed=dialog().querySelector('.editor.tiptap').editor;assertCompactToolbar(dialog(),{images:false});ed.commands.setContent('<p><strong>Extra example தமிழ்</strong></p>',{emitUpdate:true})
+  const ed=dialog().querySelector('.editor.tiptap').editor;assertCompactToolbar(dialog(),{images:false,tables:true});ed.commands.setContent('<p><strong>Extra example தமிழ்</strong></p>',{emitUpdate:true})
   await rejectImages()
   assert.equal(await module.db.entries.count(),4);assert.equal(await module.db.assets.count(),0)
   const orig=module.db.entries.add;let fail=true;module.db.entries.add=function(...args){if(fail){fail=false;return Promise.reject(new Error('QA disk full'))}return orig.apply(this,args)}

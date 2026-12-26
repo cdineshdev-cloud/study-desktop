@@ -97,6 +97,31 @@ try{
   console.log('RESTRICTED_QUOTED_RESULT',JSON.stringify({before:retained,after:ed.getHTML()}))
   assert.equal(ed.getHTML(),retained)
  })
+ await test('Audio/video/iframe-only external clipboard cannot delete selected Notes text or introduce new media',async()=>{
+  const el=await notes('unsupported','<p>Keep Notes selection safe</p><figure data-src="https://example.invalid/old.mp3" data-media="audio"></figure>'),ed=el.editor
+  ed.commands.focus();await sleep(80);await position(ed,1,9)
+  const retained=ed.getHTML()
+  for(const html of ['<figure data-caption="a>b" data-src="https://example.invalid/new.mp3" data-media="audio"></figure>','<video src="https://example.invalid/new.mp4"></video>','<iframe src="https://example.invalid/embed"></iframe>']){
+   ed.view.pasteHTML(html,pasteEvent(html));await sleep(50);assert.equal(ed.getHTML(),retained)
+  }
+  await position(ed,1,9)
+  const mixed='<p><strong>Allowed text</strong></p><figure data-src="https://example.invalid/new.mp4" data-media="video"></figure>'
+  ed.view.pasteHTML(mixed,pasteEvent(mixed,'Allowed text'));await sleep(50)
+  assert.match(ed.getHTML(),/<strong>Allowed text<\/strong>/)
+  assert.match(ed.getHTML(),/https:\/\/example\.invalid\/old\.mp3/)
+  assert.doesNotMatch(ed.getHTML(),/new\.mp[34]|example\.invalid\/embed/)
+  // A forbidden binary must not swallow otherwise usable rich content.
+  const audio=new File([new Uint8Array([73,68,51])],'forbidden.mp3',{type:'audio/mpeg'}),beforeAssets=await db.assets.count()
+  ed.commands.setContent('<p>Alpha Beta Gamma</p>');await position(ed,1,6)
+  ed.view.pasteHTML(mixed,pasteEvent(mixed,'Allowed text',[audio]));await sleep(80)
+  assert.equal(ed.getHTML(),'<p><strong>Allowed text</strong> Beta Gamma</p>')
+  assert.doesNotMatch(ed.getHTML(),/new\.mp[34]|forbidden\.mp3/)
+  ed.commands.setContent('<p>Delta Beta Gamma</p>');await position(ed,1,6)
+  const valid='<p><strong>PlainBinarySafe</strong></p>';ed.view.pasteHTML(valid,pasteEvent(valid,'PlainBinarySafe',[audio]));await sleep(80)
+  assert.equal(ed.getHTML(),'<p><strong>PlainBinarySafe</strong> Beta Gamma</p>')
+  assert.equal(await db.assets.count(),beforeAssets)
+
+ })
  await test('Quick/linked Sticky rich clipboard preserves approved emphasis and ignores forbidden media',async()=>{
   root.render(createElement(StickyFormat,{initial:'<p>Sticky base</p>',disabled:false,onChange:h=>latest=h}))
   const el=await until(()=>document.querySelector('.sticky-collection-editor.tiptap')),ed=el.editor

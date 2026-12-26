@@ -143,7 +143,7 @@ try{
  await test('Concept Add rejects new image ingestion; only explicit Save commits rich Extra and historical images are retained',async()=>{
   await click('Add concept',active());await until(()=>control('Concept text'),'new concept editor')
   assert.equal(draftRow(c.id),undefined);await field('Concept text','Temporary name');await until(()=>draftRow(c.id)?.childName==='Temporary name','island draft name');await field('Concept text','தமிழ் concept');assert.equal(draftRow(c.id)?.name,'QA Concepts.concept');assert.equal(draftRow(c.id)?.childName,'தமிழ் concept');await field('Concept topic','இணையம்');await field('Concept memory trick','Memory phrase')
-  const ed=await until(editor,'rich concept extra');assertCompactToolbar(active(),{images:false});ed.commands.setContent('<p><strong>தமிழ்</strong> Extra</p>',{emitUpdate:true})
+  const ed=await until(editor,'rich concept extra');assertCompactToolbar(active(),{images:false,tables:true});ed.commands.setContent('<p><strong>தமிழ்</strong> Extra</p>',{emitUpdate:true})
   assert.equal(control('Meaning'),null);assert.equal(control('Tamil Meaning'),null)
   // DC's latest requirement: Concepts is a manual writing tool; dictionary,
   // prompt and template shortcuts are exclusive to Terms. Typing must remain

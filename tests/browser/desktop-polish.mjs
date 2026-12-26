@@ -31,7 +31,7 @@ async function systemShortcuts(page,touch=false){
  const settingsWindow=page.getByRole('region',{name:'Settings',exact:true})
  if(touch)await settings.tap();else{await settings.focus();await settings.press('Enter')}
  await settingsWindow.waitFor();assert.equal(await settingsWindow.evaluate(el=>!!el.closest('dialog')),false)
- assert.deepEqual((await settingsWindow.locator('.system-settings-tile').allTextContents()).map(s=>s.trim()),['Themes','Wallpapers','Backup & Restore','Info','Shortcuts','Display & Offline','Export HTML'])
+ assert.deepEqual((await settingsWindow.locator('.system-settings-tile').allTextContents()).map(s=>s.trim()),['Themes','Wallpapers','Backup & Restore','Info','Shortcuts','Display & Offline','Export study content'])
  await screenshot(page,'desktop-settings-'+viewport.width)
  await settingsWindow.getByRole('button',{name:'Shortcuts',exact:true}).click()
  const shortcuts=page.getByRole('region',{name:'Shortcuts',exact:true});await shortcuts.waitFor();assert.ok((await shortcuts.innerText()).includes('Switch windows'))

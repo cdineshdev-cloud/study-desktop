@@ -7,7 +7,6 @@ export async function chooseNotesExport(page,win,scope,format){
  const back=win.getByRole('button',{name:'All notes',exact:true});if(await back.count())await back.click()
  await win.getByRole('button',{name:'Export',exact:true}).click()
  const sheet=page.getByRole('dialog',{name:'Export Notes',exact:true});await sheet.waitFor()
- await sheet.getByRole('combobox',{name:'Export scope'}).selectOption(scope)
  if(!['pdf','png','html'].includes(format))throw Error('Expected a direct download format.')
- await sheet.getByRole('combobox',{name:'Export format'}).selectOption(format);await sheet.getByRole('button',{name:'Save export',exact:true}).click()
+ await sheet.getByRole('combobox',{name:'Export format'}).selectOption(format);if(format!=='html')await sheet.getByRole('combobox',{name:'Export scope'}).selectOption(scope);await sheet.getByRole('button',{name:'Save export',exact:true}).click()
 }

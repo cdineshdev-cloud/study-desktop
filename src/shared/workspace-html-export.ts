@@ -17,8 +17,8 @@ import {renderStudyHtmlDocument,type StudyHtmlKind,type StudyHtmlSection,type St
 
 export type HtmlExportOptions={signal?:AbortSignal;onProgress?:(done:number,total:number)=>void}
 type Scope={kind:'workspace'}|{kind:'collection'|'item';id:string}
-type PlannedItem={entry:Entry;kind:StudyHtmlKind;fileId:string;fileName:string;breadcrumb:readonly string[];linked:readonly Entry[]}
-type Snapshot={title:string;rows:PlannedItem[];locations:StudyHtmlLocation[]}
+export type PlannedItem={entry:Entry;kind:StudyHtmlKind;fileId:string;fileName:string;breadcrumb:readonly string[];linked:readonly Entry[]}
+export type Snapshot={title:string;rows:PlannedItem[];locations:StudyHtmlLocation[]}
 const MAX_WORKSPACE_RECORDS=25000,MAX_HTML_LEVELS=2000,MAX_ITEMS=5000,MAX_IMAGES=1000,MAX_MEDIA=48*1024*1024,MAX_AUTHORED=8_000_000,MAX_PATH_UNITS=8_000_000,MAX_HTML_BLOB=96*1024*1024
 const collectionKind:Record<CollectionKind,StudyHtmlKind>={deck:'terms',notes:'notes',concepts:'concepts',flowcharts:'flowcharts',stickies:'sticky'}
 const sorted=(a:Entry,b:Entry)=>a.order-b.order||a.id.localeCompare(b.id)
@@ -34,9 +34,9 @@ function safeName(name:string){
  for(const c of clean){const size=encoder.encode(c).length;if(bytes+size>240)break;result+=c;bytes+=size}
  return (result||'Study Desktop')+'.html'
 }
-function guard(signal:AbortSignal,workspace:boolean){
+function guard(signal:AbortSignal,workspace:boolean,format='HTML'){
  signal.throwIfAborted()
- if(!noDrafts())throw failure('Save or cancel unsaved changes before exporting HTML.')
+ if(!noDrafts())throw failure('Save or cancel unsaved changes before exporting '+format+'.')
  const selected=db,pointer=selectionRaw(),active=currentSelection().active.name,themeName=prefs.theme
  if(selected.name!==active)throw failure('The active library changed. Reopen Study Desktop first.')
  const groupScope=workspace?appGroupScope():undefined,groupRaw=groupScope?localStorage.getItem(groupScope):undefined
@@ -48,7 +48,7 @@ function guard(signal:AbortSignal,workspace:boolean){
  if(workspace)window.addEventListener(appGroupEvent,invalidate)
  const unsubscribe=subscribeCollectionDraftActions(()=>{if(!noDrafts())invalidate()})
  const stillCurrent=()=>{try{return !signal.aborted&&!changed&&selected===db&&selectionRaw()===pointer&&prefs.theme===themeName&&noDrafts()}catch{return false}}
- const check=()=>{signal.throwIfAborted();if(!stillCurrent()||groupScope&&localStorage.getItem(groupScope)!==groupRaw)throw failure('The saved workspace changed during HTML export. Retry using the latest saved content.')}
+ const check=()=>{signal.throwIfAborted();if(!stillCurrent()||groupScope&&localStorage.getItem(groupScope)!==groupRaw)throw failure('The saved workspace changed during '+format+' export. Retry using the latest saved content.')}
  const close=()=>{unsubscribe();window.removeEventListener('study-change',onChange);window.removeEventListener('study-library-replaced',invalidate);window.removeEventListener('storage',onStorage);if(workspace)window.removeEventListener(appGroupEvent,invalidate)}
  return {check,stillCurrent,close,groupScope,themeName}
 }
@@ -243,3 +243,18 @@ async function execute(scope:Scope,options:HtmlExportOptions={}):Promise<{items:
 export function exportWorkspaceHtml(options?:HtmlExportOptions){return execute({kind:'workspace'},options)}
 export function exportCollectionHtml(ownerId:string,options?:HtmlExportOptions){return execute({kind:'collection',id:ownerId},options)}
 export function exportItemHtml(itemId:string,options?:HtmlExportOptions){return execute({kind:'item',id:itemId},options)}
+
+/** Same immutable committed workspace and mutation fence as the HTML reader.
+ * Loading the heavier visual renderers remains explicit and cancellable. */
+export type WorkspaceVisualFormat='pdf'|'png'
+export async function exportWorkspaceVisual(format:WorkspaceVisualFormat,options:HtmlExportOptions={}){
+ const signal=options.signal??new AbortController().signal,held=guard(signal,true,format.toUpperCase())
+ try{
+  held.check();const theme=captureReadingNoteTheme()
+  const snapshot=await snapshotWorkspace(held.check,held.groupScope!)
+  held.check()
+  const valid=()=>{try{held.check();return true}catch{return false}}
+  const {exportPreparedWorkspaceVisual}=await import('./workspace-visual-export')
+  held.check();return await exportPreparedWorkspaceVisual(snapshot,theme,format,{signal,check:held.check,valid,onProgress:options.onProgress})
+ }finally{held.close()}
+}

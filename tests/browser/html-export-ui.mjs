@@ -68,9 +68,9 @@ try{
   // Dedicated system tile and separate Backup & storage option both use the
   // same read-only workspace exporter; closing these never changes .dc state.
   for(const from of ['settings','backup']){
-   await openDesktopActions(page);await openSettingsTile(page,from==='settings'?'Export HTML':'Backup & Restore')
-   if(from==='backup'){const backup=page.getByRole('dialog',{name:'Backups & storage'});await btn(backup,'Export HTML').click()}
-   const dialog=page.getByRole('dialog',{name:'Export HTML',exact:true});await dialog.waitFor();const event=page.waitForEvent('download');await btn(dialog,'Download HTML').click();await inspectDownload(page,await event,cases.flatMap(c=>[c.card,c.sibling,c.content]),[],width+'-workspace-'+from);await dialog.getByRole('status').filter({hasText:/HTML download prepared/i}).waitFor();await btn(dialog,'Close dialog').click();await dialog.waitFor({state:'detached'})
+   await openDesktopActions(page);await openSettingsTile(page,from==='settings'?'Export study content':'Backup & Restore')
+   if(from==='backup'){const backup=page.getByRole('dialog',{name:'Backups & storage'});await btn(backup,'Export study content').click()}
+   const dialog=page.getByRole('dialog',{name:'Export study content',exact:true});await dialog.waitFor();await dialog.getByRole('combobox',{name:'Export format'}).selectOption('html');const event=page.waitForEvent('download');await btn(dialog,'Save export').click();await inspectDownload(page,await event,cases.flatMap(c=>[c.card,c.sibling,c.content]),[],width+'-workspace-'+from);await dialog.getByRole('status').filter({hasText:/HTML download prepared/i}).waitFor();await btn(dialog,'Close dialog').click();await dialog.waitFor({state:'detached'})
    const settings=page.locator('.window[data-system-window="Settings"]');if(await settings.isVisible()){await settings.locator('header button[aria-label="Close window"]:visible').click();await settings.waitFor({state:'detached'})}
   }
   assert.deepEqual(await entries(page),before,'HTML downloads must not edit or save any data');assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log('HTML_UI_NATIVE '+JSON.stringify({width,offline:true,results,workspaceRoutes:2,unchanged:true}));await context.close();context=null

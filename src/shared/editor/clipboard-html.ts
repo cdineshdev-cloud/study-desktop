@@ -44,7 +44,14 @@ function canonicalExternalEmphasis(root:DocumentFragment){
 export function clipboardContainsMedia(html:string){
  if(!html)return false
  const template=document.createElement('template');template.innerHTML=html
- return !!template.content.querySelector('img,figure[data-asset],figure[data-src]')
+ return !!template.content.querySelector('img,figure[data-asset],figure[data-src],audio,video,iframe,object,embed')
+}
+
+/** Existing saved legacy media is readable, not newly pasteable. */
+export function clipboardContainsUnsupportedMedia(html:string){
+ if(!html)return false
+ const template=document.createElement('template');template.innerHTML=html
+ return !!template.content.querySelector('audio,video,iframe,object,embed,figure[data-src],figure[data-media]:not([data-media="image"])')
 }
 
 /** Convert only fixed semantic marks in an inert raw template, then pass
@@ -63,9 +70,10 @@ export function prepareClipboardHtml(html:string,sanitize:(html:string)=>string,
  }
  // This is the security boundary: remove arbitrary raw HTML/CSS and event
  // attributes before media filtering and returning the normalized fragment.
+ for(const el of t.content.querySelectorAll('audio,video,iframe,object,embed'))el.remove()
  t.innerHTML=sanitize(t.innerHTML)
  for(const el of t.content.querySelectorAll<HTMLElement>('figure')){
-  if(!allowMedia&&(el.hasAttribute('data-asset')||el.hasAttribute('data-src'))){el.remove();continue}
+  if(el.hasAttribute('data-src')||el.hasAttribute('data-media')&&el.dataset.media!=='image'||!allowMedia&&el.hasAttribute('data-asset')){el.remove();continue}
   if(el.dataset.asset&&knownAssets&&!knownAssets.has(el.dataset.asset)){
    const p=document.createElement('p');p.textContent='[Attachment not available in this workspace]';el.replaceWith(p)
   }

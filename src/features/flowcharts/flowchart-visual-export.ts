@@ -11,7 +11,7 @@ import {rasterizeDiagramPng,diagramBlobDataUrl} from './mermaid-export'
 /** Saved flowchart visual export. Real diagram pixels are prepared independently
  * of the open preview; include exact committed Mermaid source beneath each
  * diagram only in standalone Flowchart exports. No generated dates or races. */
-async function prepareFlowchart(row:Entry,theme:ReadingNoteTheme,signal:AbortSignal,check:()=>void,format:'pdf'|'png',diagramCount:number){
+export async function prepareFlowchart(row:Entry,theme:ReadingNoteTheme,signal:AbortSignal,check:()=>void,format:'pdf'|'png',diagramCount:number){
  check();const titleText=title(row);let diagram
  try{diagram=await renderForExport(row.answer??'',signal,diagramPalette(theme))}catch(e){signal.throwIfAborted();throw Error('Diagram unavailable: '+titleText+'. '+(e instanceof Error?e.message:String(e))+' Nothing was downloaded.')}
  check();let source:string,diagramBytes:number
@@ -32,7 +32,7 @@ async function prepareFlowchart(row:Entry,theme:ReadingNoteTheme,signal:AbortSig
  const sourcePanel=document.createElement('section'),sourceHeading=document.createElement('h2'),sourceBlock=document.createElement('pre'),sourceCode=document.createElement('code');sourcePanel.className='flow-export-code'
  sourceHeading.textContent='Mermaid source'
  sourceCode.textContent=row.answer??'';sourceBlock.append(sourceCode);sourcePanel.append(sourceHeading,sourceBlock);figure.after(sourcePanel)
- const wrapper=document.createElement('section');wrapper.className='note-export-entry flow-export-card';wrapper.append(...Array.from(prepared.article.children));return {wrapper,bytes:diagramBytes+prepared.imageBytes,wide:diagram.width/diagram.height>=2.2&&(row.answer?.length??0)<=700&&(row.html?.length??0)<=300&&!row.trick?.trim()}
+ const wrapper=document.createElement('section');wrapper.className='note-export-entry flow-export-card';wrapper.append(...Array.from(prepared.article.children));return {wrapper,bytes:diagramBytes+prepared.imageBytes,images:prepared.images+1,wide:diagram.width/diagram.height>=2.2&&(row.answer?.length??0)<=700&&(row.html?.length??0)<=300&&!row.trick?.trim()}
 }
 function individual(ownerId:string,row:Entry){const owner=get(ownerId);if(!owner||owner.type!=='flowcharts'||trashed(ownerId)||get(row.id)!==row||row.parentId!==ownerId||row.type!=='flowchart'||trashed(row.id))throw Error('This saved flowchart changed or is unavailable.');return {owner,name:title(row),rows:[{...row}],valid:()=>get(ownerId)===owner&&get(row.id)===row&&!trashed(row.id)&&!trashed(ownerId)&&!unsaved()&&!getCollectionDraftActionsSnapshot().some(x=>x.ownerId===ownerId)}}
 export async function exportFlowchartVisual(ownerId:string,format:'pdf'|'png',row?:Entry,signal=new AbortController().signal){

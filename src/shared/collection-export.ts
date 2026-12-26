@@ -253,7 +253,7 @@ async function prepareSelectablePdfBlob(article:HTMLElement,name:string,signal:A
 /** Shared direct PDF download, not print UI or PNG-page assembly. */
 export async function exportSelectablePreparedArticle(article:HTMLElement,name:string,signal:AbortSignal,stillCurrent:()=>boolean){
  const result=await prepareSelectablePdfBlob(article,name,signal,stillCurrent)
- assertCurrent(signal,stillCurrent);downloadVisualBlob(result.blob,fileName(name,'pdf'));if(result.warnings.length)toast(result.warnings.join(' '));return {nonVisual:0,pages:result.pages,warnings:result.warnings}
+ assertCurrent(signal,stillCurrent);downloadVisualBlob(result.blob,fileName(name,'pdf'));if(result.warnings.length)toast(result.warnings.join(' '));return {nonVisual:0,pages:result.pages,warnings:result.warnings,bytes:result.blob.size}
 }
 /** PNG sheets remain image downloads; direct PDF callers should pass the
  * complete original prepared article to exportSelectablePreparedArticle. */
@@ -271,8 +271,8 @@ export async function exportReadingPages(pages:readonly HTMLElement[],name:strin
  }
  assertCurrent(signal,stillCurrent)
  if(sheets.length===1)downloadVisualBlob(sheets[0],fileName(name,'png'))
- else{const zip=await zipPngSheets(sheets,name);assertCurrent(signal,stillCurrent);downloadVisualBlob(zip,fileName(name+'-PNG-sheets','zip'))}
- return {nonVisual:0,pages:pages.length}
+ else{const zip=await zipPngSheets(sheets,name);assertCurrent(signal,stillCurrent);bytes=zip.size;downloadVisualBlob(zip,fileName(name+'-PNG-sheets','zip'))}
+ return {nonVisual:0,pages:pages.length,bytes}
 }
 export async function exportReadingNoteVisual(entry:Entry,linked:readonly Entry[],format:'pdf'|'png'|'print',stillCurrent=()=>true,signal=new AbortController().signal){
  const diagramIds=[...new Set([entry,...linked].flatMap(row=>linkedFlowchartIds(row.html??'')))],snapshot=signature(diagramIds.map(id=>[id,savedFlowchart(id)??null]))
@@ -288,8 +288,12 @@ export async function exportReadingNoteVisual(entry:Entry,linked:readonly Entry[
 }
 export async function exportReadingCollectionArticle(article:HTMLElement,name:string,format:'pdf'|'png',signal:AbortSignal,stillCurrent:()=>boolean){
  if(format==='pdf')return exportSelectablePreparedArticle(article,name,signal,stillCurrent)
- const max=VISUAL_EXPORT_MAX_HEIGHT,layout=await measurePreparedArticle(article);assertCurrent(signal,stillCurrent)
- if(layout.height<=max)return exportReadingPages([article],name,format,signal,stillCurrent)
+ return exportReadingPages(await readingCollectionPages(article,signal,stillCurrent),name,format,signal,stillCurrent)
+}
+/** Split only; the workspace exporter appends its grouped breadcrumb after splitting. */
+export async function readingCollectionPages(article:HTMLElement,signal:AbortSignal,stillCurrent:()=>boolean,max=VISUAL_EXPORT_MAX_HEIGHT){
+ const layout=await measurePreparedArticle(article);assertCurrent(signal,stillCurrent)
+ if(layout.height<=max)return [article]
  const notes=Array.from(article.children)
  if(layout.blocks.length!==notes.length)throw Error('Notes collection layout mismatch.')
  const pages:HTMLElement[]=[],limit=max-160
@@ -315,13 +319,13 @@ export async function exportReadingCollectionArticle(article:HTMLElement,name:st
   if(pages.length>MAX_SHEETS)throw Error('Too many note pages. Split the Notes file or use printable PDF.')
  }
  flush()
- return exportReadingPages(pages,name,format,signal,stillCurrent)
+ return pages
 }
 
 /** Sticky visual pages contain only authored body blocks. Small cards stay
  * intact. Long cards split on complete rich blocks; indivisible oversized
  * blocks fail closed rather than losing text or images. */
-async function stickyVisualPages(article:HTMLElement,signal:AbortSignal,stillCurrent:()=>boolean,desiredHeight:number){
+export async function stickyVisualPages(article:HTMLElement,signal:AbortSignal,stillCurrent:()=>boolean,desiredHeight:number){
  const layout=await measurePreparedArticle(article);assertCurrent(signal,stillCurrent)
  if(layout.height<=desiredHeight)return [article]
  const cards=Array.from(article.querySelectorAll<HTMLElement>(':scope>.sticky-export-card')),header=article.querySelector<HTMLElement>(':scope>.sticky-export-header')

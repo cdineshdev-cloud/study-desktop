@@ -29,9 +29,18 @@ async function point(locator,start=0,end=10,select=false){
  await locator.scrollIntoViewIfNeeded();return locator.evaluate((el,{start,end,select})=>{const text=el.firstChild,range=document.createRange();range.setStart(text,start);range.setEnd(text,end);if(select){const s=window.getSelection();s.removeAllRanges();s.addRange(range)}const r=range.getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}},{start,end,select})
 }
 async function selectTerm(page,phone,paragraph){
- const p=await point(paragraph,0,10,true)
- if(phone){await page.evaluate(()=>document.dispatchEvent(new Event('selectionchange')));await btn(page,'Add to Terms').tap()}
- else{await page.mouse.click(p.x,p.y,{button:'right'});await btn(page,'Add to Terms').click()}
+ const p=await point(paragraph,0,10,false),textMenu=page.getByRole('menu',{name:'Selected text',exact:true})
+ if(phone){
+  // Real trusted touch-origin gesture, not a synthetic DOM Range after a
+  // mouse click. The renderer may provide native selection or the app's
+  // stationary-hold fallback in emulation; Add to Terms must be exact.
+  const cdp=await page.context().newCDPSession(page)
+  try{await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[p]});await page.waitForTimeout(800);await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await page.waitForTimeout(260)}finally{await cdp.detach()}
+  assert.equal(await page.evaluate(()=>window.getSelection()?.toString().trim()),'Networking')
+  if(!await textMenu.isVisible())await btn(page,'Text actions').tap()
+ }else{await page.mouse.dblclick(p.x,p.y);assert.equal(await page.evaluate(()=>window.getSelection()?.toString().trim()),'Networking');await page.mouse.click(p.x,p.y,{button:'right'})}
+ await textMenu.waitFor()
+ const add=textMenu.getByRole('menuitem',{name:'Add to Terms',exact:true});if(phone)await add.tap();else await add.click()
  const choose=page.getByRole('dialog',{name:'Add to Terms'});await choose.waitFor();await choose.locator('select[name=destination]').selectOption({label:'Desktop / Native Terms.terms (current folder)'});await btn(choose,'Continue').click();await choose.waitFor({state:'hidden'})
  return page.getByRole('dialog',{name:'Add term'})
 }

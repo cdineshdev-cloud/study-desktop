@@ -8,11 +8,10 @@ type Scope='note'|'book'|'individual'
 type Format='pdf'|'png'|'html'
 function ExportSheet({close,start}:{close:()=>void;start:(scope:Scope,format:Format|'print')=>void}){
  const [scope,setScope]=useState<Scope>('book'),[format,setFormat]=useState<Format>('pdf')
- const chooseScope=(next:Scope)=>{setScope(next);if(next==='individual'&&format==='html')setFormat('pdf')}
  return <div className="notes-export-sheet">
-  <label className="notes-export-field"><span>Export</span><select aria-label="Export scope" value={scope} onChange={e=>chooseScope(e.currentTarget.value as Scope)}><option value="book">All Notes (Book)</option><option value="individual">Individual Files (ZIP)</option></select></label>
-  <p className="notes-export-hint">{scope==='book'?'All saved notes in one continuous book.':'One named file per saved note, in a ZIP.'}</p>
-  <label className="notes-export-field"><span>Format</span><select aria-label="Export format" value={format} onChange={e=>setFormat(e.currentTarget.value as Format)}><option value="pdf">PDF</option><option value="png">PNG</option>{scope!=='individual'&&<option value="html">HTML</option>}</select></label>
+  <label className="notes-export-field"><span>Format</span><select aria-label="Export format" value={format} onChange={e=>{const next=e.currentTarget.value as Format;setFormat(next);if(next==='html')setScope('book')}}><option value="pdf">PDF</option><option value="png">PNG</option><option value="html">HTML</option></select></label>
+  {format!=='html'&&<><label className="notes-export-field"><span>Package</span><select aria-label="Export scope" value={scope} onChange={e=>setScope(e.currentTarget.value as Scope)}><option value="book">All Notes (Book)</option><option value="individual">Individual Files (ZIP)</option></select></label>
+  <p className="notes-export-hint">{scope==='book'?'All saved notes in one continuous book.':'One named file per saved note, in a ZIP.'}</p></>}
   <p className="notes-export-hint">{format==='pdf'?'Selectable text and clickable links.':format==='png'?'Crisp image; very long exports use numbered sheets.':'Offline, read-only document.'}</p>
   <p className="notes-export-hint">Saved content only, including linked notes and diagrams.</p>
   <div className="notes-export-footer"><div className="notes-export-actions"><B label="Cancel" on={close}>Cancel</B><B label="Save export" cls="primary" on={()=>{close();start(scope,format)}}>Export</B></div></div>

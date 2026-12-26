@@ -55,16 +55,16 @@ try{
  const before=await storage()
  await context.setOffline(true);assert.ok((await page.reload()).fromServiceWorker());await page.waitForFunction(t=>document.documentElement.dataset.theme===t,selectedTheme)
  const offOrigin=[];page.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith(url))offOrigin.push(r.url())})
- await openDesktopActions(page);await openSettingsTile(page,'Export HTML')
- const dialog=page.getByRole('dialog',{name:'Export HTML'});await dialog.waitFor()
+ await openDesktopActions(page);await openSettingsTile(page,'Export study content')
+ const dialog=page.getByRole('dialog',{name:'Export study content'});await dialog.waitFor();await dialog.getByRole('combobox',{name:'Export format'}).selectOption('html')
  // Cancellation never emits a partial download.
  let downloads=0;page.on('download',()=>downloads++)
- await btn(dialog,'Download HTML').click();await btn(dialog,'Cancel HTML export').click();await dialog.getByText('HTML export cancelled.',{exact:true}).waitFor();assert.equal(downloads,0)
+ await btn(dialog,'Save export').click();await btn(dialog,'Cancel export').click();await dialog.getByText('HTML export cancelled.',{exact:true}).waitFor();assert.equal(downloads,0)
  // A saved revision event during asynchronous generation invalidates the snapshot.
- await btn(dialog,'Download HTML').click();await dialog.getByText(/Preparing \d+ of \d+ saved items/).waitFor();await page.evaluate(()=>window.dispatchEvent(new CustomEvent('study-change',{detail:{kind:'entries',parents:[],ids:['note'],structure:false}})))
+ await btn(dialog,'Save export').click();await dialog.getByText(/Preparing \d+ of \d+ saved items/).waitFor();await page.evaluate(()=>window.dispatchEvent(new CustomEvent('study-change',{detail:{kind:'entries',parents:[],ids:['note'],structure:false}})))
  await dialog.getByText(/changed during HTML export|Workspace changed during HTML export/).waitFor({timeout:15000}).catch(async e=>{console.error('REVISION STATUS',await dialog.innerText(), 'downloads',downloads);throw e});assert.equal(downloads,0)
  async function save(event,path){const d=await event;assert.ok(d.suggestedFilename().endsWith('.html'));await d.saveAs(path);return (await stat(path)).size}
- const workspacePath=join(out,'workspace.html'),event=page.waitForEvent('download',{timeout:120000});await btn(dialog,'Download HTML').click();const workspaceBytes=await save(event,workspacePath)
+ const workspacePath=join(out,'workspace.html'),event=page.waitForEvent('download',{timeout:120000});await btn(dialog,'Save export').click();const workspaceBytes=await save(event,workspacePath)
  // Open the exact downloaded document independently, offline, using file://.
  async function openArtifact(path,markers,{exclude=[],requireImages=0}={}){
   const html=await context.newPage(),requests=[],errors=[];html.on('request',r=>{if(/^https?:/.test(r.url()))requests.push(r.url())});html.on('pageerror',e=>errors.push(e.message));await html.goto(pathToFileURL(path).href)

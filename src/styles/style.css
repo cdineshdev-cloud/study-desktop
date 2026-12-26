@@ -1169,6 +1169,11 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .notes-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,180px),1fr));gap:10px;margin:8px 0 14px}
 .notes-card{display:flex;flex-direction:column;align-items:stretch;gap:7px;text-align:start;min-width:0;min-height:110px;padding:10px;overflow:hidden}
 .notes-card strong{overflow-wrap:anywhere;line-height:1.35}
+.notes-card-title-row{display:flex;align-items:center;justify-content:space-between;min-width:0;gap:5px}
+.notes-card-title-row>strong{flex:1;min-width:0}
+.notes-card-open{display:grid;flex:none;place-items:center;min-width:34px;min-height:34px;padding:4px;border:0;background:transparent;box-shadow:none;border-radius:8px}
+@media(max-width:650px),(pointer:coarse){.notes-card-open{min-width:44px;min-height:44px}}
+
 .notes-cover{height:100px;display:grid;place-items:center;overflow:hidden;border-radius:6px}
 .notes-cover img{width:100%;height:100%;object-fit:cover}
 .notes-excerpt{font-size:.84rem;line-height:1.4;opacity:.82;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
@@ -1641,8 +1646,14 @@ dialog[data-operation-dialog] .operation-dialog-header:has(.dialog-operation-isl
 
 .sticky-destination-suggestion{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.sticky-destination-suggestion small{overflow-wrap:anywhere;flex:1;min-width:120px}.sticky-destination-suggestion button{min-height:32px}.notes-linked-destination,.sticky-linked-destination{display:flex;align-items:center;gap:4px;font-size:.75rem;overflow-wrap:anywhere;margin-top:5px}.notes-linked-destination{color:#574522}.sticky-linked-destination{color:var(--sub)}.notes-linked-destination svg,.sticky-linked-destination svg{flex:none}@media(max-width:650px),(pointer:coarse){.sticky-destination-suggestion button{min-height:44px}}
 
-.selection-terms-action{position:fixed;z-index:21000;min-height:44px;min-width:132px;padding:7px 11px;background:var(--blue);color:var(--sheet);border-radius:11px;box-shadow:0 3px 12px #0004;white-space:nowrap}
-.selection-terms-action:not(:disabled):hover{background:var(--blue);color:var(--sheet)}
+.selection-terms-action,.native-text-actions-chip{position:fixed;z-index:21000;min-height:44px;min-width:132px;padding:7px 11px;background:var(--blue);color:var(--sheet);border-radius:11px;box-shadow:0 3px 12px #0004;white-space:nowrap}
+.selection-terms-action:not(:disabled):hover,.native-text-actions-chip:not(:disabled):hover{background:var(--blue);color:var(--sheet)}
+.selection-dictionary{display:grid;gap:8px;min-width:0;overflow-wrap:anywhere}
+.selection-dictionary h3,.selection-dictionary p{margin:0}
+.selection-dictionary button{min-height:44px}
+.selection-dictionary dl{display:grid;gap:4px;min-width:0;margin:0}
+.selection-dictionary dd{margin:0 0 8px;white-space:pre-wrap;overflow-wrap:anywhere}
+
 .selection-terms-text{white-space:pre-wrap;overflow:auto;max-height:90px;background:var(--soft);border-radius:8px;padding:7px;overflow-wrap:anywhere}
 
 ::highlight(study-saved-term){text-decoration:underline;text-decoration-color:var(--blue)}
@@ -4170,4 +4181,99 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
    otherwise sticky positioning can cover the following attachment control. */
 @media (max-height:480px) and (pointer:coarse){
  .sticky-collection-fields .editor-tools.basic-editor-tools{position:static;z-index:auto}
+}
+
+/* Notes writing mode: one scrollport, persistent document actions and two
+   contained tool rails. The header's fixed block-size is the sticky offset
+   (no observers, global layout changes or additional absolute overlays). */
+.notes-collection[data-note-editor-mode]{
+ --note-page:820px;
+ --notes-editor-header-height:54px;
+}
+.notes-collection[data-note-editor-mode] .notes-editor-header{
+ position:sticky;top:0;z-index:6;
+ display:grid;grid-template-columns:minmax(0,1fr) auto auto;
+ align-items:center;gap:4px;
+ height:var(--notes-editor-header-height);box-sizing:border-box;
+ padding:4px 0;background:var(--sheet);
+}
+.notes-collection[data-note-editor-mode] .notes-editor-header>.notes-title-input{
+ width:100%;min-width:0;max-width:100%;font-size:clamp(16px,2.5vw,22px);
+ line-height:1.3;letter-spacing:-.015em;
+}
+.notes-collection[data-note-editor-mode] .notes-editor-header>button{
+ margin:0;justify-self:end;white-space:nowrap;height:44px;min-height:44px;
+}
+.notes-collection[data-note-editor-mode] .notes-editor-header>button svg{width:18px;height:18px}
+.notes-collection[data-note-editor-mode] .notes-page-heading{padding:8px 0}
+.notes-collection[data-note-editor-mode] .notes-editor-fields>.rich-editor.notes-full-editor>.editor-tools.notes-main-tools{
+ position:sticky;top:var(--notes-editor-header-height);z-index:5;
+ display:grid;grid-template-columns:minmax(0,1fr);gap:3px;
+ padding:4px 0;min-width:0;max-width:100%;overflow:visible;
+ background:var(--sheet);border-block-end:1px solid var(--ui-divider);
+}
+.notes-collection[data-note-editor-mode] .notes-toolbar-row{
+ display:flex;align-items:center;flex-wrap:nowrap;gap:3px;
+ min-width:0;max-width:100%;overflow-x:auto;overflow-y:hidden;
+ scrollbar-width:thin;overscroll-behavior-inline:contain;
+}
+.notes-collection[data-note-editor-mode] .notes-toolbar-row>*{flex:none;white-space:nowrap}
+.notes-collection[data-note-editor-mode] .notes-inline-row>select{
+ min-width:96px;width:112px;max-width:none;
+}
+.notes-collection[data-note-editor-mode] .notes-insert-row{
+ display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;
+ min-width:0;gap:4px;
+}
+.notes-collection[data-note-editor-mode] .notes-primary-format{
+ display:flex;flex-wrap:nowrap;align-items:center;gap:3px;min-width:0;
+}
+.notes-collection[data-note-editor-mode] .notes-primary-format>button{
+ flex:none;margin:0;white-space:nowrap;gap:4px;
+}
+/* Preview keeps the actual editor and its toolbar mounted; hide only
+   formatting, editable content and More while exposing the same Edit/sticky
+   controls at the top of the preview page. */
+.notes-collection[data-note-editor-mode] [data-notes-preview] :is(.notes-toolbar-row,.notes-more-format,.notes-advanced-tools,.editor-surface){display:none!important}
+.notes-collection[data-note-editor-mode] [data-notes-preview] .notes-insert-row{grid-template-columns:minmax(0,1fr)}
+.notes-collection[data-note-editor-mode] [data-notes-preview] .notes-primary-format{justify-content:space-between}
+@media(max-width:650px),(pointer:coarse){
+ .notes-collection[data-note-editor-mode] .notes-editor-header>button{padding-inline:8px}
+ .notes-collection[data-note-editor-mode] .notes-editor-cancel-label,
+ .notes-collection[data-note-editor-mode] .notes-primary-format>button>span{display:none}
+ .notes-collection[data-note-editor-mode] .notes-toolbar-row :is(button,select){
+  min-height:44px;min-width:44px;
+ }
+ .notes-collection[data-note-editor-mode] .notes-inline-row>select{min-width:112px}
+}
+
+/* The touch selection entry occupies a real slot in existing window/dialog
+   chrome. It never overlays content or the native OS selection handles. */
+.native-text-actions-chip.native-text-actions-chrome{
+ position:static;z-index:auto;flex:none;display:inline-flex;align-items:center;justify-content:center;gap:4px;
+ min-width:44px;min-height:44px;padding:6px 8px;border-radius:9px;box-shadow:none;
+}
+.native-text-actions-chip.native-text-actions-chrome svg{flex:none;width:18px;height:18px}
+:is(.term-editor-header,.operation-dialog-header,.row.justify-between):has(>.native-text-actions-chrome)>h2{
+ flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+@media(max-width:650px),(pointer:coarse){
+ .native-text-actions-chip.native-text-actions-chrome>span{display:none}
+}
+
+/* In a genuinely short keyboard/landscape writing area, leave the formatting
+   rows in regular scroll flow to expose the caret instead of pinning chrome
+   over the entire visual viewport. Header Save/Cancel stays available. */
+.notes-collection[data-note-editor-mode][data-short-writing-area] .notes-editor-fields>.rich-editor.notes-full-editor>.editor-tools.notes-main-tools{position:relative;top:auto}
+
+/* Notes already reserves a bottom Dock band on phone. Keep the collapsed
+   activity indicator within that band, not above the reader/editor scrollport.
+   Preserve the centered Dock gesture hit area and the expanded Island. */
+@media(max-width:650px),(max-height:480px) and (pointer:coarse){
+ #root:has(.window.active:not([hidden]) .notes-edit):has(>#dock-shell.mobile-dock>#dock[hidden]) .dynamic-island:not(.expanded){
+  --island-bottom:calc(8px + var(--safe-bottom))
+ }
+ #root:has(.window.active:not([hidden]) .notes-edit):has(>#dock-shell.mobile-dock>#dock[hidden]) .dynamic-island:not(.expanded) .island-pill{
+  max-width:min(176px,max(44px,calc((100vw - var(--safe-left) - var(--safe-right)) / 2 - 56px)))
+ }
 }
