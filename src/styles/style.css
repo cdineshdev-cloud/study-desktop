@@ -4192,6 +4192,9 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
 .window[data-system-window="Pod"]>.panel{background:var(--pod-bg);color:var(--pod-ink)}
 .pod-system-window{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;overflow:hidden;background:var(--pod-bg,#ffffff);color:var(--pod-ink,#111612)}
 .pod-system-window iframe{display:block;flex:1;min-height:0;width:100%;border:0;background:var(--pod-bg,#ffffff)}
+.pod-download-bar{display:flex;flex:none;justify-content:flex-end;padding:0 12px;background:var(--pod-bg,#ffffff);border-bottom:1px solid var(--pod-edge,rgba(128,128,128,.24))}
+.pod-download-bar a{min-height:44px;display:inline-flex;align-items:center;gap:6px;color:var(--pod-accent,var(--blue));font-size:.8rem;text-decoration:underline}
+.pod-download-detail{font-size:.72rem;color:var(--pod-ink,var(--ink))}
 .pod-system-message{padding:12px 16px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:.84rem;color:var(--pod-ink,var(--ink));overflow-wrap:anywhere}
 .pod-system-message a{color:var(--pod-accent,var(--blue));text-decoration:underline;min-height:44px;display:inline-flex;align-items:center}
 .pod-system-message button{min-height:44px;padding:8px 12px}

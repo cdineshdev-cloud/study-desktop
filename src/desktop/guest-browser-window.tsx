@@ -128,14 +128,14 @@ export default function GuestBrowserWindow(){
   </div>
   <div className="guest-browser-strip" role="status">
    <span className="guest-browser-badge">{shieldsUp?<ShieldCheck size={13} aria-hidden="true"/>:<ShieldAlert size={13} aria-hidden="true"/>}{shieldsUp?'Shields UP':'Shields OFF'} · Guest{totalProtected>0?' · '+totalProtected+' filtered':''}</span>
-   <span className="guest-browser-note">{notice||(currentUrl?hostLabel+' · Sandboxed embed; site may block framing. Open in tab if needed.':'Filters entered URLs. Embedded sites may still make network requests.')}</span>
+   <span className="guest-browser-note">{notice||(currentUrl?hostLabel+' · Sandboxed embed; if blank, use Open in new tab.':'Filters entered URLs. Embedded sites may still make network requests.')}</span>
   </div>
   {error&&<p className="guest-browser-error" role="alert">{error}</p>}
   {!online?<div className="guest-browser-offline" role="status">
    <ShieldCheck size={32} aria-hidden="true"/>
    <strong>Offline — Guest Browser needs an internet connection</strong>
    <p>Your Study Desktop files remain fully offline. Reconnect to browse in Guest Mode.</p>
-  </div>:currentUrl&&!canEmbedGuestUrl(currentUrl)?<div className="guest-browser-offline" role="status"><strong>Open this site in your browser</strong><p>In-app frames are limited to approved study sites. Your browser handles the external page normally.</p><a href={currentUrl} target="_blank" rel="noopener noreferrer">Open site in new tab</a></div>:currentUrl?<iframe
+  </div>:currentUrl&&!canEmbedGuestUrl(currentUrl)?<div className="guest-browser-offline" role="status"><strong>Open this site in your browser</strong><p>HTTP pages cannot be displayed inside this secure app. Open the address in your browser.</p><a href={currentUrl} target="_blank" rel="noopener noreferrer">Open site in new tab</a></div>:currentUrl?<iframe
    key={currentUrl+'|'+reloadKey+'|'+(shieldsUp?'1':'0')}
    className="guest-browser-frame"
    title={'Guest Browser: '+hostLabel}
@@ -147,7 +147,7 @@ export default function GuestBrowserWindow(){
    <div className="guest-browser-hero">
     <div className="guest-browser-emblem" aria-hidden="true"><ShieldCheck size={34}/></div>
     <h2>Guest Browser · {shieldsUp?'Shields UP':'Shields OFF'}</h2>
-    <p>No browsing history saved by Study Desktop. Address filters strip known tracking parameters. Embedded study sites run in a restricted frame; browser policies and site requests still apply.</p>
+    <p>No browsing history saved by Study Desktop. Address filters strip known tracking parameters. HTTPS sites run in a restricted frame. Sites that prohibit embedding can be opened in a new tab.</p>
     <form className="guest-browser-home-search" onSubmit={submitAddress}>
      <Search size={16} aria-hidden="true"/>
      <input

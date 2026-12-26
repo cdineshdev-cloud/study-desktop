@@ -1,9 +1,11 @@
+import {Download} from 'lucide-react'
 import {useEffect,useRef,useState} from 'react'
-import {setPodCommandSender,setPodPlaybackState,type PodPlaybackCommand,type PodPlaybackState} from './pod-playback'
+import {sendPodCommand,setPodCommandSender,setPodPlaybackState,type PodPlaybackCommand,type PodPlaybackState} from './pod-playback'
 
 export const STUDY_POD_PARENT='https://project-8bwkj.vercel.app'
 export const POD_ORIGIN='https://dc-podcast-streaming-app-hygu.vercel.app'
 export const POD_URL=POD_ORIGIN+'/embed/study-desktop'
+export const POD_DOWNLOADS_URL=POD_ORIGIN+'/?view=downloads'
 const SECONDS=30*24*60*60
 const fields=['type','v','playing','loading','failed','hasTrack','title','canPrevious','canNext','canSeek','elapsedSeconds','durationSeconds']
 const bools=['playing','loading','failed','hasTrack','canPrevious','canNext','canSeek']
@@ -65,6 +67,7 @@ export default function PodWindow({active}:{active:boolean}){
  },[supported,online,attempt])
  const available=supported&&online
  return <div className="pod-system-window" data-connected={available&&connection==='connected'}>
+  <div className="pod-download-bar"><a href={POD_DOWNLOADS_URL} target="_blank" rel="noopener noreferrer" onClick={()=>sendPodCommand({action:'pause'})}><Download size={16} aria-hidden="true"/> Offline downloads <span className="pod-download-detail">(opens Pod)</span></a></div>
   {!available||connection!=='connected'?<div className="pod-system-message" role="status">
    {!supported?'Pod in Study Desktop is available on the primary Study Desktop site only.':!online?'Pod requires an internet connection.':connection==='failed'?'Pod could not connect.':'Connecting to Pod…'}
    {connection==='failed'&&available&&<button type="button" onClick={()=>{setConnection('connecting');retry(x=>x+1)}}>Retry</button>}

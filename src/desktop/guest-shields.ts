@@ -7,10 +7,9 @@
  *   no-referrer + Permissions-Policy restrict embedded capabilities.
  *   This is not a network-level tracker or cookie blocker. */
 
-// Only these HTTPS study origins are granted the app's frame CSP.
-// Other sites can be opened explicitly in the user's regular browser.
-export const GUEST_EMBED_ORIGINS=Object.freeze(['https://en.wikipedia.org','https://en.wiktionary.org','https://en.wikibooks.org','https://developer.mozilla.org','https://www.openstreetmap.org','https://archive.org'])
-export function canEmbedGuestUrl(raw:string){try{return GUEST_EMBED_ORIGINS.includes(new URL(raw).origin)}catch{return false}}
+// HTTPS sites may be framed only inside the opaque, restricted guest sandbox.
+ // HTTP destinations stay external because the HTTPS app cannot embed mixed content.
+export function canEmbedGuestUrl(raw:string){try{const url=new URL(raw);return url.protocol==='https:'&&!url.username&&!url.password}catch{return false}}
 
 export const TRACKING_PARAMS=new Set([
  'utm_source','utm_medium','utm_campaign','utm_term','utm_content','utm_id','utm_cid','utm_reader','utm_name','utm_social','utm_social-type',
