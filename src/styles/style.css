@@ -1112,11 +1112,23 @@ dialog.bigimage img{display:block;max-width:100%;max-height:calc(78dvh - var(--s
 .term-required{border:1px solid var(--blue);background:color-mix(in srgb,var(--active) 50%,var(--base));border-radius:9px;padding:9px}
 .term-required small{display:block;margin-top:5px;color:var(--sub);font-size:.76rem}
 .term-required textarea{background:var(--base)}
+.term-assist{display:grid;gap:4px;min-width:0}
 .term-lookup{display:flex;flex-wrap:wrap;gap:5px}.term-lookup button{display:flex;gap:4px;align-items:center;min-height:38px;font-size:.8rem}
 .term-lookup svg{width:15px;height:15px}
+.term-lookup-disclosure,.term-lookup-status{font-size:.76rem;line-height:1.35;overflow-wrap:anywhere}
 .term-copy-status{white-space:pre-wrap;user-select:text}
-.term-lookup-result{border:1px solid var(--line);padding:8px;border-radius:8px;overflow-wrap:anywhere}
-.term-lookup-result p{margin:3px 0;font-size:.85rem}
+.term-lookup-result{display:grid;gap:4px;border:1px solid var(--line);padding:6px;border-radius:8px;min-width:0;overflow-wrap:anywhere}
+.term-lookup-heading{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:.86rem;min-width:0}
+.term-lookup-heading button{display:grid;place-items:center;min-width:32px;min-height:32px;padding:4px;flex:none}
+.term-lookup-content{max-height:min(10rem,30dvh);overflow:auto;min-width:0;font-size:.85rem;line-height:1.45;user-select:text;-webkit-user-select:text;-webkit-touch-callout:default}
+.term-lookup-content:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+.term-lookup-result p{margin:4px 0;font-size:inherit}
+.term-lookup-actions{display:flex;flex-wrap:wrap;gap:4px}
+.term-lookup-actions button{flex:1 1 95px;min-width:0;min-height:38px;padding:6px;font-size:.8rem;white-space:normal}
+@media(max-width:650px),(pointer:coarse){
+ .term-lookup-heading button{min-width:44px;min-height:44px}
+ .term-lookup-actions button{min-height:44px;min-width:44px}
+}
 .term-extra h3{font-size:.9rem;margin:0 0 6px}
 .term-extra-chips{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px}
 .term-extra-chips button{border-radius:99px;padding:5px 8px;font-size:.76rem;min-height:32px}
@@ -3833,6 +3845,63 @@ dialog.app-group-popover{width:min(430px,calc(100vw - 24px - var(--safe-left) - 
 }
 @media(max-width:350px){.notes-more-format>span{display:none}.notes-primary-format>select{max-width:104px}.notes-font-size select{min-width:88px}}
 
+/* Shared editor color controls: palettes expand in normal toolbar flow, never
+   behind a clipped horizontal rail or over the editable text. Keep the color
+   chip separate from themed button backgrounds so it remains accurate. */
+.rich-editor .editor-tools .editor-color-palette{
+ display:flex;align-items:center;flex-wrap:wrap;gap:3px;min-width:0;max-width:100%;flex:0 1 auto
+}
+.rich-editor .editor-tools .editor-color-palette:has(.editor-color-swatches),
+.rich-editor .notes-format-group-actions .editor-color-palette{flex:1 1 100%}
+.rich-editor .editor-tools .editor-color-palette>label{min-width:0;max-width:100%;margin:0}
+.rich-editor .editor-tools .editor-color-palette-toggle{flex:none;min-width:34px;min-height:34px}
+.rich-editor .editor-tools .editor-color-swatches{
+ display:flex;flex:1 1 100%;align-items:center;flex-wrap:wrap;gap:3px;min-width:0;max-width:100%;
+}
+.rich-editor .editor-tools .editor-color-palette .editor-color-swatch{
+ display:grid;place-items:center;flex:0 0 auto;min-width:34px;width:34px;min-height:34px;height:34px;
+ padding:5px;box-sizing:border-box;border-radius:8px
+}
+.rich-editor .editor-tools .editor-color-swatch>span{
+ display:block;width:100%;height:100%;min-width:18px;min-height:18px;
+ border-radius:5px;border:1px solid var(--ui-field-border,var(--line));box-sizing:border-box;pointer-events:none
+}
+.rich-editor .editor-tools .editor-color-swatch[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--blue)}
+.rich-editor .editor-tools :is(.editor-color-palette-toggle,.editor-color-swatch):focus-visible{
+ outline:2px solid var(--blue);outline-offset:-2px
+}
+/* Keep new common actions in the existing horizontally scrollable action row;
+   only the fixed style/size/More group can wrap when a small pane needs it.
+   A keyboard opening should not introduce another fixed overlay. */
+.notes-primary-format{flex-wrap:wrap}
+@media(max-width:650px),(pointer:coarse){
+ .rich-editor .editor-tools .editor-color-palette-toggle,
+ .rich-editor .editor-tools .editor-color-palette>button{min-width:44px;min-height:44px}
+ .rich-editor .editor-tools .editor-color-palette .editor-color-swatch{
+  width:44px;height:44px;min-width:44px;min-height:44px;padding:7px
+ }
+ .rich-editor .editor-tools .editor-color-palette input[type=color]{
+  width:44px;height:44px;min-width:44px;min-height:44px
+ }
+ .rich-editor .editor-tools button,.notes-primary-format>button,.notes-format-actions>button{
+  min-width:44px;min-height:44px
+ }
+ /* Use an actual 16 CSS px floor, not a root-font multiplier that can become
+    smaller under a compact theme. The note title retains its larger type. */
+ .rich-editor .editor-tools select,
+ .term-editor-dialog :is(input:not([type=checkbox]):not([type=radio]),select,textarea),
+ .collection-form :is(input:not([type=checkbox]):not([type=radio]),select,textarea),
+ .sticky-collection-form :is(input:not([type=checkbox]):not([type=radio]),select,textarea),
+ .notes-collection .notes-topic-field>input,.flowchart-source{
+  font-size:max(16px,1rem)
+ }
+ .rich-editor .editor-surface>:is(.tiptap,.ProseMirror),
+ .notes-collection .notes-editor-fields>.rich-editor>.editor-surface>.editor{
+  font-size:max(16px,1rem)
+ }
+}
+
+
 
 /* Waiting worker activation requires actual browser/app-window closure.
    Present a small actionable review, not a misleading Yes-to-reload prompt. */
@@ -4096,4 +4165,10 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
 @media(min-width:651px) and (max-width:710px) and (min-height:481px),(min-width:651px) and (max-width:710px) and (pointer:fine){
  .desktop-system-shortcuts{grid-template-columns:repeat(6,minmax(min-content,1fr))}
  #desktop .desktop-system-shortcuts>.desktop-favourites-shortcut{min-width:76px}
+}
+
+/* Short touch viewports must scroll the wrapped Sticky toolbar with its fields;
+   otherwise sticky positioning can cover the following attachment control. */
+@media (max-height:480px) and (pointer:coarse){
+ .sticky-collection-fields .editor-tools.basic-editor-tools{position:static;z-index:auto}
 }

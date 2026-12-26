@@ -8,6 +8,7 @@ import {clipboard,copyText} from './clipboard'
 import {initialOverlayStyle,placeFixedOverlay} from './safe-area'
 import {toast} from '../storage/store'
 import {readableTextTarget,hasReadableSelection,readableSelectionAtPoint,readWordAtPoint} from '../shared/readable-text'
+import {createTouchSelectionTracker,nativeEditableTarget} from './native-touch-selection'
 
 type Action={label:string;icon?:React.ReactNode;run:()=>unknown}
 type Request={x:number;y:number;label:string;actions:Action[];anchor:HTMLElement;portal:HTMLElement;restore?:()=>boolean;touch?:boolean}
@@ -175,17 +176,19 @@ export default function AppContextFallback(){
   // may be "mouse" even though no mouse press occurred. Opening a menu
   // then steals focus and retargets the pending activation click.
   const activationControl='button,a[href],[role=button],input[type=button],input[type=submit],input[type=reset]'
+  const nativeTouch=createTouchSelectionTracker()
   let touchActivation:{id:number;control:Element;start:number;end?:number}|undefined
   let readHold:{id:number;target:HTMLElement;x:number;y:number;start:number;epoch:number}|undefined,readTimer=0,epoch=0
   const clearReadHold=()=>{epoch++;readHold=undefined;if(readTimer){window.clearTimeout(readTimer);readTimer=0}}
   const trackPointer=(e:PointerEvent)=>{
    if(!e.isTrusted)return
    invalidateFocusRestore()
+   nativeTouch.pointerDown(e)
    const control=e.pointerType==='touch'&&e.isPrimary!==false&&e.button===0&&e.target instanceof Element?e.target.closest(activationControl):null
    touchActivation=control?{id:e.pointerId,control,start:performance.now()}:undefined
   }
-  const trackEnd=(e:PointerEvent)=>{if(touchActivation?.id===e.pointerId)touchActivation.end=performance.now()}
-  const trackKeyboard=(e:KeyboardEvent)=>{if(e.isTrusted)invalidateFocusRestore();touchActivation=undefined}
+  const trackEnd=(e:PointerEvent)=>{nativeTouch.pointerEnd(e);if(touchActivation?.id===e.pointerId)touchActivation.end=performance.now()}
+  const trackKeyboard=(e:KeyboardEvent)=>{if(e.isTrusted)invalidateFocusRestore();touchActivation=undefined;nativeTouch.keyboard(e)}
   const accidentalTouchContext=(e:MouseEvent,target:Element)=>{
    const touch=touchActivation,now=performance.now()
    // A stationary App Group long-press opens its own modal on pointerup.
@@ -200,7 +203,7 @@ export default function AppContextFallback(){
   const context=(e:MouseEvent)=>{
    if(e.defaultPrevented||!(e.target instanceof HTMLElement||e.target instanceof SVGElement)||!ownSurface(e.target))return
    const target=e.target instanceof HTMLElement?e.target:e.target.closest<HTMLElement>('button,[role=button]')??e.target.parentElement;if(!target)return
-   if(readableTextTarget(target)){clearHold();clearReadHold();if(current.current)close(false);return}
+   if(readableTextTarget(target)||nativeTouch.nativeContext(e,target)){clearHold();clearReadHold();if(current.current)close(false);return}
    e.preventDefault();clearHold();if(accidentalTouchContext(e,target)||performance.now()<trailing.current||handledMenu())return
    route(target,e.clientX,e.clientY,(e as PointerEvent).pointerType==='touch')
   }
@@ -213,7 +216,7 @@ export default function AppContextFallback(){
    if(e.pointerType!=='touch'||e.button!==0||e.isPrimary===false||!(e.target instanceof HTMLElement)||!ownSurface(e.target)||handledMenu()||readableTextTarget(e.target))return
    // Existing app-specific long-press handlers own their surfaces. Editable
    // areas keep browser touch selection/caret gestures (no synthetic timer).
-   if(e.target.closest(editableSelector+',a,button,[role=button],#files,.finder-item,.finder-grid,.finder-list,.dock-window,.notes-card,.term-card,.collection-concept-card,.collection-flow-card,.sticky-collection-paper,.selection-terms-action'))return
+   if(nativeEditableTarget(e.target)||e.target.closest(editableSelector+',a,button,[role=button],#files,.finder-item,.finder-grid,.finder-list,.dock-window,.notes-card,.term-card,.collection-concept-card,.collection-flow-card,.sticky-collection-paper,.selection-terms-action'))return
    const target=e.target,x=e.clientX,y=e.clientY,id=e.pointerId
    hold.current={id,x,y,timer:window.setTimeout(()=>{if(hold.current?.id!==id||!target.isConnected||handledMenu())return;hold.current=null;trailing.current=performance.now()+1000;route(target,x,y,true)},550)}
   }

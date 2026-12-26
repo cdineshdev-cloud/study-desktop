@@ -15,6 +15,7 @@ import Highlight from '@tiptap/extension-highlight'
 import {TextStyleKit} from '@tiptap/extension-text-style'
 import {TaskList,TaskItem} from '@tiptap/extension-list'
 import {CompactToolbar,compactMarks,selectedEditorColors} from '../../shared/editor/compact-toolbar'
+import {captureFormatSelection,restoreFormatSelection,editorColorMarks,type FormatSelection} from '../../shared/editor/format-selection'
 import {type Entry,type Asset,db,clean,get,kids,chain,norm,title,trashed,unsaved,toast,fresh,transfer,patch,markDraftPending,markDraftSaved,stickyLinkedNoteId,linkedNote,linkedStickyRows} from '../../storage/store'
 import {STICKY_LABEL,isSticky} from './sticky'
 import {OptionalStickyNoteLink} from './sticky-linked-picker'
@@ -67,25 +68,40 @@ function StickyPaperPreview({html}:{html:string}){
 }
 export function StickyFormat({initial,onChange,disabled,onReadHtml,compact=false}:{initial:string;onChange:(html:string)=>void;disabled:boolean;compact?:boolean;onReadHtml?:(read:(()=>string)|undefined)=>void}){
  const host=useRef<HTMLDivElement>(null),editor=useRef<Editor|null>(null),change=useRef(onChange);change.current=onChange
+ const formatSelection=useRef<FormatSelection|undefined>(undefined),lastEditorSelection=useRef<FormatSelection|undefined>(undefined),formattingGesture=useRef<object|null>(null)
+ const trackFocusedSelection=(ed:Editor)=>{if(ed.view.hasFocus()){const current={doc:ed.state.doc,selection:ed.state.selection};if(!formattingGesture.current){lastEditorSelection.current=current;formatSelection.current=current}}}
+ const [colorMarks,setColorMarks]=useState({clearTextColor:false,clearHighlight:false})
  const [ready,setReady]=useState(false),[marks,setMarks]=useState<string[]>([]),[heading,setHeading]=useState('p'),[textColor,setTextColor]=useState('#222222'),[highlightColor,setHighlightColor]=useState('#fff090')
  useEffect(()=>{
-  const syncColors=(ed:Editor)=>{const colors=selectedEditorColors(ed);setTextColor(colors.textColor);setHighlightColor(colors.highlightColor)}
+  const syncColors=(ed:Editor)=>{const colors=selectedEditorColors(ed);setTextColor(colors.textColor);setHighlightColor(colors.highlightColor);const found=editorColorMarks(ed);setColorMarks(previous=>previous.clearTextColor===found.clearTextColor&&previous.clearHighlight===found.clearHighlight?previous:found)}
   const sync=(ed:Editor)=>{syncColors(ed);setMarks(compactMarks.filter(m=>ed.isActive(m)));const level=ed.getAttributes('heading').level;setHeading(ed.isActive('heading')&&level>=1&&level<=6?String(level):'p')}
   const ed=new Editor({element:host.current!,extensions:[StarterKit.configure({trailingNode:false,codeBlock:false,code:false,horizontalRule:false,link:false}),TextStyleKit,Highlight.configure({multicolor:true}),TaskList,TaskItem.configure({nested:true})],content:clean(initial||'<p></p>'),parseOptions:{preserveWhitespace:'full'},
    editorProps:{attributes:{class:'sticky-collection-editor',role:'textbox','aria-label':'Sticky text','aria-multiline':'true'},handleDOMEvents:{copy(view,event){
     if(event.isTrusted&&event.target instanceof Element&&!event.target.closest('input,textarea,select,[contenteditable=false]')&&!view.state.selection.empty){const sel=view.state.selection,text=view.state.doc.textBetween(sel.from,sel.to,'\n');recordNativeClipboardText(event,text)}return false
    }},handlePaste(view,event){event.preventDefault();const text=event.clipboardData?.getData('text/plain')||'';if(text)view.dispatch(view.state.tr.insertText(text.replace(/\r\n?/g,'\n')));return true},handleDrop(){return true}},
-   onUpdate:({editor:ed})=>{change.current(ed.getHTML());sync(ed)},onSelectionUpdate:({editor:ed})=>sync(ed),onTransaction:({editor:ed,transaction})=>{if(transaction.storedMarksSet&&!transaction.docChanged&&!transaction.selectionSet)syncColors(ed)}})
-  editor.current=ed;const unregister=registerManualPasteTarget({element:ed.view.dom,accepts:['text'],label:()=>ed.view.dom.closest('.window,dialog')?.getAttribute('aria-label')||'Sticky editor',available:()=>!ed.isDestroyed&&ed.isEditable,insert:async(clip,guard)=>{
+   onUpdate:({editor:ed})=>{trackFocusedSelection(ed);change.current(ed.getHTML());sync(ed)},onSelectionUpdate:({editor:ed})=>{trackFocusedSelection(ed);sync(ed)},onTransaction:({editor:ed,transaction})=>{if(transaction.storedMarksSet&&!transaction.docChanged&&!transaction.selectionSet)sync(ed)}})
+  editor.current=ed
+  const ownToolbar=(node:EventTarget|null)=>node instanceof Element&&!!node.closest('.sticky-collection-toolbar')&&node.closest('.sticky-collection-format')===host.current?.closest('.sticky-collection-format')
+  const abandonFormat=(event:PointerEvent|KeyboardEvent)=>{if(!ownToolbar(event.target)){formattingGesture.current=null;formatSelection.current=undefined;if(!(event.target instanceof Node&&ed.view.dom.contains(event.target)))lastEditorSelection.current=undefined}}
+  const abandonFocus=(event:FocusEvent)=>{const target=event.target;if(target instanceof HTMLElement&&target!==document.body&&target!==document.documentElement&&!ownToolbar(target)&&!ed.view.dom.contains(target)){formattingGesture.current=null;formatSelection.current=undefined;lastEditorSelection.current=undefined}}
+  const endFormattingGesture=()=>{const token=formattingGesture.current;if(token)setTimeout(()=>{if(formattingGesture.current===token)formattingGesture.current=null},0)}
+  document.addEventListener('pointerup',endFormattingGesture,true);document.addEventListener('pointercancel',endFormattingGesture,true)
+  document.addEventListener('pointerdown',abandonFormat,true);document.addEventListener('keydown',abandonFormat,true);document.addEventListener('focusin',abandonFocus,true)
+  const unregister=registerManualPasteTarget({element:ed.view.dom,accepts:['text'],label:()=>ed.view.dom.closest('.window,dialog')?.getAttribute('aria-label')||'Sticky editor',available:()=>!ed.isDestroyed&&ed.isEditable,insert:async(clip,guard)=>{
    if(clip.kind!=='text')return false;guard()
    const lines=clip.text.split(/\r\n?|\n/),content=lines.length===1?{type:'text',text:clip.text}:lines.map(text=>({type:'paragraph',content:text?[{type:'text',text}]:[]}))
    return ed.commands.insertContentAt(ed.state.selection.to,content)
-  }});sync(ed);onReadHtml?.(()=>ed.getHTML());setReady(true);return()=>{unregister();onReadHtml?.(undefined);editor.current=null;ed.destroy()}
+  }});sync(ed);onReadHtml?.(()=>ed.getHTML());setReady(true);return()=>{formattingGesture.current=null;document.removeEventListener('pointerup',endFormattingGesture,true);document.removeEventListener('pointercancel',endFormattingGesture,true);document.removeEventListener('pointerdown',abandonFormat,true);document.removeEventListener('keydown',abandonFormat,true);document.removeEventListener('focusin',abandonFocus,true);formatSelection.current=undefined;lastEditorSelection.current=undefined;unregister();onReadHtml?.(undefined);editor.current=null;ed.destroy()}
  },[])
  useEffect(()=>{editor.current?.setEditable(!disabled,false);notifyClipboardTarget()},[disabled])
- const run=(f:(e:Editor)=>unknown)=>{if(editor.current&&!disabled)f(editor.current)}
- return <div className="sticky-collection-format"><span className="sticky-collection-label">Sticky text</span>{!compact&&<div role="toolbar" aria-label="Sticky formatting" className="sticky-collection-toolbar basic-editor-tools">
- <CompactToolbar active={marks} heading={heading} textColor={textColor} highlightColor={highlightColor} disabled={!ready||disabled} run={run}/></div>}<div ref={host}/></div>
+ const rememberFormatting=()=>{const ed=editor.current;if(ed&&!ed.isDestroyed&&ed.isEditable&&!disabled)formatSelection.current=captureFormatSelection(ed,formatSelection.current??lastEditorSelection.current)}
+ const toolbarTarget=(target:EventTarget|null)=>target instanceof Element&&!!target.closest('.sticky-collection-toolbar')
+ const startFormatting=(event:React.PointerEvent<HTMLDivElement>)=>{if(!toolbarTarget(event.target)||event.button!==0||event.isPrimary===false)return;rememberFormatting();formattingGesture.current={};if(event.target instanceof Element&&event.target.closest('button')&&formatSelection.current)event.preventDefault()}
+ const focusFormatting=(event:React.FocusEvent<HTMLDivElement>)=>{if(toolbarTarget(event.target)&&!formatSelection.current)rememberFormatting()}
+ const blurFormatting=(event:React.FocusEvent<HTMLDivElement>)=>{if(toolbarTarget(event.relatedTarget)&&!formatSelection.current)rememberFormatting()}
+ const run=(f:(e:Editor)=>unknown)=>{const ed=editor.current;if(!ed||ed.isDestroyed||disabled||!ed.isEditable)return;const held=formatSelection.current??captureFormatSelection(ed,lastEditorSelection.current);if(!restoreFormatSelection(ed,held)){formatSelection.current=undefined;toast('Text selection changed. Select the text again.');return}f(ed);formatSelection.current={doc:ed.state.doc,selection:ed.state.selection};lastEditorSelection.current=formatSelection.current}
+ return <div className="sticky-collection-format" onPointerDownCapture={startFormatting} onFocusCapture={focusFormatting} onBlurCapture={blurFormatting}><span className="sticky-collection-label">Sticky text</span>{!compact&&<div role="toolbar" aria-label="Sticky formatting" className="sticky-collection-toolbar basic-editor-tools">
+ <CompactToolbar active={marks} heading={heading} textColor={textColor} highlightColor={highlightColor} {...colorMarks} disabled={!ready||disabled} run={run}/></div>}<div ref={host}/></div>
 }
 function liveChild(id:string,owner:string){const x=get(id);return x&&x.parentId===owner&&isSticky(x)&&!trashed(id)?x:undefined}
 const matchStickySearch=(x:Entry,q:string)=>norm(x.name+' '+textOf(x.html||'')+' '+(linkedNote(x)?.name??'')).includes(q)

@@ -16,7 +16,7 @@ await new Promise((ok,bad)=>server.listen(0,'127.0.0.1',ok).once('error',bad))
 const url='http://127.0.0.1:'+server.address().port+'/'
 const btn=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const row=(id,parentId,type,name,extra={})=>({id,parentId,type,name,updated:1700000000000,order:1700000000000,...extra})
-const fixture={version:2,entries:[row('notes','','notes','QA Notes'),row('note','notes','note','Toolbar fixture',{html:'<p>தமிழ் Heading</p><p>Table placeholder</p><p>InlineExample</p><p>const sample = 7;</p><p>Reference link</p>'})],prefs:{id:'prefs',theme:'Light',wall:'Lake',custom:'',size:74,gap:12,opacity:94,reduce:true,view:'grid',sort:'Manual',migrated:true},progress:[],positions:[],history:[],assets:[]}
+const fixture={version:2,entries:[row('notes','','notes','QA Notes'),row('note','notes','note','Toolbar fixture',{html:'<p>தமிழ் Heading</p><p>Table placeholder</p><p>InlineExample</p><p>const sample = 7;</p><p>Reference link</p><figure data-media="audio" data-src="https://example.invalid/legacy.mp3"></figure><figure data-media="video" data-src="https://example.invalid/legacy.mp4"></figure>'})],prefs:{id:'prefs',theme:'Light',wall:'Lake',custom:'',size:74,gap:12,opacity:94,reduce:true,view:'grid',sort:'Manual',migrated:true},progress:[],positions:[],history:[],assets:[]}
 const snap=async(page,name)=>{if(screens){await mkdir(screens,{recursive:true});await page.screenshot({path:join(screens,name+'.png')})}}
 let browser
 try{
@@ -41,6 +41,11 @@ try{
   assert.equal(await win.locator('.notes-advanced-tools').count(),0)
   const geo=await toolbar.evaluate(el=>{const r=el.getBoundingClientRect();return {toolbar:{left:r.left,right:r.right,width:r.width},controls:[...el.querySelectorAll('.notes-primary-format select,.notes-primary-format button')].map(c=>{const r=c.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {name:c.getAttribute('aria-label'),left:r.left,right:r.right,height:r.height,hit:c.contains(hit)}})}})
   assert.ok(geo.controls.every(c=>c.left>=geo.toolbar.left-1&&c.right<=geo.toolbar.right+1&&c.hit&&(!touch||c.height>=43.9)),JSON.stringify(geo))
+  const primaryActions=['Bold','Italic','Underline','Strikethrough','Bullets','Numbered list','Checklist','Undo','Redo','Quote','Copy selected text','Paste text','Insert image','Link diagram (flowchart)']
+  for(const label of primaryActions)assert.ok(await btn(toolbar,label).isVisible(),'Missing primary action: '+label)
+  const legacyRefs=()=>body.evaluate(el=>el.editor.getJSON().content.filter(n=>n.type==='media').map(n=>[n.attrs.media,n.attrs.src]))
+  const expectedRefs=[['audio','https://example.invalid/legacy.mp3'],['video','https://example.invalid/legacy.mp4']]
+  assert.deepEqual(await legacyRefs(),expectedRefs)
   const sizeTextFits=()=>size.evaluate(el=>{const style=getComputedStyle(el),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');ctx.font=style.font;return el.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)>=ctx.measureText(el.selectedOptions[0].textContent).width})
   assert.ok(await sizeTextFits(),'Font size text must be legible without ellipsis')
   await snap(page,'notes-format-'+width);await verifyUiContrast(toolbar,'select,button','Notes primary '+theme)
@@ -59,6 +64,11 @@ try{
   const advanced=win.locator('.notes-advanced-tools');await advanced.waitFor()
   assert.deepEqual(await advanced.getByRole('group').evaluateAll(g=>g.map(x=>x.getAttribute('aria-label'))),['Text','Paragraph','Table','Code','Links & media','Editing'])
   assert.equal(await advanced.getByRole('button',{name:'Add table row',exact:true}).count(),0)
+  for(const label of primaryActions)assert.equal(await btn(advanced,label).count(),0,'Duplicated primary action in advanced: '+label)
+  for(const kind of ['audio','video','youtube'])assert.equal(await btn(advanced,'Insert '+kind+' URL').count(),0,'New media URL action must not be offered')
+  await pickLine('தமிழ் Heading');await btn(advanced,'Text color palette').click();await btn(advanced,'Set text color #1565c0').click()
+  await body.locator('h2 span[style*="color:"]').waitFor();await btn(advanced,'Clear text color').click()
+  assert.equal(await body.locator('h2 span[style*="font-size: 24px"]').count(),1,'Removing color also removed chosen size')
   await snap(page,'notes-advanced-'+width);await verifyUiContrast(advanced,'button,legend','Notes advanced '+theme)
   await pickLine('Table placeholder');await body.press('End');await body.press('Enter')
   const tables=body.locator('table'),tableTools=advanced.getByRole('group',{name:'Table',exact:true})
@@ -75,15 +85,18 @@ try{
   await pickLine('InlineExample');await btn(code,'Inline code').click();await body.locator('p code').filter({hasText:'InlineExample'}).waitFor()
   await pickLine('const sample = 7;');await btn(code,'Code block').click();await body.locator('pre code').filter({hasText:'const sample = 7;'}).waitFor()
   const linkGroup=advanced.getByRole('group',{name:'Links & media',exact:true})
-  for(const kind of ['audio','video','youtube']){
-   await btn(linkGroup,'Insert '+kind+' URL').click()
-   const dialog=page.getByRole('dialog',{name:'Insert '+kind+' URL',exact:true});await dialog.waitFor()
-   assert.ok(await dialog.locator('input[type=url]').isVisible())
-   await btn(dialog,'Close dialog').click();await dialog.waitFor({state:'hidden'})
-  }
   await pickLine('Reference link');await btn(linkGroup,'Insert link').click()
-  const linkDialog=page.getByRole('dialog',{name:'Insert hyperlink',exact:true});await linkDialog.waitFor();await linkDialog.locator('input[type=url]').fill('https://example.invalid/reference');await btn(linkDialog,'Insert').click();await linkDialog.waitFor({state:'hidden'})
-  await body.locator('a[href="https://example.invalid/reference"]').waitFor()
+  const linkDialog=page.getByRole('dialog',{name:'Insert hyperlink',exact:true});await linkDialog.waitFor();await linkDialog.locator('input[inputmode=url]').fill('example.invalid/reference');await btn(linkDialog,'Insert').click();await linkDialog.waitFor({state:'hidden'})
+  const reference=body.locator('a[href="https://example.invalid/reference"]');await reference.waitFor();assert.equal(await reference.textContent(),'Reference link')
+  await pickLine('Reference link');await btn(linkGroup,'Insert link').click()
+  const editLink=page.getByRole('dialog',{name:'Edit hyperlink',exact:true});await editLink.waitFor()
+  assert.equal(await editLink.locator('input[inputmode=url]').inputValue(),'https://example.invalid/reference')
+  await editLink.locator('input[inputmode=url]').fill('https://example.invalid/edited');await btn(editLink,'Save link').click();await editLink.waitFor({state:'hidden'})
+  const edited=body.locator('a[href="https://example.invalid/edited"]');await edited.waitFor();assert.equal(await edited.textContent(),'Reference link');assert.equal(await reference.count(),0)
+  await pickLine('Reference link');await btn(linkGroup,'Remove link').click();await edited.waitFor({state:'detached'})
+  assert.equal(await body.locator('p').filter({hasText:'Reference link'}).innerText(),'Reference link')
+  await pickLine('Reference link');await btn(linkGroup,'Insert link').click();await linkDialog.waitFor();await linkDialog.locator('input[inputmode=url]').fill('https://example.invalid/reference');await btn(linkDialog,'Insert').click();await linkDialog.waitFor({state:'hidden'});await reference.waitFor()
+  assert.deepEqual(await legacyRefs(),expectedRefs,'Existing media references must survive unrelated edits')
   await btn(win,'Save note').click();await win.locator('.notes-reader-body .rich').waitFor()
   const saved=win.locator('.notes-reader-body .rich')
   assert.equal(await saved.locator('table tr').count(),3)
@@ -91,10 +104,11 @@ try{
   assert.equal(await saved.locator('pre code').count(),1);assert.equal(await saved.locator('p code').count(),1)
   assert.equal(await saved.locator('a[href="https://example.invalid/reference"]').count(),1)
   const html=await saved.innerHTML();assert.match(html,/தமிழ்/)
+  for(const [kind,src] of expectedRefs)assert.equal(await saved.locator('figure[data-media="'+kind+'"][data-src="'+src+'"]').count(),1,'Legacy URL lost from saved reader')
   await btn(win,'Edit note').click();await body.waitFor()
   assert.equal(await body.locator('table tr').count(),3);assert.ok(await body.locator('h2 span[style*="font-size: 24px"]').isVisible());assert.equal(await body.locator('pre code').count(),1)
-  await btn(win,'Cancel note editing').click()
-  console.log('NOTES_FORMATTING_GROUPS '+JSON.stringify({width,height,touch,theme,geo,groups:true,tableCrud:true,code:true,urlDialogs:true,saveReopen:true,tamil:true}))
+  assert.deepEqual(await legacyRefs(),expectedRefs,'Existing media references lost on reopening');await btn(win,'Cancel note editing').click()
+  console.log('NOTES_FORMATTING_GROUPS '+JSON.stringify({width,height,touch,theme,geo,groups:true,tableCrud:true,code:true,noNewMediaUrls:true,legacyMediaRefsPreserved:true,smartLinkEditUnlink:true,saveReopen:true,tamil:true}))
   await context.close()
  }
  console.log('NOTES_FORMATTING_GROUPS PASS')

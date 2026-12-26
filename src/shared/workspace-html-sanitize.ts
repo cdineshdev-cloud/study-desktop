@@ -38,6 +38,33 @@ function safeStyle(el:HTMLElement,classes:readonly string[]){
  for(const key of SAFE_STYLE){if((key==='width'||key==='height')&&el.localName!=='img'&&el.localName!=='td'&&el.localName!=='th')continue;const value=safeValue(key,el.style.getPropertyValue(key).trim());if(value)out.push(key+':'+value)}
  return out.join(';')
 }
+// Contrast is a reader-only presentation hint, never persisted markup. Only
+// a known opaque, bright background is eligible; preserve explicit ink on
+// the mark or an authored ancestor (including named colors).
+let markColorContext:CanvasRenderingContext2D|null|undefined
+function readerMarkClass(el:HTMLElement){
+ for(let ancestor:HTMLElement|null=el;ancestor;ancestor=ancestor.parentElement){
+  if(Array.from(ancestor.classList).some(c=>WRAPPERS.has(c)))continue
+  const ink=safeValue('color',ancestor.style.color.trim()).toLowerCase()
+  if(ink&&!['inherit','unset','currentcolor'].includes(ink))return ''
+ }
+ const paint=el.style.backgroundColor.trim().toLowerCase()
+ if(!paint)return 'read-default-mark'
+ if(/^(?:inherit|unset|initial|revert|revert-layer|currentcolor|transparent)$/.test(paint))return ''
+ markColorContext??=el.ownerDocument.createElement('canvas').getContext('2d')
+ if(!markColorContext)return ''
+ // Canvas canonicalizes named/hex/rgb/hsl colors. Unknown colors retain a
+ // sentinel which cannot qualify as a bright background. No layout reads.
+ markColorContext.fillStyle='#000001';markColorContext.fillStyle=paint
+ const normalized=String(markColorContext.fillStyle)
+ const hex=/^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(normalized)
+ const rgb=hex?.slice(1).map(v=>parseInt(v,16))
+ if(!rgb)return '' // transparent or unsupported color, no contrast override
+ if(rgb[0]===255&&rgb[1]===240&&rgb[2]===144)return 'read-default-mark'
+ const luminance=rgb.map(v=>v/255).map(v=>v<=.04045?v/12.92:Math.pow((v+.055)/1.055,2.4)).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0)
+ // Dark ink #1d1d1f meets 4.5:1 on backgrounds of this luminance.
+ return luminance>=.30?'read-bright-mark':''
+}
 function rasterHeader(mime:string,base64:string){
  try{const b=Uint8Array.from(atob(base64.slice(0,80)),x=>x.charCodeAt(0)),ascii=(start:number,end:number)=>String.fromCharCode(...b.subarray(start,end))
   if(mime==='image/png')return b.length>=8&&[137,80,78,71,13,10,26,10].every((n,i)=>b[i]===n)
@@ -119,7 +146,7 @@ export class StudyHtmlSerializer{
   const children=()=>Array.from(el.childNodes,child=>this.node(child,depth+1,childLiteral)).join('')
   if(!TAGS.has(tag))return children()
   if(tag==='input')return el.getAttribute('type')==='checkbox'?'<span class="read-check" role="img" aria-label="'+((el as HTMLInputElement).checked||el.hasAttribute('checked')?'Checked':'Unchecked')+'">'+((el as HTMLInputElement).checked||el.hasAttribute('checked')?'☑':'☐')+'</span>':''
-  let attributes='';const classes=Array.from(el.classList).filter(c=>CLASSES.has(c));if(classes.length)attributes+=attr('class',classes.join(' '))
+  let attributes='';const classes=Array.from(el.classList).filter(c=>CLASSES.has(c));if(tag==='mark'){const markClass=readerMarkClass(el);if(markClass)classes.push(markClass)}if(classes.length)attributes+=attr('class',classes.join(' '))
   const css=safeStyle(el,classes);if(css)attributes+=attr('style',css)
   const dir=el.getAttribute('dir');if(dir==='ltr'||dir==='rtl'||dir==='auto')attributes+=attr('dir',dir)
   if(tag==='a'){const href=safeUrl(el.getAttribute('href')??'');return href?'<a'+attributes+attr('href',href)+' target="_blank" rel="noopener noreferrer">'+children()+'</a>':'<span'+attributes+'>'+children()+'</span>'}

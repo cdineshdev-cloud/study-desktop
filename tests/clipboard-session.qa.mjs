@@ -159,7 +159,7 @@ try{
   await module.put(sticky,flow,original)
   module.copyText('தமிழ் sticky');await openEntry(sticky);await click('Add sticky',active())
   const editor=await until(()=>active()?.querySelector('.sticky-collection-editor')?.editor,'sticky manual editor')
-  const target=await until(()=>module.currentPasteTarget(),'sticky target');assert.equal(target.accepts,undefined)
+  const target=await until(()=>module.currentPasteTarget(),'sticky target');assert.deepEqual(target.accepts,['text','image'])
   await openTray();await pasteButton('Clipboard sticky.sticky');await until(()=>editor.getText().includes('தமிழ் sticky'),'sticky text inserted');assert.equal(module.kids(sticky.id).length,0)
   const image={id:module.uid(),name:'clipboard-sticky-pixel.png',blob:new Blob([pngFixture()],{type:'image/png'})};await module.saveAsset(image);const assetsBefore=await module.db.assets.count();module.clipboard.copyImage(image.id,image.name);await openTray();await pasteButton('Clipboard sticky.sticky');await until(()=>editor.getHTML().includes(image.id),'committed image reference inserted');assert.equal(await module.db.assets.count(),assetsBefore);assert.equal(module.kids(sticky.id).length,0)
   const save=[...active().querySelectorAll('button')].find(b=>b.textContent.trim()==='Save sticky'&&!b.disabled);assert.ok(save);save.click();await until(()=>module.kids(sticky.id).length===1,'sticky explicit save');assert.match(module.kids(sticky.id)[0].html,/தமிழ் sticky/);assert.ok(module.kids(sticky.id)[0].html.includes(image.id));assert.equal(await module.db.assets.count(),assetsBefore);await until(()=>button('Add sticky',active())&&!module.unsaved(),'sticky Save and recovery cleanup completed');await closeActive()

@@ -69,7 +69,7 @@ function ConceptEditor({owner,child,initialTopic,back,saved,recovered,onEditorOp
    <div className="term-required"><label>Memory Trick <span aria-hidden="true">*</span><textarea ref={memoryInput} aria-label="Concept memory trick" required rows={3} value={d.value.trick||''} placeholder="A short memory hook" onChange={e=>d.change({trick:e.target.value})}/></label><small>This is the only answer on the flashcard.</small></div></fieldset>
    <p className="collection-extra-title">Extra details (rich text, links, images and attachments)</p>
    <div className={'collection-rich-editor'+(blocked?' collection-edit-busy':'')} inert={d.busy}>
-    <LazyOutletBoundary label="Concept Extra editor"><Suspense fallback={<p role="status">Opening editor…</p>}><Editor toolbarMode="basic" initial={initial.html||''} onChange={html=>{htmlEdited.current=true;d.change({html})}} onReadHtml={bindEditorSnapshot} storeAttachment={storeAttachment} resolveAttachment={resolveAttachment} onAttachmentBusy={d.setAttBusy} onReady={setEditorReady}/></Suspense></LazyOutletBoundary>
+    <LazyOutletBoundary label="Concept Extra editor"><Suspense fallback={<p role="status">Opening editor…</p>}><Editor toolbarMode="basic" allowImages={false} initial={initial.html||''} onChange={html=>{htmlEdited.current=true;d.change({html})}} onReadHtml={bindEditorSnapshot} storeAttachment={storeAttachment} resolveAttachment={resolveAttachment} onAttachmentBusy={d.setAttBusy} onReady={setEditorReady}/></Suspense></LazyOutletBoundary>
    </div>
    {d.error&&<p className="delete" role="alert">{d.error}</p>}
    {d.recoveryStatus&&<small className="muted" role="status">{d.recoveryStatus}</small>}

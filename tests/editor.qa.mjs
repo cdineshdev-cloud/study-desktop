@@ -114,7 +114,7 @@ try{
   await until(()=>document.querySelector('.rich')?.textContent.includes('Extra persisted'))
   assert.ok(await until(()=>[...document.querySelectorAll('.rich a')].find(a=>a.download==='qa.txt')))
  })
- await test('Image-only binary ingress rejects spoof/paste/drop before staging; URL media remains explicit',async()=>{
+ await test('Image-only binary ingress rejects spoof/paste/drop; no new URL media controls; historic media still parses',async()=>{
   const png=pngFixture(),calls=[],initial='<p>Keep தமிழ் text</p>'
   const before=await db.assets.count()
   root.render(createElement(RichEditor,{key:'image-only',initial,onChange:h=>latest=h,storeAttachment:async(file,image,quality)=>{calls.push({file,image,quality});return 'qa-stage-image'},resolveAttachment:async()=>undefined}))
@@ -133,13 +133,14 @@ try{
   shell.dispatchEvent(new CustomEvent('insert-study-file',{detail:new File([png],'valid-image.png',{type:'image/png'})}))
   await until(()=>calls.length===1&&ed.getHTML().includes('qa-stage-image'));assert.equal(calls[0].image,true);assert.equal(calls[0].quality,'compressed');assert.match(ed.getHTML(),/data-media="image"/);assert.equal(await db.assets.count(),before)
   await click('More formatting');assert.equal(button('Attach file'),null)
-  for(const kind of ['audio','video']){
-   await click('Insert '+kind+' URL')
-   const dialog=await until(()=>document.querySelector('dialog[open]'));assert.match(dialog.getAttribute('aria-label'),/URL/)
-   const input=dialog.querySelector('input[type=url]');assert.ok(input);input.value='https://example.invalid/media.'+(kind==='audio'?'mp3':'mp4')
-   const submit=[...dialog.querySelectorAll('button')].find(b=>b.textContent==='Insert');submit.click();await until(()=>!dialog.isConnected)
-   assert.match(ed.getHTML(),new RegExp('data-media="'+kind+'"'));assert.equal(surface().querySelector('audio[src],video[src],iframe'),null)
-  }
+  // New audio/video/YouTube insertion is intentionally absent. Existing
+  // documents still parse and preserve their historic references exactly;
+  // do not click previews or contact external services.
+  for(const kind of ['audio','video','youtube'])assert.equal(button('Insert '+kind+' URL'),null)
+  const historical=ed.getHTML()+'<figure data-src="https://example.invalid/media.mp3" data-media="audio"></figure><figure data-src="https://example.invalid/media.mp4" data-media="video"></figure>'
+  ed.commands.setContent(historical,{emitUpdate:true});await sleep(40)
+  for(const kind of ['audio','video'])assert.match(ed.getHTML(),new RegExp('data-media="'+kind+'"'))
+  assert.equal(surface().querySelector('audio[src],video[src],iframe'),null)
  })
  await test('Keyboard shrink in a long focused editor reveals obscured caret, not the oversized whole editor',async()=>{
   // JSDOM supplies actual mounted RichEditor, focus, selection, resize event

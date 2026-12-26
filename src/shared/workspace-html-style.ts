@@ -83,12 +83,13 @@ body{line-height:1.7;-webkit-font-smoothing:antialiased;text-rendering:optimizeL
  .reader-tab svg{width:18px;height:18px}
  .reader-tab .tab-label,.reader-tab .tab-count{flex:none;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 }
-/* Known default bright highlights need dark ink in every reader palette.
-   Match only unstyled marks and the serializer’s exact default toolbar
-   value; arbitrary authored highlight/text colors remain unchanged. */
-.read-content mark:is(:not([style]),[style="color:inherit;background-color:rgb(255, 240, 144)" i],[style="color:inherit;background-color:rgb(255,240,144)" i],[style="color:inherit;background-color:#fff090" i]){color:var(--reader-default-mark-ink,#1d1d1f)!important}
-.read-content a[href] mark:is(:not([style]),[style="color:inherit;background-color:rgb(255, 240, 144)" i],[style="color:inherit;background-color:rgb(255,240,144)" i],[style="color:inherit;background-color:#fff090" i]),
-.read-content mark:is(:not([style]),[style="color:inherit;background-color:rgb(255, 240, 144)" i],[style="color:inherit;background-color:rgb(255,240,144)" i],[style="color:inherit;background-color:#fff090" i]) a[href]{color:var(--reader-default-mark-link,#0066cc)!important}
+/* Export-only hints are generated from safe, authored colors. Bright marks
+   receive readable ink without overriding custom explicit foreground colors.
+   Keep links underlined, using dark ink for arbitrary pastel backgrounds. */
+.read-content mark:is(.read-default-mark,.read-bright-mark){color:var(--reader-default-mark-ink,#1d1d1f)!important}
+.read-content a[href] mark.read-default-mark,
+.read-content mark.read-default-mark a[href]:not([style^="color:"]){color:var(--reader-default-mark-link,#0066cc)!important}
+.read-content mark.read-bright-mark a[href]:not([style^="color:"]){color:var(--reader-default-mark-ink,#1d1d1f)!important}
 @media(forced-colors:active){:root{--reader-default-mark-ink:CanvasText;--reader-default-mark-link:LinkText}}
 /* Tablet/convertible touch, not viewport width, determines standalone UI
    target size. Keep desktop compact and authored inline links untouched. */

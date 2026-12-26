@@ -5,7 +5,7 @@ const TAMIL=/[\u0B80-\u0BFF]/u
 export const isTamilDictionaryQuery=(query:string)=>TAMIL.test(query)&&/^[\p{Script_Extensions=Tamil}\s\-’']+$/u.test(query)
 const TAMIL_ORIGIN='https://en.wiktionary.org'
 const LICENSE='https://creativecommons.org/licenses/by-sa/4.0/'
-export const DICTIONARY_DISCLOSURE='Look up sends only the Text to the English dictionary, or to Wiktionary for Tamil-only words. AI Prompt copies locally.'
+export const DICTIONARY_DISCLOSURE='Only Text is sent: English dictionary or Wiktionary (Tamil-only). AI Prompt copies locally.'
 let tamilRetryAt=0
 class DictionaryError extends Error{}
 export const dictionaryFailure=(error:unknown,aborted:boolean)=>aborted?'Dictionary request cancelled or timed out.':error instanceof DictionaryError?error.message:'Dictionary unavailable offline or for this text. You can keep editing.'
