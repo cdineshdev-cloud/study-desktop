@@ -7,14 +7,15 @@ import {openDesktopActions} from '../desktop-actions-helper.mjs'
 const require=createRequire(import.meta.url),{chromium}=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
 const dist=resolve(process.argv[2]||'dist'),parent='https://project-8bwkj.vercel.app',pod='https://dc-podcast-streaming-app-hygu.vercel.app',oldPod='https://dc-podcast-streaming-app.vercel.app',pages='https://cdineshdev-cloud.github.io',path='/embed/study-desktop'
 const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.wasm':'application/wasm','.woff2':'font/woff2','.json':'application/json'}
-const child=`<!doctype html><html><body><button id="play">Play synthetic fixture</button><nav style="position:fixed;bottom:0;left:0;right:0;height:64px;display:flex;align-items:center;justify-content:flex-end"><button id="library" style="width:33%;height:44px">Library</button></nav><script>
+const child=`<!doctype html><html><body><button id="play">Play synthetic fixture</button><button id="fullscreen" onclick="document.getElementById(\'nested-video\').requestFullscreen().catch(e=>window.fullscreenError=e.name)">Full screen fixture</button><nav style="position:fixed;bottom:0;left:0;right:0;height:64px;display:flex;align-items:center;justify-content:flex-end"><button id="library" style="width:33%;height:44px">Library</button></nav><script>
 document.getElementById('library').onclick=()=>{window.libraryOpened=true};
+window.mountFullscreenFixture=()=>{const f=document.createElement('iframe');f.id='nested-video';f.src='https://www.youtube.com/embed/synthetic01';f.allow='fullscreen';f.allowFullscreen=true;f.style.cssText='width:240px;height:220px';document.body.append(f)};
 window.commands=[];window.hellos=0;window.token=Math.random();window.allowReady=false;window.emit=()=>parent.postMessage({type:'study-desktop-pod-ready',v:1},${JSON.stringify(parent)});
 window.addEventListener('message',e=>{if(e.origin!==${JSON.stringify(parent)}||e.source!==parent)return;if(['study-desktop-pod-command','study-desktop-pod-video-command'].includes(e.data?.type))commands.push(e.data);if(JSON.stringify(e.data)===JSON.stringify({type:'study-desktop-pod-hello',v:1})){hellos++;if(allowReady)emit()}});
 document.getElementById('play').onclick=()=>{window.played=true;parent.postMessage({type:'study-desktop-pod-state',v:1,playing:true,loading:false,failed:false,hasTrack:true,title:'Synthetic fixture',canPrevious:false,canNext:false,canSeek:true,elapsedSeconds:0,durationSeconds:20},${JSON.stringify(parent)})}
 </script></body></html>`
 let requests=0,oldRequests=0
-async function routes(context,host){await context.route('**/*',async route=>{const u=new URL(route.request().url());if(u.origin===host){let leaf=decodeURIComponent(u.pathname);if(host===pages)leaf=leaf.replace(/^\/study-desktop\/?/,'/');leaf=leaf.slice(1)||'index.html';if(leaf.includes('..'))return route.abort();try{return await route.fulfill({body:await readFile(join(dist,leaf)),contentType:mime[extname(leaf)]||'application/octet-stream'})}catch{return route.fulfill({status:404,body:'not found'})}}if(u.origin===oldPod){oldRequests++;return route.abort()}if(u.origin===pod&&u.pathname==='/'&&u.search==='?view=downloads')return route.fulfill({contentType:'text/html',body:'<!doctype html><h1>Synthetic Downloads</h1>'});if(u.origin===pod&&u.pathname===path){requests++;return route.fulfill({contentType:'text/html',body:child})}return route.abort()})}
+async function routes(context,host){await context.route('**/*',async route=>{const u=new URL(route.request().url());if(u.origin===host){let leaf=decodeURIComponent(u.pathname);if(host===pages)leaf=leaf.replace(/^\/study-desktop\/?/,'/');leaf=leaf.slice(1)||'index.html';if(leaf.includes('..'))return route.abort();try{return await route.fulfill({body:await readFile(join(dist,leaf)),contentType:mime[extname(leaf)]||'application/octet-stream'})}catch{return route.fulfill({status:404,body:'not found'})}}if(u.origin===oldPod){oldRequests++;return route.abort()}if(u.origin==='https://www.youtube.com'&&u.pathname==='/embed/synthetic01')return route.fulfill({contentType:'text/html',body:'<!doctype html><button onclick="document.documentElement.requestFullscreen().catch(e=>window.fullscreenError=e.name)">Native full screen fixture</button>'});if(u.origin===pod&&u.pathname==='/'&&u.search==='?view=downloads')return route.fulfill({contentType:'text/html',body:'<!doctype html><h1>Synthetic Downloads</h1>'});if(u.origin===pod&&u.pathname===path){requests++;return route.fulfill({contentType:'text/html',body:child})}return route.abort()})}
 const snapshot=page=>page.evaluate(async()=>{const pointer=JSON.parse(localStorage.getItem('study.desktop.active-library.v1')||'null'),db=await new Promise((ok,bad)=>{const q=indexedDB.open(pointer?.active.name||'study-desktop');q.onsuccess=()=>ok(q.result);q.onerror=()=>bad(q.error)});try{return await Promise.all(['entries','positions','assets'].map(name=>new Promise((ok,bad)=>{const q=db.transaction(name,'readonly').objectStore(name).getAll();q.onsuccess=()=>ok(q.result);q.onerror=()=>bad(q.error)})))}finally{db.close()}})
 const browser=await chromium.launch({headless:true})
 try{
@@ -65,6 +66,27 @@ try{
    await frame.getByRole('button',{name:'Library',exact:true}).tap();assert.equal(await frame.evaluate(()=>window.libraryOpened),true)
   }else assert.equal(chrome.dockVisible,true)
   console.log('POD_CHROME_NATIVE',width,JSON.stringify(chrome))
+  // The canonical Pod frame alone may delegate fullscreen to its official
+  // nested player. Camera, microphone, location, payment and display capture
+  // stay denied. Exercise both child and grandchild real user gestures.
+  assert.match(await iframe.getAttribute('allow'),/fullscreen https:\/\/dc-podcast-streaming-app-hygu\.vercel\.app/)
+  assert.equal(await iframe.getAttribute('allowfullscreen'),'')
+  for(const feature of ['camera','microphone','geolocation','payment','display-capture'])assert.match(await iframe.getAttribute('allow'),new RegExp(feature+" 'none'"))
+  if(width===1280){
+   await frame.evaluate(()=>window.mountFullscreenFixture())
+   const nested=frame.locator('#nested-video')
+   await frame.getByRole('button',{name:'Full screen fixture'}).click()
+   await page.waitForFunction(()=>document.fullscreenElement===document.querySelector('[data-system-window="Pod"] iframe'))
+   await frame.waitForFunction(()=>document.fullscreenElement===document.getElementById('nested-video'))
+   const fullRect=await nested.boundingBox(),view=await page.evaluate(()=>({w:innerWidth,h:innerHeight}));assert.ok(fullRect&&Math.abs(fullRect.width-view.w)<2&&Math.abs(fullRect.height-view.h)<2)
+   await page.evaluate(()=>document.exitFullscreen());await page.waitForFunction(()=>document.fullscreenElement===null)
+   await nested.contentFrame().getByRole('button',{name:'Native full screen fixture'}).click()
+   await page.waitForFunction(()=>document.fullscreenElement===document.querySelector('[data-system-window="Pod"] iframe'))
+   await nested.contentFrame().locator('html:fullscreen').waitFor()
+   await page.evaluate(()=>document.exitFullscreen());await page.waitForFunction(()=>document.fullscreenElement===null)
+   await nested.evaluate(el=>el.remove())
+   console.log('PASS real nested fullscreen: Pod button and official iframe gesture; restricted permissions unchanged')
+  }
   const downloads=win.getByRole('link',{name:/Offline downloads/});assert.equal(await downloads.getAttribute('href'),pod+'/?view=downloads');assert.equal(await downloads.getAttribute('rel'),'noopener noreferrer');assert.ok((await downloads.boundingBox()).height>=44);
   const identity=await frame.evaluate(()=>token);await frame.getByRole('button',{name:'Play synthetic fixture'}).click();assert.equal(await frame.evaluate(()=>played),true)
   const childTabPromise=page.waitForEvent('popup');await downloads.click();const childTab=await childTabPromise;await childTab.getByRole('heading',{name:'Synthetic Downloads'}).waitFor();assert.equal(childTab.url(),pod+'/?view=downloads');await frame.waitForFunction(()=>commands.some(c=>c.action==='pause'));await childTab.close()
