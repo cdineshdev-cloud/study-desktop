@@ -1,6 +1,5 @@
-import {Download} from 'lucide-react'
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {getPodPlayback,sendPodCommand,setPodCommandSender,setPodPlaybackState,type PodPlaybackCommand,type PodPlaybackState} from './pod-playback'
+import {getPodPlayback,setPodCommandSender,setPodPlaybackState,type PodPlaybackCommand,type PodPlaybackState} from './pod-playback'
 
 export const STUDY_POD_PARENT='https://project-8bwkj.vercel.app'
 export const POD_ORIGIN='https://dc-podcast-streaming-app-hygu.vercel.app'
@@ -10,7 +9,7 @@ const SECONDS=30*24*60*60
 const fields=['type','v','playing','loading','failed','hasTrack','title','canPrevious','canNext','canSeek','elapsedSeconds','durationSeconds']
 const videoFields=[...fields,'rate','rates','playbackEpoch']
 const bools=['playing','loading','failed','hasTrack','canPrevious','canNext','canSeek']
-export type PodMessage={kind:'ready'}|{kind:'state',state:PodPlaybackState}
+export type PodMessage={kind:'ready'}|{kind:'state',state:PodPlaybackState}|{kind:'theme',theme:{bg:string,chrome:string,edge:string,ink:string}}
 /** The bridge accepts only fixed v1 data from the exact live iframe. No URL,
  * learner data, credentials, storage keys or arbitrary commands cross it. */
 export function readPodMessage(event:Pick<MessageEvent,'origin'|'source'|'data'>,source:Window|null):PodMessage|null{
@@ -19,6 +18,11 @@ export function readPodMessage(event:Pick<MessageEvent,'origin'|'source'|'data'>
  if(!data||typeof data!=='object'||Array.isArray(data)||Object.getPrototypeOf(data)!==Object.prototype||data.v!==1)return null
  const shape=(keys:string[])=>Object.keys(data).length===keys.length&&keys.every(k=>Object.hasOwn(data,k))
  if(data.type==='study-desktop-pod-ready'&&shape(['type','v']))return {kind:'ready'}
+ if(data.type==='study-desktop-pod-theme'&&shape(['type','v','bg','chrome','edge','ink'])){
+  const color=(v:unknown):v is string=>typeof v==='string'&&/^(?:#[0-9a-f]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/i.test(v)
+  if(!color(data.bg)||!color(data.chrome)||!color(data.edge)||!color(data.ink))return null
+  return {kind:'theme',theme:{bg:data.bg,chrome:data.chrome,edge:data.edge,ink:data.ink}}
+ }
  const seconds=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=SECONDS
  const video=data.type==='study-desktop-pod-video-state'
  const validRate=(value:unknown):value is number=>typeof value==='number'&&Number.isFinite(value)&&value>=.25&&value<=4
@@ -45,12 +49,12 @@ export function canExposePodVideo(active:boolean,frame:HTMLIFrameElement|null){
  const rect=frame.getBoundingClientRect(),width=Math.min(rect.right,innerWidth)-Math.max(rect.left,0),height=Math.min(rect.bottom,innerHeight)-Math.max(rect.top,0)
  return rect.width>=200&&rect.height>=200&&width>=200&&height>=200&&width*height>=rect.width*rect.height*.5
 }
-export default function PodWindow({active}:{active:boolean}){
+export default function PodWindow({active,pip=false}:{active:boolean;pip?:boolean}){
  const supported=window.location.origin===STUDY_POD_PARENT
  const [online,setOnline]=useState(navigator.onLine)
  const [attempt,retry]=useState(0)
  const [connection,setConnection]=useState<'connecting'|'connected'|'failed'>('connecting')
- const frame=useRef<HTMLIFrameElement>(null),onLoad=useRef<()=>void>(()=>{}),activeRef=useRef(active),intersectionRef=useRef(true),parkedRef=useRef(false),wasVisible=useRef(false),resyncRef=useRef<()=>void>(()=>{})
+ const frame=useRef<HTMLIFrameElement>(null),onLoad=useRef<()=>void>(()=>{}),activeRef=useRef(active),pipRef=useRef(pip),intersectionRef=useRef(true),parkedRef=useRef(false),wasVisible=useRef(false),resyncRef=useRef<()=>void>(()=>{})
  const videoVisible=()=>!parkedRef.current&&(intersectionRef.current||!!frame.current&&document.fullscreenElement===frame.current)&&canExposePodVideo(activeRef.current,frame.current)
  const clearVideo=()=>{
   const state=getPodPlayback()
@@ -71,6 +75,10 @@ export default function PodWindow({active}:{active:boolean}){
  }
 
  useLayoutEffect(()=>{activeRef.current=active;clearHiddenVideo()},[active])
+ useEffect(()=>{
+  pipRef.current=pip
+  frame.current?.contentWindow?.postMessage({type:'study-desktop-pod-pip',v:1,active:pip},POD_ORIGIN)
+ },[pip])
  useEffect(()=>{
   const hide=()=>{parkedRef.current=true;clearHiddenVideo()}
   const show=()=>{parkedRef.current=false;clearHiddenVideo()}
@@ -105,7 +113,16 @@ export default function PodWindow({active}:{active:boolean}){
    if(stopped)return
    const message=readPodMessage(event,frame.current?.contentWindow??null)
    if(!message)return
-   if(message.kind==='ready'){ready=true;wasVisible.current=videoVisible();clear();setPodCommandSender(postCommand);setConnection('connected')}
+   if(message.kind==='ready'){ready=true;wasVisible.current=videoVisible();clear();setPodCommandSender(postCommand);setConnection('connected');frame.current?.contentWindow?.postMessage({type:'study-desktop-pod-pip',v:1,active:pipRef.current},POD_ORIGIN)}
+   else if(message.kind==='theme'){
+    const win=frame.current?.closest<HTMLElement>('.window')
+    if(win){
+     win.style.setProperty('--pod-bg',message.theme.bg)
+     win.style.setProperty('--pod-chrome',message.theme.chrome)
+     win.style.setProperty('--pod-edge',message.theme.edge)
+     win.style.setProperty('--pod-ink',message.theme.ink)
+    }
+   }
    else if(message.kind==='state'&&ready){
     if(message.state.source==='youtube'&&!videoVisible()){wasVisible.current=false;clearVideo();return}
     setPodPlaybackState(message.state)
@@ -123,7 +140,6 @@ export default function PodWindow({active}:{active:boolean}){
  },[supported,attempt])
  const available=supported
  return <div className="pod-system-window" data-connected={available&&connection==='connected'}>
-  <div className="pod-download-bar"><a href={POD_DOWNLOADS_URL} target="_blank" rel="noopener noreferrer" onClick={()=>sendPodCommand({action:'pause'})}><Download size={16} aria-hidden="true"/> Offline downloads <span className="pod-download-detail">(opens Pod)</span></a></div>
   {!available||connection!=='connected'?<div className="pod-system-message" role="status">
    {!supported?'Pod in Study Desktop is available on the primary Study Desktop site only.':connection==='failed'?!online?'Pod could not open offline. Open saved downloads in standalone Pod or reconnect.':'Pod could not connect.':!online?'Opening Pod offline…':'Connecting to Pod…'}
    {connection==='failed'&&available&&<button type="button" onClick={()=>{setConnection('connecting');retry(x=>x+1)}}>Retry</button>}
