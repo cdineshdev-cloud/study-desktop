@@ -4477,3 +4477,29 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
 #desktop .desktop-system-shortcuts>button{touch-action:none;cursor:grab}
 #desktop .desktop-system-shortcuts>button:active{cursor:grabbing}
 #desktop .desktop-system-shortcuts>button[data-moved="true"]{width:76px;z-index:4}
+
+/* The one existing Pod iframe is re-presented as a visible window, never cloned.
+   Keep the provider's real player viewport large enough to be usable. */
+#windows>.window.pod-floating-window:not([hidden]){
+ position:fixed!important;left:auto!important;top:auto!important;
+ right:calc(8px + var(--safe-right,0px))!important;bottom:calc(124px + var(--safe-bottom,0px))!important;
+ width:min(332px,calc(100vw - 16px - var(--safe-left,0px) - var(--safe-right,0px)))!important;
+ height:min(368px,calc(100dvh - 140px - var(--safe-top,0px) - var(--safe-bottom,0px)))!important;
+ min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;
+ z-index:9990!important;display:flex!important;flex-direction:column;
+ padding:0!important;border:1px solid var(--pod-edge);border-radius:13px!important;overflow:hidden;
+ box-shadow:0 8px 28px #0004!important;
+}
+#windows>.pod-floating-window>.pod-floating-header{
+ display:flex;min-height:44px;height:44px;max-height:44px;padding:0 5px 0 12px;gap:4px;cursor:default;touch-action:auto;
+}
+#windows>.pod-floating-window>.pod-floating-header>strong{flex:1;font-size:13px;min-width:0;}
+#windows>.pod-floating-window>.pod-floating-header>button{display:grid;place-items:center;width:44px;height:44px;min-width:44px;min-height:44px;padding:0;}
+#windows>.pod-floating-window>.panel{display:flex;min-height:0;flex:1;overflow:hidden;padding:0;}
+#windows>.pod-floating-window .pod-download-bar{display:none;}
+@media(max-height:460px){
+ #windows>.window.pod-floating-window:not([hidden]){
+  bottom:calc(12px + var(--safe-bottom,0px))!important;
+  height:min(338px,calc(100dvh - 24px - var(--safe-top,0px) - var(--safe-bottom,0px)))!important;
+ }
+}
