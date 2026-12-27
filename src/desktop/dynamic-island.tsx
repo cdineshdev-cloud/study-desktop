@@ -3,7 +3,7 @@ import {IslandIdleFace} from './island-idle-face'
 import {IslandFullscreenControl} from './island-fullscreen-control'
 import {FocusBreakOverlay} from '../features/focus/focus-break-overlay'
 import React,{memo,useEffect,useLayoutEffect,useId,useRef,useState,useSyncExternalStore} from 'react'
-import {BatteryCharging,BatteryMedium,Clock,Flag,Headphones,Pause,Play,RotateCcw,Save,Download,Upload,Image,ChevronRight,Shield,SkipBack,SkipForward,Sparkles,Timer,Wifi,WifiOff} from 'lucide-react'
+import {BatteryCharging,BatteryMedium,Clock,Flag,Headphones,Pause,Play,RotateCcw,Save,Download,Upload,Image,ChevronRight,SkipBack,SkipForward,Sparkles,Timer,Wifi,WifiOff} from 'lucide-react'
 import {formatPodTime,getPodPlayback,getServerPodPlayback,openPodWindow,sendPodCommand,subscribePodPlayback} from './pod-playback'
 import {subscribeOperationProgress,getOperationProgress,getServerOperationProgress,getOperationTasks,getServerOperationTasks,hasActiveOperations} from '../shared/operation-progress'
 import {subscribeCollectionDraftActions,getCollectionDraftActionsSnapshot,saveCollectionDraft,discardCollectionDraft,canDiscardCollectionDraft,collectionDraftRevision,displayPath,type CollectionDraftAction} from './collection-routing'
@@ -272,7 +272,6 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
    </section>}
    <div className="island-quick-row" role="group" aria-label="Quick actions">
     <button type="button" onClick={()=>{openPodWindow();setExpanded(false)}}><Headphones size={14} aria-hidden="true"/>Pod</button>
-    <button type="button" onClick={()=>{window.dispatchEvent(new CustomEvent('study-open-browser'));setExpanded(false)}}><Shield size={14} aria-hidden="true"/>Browser</button>
     <button type="button" aria-pressed={stopwatchOpen||swActive} onClick={()=>setStopwatchOpen(v=>!v)}><Timer size={14} aria-hidden="true"/>Stopwatch</button>
    </div>
    <section className="island-unsaved" aria-label="Unsaved files"><div className="row island-section-heading"><strong>Unsaved files</strong><span className="island-count">{rows.length}</span></div>
