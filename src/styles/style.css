@@ -4483,22 +4483,22 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
 /* The one existing Pod iframe is re-presented as a visible window, never cloned.
    Keep the provider's real player viewport large enough to be usable. */
 #windows>.window.pod-floating-window:not([hidden]){
- position:fixed!important;left:auto!important;top:auto!important;
- right:calc(8px + var(--safe-right,0px))!important;bottom:calc(124px + var(--safe-bottom,0px))!important;
- width:min(332px,calc(100vw - 16px - var(--safe-left,0px) - var(--safe-right,0px)))!important;
- height:min(368px,calc(100dvh - 140px - var(--safe-top,0px) - var(--safe-bottom,0px)))!important;
- min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;
+ position:fixed!important;
+ 
+ 
+ 
+ min-width:204px!important;min-height:236px!important;max-width:none!important;max-height:none!important;
  z-index:9990!important;display:flex!important;flex-direction:column;
- padding:0!important;border:1px solid var(--pod-edge);border-radius:13px!important;overflow:hidden;
- box-shadow:0 8px 28px #0004!important;
+ padding:0!important;border:0!important;border-radius:12px!important;overflow:hidden;
+ box-shadow:0 8px 28px #0006!important;background:#000!important;
 }
 #windows>.pod-floating-window>.pod-floating-header{
- display:flex;min-height:44px;height:44px;max-height:44px;padding:0 5px 0 12px;gap:4px;cursor:default;touch-action:auto;
+ display:flex;align-items:center;min-height:32px;height:32px;max-height:32px;padding:0 4px 0 10px;gap:2px;cursor:grab;touch-action:none;user-select:none;border-bottom:0;
 }
-#windows>.pod-floating-window>.pod-floating-header>strong{flex:1;font-size:13px;min-width:0;}
-#windows>.pod-floating-window>.pod-floating-header>button{display:grid;place-items:center;width:44px;height:44px;min-width:44px;min-height:44px;padding:0;}
-#windows>.pod-floating-window>.panel{display:flex;min-height:0;flex:1;overflow:hidden;padding:0;}
-#windows>.pod-floating-window .pod-download-bar{display:none;}
+#windows>.pod-floating-window>.pod-floating-header:active{cursor:grabbing;} #windows>.pod-floating-window>.pod-floating-header>strong{flex:1;font-size:12px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+#windows>.pod-floating-window>.pod-floating-header>button{display:grid;place-items:center;width:30px;height:30px;min-width:30px;min-height:30px;padding:0;}
+#windows>.pod-floating-window>.panel{display:flex;min-height:0;flex:1;overflow:hidden;padding:0;background:#000;}
+#windows>.pod-floating-window .pod-pip-resize{position:absolute;right:0;bottom:0;width:24px;height:24px;cursor:nwse-resize;touch-action:none;z-index:10;background:linear-gradient(135deg,transparent 50%,rgba(255,255,255,.45) 50%,rgba(255,255,255,.45) 62%,transparent 62%,transparent 74%,rgba(255,255,255,.45) 74%);}
 @media(max-height:460px){
  #windows>.window.pod-floating-window:not([hidden]){
   bottom:calc(12px + var(--safe-bottom,0px))!important;
