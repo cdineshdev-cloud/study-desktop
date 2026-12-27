@@ -3,7 +3,7 @@ import {IslandIdleFace} from './island-idle-face'
 import {IslandFullscreenControl} from './island-fullscreen-control'
 import {FocusBreakOverlay} from '../features/focus/focus-break-overlay'
 import React,{memo,useEffect,useLayoutEffect,useId,useRef,useState,useSyncExternalStore} from 'react'
-import {BatteryCharging,BatteryMedium,Clock,Flag,Headphones,Pause,Play,RotateCcw,Save,Download,Upload,Image,ChevronRight,Shield,SkipBack,SkipForward,Timer,Wifi,WifiOff} from 'lucide-react'
+import {BatteryCharging,BatteryMedium,Clock,Flag,Headphones,Pause,Play,RotateCcw,Save,Download,Upload,Image,ChevronRight,SkipBack,SkipForward,Sparkles,Timer,Wifi,WifiOff} from 'lucide-react'
 import {formatPodTime,getPodPlayback,getServerPodPlayback,openPodWindow,sendPodCommand,subscribePodPlayback} from './pod-playback'
 import {subscribeOperationProgress,getOperationProgress,getServerOperationProgress,getOperationTasks,getServerOperationTasks,hasActiveOperations} from '../shared/operation-progress'
 import {subscribeCollectionDraftActions,getCollectionDraftActionsSnapshot,saveCollectionDraft,discardCollectionDraft,canDiscardCollectionDraft,collectionDraftRevision,displayPath,type CollectionDraftAction} from './collection-routing'
@@ -253,13 +253,13 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
    {tasks.length>0&&<section aria-label="Active operations"><strong>Active tasks ({taskCount})</strong>{tasks.map(task=><div key={task.id} className="island-operation island-task" role="status"><div className="row"><strong>{task.kind==='import'?'Import':task.kind==='export'?'Export':task.kind==='save'?'Saving':task.kind==='prepare'?'Preparing':'Compressing'}</strong><span>{task.percent===null?'Working…':task.percent+'%'}</span></div>
     {task.fileName&&<p>{task.fileName}</p>}<p>{task.phase}</p><progress aria-label={task.phase} max={100} value={task.percent===null?undefined:task.percent}/></div>)}</section>}
    {podActive&&pod&&<section className="island-pod" aria-label="Pod playback">
-    <div className="row island-section-heading"><strong>Pod{pod.playing?' · Playing':pod.loading?' · Loading…':pod.failed?' · Error':' · Paused'}</strong><button type="button" className="island-pod-open" aria-label="Open Pod window" onClick={()=>{openPodWindow();setExpanded(false)}}><ChevronRight size={15} aria-hidden="true"/>Open</button></div>
+    <div className="row island-section-heading"><strong>{pod.source==='youtube'?'YouTube · Pod':'Pod'}{pod.playing?' · Playing':pod.loading?' · Loading…':pod.failed?' · Error':' · Paused'}</strong><button type="button" className="island-pod-open" aria-label="Open Pod window" onClick={()=>{openPodWindow();setExpanded(false)}}><ChevronRight size={15} aria-hidden="true"/>Open</button></div>
     <p className="island-pod-title" title={pod.title||'Pod audio'}>{pod.title||'Pod audio'}</p>
-    {pod.canSeek&&pod.durationSeconds!==null&&<div className="island-pod-seek"><input type="range" min={0} max={Math.max(1,Math.floor(pod.durationSeconds))} value={Math.min(Math.floor(pod.elapsedSeconds),Math.floor(pod.durationSeconds))} aria-label="Seek Pod playback" onChange={e=>sendPodCommand({action:'seek',seconds:Number(e.target.value)})}/><div className="row island-pod-times"><span>{formatPodTime(pod.elapsedSeconds)}</span><span>{formatPodTime(pod.durationSeconds)}</span></div></div>}
+    {pod.canSeek&&pod.durationSeconds!==null&&<div className="island-pod-seek"><input type="range" min={0} max={Math.max(1,Math.floor(pod.durationSeconds))} value={Math.min(Math.floor(pod.elapsedSeconds),Math.floor(pod.durationSeconds))} aria-label="Seek Pod playback" onChange={e=>sendPodCommand({action:'seek',seconds:Number(e.target.value)},pod.source??'audio',pod.playbackEpoch)}/><div className="row island-pod-times"><span>{formatPodTime(pod.elapsedSeconds)}</span><span>{formatPodTime(pod.durationSeconds)}</span></div></div>}
     <div className="row island-pod-controls" role="group" aria-label="Pod playback controls">
-     <button type="button" aria-label="Previous track" disabled={!pod.canPrevious} onClick={()=>sendPodCommand({action:'previous'})}><SkipBack size={16} aria-hidden="true"/></button>
-     <button type="button" className="primary island-action" aria-label={pod.playing?'Pause Pod':'Play Pod'} onClick={()=>sendPodCommand({action:pod.playing?'pause':'play'})}>{pod.playing?<Pause size={16} aria-hidden="true"/>:<Play size={16} aria-hidden="true"/>}{pod.playing?'Pause':'Play'}</button>
-     <button type="button" aria-label="Next track" disabled={!pod.canNext} onClick={()=>sendPodCommand({action:'next'})}><SkipForward size={16} aria-hidden="true"/></button>
+     <button type="button" aria-label="Previous track" disabled={!pod.canPrevious} onClick={()=>sendPodCommand({action:'previous'},pod.source??'audio',pod.playbackEpoch)}><SkipBack size={16} aria-hidden="true"/></button>
+     <button type="button" className="primary island-action" aria-label={pod.playing?'Pause Pod':'Play Pod'} onClick={()=>sendPodCommand({action:pod.playing?'pause':'play'},pod.source??'audio',pod.playbackEpoch)}>{pod.playing?<Pause size={16} aria-hidden="true"/>:<Play size={16} aria-hidden="true"/>}{pod.playing?'Pause':'Play'}</button>
+     <button type="button" aria-label="Next track" disabled={!pod.canNext} onClick={()=>sendPodCommand({action:'next'},pod.source??'audio',pod.playbackEpoch)}><SkipForward size={16} aria-hidden="true"/></button>
     </div>
    </section>}
    <div className="island-timer"><div className="row island-section-heading"><strong>Pomodoro{running?' · Running':''}</strong><div className="island-modes" role="group" aria-label="Timer mode"><button type="button" aria-pressed={timer.mode==='focus'} disabled={running} onClick={()=>{if(timer.mode!=='focus')switchMode('focus')}}>Focus 25m</button><button type="button" aria-pressed={timer.mode==='break'} disabled={running} onClick={()=>{if(timer.mode!=='break')switchMode('break')}}>Break 5m</button></div></div>
@@ -272,7 +272,6 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
    </section>}
    <div className="island-quick-row" role="group" aria-label="Quick actions">
     <button type="button" onClick={()=>{openPodWindow();setExpanded(false)}}><Headphones size={14} aria-hidden="true"/>Pod</button>
-    <button type="button" onClick={()=>{window.dispatchEvent(new CustomEvent('study-open-browser'));setExpanded(false)}}><Shield size={14} aria-hidden="true"/>Browser</button>
     <button type="button" aria-pressed={stopwatchOpen||swActive} onClick={()=>setStopwatchOpen(v=>!v)}><Timer size={14} aria-hidden="true"/>Stopwatch</button>
    </div>
    <section className="island-unsaved" aria-label="Unsaved files"><div className="row island-section-heading"><strong>Unsaved files</strong><span className="island-count">{rows.length}</span></div>
@@ -284,8 +283,10 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
     })}</ul>:<p>No unsaved files.</p>}
     {feedback&&<p role="status">{feedback}</p>}
    </section>
-   <IslandFullscreenControl/>
-   <button type="button" role="switch" aria-label="Idle animation" aria-checked={idleAnimation} className="island-idle-toggle" title="On enables cute robot reactions; app Reduce motion always pauses them." onClick={changeIdleAnimation}><span>Idle animation</span><span className="island-idle-toggle-state" aria-hidden="true">{idleAnimation?'On':'Off'}<span className="island-idle-switch"/></span></button>
+   <div className="island-quick-settings" role="group" aria-label="Island quick settings">
+    <IslandFullscreenControl/>
+    <button type="button" role="switch" aria-label="Idle animation" aria-checked={idleAnimation} className="island-idle-toggle" title="On enables cute robot reactions; app Reduce motion always pauses them." onClick={changeIdleAnimation}><span className="island-toggle-disc" aria-hidden="true"><Sparkles/></span><span className="island-toggle-label">Idle animation</span><span className="island-idle-toggle-state" aria-hidden="true">{idleAnimation?'On':'Off'}</span></button>
+   </div>
   </section>}
   {running&&timer.mode==='break'&&<FocusBreakOverlay left={left} onStop={stopBreak}/>}
  </div>

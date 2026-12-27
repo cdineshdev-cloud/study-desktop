@@ -1,4 +1,5 @@
 import React,{useEffect,useId,useRef,useState,useSyncExternalStore} from 'react'
+import {Maximize2,Minimize2} from 'lucide-react'
 
 type FullscreenState='off'|'on'|'unavailable'|'other'
 const snapshot=():FullscreenState=>{
@@ -36,7 +37,7 @@ export function IslandFullscreenControl(){
  const available=state==='off'||state==='on'
  const message=error||(state==='unavailable'?'Fullscreen is not available in this browser.':state==='other'?'Leave the current fullscreen view first.':'')
  return <>
-  <button type="button" role="switch" aria-label="Fullscreen" aria-checked={state==='on'} aria-describedby={message?messageId:undefined} className="island-idle-toggle island-fullscreen-toggle" title="Request browser fullscreen. Your device controls whether system bars can be hidden." disabled={!available||busy} onClick={event=>void toggle(event)}><span>Fullscreen</span><span className="island-idle-toggle-state" aria-hidden="true">{state==='on'?'On':'Off'}<span className="island-idle-switch"/></span></button>
+  <button type="button" role="switch" aria-label="Fullscreen" aria-checked={state==='on'} aria-describedby={message?messageId:undefined} className="island-idle-toggle island-fullscreen-toggle" title="Request browser fullscreen. Your device controls whether system bars can be hidden." disabled={!available||busy} onClick={event=>void toggle(event)}><span className="island-toggle-disc" aria-hidden="true">{state==='on'?<Minimize2/>:<Maximize2/>}</span><span className="island-toggle-label">Fullscreen</span><span className="island-idle-toggle-state" aria-hidden="true">{state==='on'?'On':'Off'}</span></button>
   {message&&<p id={messageId} role="status">{message}</p>}
  </>
 }

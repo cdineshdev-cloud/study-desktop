@@ -4084,19 +4084,24 @@ dialog.app-group-popover{width:min(430px,calc(100vw - 24px - var(--safe-left) - 
 @media(max-width:650px),(max-height:480px) and (pointer:coarse){
  .dynamic-island.idle:not(.expanded) .island-pill>.island-idle-cat{height:22px;max-height:22px;color:var(--island-robot-led,#d8f1ff);--island-cat-pupil:#111113}
 }
+/* Android-inspired quick settings, inside Study Desktop only. Existing
+   accessible switches and browser/device settings keep their semantics. */
+.island-quick-settings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:6px}
 .dynamic-island .island-panel .island-idle-toggle{
- display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;min-height:44px;
- border:1px solid var(--island-edge);padding:6px 9px;border-radius:12px;text-align:left;
+ display:flex;flex-direction:column;justify-content:center;align-items:center;gap:3px;width:100%;min-height:92px;min-width:0;
+ border:1px solid transparent;padding:4px;border-radius:16px;text-align:center;background:transparent;
 }
-.island-idle-toggle-state{display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:.7rem;color:var(--island-muted)}
-.island-idle-switch{position:relative;display:inline-block;width:34px;height:20px;flex:none;border-radius:999px;background:var(--island-field);border:1px solid var(--island-edge)}
-.island-idle-switch::before{content:'';position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:var(--island-ink)}
-.island-idle-toggle[aria-checked=true] .island-idle-switch{background:var(--island-accent)}
-.island-idle-toggle[aria-checked=true] .island-idle-switch::before{left:16px;background:var(--island-on-accent)}
+.dynamic-island .island-panel .island-idle-toggle:hover:not(:disabled){background:var(--island-hover)}
+.island-toggle-disc{display:grid;place-items:center;width:48px;height:48px;flex:none;border-radius:50%;background:#dce1e8;color:#303946;border:1px solid #b8c1ce}
+.dynamic-island .island-panel .island-idle-toggle .island-toggle-disc svg{width:23px;height:23px}
+.island-idle-toggle[aria-checked=true] .island-toggle-disc{background:#2365d8;color:#fff;border-color:#2365d8}
+.island-toggle-label{font-size:.76rem;line-height:1.2;font-weight:650;overflow-wrap:anywhere}
+.island-idle-toggle-state{font-size:.68rem;line-height:1.2;color:var(--island-muted)}
+.island-quick-settings>p{grid-column:1/-1;order:1}
 @media(forced-colors:active){
  .dynamic-island.idle:not(.expanded) .island-pill>.island-idle-cat{color:CanvasText;--island-cat-pupil:Canvas}
- .island-idle-toggle-state{color:ButtonText}.island-idle-switch{border-color:ButtonText;background:ButtonFace}
- .island-idle-switch::before{background:ButtonText}.island-idle-toggle[aria-checked=true] .island-idle-switch{background:Highlight}.island-idle-toggle[aria-checked=true] .island-idle-switch::before{background:HighlightText}
+ .island-idle-toggle-state{color:ButtonText}.island-toggle-disc{border-color:ButtonText;background:ButtonFace;color:ButtonText}
+ .island-idle-toggle[aria-checked=true] .island-toggle-disc{border-color:Highlight;background:Highlight;color:HighlightText;forced-color-adjust:none}
 }
 
 /* Temporary app-local Pomodoro break. Native modal top layer protects
@@ -4472,3 +4477,29 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
 #desktop .desktop-system-shortcuts>button{touch-action:none;cursor:grab}
 #desktop .desktop-system-shortcuts>button:active{cursor:grabbing}
 #desktop .desktop-system-shortcuts>button[data-moved="true"]{width:76px;z-index:4}
+
+/* The one existing Pod iframe is re-presented as a visible window, never cloned.
+   Keep the provider's real player viewport large enough to be usable. */
+#windows>.window.pod-floating-window:not([hidden]){
+ position:fixed!important;left:auto!important;top:auto!important;
+ right:calc(8px + var(--safe-right,0px))!important;bottom:calc(124px + var(--safe-bottom,0px))!important;
+ width:min(332px,calc(100vw - 16px - var(--safe-left,0px) - var(--safe-right,0px)))!important;
+ height:min(368px,calc(100dvh - 140px - var(--safe-top,0px) - var(--safe-bottom,0px)))!important;
+ min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;
+ z-index:9990!important;display:flex!important;flex-direction:column;
+ padding:0!important;border:1px solid var(--pod-edge);border-radius:13px!important;overflow:hidden;
+ box-shadow:0 8px 28px #0004!important;
+}
+#windows>.pod-floating-window>.pod-floating-header{
+ display:flex;min-height:44px;height:44px;max-height:44px;padding:0 5px 0 12px;gap:4px;cursor:default;touch-action:auto;
+}
+#windows>.pod-floating-window>.pod-floating-header>strong{flex:1;font-size:13px;min-width:0;}
+#windows>.pod-floating-window>.pod-floating-header>button{display:grid;place-items:center;width:44px;height:44px;min-width:44px;min-height:44px;padding:0;}
+#windows>.pod-floating-window>.panel{display:flex;min-height:0;flex:1;overflow:hidden;padding:0;}
+#windows>.pod-floating-window .pod-download-bar{display:none;}
+@media(max-height:460px){
+ #windows>.window.pod-floating-window:not([hidden]){
+  bottom:calc(12px + var(--safe-bottom,0px))!important;
+  height:min(338px,calc(100dvh - 24px - var(--safe-top,0px) - var(--safe-bottom,0px)))!important;
+ }
+}

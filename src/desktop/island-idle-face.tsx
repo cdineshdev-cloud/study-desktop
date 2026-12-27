@@ -189,13 +189,13 @@ function renderEyeGlyph(shape:RobotEyeShape,side:'left'|'right'){
  switch(shape){
   case 'tall':
    return <>
-    <rect data-cat-part="eye" x="-5.8" y="-6.6" width="11.6" height="13.2" rx="4.4" fill="currentColor"/>
-    <rect data-cat-part="pupil" x="-2.6" y="-4.3" width="2.4" height="3.1" rx="1.2" fill="var(--island-cat-pupil)" opacity=".35"/>
+    <ellipse data-cat-part="eye" rx="5.8" ry="6.6" fill="currentColor"/>
+    <ellipse data-cat-part="pupil" cx="-1.2" cy="-.4" rx="2.25" ry="3" fill="var(--island-cat-pupil)"/><circle cx="-.6" cy="-1.6" r=".9" fill="currentColor"/>
    </>
   case 'wide':
    return <>
-    <rect data-cat-part="eye" x="-7.4" y="-6.4" width="14.8" height="12.8" rx="5.4" fill="currentColor"/>
-    <circle data-cat-part="pupil" cx="-2.4" cy="-2.2" r="1.9" fill="var(--island-cat-pupil)" opacity=".38"/>
+    <ellipse data-cat-part="eye" rx="7" ry="6.25" fill="currentColor"/>
+    <circle data-cat-part="pupil" cx="-1.1" cy="-.35" r="2.65" fill="var(--island-cat-pupil)"/><circle cx="-.4" cy="-1.6" r="1" fill="currentColor"/>
    </>
   case 'squint':
    return <>
@@ -214,7 +214,7 @@ function renderEyeGlyph(shape:RobotEyeShape,side:'left'|'right'){
    </>
   case 'angry':
    return <>
-    <path data-cat-part="eye" d={side==='left'?'M-7.2 -5 L7.2 0.6 V3.5 Q7.2 6 4.4 6 H-4.4 Q-7.2 6 -7.2 3.4 Z':'M-7.2 0.6 L7.2 -5 V3.4 Q7.2 6 4.4 6 H-4.4 Q-7.2 6 -7.2 3.5 Z'} fill="currentColor"/>
+    <path data-cat-part="eye" d={side==='left'?'M-6.5 -1 Q0 -4.5 6.5 .2 Q6.3 5.8 0 5.8 Q-6.3 5.8 -6.5 -1Z':'M-6.5 .2 Q0 -4.5 6.5 -1 Q6.3 5.8 0 5.8 Q-6.3 5.8 -6.5 .2Z'} fill="currentColor"/>
     <circle data-cat-part="pupil" cx={side==='left'?-1.5:1.5} cy="2" r="1.4" fill="var(--island-cat-pupil)" opacity=".38"/>
    </>
   case 'happy':
@@ -232,13 +232,13 @@ function renderEyeGlyph(shape:RobotEyeShape,side:'left'|'right'){
   case 'star':
    return <path data-cat-part="eye" d="M0 -6.6 L2.1 -2.1 L6.6 0 L2.1 2.1 L0 6.6 L-2.1 2.1 L-6.6 0 L-2.1 -2.1 Z" fill="currentColor"/>
   case 'cross':
-   return <path data-cat-part="eye" d="M-5 -5 L5 5 M5 -5 L-5 5" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round"/>
+   return <path data-cat-part="eye" d="M-5.5 1.8 Q0 -3.8 5.5 1.8" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round"/>
   case 'ring':
    return <circle data-cat-part="eye" cx="0" cy="0" r="4.9" fill="none" stroke="currentColor" strokeWidth="2.4"/>
   case 'dot':
    return <circle data-cat-part="eye" cx="0" cy="0" r="2.7" fill="currentColor"/>
   case 'spiral':
-   return <path data-cat-part="eye" d="M0 0.5 C0 -1.5 2.5 -1.5 2.5 0.5 C2.5 3.2 -2.8 3.6 -3.2 0.2 C-3.6 -4 4.2 -4.8 5.2 -0.2 C6 3.8 1.4 6 -2.6 5.2" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"/>
+   return <path data-cat-part="eye" d="M-4.8 1 Q-4.4 -4.2 .3 -4.3 Q5 -4 4.8 1 Q4.4 4.6 0 4.6 Q-3.8 4.5 -4.8 1Z" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"/>
   case 'pixel':
    return <g data-cat-part="eye" fill="currentColor">
     <rect x="-5.6" y="-5" width="4.6" height="4.2" rx="1.2"/>
@@ -247,11 +247,11 @@ function renderEyeGlyph(shape:RobotEyeShape,side:'left'|'right'){
     <rect x="1" y="0.8" width="4.6" height="4.2" rx="1.2"/>
    </g>
   case 'bolt':
-   return <path data-cat-part="eye" d="M1.4 -6.6 L-4.6 0.6 H0.4 L-1.4 6.6 L4.6 -0.6 H-0.4 Z" fill="currentColor"/>
+   return <path data-cat-part="eye" d="M0 -5.6 Q1.7 -1.7 5.6 0 Q1.7 1.7 0 5.6 Q-1.7 1.7 -5.6 0 Q-1.7 -1.7 0 -5.6Z" fill="currentColor"/>
   default:
    return <>
-    <rect data-cat-part="eye" x="-6.6" y="-5.6" width="13.2" height="11.2" rx="4.6" fill="currentColor"/>
-    <circle data-cat-part="pupil" cx="-2.4" cy="-2.2" r="1.5" fill="var(--island-cat-pupil)" opacity=".36"/>
+    <ellipse data-cat-part="eye" rx="5.95" ry="5.8" fill="currentColor"/>
+    <circle data-cat-part="pupil" cx="-.8" cy="-.25" r="2.45" fill="var(--island-cat-pupil)"/><circle cx="-.2" cy="-1.5" r=".95" fill="currentColor"/>
    </>
  }
 }
@@ -355,8 +355,8 @@ export const IslandIdleFace=memo(function IslandIdleFace({explicitMotion=false}:
   data-reaction-count={ROBOT_REACTIONS.length}
  >
   {face.visor&&<rect data-robot-visor="true" x="7" y="1.6" width="54" height="20.8" rx="7.5" fill="none" stroke="currentColor" strokeWidth="1.2" opacity=".45"/>}
-  <path data-robot-frame="left" d="M2 8.5 V15.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" opacity=".55"/>
-  <path data-robot-frame="right" d="M66 8.5 V15.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" opacity=".55"/>
+  <path data-robot-frame="left" d="M8 9.8 Q4.6 9 2.2 6.9 M7.5 12.7 Q3.8 12.4 1.8 11.8 M8.1 15.4 Q4.7 16.2 2.7 18.1" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" opacity=".85"/>
+  <path data-robot-frame="right" d="M60 9.8 Q63.4 9 65.8 6.9 M60.5 12.7 Q64.2 12.4 66.2 11.8 M59.9 15.4 Q63.3 16.2 65.3 18.1" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" opacity=".85"/>
   {renderEye('left',21.5,face.eyes[0])}
   {renderEye('right',46.5,face.eyes[1])}
   {renderMouth(face.mouth)}
