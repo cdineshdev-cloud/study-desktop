@@ -44,9 +44,9 @@ export default function PodWindow({active}:{active:boolean}){
  const [attempt,retry]=useState(0)
  const [connection,setConnection]=useState<'connecting'|'connected'|'failed'>('connecting')
  const frame=useRef<HTMLIFrameElement>(null),onLoad=useRef<()=>void>(()=>{})
- useEffect(()=>{const update=()=>{setConnection('connecting');setOnline(navigator.onLine)};window.addEventListener('online',update);window.addEventListener('offline',update);return()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update)}},[])
+ useEffect(()=>{const update=()=>{setOnline(navigator.onLine)};window.addEventListener('online',update);window.addEventListener('offline',update);return()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update)}},[])
  useEffect(()=>{
-  if(!supported||!online){setPodCommandSender(null);setPodPlaybackState(null);return}
+  if(!supported){setPodCommandSender(null);setPodPlaybackState(null);return}
   let stopped=false,ready=false,timer:ReturnType<typeof setInterval>|undefined,deadline:ReturnType<typeof setTimeout>|undefined
   const clear=()=>{clearInterval(timer);clearTimeout(deadline)}
   const postCommand=(command:PodPlaybackCommand)=>{
@@ -75,18 +75,18 @@ export default function PodWindow({active}:{active:boolean}){
   }
   window.addEventListener('message',receive);onLoad.current=begin;begin()
   return()=>{stopped=true;clear();setPodCommandSender(null);setPodPlaybackState(null);window.removeEventListener('message',receive);onLoad.current=()=>{}}
- },[supported,online,attempt])
+ },[supported,attempt])
  useEffect(()=>{
   const host=frame.current?.parentElement,island=document.querySelector('.dynamic-island')
   if(!active||!videoActive||!host||!island){setClearance(old=>old.top||old.bottom?{top:0,bottom:0}:old);return}
   const measure=()=>{const a=host.getBoundingClientRect(),b=island.getBoundingClientRect();let top=0,bottom=0;if(b.right>a.left&&b.left<a.right&&b.bottom>a.top&&b.top<a.bottom){if((b.top+b.bottom)/2>(a.top+a.bottom)/2)bottom=Math.max(0,a.bottom-b.top+8);else top=Math.max(0,b.bottom-a.top+8)}setClearance(old=>old.top===top&&old.bottom===bottom?old:{top,bottom})}
   const observer=new ResizeObserver(measure);observer.observe(host);observer.observe(island);window.addEventListener('resize',measure);measure();return()=>{observer.disconnect();window.removeEventListener('resize',measure)}
  },[active,videoActive])
- const available=supported&&online
+ const available=supported
  return <div className="pod-system-window" data-connected={available&&connection==='connected'}>
   <div className="pod-download-bar"><a href={POD_DOWNLOADS_URL} target="_blank" rel="noopener noreferrer" onClick={()=>sendPodCommand({action:'pause'})}><Download size={16} aria-hidden="true"/> Offline downloads <span className="pod-download-detail">(opens Pod)</span></a></div>
   {!available||connection!=='connected'?<div className="pod-system-message" role="status">
-   {!supported?'Pod in Study Desktop is available on the primary Study Desktop site only.':!online?'Pod requires an internet connection.':connection==='failed'?'Pod could not connect.':'Connecting to Pod…'}
+   {!supported?'Pod in Study Desktop is available on the primary Study Desktop site only.':connection==='failed'?!online?'Pod could not open offline. Open saved downloads in standalone Pod or reconnect.':'Pod could not connect.':!online?'Opening Pod offline…':'Connecting to Pod…'}
    {connection==='failed'&&available&&<button type="button" onClick={()=>{setConnection('connecting');retry(x=>x+1)}}>Retry</button>}
    {(!available||connection==='failed')&&<a href={POD_ORIGIN+'/'} target="_blank" rel="noopener noreferrer">Open Pod separately</a>}
   </div>:null}

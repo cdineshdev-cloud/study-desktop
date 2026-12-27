@@ -77,7 +77,7 @@ try{
   }
   await activate(header.getByRole('button',{name:'Close window',exact:true}).filter({visible:true}));await win.waitFor({state:'detached'});await page.waitForFunction(color=>document.querySelector('meta[name=theme-color]')?.content===color,studyColor);assert.equal(await iframe.count(),0);assert.deepEqual(await snapshot(page),initial)
   await openPod();await iframe.waitFor({state:'attached'});const newFrame=await(await iframe.elementHandle()).contentFrame();await newFrame.waitForFunction(()=>typeof window.hellos==='number'&&window.hellos>0);assert.equal(requests,before+2);assert.notEqual(await newFrame.evaluate(()=>token),identity)
-  await ctx.setOffline(true);await win.getByText('Pod requires an internet connection.').waitFor();assert.equal(await iframe.count(),0);assert.equal(await downloads.getAttribute('href'),pod+'/?view=downloads');assert.equal(await win.getByRole('link',{name:'Open Pod separately'}).getAttribute('href'),pod+'/')
+  await newFrame.evaluate(()=>window.allowReady=true);await page.waitForFunction(()=>document.querySelector('.pod-system-window')?.getAttribute('data-connected')==='true');const offlineIdentity=await newFrame.evaluate(()=>token);await ctx.setOffline(true);assert.equal(await iframe.count(),1);assert.equal(await shell.getAttribute('data-connected'),'true');assert.equal(await newFrame.evaluate(()=>token),offlineIdentity);assert.equal(await downloads.getAttribute('href'),pod+'/?view=downloads');assert.deepEqual(await snapshot(page),initial)
   if(width===1280){
    // Moving Pod out after exercising its grouped lifecycle restores the
    // original desktop launcher without an extra frame or data write.
