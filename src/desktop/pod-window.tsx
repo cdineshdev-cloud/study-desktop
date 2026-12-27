@@ -50,8 +50,8 @@ export default function PodWindow({active}:{active:boolean}){
  const [online,setOnline]=useState(navigator.onLine)
  const [attempt,retry]=useState(0)
  const [connection,setConnection]=useState<'connecting'|'connected'|'failed'>('connecting')
- const frame=useRef<HTMLIFrameElement>(null),onLoad=useRef<()=>void>(()=>{}),activeRef=useRef(active),intersectionRef=useRef(true),parkedRef=useRef(false)
- const videoVisible=()=>!parkedRef.current&&intersectionRef.current&&canExposePodVideo(activeRef.current,frame.current)
+ const frame=useRef<HTMLIFrameElement>(null),onLoad=useRef<()=>void>(()=>{}),activeRef=useRef(active),intersectionRef=useRef(true),parkedRef=useRef(false),wasVisible=useRef(false),resyncRef=useRef<()=>void>(()=>{})
+ const videoVisible=()=>!parkedRef.current&&(intersectionRef.current||!!frame.current&&document.fullscreenElement===frame.current)&&canExposePodVideo(activeRef.current,frame.current)
  const clearVideo=()=>{
   const state=getPodPlayback()
   if(state?.source!=='youtube')return
@@ -60,15 +60,23 @@ export default function PodWindow({active}:{active:boolean}){
   if(state.playing||state.loading)frame.current?.contentWindow?.postMessage({type:'study-desktop-pod-video-command',v:1,playbackEpoch:state.playbackEpoch,action:'pause'},POD_ORIGIN)
   setPodPlaybackState(null)
  }
- const clearHiddenVideo=()=>{if(!videoVisible())clearVideo()}
+ // Resize/intersection notifications run after React's restore commit. If
+ // a valid video report arrives in that gap, it is deliberately refused;
+ // once geometry is eligible, request a fresh authoritative child snapshot.
+ const clearHiddenVideo=()=>{
+  const visible=videoVisible(),previous=wasVisible.current
+  wasVisible.current=visible
+  if(!visible)clearVideo()
+  else if(!previous)resyncRef.current()
+ }
 
  useLayoutEffect(()=>{activeRef.current=active;clearHiddenVideo()},[active])
  useEffect(()=>{
-  const hide=()=>{parkedRef.current=true;clearVideo()}
+  const hide=()=>{parkedRef.current=true;clearHiddenVideo()}
   const show=()=>{parkedRef.current=false;clearHiddenVideo()}
-  document.addEventListener('visibilitychange',clearHiddenVideo)
+  document.addEventListener('visibilitychange',clearHiddenVideo);document.addEventListener('fullscreenchange',clearHiddenVideo)
   window.addEventListener('pagehide',hide);window.addEventListener('pageshow',show);window.addEventListener('resize',clearHiddenVideo)
-  return()=>{document.removeEventListener('visibilitychange',clearHiddenVideo);window.removeEventListener('pagehide',hide);window.removeEventListener('pageshow',show);window.removeEventListener('resize',clearHiddenVideo)}
+  return()=>{document.removeEventListener('visibilitychange',clearHiddenVideo);document.removeEventListener('fullscreenchange',clearHiddenVideo);window.removeEventListener('pagehide',hide);window.removeEventListener('pageshow',show);window.removeEventListener('resize',clearHiddenVideo)}
  },[])
  useEffect(()=>{const update=()=>{setConnection('connecting');setOnline(navigator.onLine)};window.addEventListener('online',update);window.addEventListener('offline',update);return()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update)}},[])
  useEffect(()=>{
@@ -91,14 +99,15 @@ export default function PodWindow({active}:{active:boolean}){
    }
   }
   const hello=()=>frame.current?.contentWindow?.postMessage({type:'study-desktop-pod-hello',v:1},POD_ORIGIN)
-  const begin=()=>{clear();ready=false;setPodCommandSender(null);setPodPlaybackState(null);setConnection('connecting');hello();timer=setInterval(hello,300);deadline=setTimeout(()=>{clear();if(!stopped&&!ready)setConnection('failed')},15000)}
+  resyncRef.current=()=>{if(!stopped&&ready)hello()}
+  const begin=()=>{clear();ready=false;wasVisible.current=false;setPodCommandSender(null);setPodPlaybackState(null);setConnection('connecting');hello();timer=setInterval(hello,300);deadline=setTimeout(()=>{clear();if(!stopped&&!ready)setConnection('failed')},15000)}
   const receive=(event:MessageEvent)=>{
    if(stopped)return
    const message=readPodMessage(event,frame.current?.contentWindow??null)
    if(!message)return
-   if(message.kind==='ready'){ready=true;clear();setPodCommandSender(postCommand);setConnection('connected')}
+   if(message.kind==='ready'){ready=true;wasVisible.current=videoVisible();clear();setPodCommandSender(postCommand);setConnection('connected')}
    else if(message.kind==='state'&&ready){
-    if(message.state.source==='youtube'&&!videoVisible()){clearVideo();return}
+    if(message.state.source==='youtube'&&!videoVisible()){wasVisible.current=false;clearVideo();return}
     setPodPlaybackState(message.state)
    }
   }
@@ -110,7 +119,7 @@ export default function PodWindow({active}:{active:boolean}){
   },{threshold:[0,.5,1]})
   if(frame.current){resize?.observe(frame.current);intersection?.observe(frame.current)}
   window.addEventListener('message',receive);onLoad.current=begin;begin()
-  return()=>{resize?.disconnect();intersection?.disconnect();stopped=true;clear();setPodCommandSender(null);setPodPlaybackState(null);window.removeEventListener('message',receive);onLoad.current=()=>{}}
+  return()=>{resize?.disconnect();intersection?.disconnect();stopped=true;clear();setPodCommandSender(null);setPodPlaybackState(null);window.removeEventListener('message',receive);onLoad.current=()=>{};resyncRef.current=()=>{};wasVisible.current=false}
  },[supported,online,attempt])
  const available=supported&&online
  return <div className="pod-system-window" data-connected={available&&connection==='connected'}>

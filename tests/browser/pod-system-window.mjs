@@ -10,8 +10,8 @@ const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript; ch
 const child=`<!doctype html><html><body><button id="play">Play synthetic fixture</button><button id="fullscreen" onclick="document.getElementById(\'nested-video\').requestFullscreen().catch(e=>window.fullscreenError=e.name)">Full screen fixture</button><nav style="position:fixed;bottom:0;left:0;right:0;height:64px;display:flex;align-items:center;justify-content:flex-end"><button id="library" style="width:33%;height:44px">Library</button></nav><script>
 document.getElementById('library').onclick=()=>{window.libraryOpened=true};
 window.mountFullscreenFixture=()=>{const f=document.createElement('iframe');f.id='nested-video';f.src='https://www.youtube.com/embed/synthetic01';f.allow='fullscreen';f.allowFullscreen=true;f.style.cssText='width:240px;height:220px';document.body.append(f)};
-window.commands=[];window.hellos=0;window.token=Math.random();window.allowReady=false;window.emit=()=>parent.postMessage({type:'study-desktop-pod-ready',v:1},${JSON.stringify(parent)});
-window.addEventListener('message',e=>{if(e.origin!==${JSON.stringify(parent)}||e.source!==parent)return;if(['study-desktop-pod-command','study-desktop-pod-video-command'].includes(e.data?.type))commands.push(e.data);if(JSON.stringify(e.data)===JSON.stringify({type:'study-desktop-pod-hello',v:1})){hellos++;if(allowReady)emit()}});
+window.commands=[];window.hellos=0;window.currentVideo=null;window.emitVideo=()=>{window.currentVideo={type:'study-desktop-pod-video-state',v:1,playing:true,loading:false,failed:false,hasTrack:true,title:'Synthetic visible video',canPrevious:false,canNext:false,canSeek:true,elapsedSeconds:5,durationSeconds:50,rate:1,rates:[1],playbackEpoch:17};parent.postMessage(window.currentVideo,${JSON.stringify(parent)})};window.token=Math.random();window.allowReady=false;window.emit=()=>parent.postMessage({type:'study-desktop-pod-ready',v:1},${JSON.stringify(parent)});
+window.addEventListener('message',e=>{if(e.origin!==${JSON.stringify(parent)}||e.source!==parent)return;if(['study-desktop-pod-command','study-desktop-pod-video-command'].includes(e.data?.type))commands.push(e.data);if(JSON.stringify(e.data)===JSON.stringify({type:'study-desktop-pod-hello',v:1})){hellos++;if(allowReady){emit();if(currentVideo)parent.postMessage(currentVideo,${JSON.stringify(parent)})}}});
 document.getElementById('play').onclick=()=>{window.played=true;parent.postMessage({type:'study-desktop-pod-state',v:1,playing:true,loading:false,failed:false,hasTrack:true,title:'Synthetic fixture',canPrevious:false,canNext:false,canSeek:true,elapsedSeconds:0,durationSeconds:20},${JSON.stringify(parent)})}
 </script></body></html>`
 let requests=0,oldRequests=0
@@ -21,7 +21,17 @@ const browser=await chromium.launch({headless:true})
 try{
  for(const width of [320,390,1280]){
   const touch=width<500,ctx=await browser.newContext({viewport:{width,height:780},hasTouch:touch,isMobile:touch,colorScheme:touch?'light':'dark',serviceWorkers:'block'});await routes(ctx,parent)
-  const page=await ctx.newPage();try{await page.goto(parent+'/');const desktop=page.locator('#desktop .finder-desktop[role="region"]');await desktop.waitFor();assert.equal(await page.evaluate(()=>navigator.onLine),true,'Synthetic host lifecycle starts in online browser');const studyColor=touch?'#f4f7fc':'#202839';await page.waitForFunction(color=>document.querySelector('meta[name=theme-color]')?.content===color,studyColor);const initial=await snapshot(page),before=requests
+  const page=await ctx.newPage();await page.addInitScript(()=>{
+   const Native=window.IntersectionObserver
+   window.IntersectionObserver=class extends Native{
+    constructor(callback,options){super((entries,observer)=>{
+     if(entries.some(entry=>entry.target instanceof HTMLIFrameElement&&entry.target.closest('.pod-system-window')&&entry.intersectionRatio<.5))window.podHiddenSeen=true;
+     if(window.delayPodVisible&&entries.some(entry=>entry.target instanceof HTMLIFrameElement&&entry.target.closest('.pod-system-window')&&entry.intersectionRatio>=.5)){
+      window.delayPodVisible=false;window.releasePodVisible=()=>{window.releasePodVisible=null;callback(entries,observer)}
+     }else callback(entries,observer)
+    },options)}
+   }
+  });try{await page.goto(parent+'/');const desktop=page.locator('#desktop .finder-desktop[role="region"]');await desktop.waitFor();assert.equal(await page.evaluate(()=>navigator.onLine),true,'Synthetic host lifecycle starts in online browser');const studyColor=touch?'#f4f7fc':'#202839';await page.waitForFunction(color=>document.querySelector('meta[name=theme-color]')?.content===color,studyColor);const initial=await snapshot(page),before=requests
   const icon=desktop.getByRole('button',{name:'Pod',exact:true}),box=await icon.boundingBox();assert.ok(box.width>=44&&box.height>=44&&box.x>=0&&box.x+box.width<=width)
   const activate=l=>touch?l.tap():l.click()
   let openPod=()=>activate(icon)
@@ -90,13 +100,19 @@ try{
   const downloads=win.getByRole('link',{name:/Offline downloads/});assert.equal(await downloads.getAttribute('href'),pod+'/?view=downloads');assert.equal(await downloads.getAttribute('rel'),'noopener noreferrer');assert.ok((await downloads.boundingBox()).height>=44);
   const identity=await frame.evaluate(()=>token);await frame.getByRole('button',{name:'Play synthetic fixture'}).click();assert.equal(await frame.evaluate(()=>played),true)
   const childTabPromise=page.waitForEvent('popup');await downloads.click();const childTab=await childTabPromise;await childTab.getByRole('heading',{name:'Synthetic Downloads'}).waitFor();assert.equal(childTab.url(),pod+'/?view=downloads');await frame.waitForFunction(()=>commands.some(c=>c.action==='pause'));await childTab.close()
-  const header=win.locator(':scope > header');await activate(header.getByRole('button',{name:'Minimize window',exact:true}).filter({visible:true}));await win.waitFor({state:'hidden'});assert.equal(await iframe.count(),1);await page.waitForFunction(color=>document.querySelector('meta[name=theme-color]')?.content===color,studyColor)
-  await openPod();await win.waitFor({state:'visible'});await page.waitForFunction(color=>document.querySelector('meta[name=theme-color]')?.content===color,podColor);assert.equal(await page.locator('[data-system-window="Pod"]').count(),1);assert.equal(await frame.evaluate(()=>token),identity);assert.equal(requests,before+1)
+  const header=win.locator(':scope > header');await page.evaluate(()=>window.podHiddenSeen=false);await activate(header.getByRole('button',{name:'Minimize window',exact:true}).filter({visible:true}));await win.waitFor({state:'hidden'});assert.equal(await iframe.count(),1);await page.waitForFunction(color=>document.querySelector('meta[name=theme-color]')?.content===color,studyColor)
+  await page.waitForFunction(()=>window.podHiddenSeen===true);await page.evaluate(()=>window.delayPodVisible=true);await openPod();await win.waitFor({state:'visible'});await page.waitForFunction(color=>document.querySelector('meta[name=theme-color]')?.content===color,podColor);assert.equal(await page.locator('[data-system-window="Pod"]').count(),1);assert.equal(await frame.evaluate(()=>token),identity);assert.equal(requests,before+1)
   assert.match(await page.locator('.island-pill').getAttribute('aria-label')||'',/Synthetic fixture/)
   // Visible video minimize uses the exact same browsing context and keeps a
   // real-size player viewport available; audio minimize above remains hidden.
-  await frame.evaluate(()=>parent.postMessage({type:'study-desktop-pod-video-state',v:1,playing:true,loading:false,failed:false,hasTrack:true,title:'Synthetic visible video',canPrevious:false,canNext:false,canSeek:true,elapsedSeconds:5,durationSeconds:50,rate:1,rates:[1],playbackEpoch:17},'https://project-8bwkj.vercel.app'))
+  await page.waitForFunction(()=>typeof window.releasePodVisible==='function')
+  const helloBefore=await frame.evaluate(()=>hellos);await frame.evaluate(()=>window.emitVideo())
+  // Refusal while the geometry proof is deliberately held is correct.
+  await page.waitForTimeout(100)
+  assert.ok(!(await page.locator('.island-pill').getAttribute('aria-label')||'').includes('Synthetic visible video'))
+  await page.evaluate(()=>window.releasePodVisible())
   await page.waitForFunction(()=>document.querySelector('.island-pill')?.getAttribute('aria-label')?.includes('Synthetic visible video'))
+  assert.ok(await frame.evaluate(()=>hellos)>helloBefore,'restored visibility must request a fresh snapshot after the delayed observer');
   const beforeVideoCommands=await frame.evaluate(()=>commands.filter(c=>c.type==='study-desktop-pod-video-command').length)
   await activate(header.getByRole('button',{name:'Minimize window',exact:true}).filter({visible:true}))
   await win.locator(':scope > .pod-floating-header').waitFor()
