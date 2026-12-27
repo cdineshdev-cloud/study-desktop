@@ -9,11 +9,15 @@ export type PodPlaybackState={
  canSeek:boolean
  elapsedSeconds:number
  durationSeconds:number|null
+ source?:"youtube"
+ rate?:number
+ rates?:number[]
 }
 
 export type PodPlaybackCommand=
  |{action:'play'|'pause'|'previous'|'next'}
  |{action:'seek',seconds:number}
+ |{action:'speed',rate:number}
 
 const listeners=new Set<()=>void>()
 let current:PodPlaybackState|null=null
@@ -41,7 +45,7 @@ export function setPodPlaybackState(next:PodPlaybackState|null){
   current.canNext===normalized.canNext&&
   current.canSeek===normalized.canSeek&&
   current.elapsedSeconds===normalized.elapsedSeconds&&
-  current.durationSeconds===normalized.durationSeconds)return
+  current.durationSeconds===normalized.durationSeconds&&current.source===normalized.source&&current.rate===normalized.rate&&JSON.stringify(current.rates)===JSON.stringify(normalized.rates))return
  current=normalized
  emit()
 }
