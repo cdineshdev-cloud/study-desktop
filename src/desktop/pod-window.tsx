@@ -78,9 +78,9 @@ export default function PodWindow({active}:{active:boolean}){
   window.addEventListener('pagehide',hide);window.addEventListener('pageshow',show);window.addEventListener('resize',clearHiddenVideo)
   return()=>{document.removeEventListener('visibilitychange',clearHiddenVideo);document.removeEventListener('fullscreenchange',clearHiddenVideo);window.removeEventListener('pagehide',hide);window.removeEventListener('pageshow',show);window.removeEventListener('resize',clearHiddenVideo)}
  },[])
- useEffect(()=>{const update=()=>{setConnection('connecting');setOnline(navigator.onLine)};window.addEventListener('online',update);window.addEventListener('offline',update);return()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update)}},[])
+ useEffect(()=>{const update=()=>{setOnline(navigator.onLine)};window.addEventListener('online',update);window.addEventListener('offline',update);return()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update)}},[])
  useEffect(()=>{
-  if(!supported||!online){setPodCommandSender(null);setPodPlaybackState(null);return}
+  if(!supported){setPodCommandSender(null);setPodPlaybackState(null);return}
   let stopped=false,ready=false,timer:ReturnType<typeof setInterval>|undefined,deadline:ReturnType<typeof setTimeout>|undefined
   const clear=()=>{clearInterval(timer);clearTimeout(deadline)}
   const postCommand=(command:PodPlaybackCommand)=>{
@@ -120,12 +120,12 @@ export default function PodWindow({active}:{active:boolean}){
   if(frame.current){resize?.observe(frame.current);intersection?.observe(frame.current)}
   window.addEventListener('message',receive);onLoad.current=begin;begin()
   return()=>{resize?.disconnect();intersection?.disconnect();stopped=true;clear();setPodCommandSender(null);setPodPlaybackState(null);window.removeEventListener('message',receive);onLoad.current=()=>{};resyncRef.current=()=>{};wasVisible.current=false}
- },[supported,online,attempt])
- const available=supported&&online
+ },[supported,attempt])
+ const available=supported
  return <div className="pod-system-window" data-connected={available&&connection==='connected'}>
   <div className="pod-download-bar"><a href={POD_DOWNLOADS_URL} target="_blank" rel="noopener noreferrer" onClick={()=>sendPodCommand({action:'pause'})}><Download size={16} aria-hidden="true"/> Offline downloads <span className="pod-download-detail">(opens Pod)</span></a></div>
   {!available||connection!=='connected'?<div className="pod-system-message" role="status">
-   {!supported?'Pod in Study Desktop is available on the primary Study Desktop site only.':!online?'Pod requires an internet connection.':connection==='failed'?'Pod could not connect.':'Connecting to Pod…'}
+   {!supported?'Pod in Study Desktop is available on the primary Study Desktop site only.':connection==='failed'?!online?'Pod could not open offline. Open saved downloads in standalone Pod or reconnect.':'Pod could not connect.':!online?'Opening Pod offline…':'Connecting to Pod…'}
    {connection==='failed'&&available&&<button type="button" onClick={()=>{setConnection('connecting');retry(x=>x+1)}}>Retry</button>}
    {(!available||connection==='failed')&&<a href={POD_ORIGIN+'/'} target="_blank" rel="noopener noreferrer">Open Pod separately</a>}
   </div>:null}
