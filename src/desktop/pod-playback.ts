@@ -1,4 +1,7 @@
 export type PodPlaybackState={
+ /** Audio keeps its original state shape; YouTube is visibility-scoped. */
+ source?:'youtube'
+ playbackEpoch?:number
  playing:boolean
  loading:boolean
  failed:boolean
@@ -33,6 +36,8 @@ export function setPodPlaybackState(next:PodPlaybackState|null){
  const normalized=next&&next.hasTrack?next:null
  if(current===normalized)return
  if(current&&normalized&&
+  current.source===normalized.source&&
+  current.playbackEpoch===normalized.playbackEpoch&&
   current.playing===normalized.playing&&
   current.loading===normalized.loading&&
   current.failed===normalized.failed&&
@@ -50,8 +55,8 @@ export function setPodCommandSender(fn:((command:PodPlaybackCommand)=>void)|null
  sender=fn
 }
 
-export function sendPodCommand(command:PodPlaybackCommand):boolean{
- if(!sender)return false
+export function sendPodCommand(command:PodPlaybackCommand,expectedSource?:'audio'|'youtube',expectedEpoch?:number):boolean{
+ if(!sender||expectedSource&&(!current||(current.source??'audio')!==expectedSource||expectedSource==='youtube'&&current.playbackEpoch!==expectedEpoch))return false
  sender(command)
  return true
 }
