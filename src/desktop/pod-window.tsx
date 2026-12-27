@@ -90,6 +90,6 @@ export default function PodWindow({active}:{active:boolean}){
    {connection==='failed'&&available&&<button type="button" onClick={()=>{setConnection('connecting');retry(x=>x+1)}}>Retry</button>}
    {(!available||connection==='failed')&&<a href={POD_ORIGIN+'/'} target="_blank" rel="noopener noreferrer">Open Pod separately</a>}
   </div>:null}
-  {available&&<iframe key={attempt} ref={frame} title="Pod listener" src={POD_URL} sandbox="allow-scripts allow-same-origin" allow="autoplay https://dc-podcast-streaming-app-hygu.vercel.app https://www.youtube.com; camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; fullscreen 'none'; display-capture 'none'" referrerPolicy="no-referrer" tabIndex={active&&connection==='connected'?0:-1} onLoad={()=>onLoad.current()} style={{pointerEvents:active&&connection==='connected'?'auto':'none',marginTop:clearance.top,marginBottom:clearance.bottom}}/>}
+  {available&&<iframe key={attempt} ref={frame} title="Pod listener" src={POD_URL} sandbox="allow-scripts allow-same-origin" allow="autoplay https://dc-podcast-streaming-app-hygu.vercel.app https://www.youtube.com; camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; fullscreen https://dc-podcast-streaming-app-hygu.vercel.app https://www.youtube.com; display-capture 'none'" allowFullScreen referrerPolicy="no-referrer" tabIndex={active&&connection==='connected'?0:-1} onLoad={()=>onLoad.current()} style={{pointerEvents:active&&connection==='connected'?'auto':'none',marginTop:clearance.top,marginBottom:clearance.bottom}}/>}
  </div>
 }

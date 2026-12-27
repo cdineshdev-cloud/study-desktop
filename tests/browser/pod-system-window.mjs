@@ -44,7 +44,7 @@ try{
   }
   assert.equal(requests,before);await openPod()
   const win=page.locator('[data-system-window="Pod"]'),iframe=win.locator('iframe'),shell=win.locator('.pod-system-window');await iframe.waitFor({state:'attached'})
-  assert.equal(await iframe.getAttribute('src'),pod+path);assert.equal(await iframe.getAttribute('sandbox'),'allow-scripts allow-same-origin');assert.equal(await iframe.getAttribute('referrerpolicy'),'no-referrer')
+  assert.equal(await iframe.getAttribute('src'),pod+path);assert.equal(await iframe.getAttribute('sandbox'),'allow-scripts allow-same-origin');assert.match(await iframe.getAttribute('allow'),/fullscreen https:\/\/dc-podcast-streaming-app-hygu\.vercel\.app https:\/\/www\.youtube\.com;/);assert.notEqual(await iframe.getAttribute('allowfullscreen'),null);assert.equal(await iframe.getAttribute('referrerpolicy'),'no-referrer')
   const frame=await (await iframe.elementHandle()).contentFrame();await frame.waitForFunction(()=>typeof window.hellos==='number'&&window.hellos>0)
   await page.evaluate(({origin,oldOrigin})=>{const f=document.querySelector('iframe');for(const refused of ['https://wrong.example',oldOrigin])window.dispatchEvent(new MessageEvent('message',{origin:refused,source:f.contentWindow,data:{type:'study-desktop-pod-ready',v:1}}));window.dispatchEvent(new MessageEvent('message',{origin,source:window,data:{type:'study-desktop-pod-ready',v:1}}))},{origin:pod,oldOrigin:oldPod})
   await frame.evaluate(()=>{parent.postMessage({type:'study-desktop-pod-ready',v:2},'https://project-8bwkj.vercel.app');parent.postMessage({type:'study-desktop-pod-ready',v:1,url:'https://evil.example'},'https://project-8bwkj.vercel.app')})
