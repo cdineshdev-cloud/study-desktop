@@ -3,7 +3,7 @@ import {IslandIdleFace} from './island-idle-face'
 import {IslandFullscreenControl} from './island-fullscreen-control'
 import {FocusBreakOverlay} from '../features/focus/focus-break-overlay'
 import React,{memo,useEffect,useLayoutEffect,useId,useRef,useState,useSyncExternalStore} from 'react'
-import {BatteryCharging,BatteryMedium,Clock,Flag,Headphones,Pause,Play,RotateCcw,Save,Download,Upload,Image,ChevronRight,Shield,SkipBack,SkipForward,Timer,Wifi,WifiOff} from 'lucide-react'
+import {BatteryCharging,BatteryMedium,Clock,Flag,Headphones,Pause,Play,RotateCcw,Save,Download,Upload,Image,ChevronRight,Shield,SkipBack,SkipForward,Sparkles,Timer,Wifi,WifiOff} from 'lucide-react'
 import {formatPodTime,getPodPlayback,getServerPodPlayback,openPodWindow,sendPodCommand,subscribePodPlayback} from './pod-playback'
 import {subscribeOperationProgress,getOperationProgress,getServerOperationProgress,getOperationTasks,getServerOperationTasks,hasActiveOperations} from '../shared/operation-progress'
 import {subscribeCollectionDraftActions,getCollectionDraftActionsSnapshot,saveCollectionDraft,discardCollectionDraft,canDiscardCollectionDraft,collectionDraftRevision,displayPath,type CollectionDraftAction} from './collection-routing'
@@ -284,8 +284,10 @@ export default memo(function DynamicIsland({dockVisible=false}:{dockVisible?:boo
     })}</ul>:<p>No unsaved files.</p>}
     {feedback&&<p role="status">{feedback}</p>}
    </section>
-   <IslandFullscreenControl/>
-   <button type="button" role="switch" aria-label="Idle animation" aria-checked={idleAnimation} className="island-idle-toggle" title="On enables cute robot reactions; app Reduce motion always pauses them." onClick={changeIdleAnimation}><span>Idle animation</span><span className="island-idle-toggle-state" aria-hidden="true">{idleAnimation?'On':'Off'}<span className="island-idle-switch"/></span></button>
+   <div className="island-quick-settings" role="group" aria-label="Island quick settings">
+    <IslandFullscreenControl/>
+    <button type="button" role="switch" aria-label="Idle animation" aria-checked={idleAnimation} className="island-idle-toggle" title="On enables cute robot reactions; app Reduce motion always pauses them." onClick={changeIdleAnimation}><span className="island-toggle-disc" aria-hidden="true"><Sparkles/></span><span className="island-toggle-label">Idle animation</span><span className="island-idle-toggle-state" aria-hidden="true">{idleAnimation?'On':'Off'}</span></button>
+   </div>
   </section>}
   {running&&timer.mode==='break'&&<FocusBreakOverlay left={left} onStop={stopBreak}/>}
  </div>

@@ -117,6 +117,8 @@ try{
  }
  await setPalette('none','light')
  const ordinary=await catPaint()
+ const friendly=await face.evaluate(el=>({eyes:[...el.querySelectorAll('[data-cat-part="eye"]')].map(e=>e.tagName.toLowerCase()),tufts:[...el.querySelectorAll('[data-robot-frame]')].map(e=>({side:e.dataset.robotFrame,path:e.getAttribute('d')}))}))
+ assert.deepEqual(friendly.eyes,['ellipse','ellipse']);assert.deepEqual(friendly.tufts.map(t=>t.side),['left','right']);assert.ok(friendly.tufts.every(t=>(t.path.match(/Q/g)||[]).length===3))
  assert.equal(ordinary.artwork,'robot-face-v2');assert.equal(ordinary.viewBox,'0 0 68 24');assert.ok(ordinary.reactionCount>=100)
  assert.ok(Math.min(ratio(ordinary.eye,ordinary.pill),ratio(ordinary.pupil,ordinary.eye),ratio(ordinary.leftFrame,ordinary.pill),ratio(ordinary.rightFrame,ordinary.pill))>=3,'Ordinary robot art contrast '+JSON.stringify(ordinary))
  for(const colorScheme of ['dark','light']){
@@ -134,15 +136,19 @@ try{
  await page.waitForFunction(()=>document.querySelector('.island-idle-cat')?.dataset.motion==='running')
  await pill.click();await panel.waitFor();assert.equal(await face.count(),0)
  const toggle=panel.getByRole('switch',{name:'Idle animation',exact:true});assert.equal(await toggle.getAttribute('aria-checked'),'true');assert.ok((await box(toggle)).height>=44)
+ const settings=panel.getByRole('group',{name:'Island quick settings',exact:true});assert.equal(await settings.getByRole('switch').count(),2)
+ const disc=async(sw,on)=>{const g=await sw.locator('.island-toggle-disc').evaluate(el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);return {w:r.width,h:r.height,radius:parseFloat(s.borderTopLeftRadius),paint:s.backgroundColor}});assert.equal(g.w,g.h);assert.ok(g.w>=44&&g.radius>=24);assert.equal(g.paint,on?'rgb(35, 101, 216)':'rgb(220, 225, 232)');assert.equal(await sw.locator('.island-idle-toggle-state').innerText(),on?'On':'Off')}
+ await disc(toggle,true);await disc(settings.getByRole('switch',{name:'Fullscreen'}),false)
+
  await snap(page,'idle-control-center')
- await toggle.focus();await toggle.press('Space');assert.equal(await toggle.getAttribute('aria-checked'),'false')
+ await toggle.focus();await toggle.press('Space');assert.equal(await toggle.getAttribute('aria-checked'),'false');await disc(toggle,false)
  await pill.click();await panel.waitFor({state:'hidden'});assert.equal(await face.count(),0);assert.equal(await pill.locator('.island-summary').innerText(),'Focus')
  assert.equal(await page.evaluate(k=>localStorage.getItem(k),key),'off')
  await page.reload();await pill.waitFor();assert.equal(await face.count(),0)
  await pill.click();await panel.waitFor();assert.equal(await toggle.getAttribute('aria-checked'),'false')
  await btn(panel,'Start timer').click();await btn(panel,'Pause timer').waitFor();await pill.click();assert.equal(await face.count(),0)
  await pill.click();await panel.waitFor();await btn(panel,'Pause timer').click();await btn(panel,'Resume timer').waitFor();await btn(panel,'Reset timer').click();assert.equal(await panel.locator('.island-time').innerText(),'25:00')
- await toggle.click();assert.equal(await toggle.getAttribute('aria-checked'),'true');await pill.click();await face.waitFor()
+ await toggle.click();assert.equal(await toggle.getAttribute('aria-checked'),'true');await disc(toggle,true);await pill.click();await face.waitFor()
  // Explicitly turning the mascot on is its own device-local preference.
  // OS Reduce Motion still suppresses continuous CSS motion, but a deliberate
  // cat opt-in may show discrete reactions on desktop, just as on mobile.
