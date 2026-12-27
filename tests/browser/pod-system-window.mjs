@@ -97,9 +97,9 @@ try{
    await nested.evaluate(el=>el.remove())
    console.log('PASS real nested fullscreen: Pod button and official iframe gesture; restricted permissions unchanged')
   }
-  const downloads=win.getByRole('link',{name:/Offline downloads/});assert.equal(await downloads.getAttribute('href'),pod+'/?view=downloads');assert.equal(await downloads.getAttribute('rel'),'noopener noreferrer');assert.ok((await downloads.boundingBox()).height>=44);
+  assert.equal(await win.getByRole('link',{name:/Offline downloads/}).count(),0);
   const identity=await frame.evaluate(()=>token);await frame.getByRole('button',{name:'Play synthetic fixture'}).click();assert.equal(await frame.evaluate(()=>played),true)
-  const childTabPromise=page.waitForEvent('popup');await downloads.click();const childTab=await childTabPromise;await childTab.getByRole('heading',{name:'Synthetic Downloads'}).waitFor();assert.equal(childTab.url(),pod+'/?view=downloads');await frame.waitForFunction(()=>commands.some(c=>c.action==='pause'));await childTab.close()
+  
   const header=win.locator(':scope > header');await page.evaluate(()=>window.podHiddenSeen=false);await activate(header.getByRole('button',{name:'Minimize window',exact:true}).filter({visible:true}));await win.waitFor({state:'hidden'});assert.equal(await iframe.count(),1);await page.waitForFunction(color=>document.querySelector('meta[name=theme-color]')?.content===color,studyColor)
   await page.waitForFunction(()=>window.podHiddenSeen===true);await page.evaluate(()=>window.delayPodVisible=true);await openPod();await win.waitFor({state:'visible'});await page.waitForFunction(color=>document.querySelector('meta[name=theme-color]')?.content===color,podColor);assert.equal(await page.locator('[data-system-window="Pod"]').count(),1);assert.equal(await frame.evaluate(()=>token),identity);assert.equal(requests,before+1)
   assert.match(await page.locator('.island-pill').getAttribute('aria-label')||'',/Synthetic fixture/)
@@ -129,7 +129,7 @@ try{
 
   await activate(header.getByRole('button',{name:'Close window',exact:true}).filter({visible:true}));await win.waitFor({state:'detached'});await page.waitForFunction(color=>document.querySelector('meta[name=theme-color]')?.content===color,studyColor);assert.equal(await iframe.count(),0);assert.deepEqual(await snapshot(page),initial)
   await openPod();await iframe.waitFor({state:'attached'});const newFrame=await(await iframe.elementHandle()).contentFrame();await newFrame.waitForFunction(()=>typeof window.hellos==='number'&&window.hellos>0);assert.equal(requests,before+2);assert.notEqual(await newFrame.evaluate(()=>token),identity)
-  await newFrame.evaluate(()=>window.allowReady=true);await page.waitForFunction(()=>document.querySelector('.pod-system-window')?.getAttribute('data-connected')==='true');const offlineIdentity=await newFrame.evaluate(()=>token);await ctx.setOffline(true);assert.equal(await iframe.count(),1);assert.equal(await shell.getAttribute('data-connected'),'true');assert.equal(await newFrame.evaluate(()=>token),offlineIdentity);assert.equal(await downloads.getAttribute('href'),pod+'/?view=downloads');assert.deepEqual(await snapshot(page),initial)
+  await newFrame.evaluate(()=>window.allowReady=true);await page.waitForFunction(()=>document.querySelector('.pod-system-window')?.getAttribute('data-connected')==='true');const offlineIdentity=await newFrame.evaluate(()=>token);await ctx.setOffline(true);assert.equal(await iframe.count(),1);assert.equal(await shell.getAttribute('data-connected'),'true');assert.equal(await newFrame.evaluate(()=>token),offlineIdentity);assert.deepEqual(await snapshot(page),initial)
   if(width===1280){
    // Moving Pod out after exercising its grouped lifecycle restores the
    // original desktop launcher without an extra frame or data write.
