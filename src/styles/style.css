@@ -4320,7 +4320,9 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
    rows in regular scroll flow to expose the caret instead of pinning chrome
    over the entire visual viewport. Header Save/Cancel stays available. */
 .notes-collection[data-note-editor-mode][data-short-writing-area] .notes-editor-fields>.rich-editor.notes-full-editor>.editor-tools.notes-main-tools{position:relative;top:auto}
-
+@media(max-height:480px) and (pointer:coarse){
+ .notes-collection[data-note-editor-mode] .notes-editor-fields>.rich-editor.notes-full-editor>.editor-tools.notes-main-tools{position:relative;top:auto}
+}
 /* Notes already reserves a bottom Dock band on phone. Keep the collapsed
    activity indicator within that band, not above the reader/editor scrollport.
    Preserve the centered Dock gesture hit area and the expanded Island. */
