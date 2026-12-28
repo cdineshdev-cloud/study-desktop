@@ -1424,7 +1424,7 @@ dialog.wallpaper-dialog>form>label{margin:8px 0 5px}
 .island-pill:not(:disabled):hover,.island-pill:focus-visible{background:#243745;color:white}
 .island-summary{min-width:0;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 .island-badge,.island-count{display:grid;place-items:center;background:#ffffff24;border-radius:999px;padding:0 6px;min-width:18px;height:18px;font-size:.7rem;flex:none}
-.island-panel{width:min(330px,calc(100vw - var(--safe-left) - var(--safe-right) - 16px));max-height:calc(100dvh - var(--safe-top) - var(--safe-bottom) - 60px);overflow:auto;overscroll-behavior:contain;border:1px solid #ffffff26;border-radius:15px;background:#182733f8;color:#f7fafc;box-shadow:0 6px 25px #0005;padding:11px;display:grid;gap:10px;font-size:.8rem}
+.island-panel{width:min(330px,calc(100vw - var(--safe-left) - var(--safe-right) - 16px));max-height:calc(100dvh - var(--safe-top) - var(--safe-bottom) - 60px);overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;border:1px solid #ffffff26;border-radius:15px;background:#182733f8;color:#f7fafc;box-shadow:0 6px 25px #0005;padding:11px;display:grid;grid-template-columns:minmax(0,1fr);gap:10px;font-size:.8rem}.island-panel>*{min-width:0;max-width:100%}
 .island-panel strong{font-size:.83rem;font-weight:650}.island-panel p{font-size:.74rem;color:#c8d4de;overflow-wrap:anywhere;margin:3px 0}
 .island-section-heading{justify-content:space-between;gap:5px;flex-wrap:wrap}
 .island-modes{display:flex;gap:2px;background:#091820a8;border-radius:7px;padding:2px}
@@ -4406,9 +4406,9 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
 }
 
 /* Pod playback controls in Dynamic Island (shown only when Pod has an active track). */
-.island-pod{display:flex;flex-direction:column;gap:8px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.island-pod{min-width:0;max-width:100%;display:flex;flex-direction:column;gap:8px;padding-bottom:10px;border-bottom:1px solid var(--line)}
 .island-pod-open{min-height:34px;padding:4px 9px;font-size:.78rem;display:inline-flex;align-items:center;gap:2px}
-.island-pod-title{margin:0;font-size:.86rem;font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.island-pod-title{margin:0;font-size:.86rem;font-weight:600;color:var(--ink);white-space:normal;overflow-wrap:anywhere;word-break:break-word;line-height:1.35}
 .island-pod-seek{display:flex;flex-direction:column;gap:3px}
 .island-pod-seek input[type=range]{width:100%;margin:0;accent-color:var(--blue)}
 .island-pod-times{justify-content:space-between;font-size:.72rem;color:var(--sub);font-variant-numeric:tabular-nums}
