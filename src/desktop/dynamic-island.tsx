@@ -237,7 +237,7 @@ export default memo(function DynamicIsland({dockVisible=false,onOpenUpdate}:{doc
  const updateWaiting=offlineState==='update-waiting'
  const syncActive=Boolean(cloudSync)
  const hasNotifCenter=syncActive||notifications.length>0||updateWaiting||!online
- const idle=!progress&&!rows.length&&!timerActive&&!podActive&&!swActive&&!syncActive&&notifications.length===0&&!updateWaiting
+ const idle=!progress&&!rows.length&&!timerActive&&!podActive&&!swActive&&!syncActive&&notifications.length===0
  const changeIdleAnimation=()=>{const next=idleAnimation?'off':'on';setIdleChoice(next);try{localStorage.setItem(IDLE_ANIMATION_KEY,next)}catch{/* UI still works without persistent browser storage */}}
  const timerAction=running?'Pause':timerActive&&!complete?'Resume':'Start'
  function toggleTimer(){const current=Date.now();setNow(current);setTimer(t=>t.deadline!==null?pauseTimer(t,current):startTimer(t,current))}
@@ -287,7 +287,7 @@ export default memo(function DynamicIsland({dockVisible=false,onOpenUpdate}:{doc
  const podSummary=podActive?(pod.title||(pod.playing?'Now Playing':'Pod paused')):''
  const operationText=progress?(progress.kind==='save'?(taskCount>1?'Saving…':'Saving · '+(progress.fileName||'file')):progress.kind==='prepare'?'Preparing · '+(progress.fileName||'highlights'):progress.percent===null?operationLabel+'…':measurableLabel+' '+Math.round(progress.percent)+'%'):''
  const cloudCompactText=cloudSync?(cloudSync.percent!==null&&cloudSync.kind!=='saved'?`${cloudSync.title} ${cloudSync.percent}%`:cloudSync.title):''
- const notifCompactText=updateWaiting?'Update ready':notifications.length?notifications[0].title:!online?'Offline · Reconnecting…':''
+ const notifCompactText=updateWaiting?'Update ready':notifications.length?notifications[0].title:''
  const compactText=progress?operationText:cloudSync?cloudCompactText:rows.length?rows.length+' unsaved':pod?.playing?podSummary:timerActive?(complete?'Done':timerLabel(left)):swActive?formatStopwatch(swElapsed):podActive?podSummary:notifCompactText||'Focus'
  const tinyText=progress?(progress.kind==='save'?'Save':progress.kind==='prepare'?'Prep':progress.percent===null?'…':Math.round(progress.percent)+'%'):cloudSync?(cloudSync.percent!==null?cloudSync.percent+'%':cloudSync.kind==='saved'?'Done':'!'):rows.length?String(rows.length):pod?.playing?'Pod':timerActive?(complete?'Done':timerLabel(left)):swActive?formatStopwatch(swElapsed):podActive?'Pod':updateWaiting?'Update':notifications.length?String(notifications.length):!online?'Off':''
  const activityAnnouncement=taskCount>1?taskCount+' active tasks':progress?.savingFiles?.length?'Saving '+progress.savingFiles.join(', '):progress?.preparingFiles?.length?'Preparing highlights: '+progress.preparingFiles.join(', '):progress?(progress.phase?operationLabel+': '+progress.phase:operationLabel||'Activity'):cloudSync?cloudSync.title+(cloudSync.detail?': '+cloudSync.detail:''):pod?.playing?'Pod playing: '+(pod.title||'audio'):updateWaiting?'Update ready':''
