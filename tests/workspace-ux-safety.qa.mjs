@@ -263,7 +263,7 @@ try {
     assert.match(panelSrc, /setPreviewKey\(isPreviewOpen\?null:chosen\.ref\.name\)/);
   });
 
-  await test('cleanupSupersededRetainedAfterCloudSave removes same-owner/unowned old workspaces after Drive save, keeps active & other accounts', async () => {
+  await test('cleanupSupersededRetainedAfterCloudSave preserves unmerged workspaces and only prunes explicitly merged ones (DEF-2)', async () => {
     localStorage.clear();
     globalThis.__QA_DELETED_REFS__ = [];
     localStorage.setItem('study.desktop.desktops.v1', JSON.stringify([
@@ -273,18 +273,44 @@ try {
     ]));
     globalThis.__QA_RETAINED_REFS__ = [
       { name: 'study-desktop-v1', transcript: null }, // active -> must NEVER delete
-      { name: 'study-desktop-library-11111111-1111-1111-1111-111111111111', transcript: 'a'.repeat(64) }, // same owner -> MUST delete
-      { name: 'study-desktop-library-33333333-3333-3333-3333-333333333333', transcript: 'b'.repeat(64) }, // unowned -> MUST delete
+      { name: 'study-desktop-library-11111111-1111-1111-1111-111111111111', transcript: 'a'.repeat(64) }, // explicitly merged -> may prune
+      { name: 'study-desktop-library-33333333-3333-3333-3333-333333333333', transcript: 'b'.repeat(64) }, // unmerged -> must NEVER delete
       { name: 'study-desktop-library-22222222-2222-2222-2222-222222222222', transcript: 'c'.repeat(64) }, // Bob's -> must NEVER delete
     ];
 
-    const removed = await cloud.cleanupSupersededRetainedAfterCloudSave('sub-alice', 'study-desktop-v1');
-    assert.deepEqual(removed.sort(), [
-      'study-desktop-library-11111111-1111-1111-1111-111111111111',
-      'study-desktop-library-33333333-3333-3333-3333-333333333333',
-    ]);
+    // Without explicit merge record, nothing is deleted
+    const removedBefore = await cloud.cleanupSupersededRetainedAfterCloudSave('sub-alice', 'study-desktop-v1', 'd-active');
+    assert.deepEqual(removedBefore, [], 'unmerged workspaces must NEVER be silently deleted');
+
+    // Record only 1111 as merged into study-desktop-v1 for sub-alice/d-active
+    cloud.recordMergedWorkspaces(['study-desktop-library-11111111-1111-1111-1111-111111111111'], 'study-desktop-v1', 'sub-alice', 'd-active');
+    const removed = await cloud.cleanupSupersededRetainedAfterCloudSave('sub-alice', 'study-desktop-v1', 'd-active');
+    assert.deepEqual(removed, ['study-desktop-library-11111111-1111-1111-1111-111111111111']);
     assert.equal(globalThis.__QA_DELETED_REFS__.includes('study-desktop-v1'), false, 'active DB must never be deleted');
+    assert.equal(globalThis.__QA_DELETED_REFS__.includes('study-desktop-library-33333333-3333-3333-3333-333333333333'), false, 'unmerged DB must never be deleted');
     assert.equal(globalThis.__QA_DELETED_REFS__.includes('study-desktop-library-22222222-2222-2222-2222-222222222222'), false, 'other Google account DB must never be deleted');
+  });
+
+  await test('resolveBestBrowserWorkspaceDb never opens a signed-out Google account DB (DEF-3)', async () => {
+    localStorage.clear();
+    sessionStorage.clear();
+    mockDbs.clear();
+    localStorage.setItem('study.desktop.desktops.v1', JSON.stringify([
+      { id: 'd-alice', ownerId: 'sub-alice', name: 'Alice', dbName: 'study-desktop-v1', createdAt: '2027-01-01T00:00:00Z', updatedAt: '2027-01-01T00:00:00Z' },
+      { id: 'd-local', ownerId: 'local', name: 'Browser', dbName: 'study-desktop-library-44444444-4444-4444-4444-444444444444', createdAt: '2027-01-01T00:00:00Z', updatedAt: '2027-01-01T00:00:00Z' },
+    ]));
+    mockDbs.set('study-desktop-v1', {
+      entries: [{ id: 'alice-secret', type: 'note', name: 'Alice Private', updated: 999 }],
+    });
+    mockDbs.set('study-desktop-library-44444444-4444-4444-4444-444444444444', {
+      entries: [{ id: 'local-note', type: 'note', name: 'Local Note', updated: 500 }],
+    });
+    globalThis.__QA_RETAINED_REFS__ = [
+      { name: 'study-desktop-v1', transcript: null },
+      { name: 'study-desktop-library-44444444-4444-4444-4444-444444444444', transcript: 'd'.repeat(64) },
+    ];
+    const best = await cloud.resolveBestBrowserWorkspaceDb();
+    assert.equal(best, 'study-desktop-library-44444444-4444-4444-4444-444444444444', 'must skip Google-owned active DB and open browser workspace');
   });
 
 
