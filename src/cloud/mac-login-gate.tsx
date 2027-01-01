@@ -122,6 +122,7 @@ function isAutomatedTestEnv(): boolean {
   if (typeof navigator === 'undefined') return true;
   if (navigator.webdriver === true) return true;
   if (/jsdom|HeadlessChrome/i.test(navigator.userAgent)) return true;
+  if (typeof window !== 'undefined' && window.location?.hostname === '127.0.0.1' && !/[?&]login=1\b/.test(window.location.search)) return true;
   return false;
 }
 
