@@ -4577,7 +4577,7 @@ body{background-size:cover;background-repeat:no-repeat;background-position:cente
 }
 
 /* Desktop & Mobile macOS Floating Window Chrome (Liquid Glass) */
-@media(min-width:651px){
+@media(min-width:651px) and (prefers-contrast:no-preference) and (prefers-reduced-transparency:no-preference) and (forced-colors:none){
  .window:not(.maximized):not([data-system-window="Pod"]):not([data-system-window="Browser"]){
   border-radius:18px;
   border:1px solid color-mix(in srgb,#ffffff 34%,var(--line));
@@ -4596,10 +4596,12 @@ body{background-size:cover;background-repeat:no-repeat;background-position:cente
  .window:not(.maximized):not([data-system-window="Pod"]):not([data-system-window="Browser"])>header{
   background:linear-gradient(180deg,rgba(255,255,255,.08),rgba(255,255,255,.01));
   border-bottom:1px solid color-mix(in srgb,var(--line) 72%,transparent);
-  min-height:42px;
-  padding:6px 14px;
+  min-height:36px;
+  padding:4px 12px;
  }
 }
+:root[data-theme="Bubble Glass" i] .window:not(.maximized),
+:root[data-theme="Bubble Glass" i] .window:not(.maximized)>.panel,
 :root[data-theme="Sepia" i] .window:not(.maximized),
 :root[data-theme="Sepia" i] .window:not(.maximized)>.panel,
 :root[data-theme="Sketch" i] .window:not(.maximized),
