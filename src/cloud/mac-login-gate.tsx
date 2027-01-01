@@ -1087,6 +1087,7 @@ function MacLoginGateInner({
         {mode === 'local' && (
           <button
             type="button"
+            className="mac-top-save-drive-pill"
             disabled={busy}
             onClick={() => void handleSaveToDrive()}
             title="Sign in with Google and save to your Drive"
