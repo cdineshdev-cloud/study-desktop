@@ -151,7 +151,7 @@ export function CloudSyncPanel({ defaultClientId = '' }: { defaultClientId?: str
         <span aria-hidden="true" className="backup-setting-icon backup-icon-download">
           <Cloud />
         </span>
-        <h3>Cloud Sync &amp; Separate Desktops (Google Drive)</h3>
+  <h3>Google Drive Backup &amp; Sync <span title="Unga data ellam unga own Google Drive-la 'Study Desktop Backups' folder-la safe-aa save aagum." aria-label="Info" style={{display:'inline-flex',alignItems:'center',justifyContent:'center',width:18,height:18,borderRadius:'50%',border:'1px solid currentColor',fontSize:11,fontWeight:600,opacity:0.72,cursor:'help',marginLeft:6,verticalAlign:'middle'}}>i</span></h3>
       </header>
       <p className="muted">
         Sign in with Google to save each desktop into your <strong>Study Desktop Backups</strong> Drive folder and open it on laptop or mobile.
@@ -190,7 +190,7 @@ export function CloudSyncPanel({ defaultClientId = '' }: { defaultClientId?: str
         </div>
         <div className="backup-row-actions">
           <button type="button" className="primary" onClick={() => void handleSaveToCloud()} disabled={busy || !user}>
-            <CloudUpload size={14} /> Save to Cloud
+         <CloudUpload size={14} /> Save to Drive
           </button>
           {user && (
             <button type="button" onClick={() => void checkDrive()} disabled={busy}>
@@ -222,76 +222,6 @@ export function CloudSyncPanel({ defaultClientId = '' }: { defaultClientId?: str
         </div>
       )}
 
-      <div className="backup-list">
-        {desktops.map((d) => {
-          const isCurrent = d.id === active.id;
-          return (
-            <div className="backup-list-row" key={d.id}>
-              <span aria-hidden="true" className="backup-setting-icon backup-icon-library">
-                <Laptop />
-              </span>
-              <div className="backup-row-copy">
-                <strong>
-                  {d.name} {isCurrent ? '(Active)' : ''}
-                </strong>
-                <small>
-                  {d.lastCloudSyncAt ? `Synced ${new Date(d.lastCloudSyncAt).toLocaleString()}` : 'Local only'}
-                </small>
-              </div>
-              <div className="backup-row-actions">
-                {!isCurrent && (
-                  <>
-                    <button type="button" onClick={() => void handleSwitch(d)} disabled={busy}>
-                      Switch
-                    </button>
-                    <button type="button" className="backup-delete-action" onClick={() => void handleDelete(d.id)} disabled={busy}>
-                      <Trash2 size={14} /> Delete
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          );
-        })}
-
-        {cloudList
-          .filter((c) => !desktops.some((d) => d.id === c.manifest.desktopId))
-          .map((c) => (
-            <div className="backup-list-row" key={c.folderId}>
-              <span aria-hidden="true" className="backup-setting-icon backup-icon-download">
-                <CloudDownload />
-              </span>
-              <div className="backup-row-copy">
-                <strong>{c.manifest.desktopName} (In Google Drive)</strong>
-                <small>
-                  From {c.manifest.deviceLabel} · {new Date(c.manifest.updatedAt).toLocaleString()}
-                </small>
-              </div>
-              <div className="backup-row-actions">
-                <button type="button" className="primary" onClick={() => void handlePull(c)} disabled={busy}>
-                  Open on this device
-                </button>
-              </div>
-            </div>
-          ))}
-      </div>
-
-      <form onSubmit={(e) => void handleCreate(e)} className="backup-list-row" style={{ gap: '8px', marginTop: '8px' }}>
-        <span aria-hidden="true" className="backup-setting-icon backup-icon-library">
-          <Plus />
-        </span>
-        <input
-          type="text"
-          value={newName}
-          onChange={(e) => setNewName(e.target.value)}
-          placeholder="New desktop name (e.g. Exam Prep)"
-          disabled={busy}
-          style={{ flex: 1 }}
-        />
-        <button type="submit" disabled={busy || !newName.trim()}>
-          <Plus size={14} /> Create Desktop
-        </button>
-      </form>
 
       {error && (
         <p className="backup-error" role="alert">
