@@ -8,6 +8,7 @@ import DOMPurify from 'dompurify'
 import {DEFAULT_LIBRARY,CONTENT_SCHEMA,PORTABLE_SCHEMA,parseSelection,selectionRaw,switchSelection,inspectExistingLibrary,hasVerifiedPortableLibrary,discoverRetainedLibraries,isPortableName,definitelyMissingRetainedRefs,type LibraryRef} from './library-pointer'
 import type {IdbSdeskStage} from '../backup/idb-stage'
 import {types,names,allowedParent,isCollection,collectionFilename,STICKY_LABEL,type Kind} from './entry-model'
+import {recordFileVersion,recordTombstone,listFileVersions,type VersionChangeType} from './version-history'
 export * from './entry-model'
 export type Entry={id:string,parentId:string,type:Kind,name:string,updated:number,order:number,slot?:number,trash?:number,star?:boolean,color?:string,symbol?:string,label?:string,html?:string,answer?:string,trick?:string,session?:string,mode?:string,sort?:string,view?:string}
 export const states=['New','Learning','Difficult','Remembered','Mastered'] as const
@@ -24,6 +25,16 @@ export const prefs={...defaults}
 export let db=createWorkspaceDb(DEFAULT_LIBRARY)
 const contentTables=()=>[db.entries,db.assets,db.progress,db.history,db.preferences,db.positions]
 let activeSelectionRaw:string|null=null
+function trackVersionAsync(row:Entry,changeType:VersionChangeType,opts?:{copiedFrom?:string;restoredAt?:number}){
+ void recordFileVersion({
+  workspaceId:db.name,
+  entry:{...row,title:row.name,updatedAt:row.updated,createdAt:row.updated},
+  changeType,
+  source:'browser',
+  copiedFrom:opts?.copiedFrom,
+  restoredAt:opts?.restoredAt,
+ }).catch(()=>{})
+}
 let portableFreeze:symbol|null=null
 export const items=new Map<string,Entry>(),groups=new Map<string,Set<string>>(),progress=new Map<string,Progress>(),positions=new Map<string,Position>()
 export const uid=()=>crypto.randomUUID(),root='',get=(id:string)=>items.get(id),title=(x:Entry)=>x.name.trim()||('Untitled '+names[x.type].toLowerCase()),norm=(s:string)=>s.normalize().trim().toLowerCase()
@@ -652,7 +663,7 @@ export function createFinderEntry(entry:Entry){
    assertWrite()
    await db.entries.add(row)
   }))
-  const detail=entryChange([row]);add(row);index(row);changed(detail)
+  const detail=entryChange([row]);add(row);index(row);changed(detail);trackVersionAsync(row,'created')
   return row
  })
 }
@@ -666,7 +677,7 @@ export function put(...a:Entry[]){
   validateUpdates(merged)
   try{await safe(db.transaction('rw',[db.entries,db.assets],async()=>{await assertDurableRows(base);await validateNewAssetRefs(merged);await db.entries.bulkPut(merged)}))}
   catch(e){if(!(e instanceof MissingAssetError)&&!(e instanceof DurableMetadataConflict))for(const x of merged){recoverableEntries.set(x.id,x);recoverablePatches.delete(x.id)}throw e}
-  const detail=entryChange(merged);for(const x of merged){add(x);index(x);recoverableEntries.delete(x.id);recoverablePatches.delete(x.id)}
+  const detail=entryChange(merged);for(const x of merged){add(x);index(x);recoverableEntries.delete(x.id);recoverablePatches.delete(x.id);trackVersionAsync(x,base.get(x.id)?'updated':'created')}
   changed(detail)
  })
 }
@@ -790,7 +801,7 @@ function saveManualItem(entry:Entry,assets:readonly Asset[],expected:Entry|undef
    if(expected)await db.entries.put(committed);else await db.entries.add(committed)
    if(committedQueued.length)await db.entries.bulkAdd(committedQueued)
   }))
-  const rows=[...(newDestination?[newDestination]:[]),committed,...committedQueued],detail=entryChange(rows);for(const row of rows){add(row);index(row)}changed(detail)
+  const rows=[...(newDestination?[newDestination]:[]),committed,...committedQueued],detail=entryChange(rows);for(const row of rows){add(row);index(row);trackVersionAsync(row,row===committed&&expected?'updated':'created')}changed(detail)
   return committed
  })
 }
@@ -804,7 +815,7 @@ export function patch(id:string,fields:Partial<Entry>){
   validateUpdates([next])
   try{await safe(db.transaction('rw',[db.entries,db.assets],async()=>{await assertDurableRows(new Map([[id,x]]));await validateNewAssetRefs([next]);await db.entries.put(next)}))}
   catch(e){if(!(e instanceof MissingAssetError)&&(!(e instanceof DurableMetadataConflict)||pendingDraftIds.has(id)))recoverablePatches.set(id,merged);throw e}
-  const detail=entryChange([next]);add(next);index(next);recoverablePatches.delete(id);recoverableEntries.delete(id);changed(detail)
+  const detail=entryChange([next]);add(next);index(next);recoverablePatches.delete(id);recoverableEntries.delete(id);changed(detail);trackVersionAsync(next,'updated')
  })
 }
 /** Atomically apply explicit Finder placement and Manual sort without
@@ -918,7 +929,7 @@ export function editEntryMetadataManual(expected:Entry,fields:Partial<Pick<Entry
    assertWrite()
    if(await db.entries.update(expected.id,{...changes,updated})!==1)throw Error('This item changed while saving. Nothing was updated.')
   }))
-  const detail=entryChange([next]);add(next);index(next);changed(detail);return next
+  const detail=entryChange([next]);add(next);index(next);changed(detail);trackVersionAsync(next,name!==undefined&&name!==expected.name?'renamed':'updated');return next
  })
 }
 export function renameEntryManual(expected:Entry,name:string,updated:number):Promise<Entry>{
@@ -1090,7 +1101,8 @@ export async function transfer(ids:string[],to:string,copy=false,guard?:()=>void
   }
   await validateNewAssetRefs(out);guard?.();await db.entries.bulkPut(out)
  }))
- const detail=entryChange(out);for(const x of out){add(x);index(x);recoverableEntries.delete(x.id)}changed(detail);return out
+ const reverseCopy=new Map<string,string>();if(copy)for(const [oldId,newId] of copiedIds)reverseCopy.set(newId,oldId)
+ const detail=entryChange(out);for(const x of out){add(x);index(x);recoverableEntries.delete(x.id);trackVersionAsync(x,copy?'copied':'updated',copy?{copiedFrom:reverseCopy.get(x.id)}:undefined)}changed(detail);return out
  })
 }
 export async function rate(id:string,level:Level,wrong=false){
@@ -1167,6 +1179,7 @@ export async function purgeTrash(roots:string[]){assertWrite();const confirmed=[
  }else await deleteRows()
  const parents=[...new Set(ids.map(k=>get(k)?.parentId).filter((x):x is string=>x!==undefined))],related=new Set<string>();for(const k of ids)affectedLinkNotes(get(k),related)
  for(const k of ids){pendingDraftIds.delete(k);manualLegacyDraftIds.delete(k);const x=get(k);if(!x)continue;removeStickyIndex(x);index(x,true);groups.get(x.parentId)?.delete(k);removeTitle(k);items.delete(k);groups.delete(k);progress.delete(k);positions.delete(k);recoverableEntries.delete(k);recoverablePatches.delete(k);dirtyPositions.delete(k)}changed({kind:'entries',parents,ids,structure:true,...(related.size?{linkedNotes:[...related]}:{})})
+ for(const k of ids){void recordTombstone(db.name,k,'browser').catch(()=>{})}
  })}
 type LegacyAsset={id:string,name:string,mime:string,data:string}
 /** V1 notes may contain embedded raster data URLs. Convert supported image
@@ -1337,4 +1350,38 @@ export async function readBackup(file:File){
  for(const p of d.progress){if(!p||progressIds.has(p.id)||map.get(p.id)?.type!=='card'||!states.includes(p.level)||!Number.isFinite(p.due)||typeof p.wrong!=='boolean')bad();progressIds.add(p.id)}
  for(const h of d.history){if(!h||!ok(h.id)||historyIds.has(h.id)||map.get(h.card)?.type!=='card'||!states.includes(h.level)||!Number.isFinite(h.time)||typeof h.wrong!=='boolean')bad();historyIds.add(h.id)}
  return {count:map.size,restore:async()=>{assertWrite();restoring=true;try{await enqueue(async()=>{assertNoFailedWrites();await (await import('../recovery/notes-recovery')).prepareRecoveryReplacement(activeSelectionRaw,true);return db.transaction('rw',contentTables(),async()=>{for(const t of contentTables())await t.clear();await db.entries.bulkAdd(cleanEntries);await db.assets.bulkAdd(assets);await db.positions.bulkAdd(d.positions);await db.preferences.put(allowedPrefs(d.prefs));await db.progress.bulkAdd(d.progress);await db.history.bulkAdd(d.history)})})}catch(e){restoring=false;throw e}recoverableEntries.clear();recoverablePatches.clear();dirtyPositions.clear();pendingDraftIds.clear();manualLegacyDraftIds.clear();prefsDirty=false;failedPreferenceFields.clear();window.dispatchEvent(new Event('study-library-replaced'));location.reload()}}
+}
+
+/**
+ * Point-in-time version restore: restores a historical MVCC snapshot of `fileId`
+ * into the active workspace without losing current history, preserving original
+ * creation time and recording `restoredAt`.
+ */
+export async function restoreEntryFromVersion(fileId:string,versionId:string):Promise<Entry>{
+ assertWrite()
+ const versions=await listFileVersions(db.name,fileId)
+ const target=versions.find(v=>v.versionId===versionId)
+ if(!target)throw Error('Requested version was not found.')
+ const snap=target.snapshot as Partial<Entry>
+ const existing=get(fileId)
+ const now=Date.now()
+ const restored:Entry=sanitizeEntry({
+  ...(existing ?? {}),
+  ...snap,
+  id:fileId,
+  parentId:typeof snap.parentId==='string'?snap.parentId:(existing?.parentId ?? root),
+  type:(snap.type ?? existing?.type ?? 'note') as Kind,
+  name:typeof snap.name==='string'?snap.name:(typeof (snap as Record<string,unknown>).title==='string'?String((snap as Record<string,unknown>).title):(existing?.name ?? 'Restored Item')),
+  updated:now,
+  order:existing?.order ?? now,
+ } as Entry)
+ await put(restored)
+ await recordFileVersion({
+  workspaceId:db.name,
+  entry:{...restored,title:restored.name,createdAt:target.createdAt,updatedAt:now},
+  changeType:'restored',
+  source:'browser',
+  restoredAt:now,
+ }).catch(()=>{})
+ return restored
 }
