@@ -42,6 +42,12 @@ export function CloudSyncPanel({ defaultClientId = '' }: { defaultClientId?: str
     reloadLocal(ownerId);
   }, [ownerId, reloadLocal]);
 
+useEffect(() => {
+if (progress?.stage !== 'done') return;
+const t = window.setTimeout(() => setProgress(null), 2500);
+return () => window.clearTimeout(t);
+}, [progress]);
+
   const checkDrive = useCallback(async () => {
     if (!user || !clientId.trim()) return;
     setError(null);
