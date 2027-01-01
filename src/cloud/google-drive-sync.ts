@@ -46,6 +46,7 @@ export interface CloudDesktopManifest {
   updatedAt: string;
   deviceLabel: string;
   byteSize: number;
+  backupFileId?: string;
   htmlSnapshotFile?: string;
 }
 
@@ -80,6 +81,7 @@ const DRIVE_SCOPES = 'https://www.googleapis.com/auth/drive.file openid email pr
 const PROFILE_KEY = 'study.desktop.cloud-profile.v1';
 const AUTH_MODE_KEY = 'study.desktop.auth-mode.v1';
 const REGISTRY_KEY = 'study.desktop.desktops.v1';
+const MERGED_WORKSPACES_KEY = 'study.desktop.merged-workspaces.v1';
 const CLIENT_ID_KEY = 'study.desktop.google-client-id.v1';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -90,20 +92,38 @@ const MANIFEST_FILE = 'manifest.json';
 const CHUNK_SIZE = 8 * 1024 * 1024;
 const MAX_DRIVE_MEMORY_EXPORT_BYTES = 128 * 1024 * 1024;
 const MAX_RETRY_ATTEMPTS = 2;
+const TOKEN_REFRESH_MARGIN_MS = 120_000;
 
 interface TokenState { user: GoogleUser; accessToken: string; expiresAt: number; }
 let session: TokenState | null = null;
 let gisPromise: Promise<void> | null = null;
 let activeUploadCount = 0;
+let syncMutexHeld = false;
 
 export function isCloudUploadActive(): boolean {
   return activeUploadCount > 0;
 }
 
+export function isCloudSyncInFlight(): boolean {
+  return syncMutexHeld || activeUploadCount > 0;
+}
+
+async function runWithSyncMutex<T>(fn: () => Promise<T>): Promise<T> {
+  if (syncMutexHeld) {
+    throw new Error('A Google Drive sync operation is already in progress. Please wait for it to finish.');
+  }
+  syncMutexHeld = true;
+  try {
+    return await fn();
+  } finally {
+    syncMutexHeld = false;
+  }
+}
+
 export function getAuthMode(): AuthMode | null {
   try {
     const v = sessionStorage.getItem(AUTH_MODE_KEY);
-    return v === 'google' || v === 'local' ? v : null;
+    return v === 'google' || v === 'local' || v === 'guest' ? v : null;
   } catch {
     return null;
   }
@@ -235,7 +255,7 @@ export async function signInWithGoogle(clientId: string): Promise<TokenState> {
  * session changed while the tab was reloaded.
  */
 export async function ensureAccessToken(clientId: string): Promise<TokenState> {
-  if (session && Date.now() < session.expiresAt) return session;
+  if (session && Date.now() + TOKEN_REFRESH_MARGIN_MS < session.expiresAt) return session;
   await loadGis();
   const tok = await requestToken(clientId, '');
   const user = await fetchProfile(tok.accessToken);
@@ -428,13 +448,29 @@ export async function deleteDesktop(desktopId: string, ownerId: string): Promise
   writeRegistry(readRegistry().filter((d) => !(d.id === desktopId && d.ownerId === ownerId)));
 }
 
-async function fetchWithRetry(url: string, init?: RequestInit): Promise<Response> {
+async function fetchWithRetry(
+  url: string,
+  init?: RequestInit,
+  refreshToken?: () => Promise<string | null>
+): Promise<Response> {
   let lastErr: unknown;
+  let currentInit = init;
+  let retriedAuth = false;
   for (let attempt = 0; attempt <= MAX_RETRY_ATTEMPTS; attempt++) {
     try {
-      const res = await fetch(url, init);
+      const res = await fetch(url, currentInit);
       if (res.status === 401) {
         session = null;
+        if (refreshToken && !retriedAuth) {
+          retriedAuth = true;
+          const fresh = await refreshToken().catch(() => null);
+          if (fresh) {
+            const headers = new Headers(currentInit?.headers ?? {});
+            headers.set('Authorization', `Bearer ${fresh}`);
+            currentInit = { ...currentInit, headers };
+            continue;
+          }
+        }
         return res;
       }
       if ((res.status === 429 || res.status >= 500) && attempt < MAX_RETRY_ATTEMPTS) {
@@ -567,19 +603,15 @@ async function exportActiveDcBlob(signal: AbortSignal): Promise<Blob> {
   }
 }
 
-function captureFullHtmlSnapshot(): Blob {
-  const title = typeof document !== 'undefined' ? document.title || 'Study Desktop' : 'Study Desktop';
-  const ts = new Date().toISOString();
-  const html = `<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>${title} Snapshot</title></head><body><h1>${title}</h1><p>Backup snapshot created at ${ts}. Restore the companion <code>backup-latest.dc</code> archive inside Study Desktop to recover full interactive workspace data.</p></body></html>`;
-  return new Blob([html], { type: 'text/html; charset=utf-8' });
-}
-
-export async function saveDesktopToCloud(
+async function saveDesktopToCloudInternal(
   desktop: DesktopRecord,
   token: string,
   onProgress?: (p: SyncProgress) => void,
   options?: { forceOverwrite?: boolean }
 ): Promise<CloudDesktopManifest> {
+  if (getAuthMode() === 'guest') {
+    throw new Error('Cloud sync is disabled in Guest Mode. Exit Guest Mode to save your workspace to Google Drive.');
+  }
   activeUploadCount += 1;
   try {
     const ac = new AbortController();
@@ -589,7 +621,7 @@ export async function saveDesktopToCloud(
 
     if (!options?.forceOverwrite) {
       const remoteManifest = await fetchRemoteManifest(token, folderId);
-      if (remoteManifest && desktop.lastCloudSyncAt && remoteManifest.updatedAt > desktop.lastCloudSyncAt) {
+      if (remoteManifest && (!desktop.lastCloudSyncAt || remoteManifest.updatedAt > desktop.lastCloudSyncAt)) {
         throw new Error(
           `Newer backup found on Google Drive from ${remoteManifest.deviceLabel} (${new Date(remoteManifest.updatedAt).toLocaleString()}). Run OS Update / Check Drive first so newer changes are merged instead of overwritten.`
         );
@@ -608,15 +640,19 @@ export async function saveDesktopToCloud(
       htmlBlob = null;
     }
 
+    // Upload to a staged file first so existing backup-latest.dc + manifest.json remain consistent on mid-upload failure
     const existingBackup = await findInFolder(token, folderId, BACKUP_FILE);
-    await uploadBlob(token, folderId, BACKUP_FILE, 'application/octet-stream', blob, existingBackup?.id ?? null, (pct) =>
+    const stagedName = `backup-staging-${Date.now()}.dc`;
+    const uploadedBackupId = await uploadBlob(token, folderId, stagedName, 'application/octet-stream', blob, null, (pct) =>
       onProgress?.({ stage: 'uploading', percent: 30 + Math.round(pct * 0.5), message: `Uploading .dc backup (${pct}%)...` })
     );
 
+    let htmlUploaded = false;
     if (htmlBlob && htmlBlob.size > 0) {
       onProgress?.({ stage: 'uploading', percent: 85, message: 'Saving study content HTML to Drive...' });
       const existingHtml = await findInFolder(token, folderId, HTML_SNAPSHOT_FILE);
       await uploadBlob(token, folderId, HTML_SNAPSHOT_FILE, 'text/html', htmlBlob, existingHtml?.id ?? null);
+      htmlUploaded = true;
     }
 
     const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
@@ -627,18 +663,52 @@ export async function saveDesktopToCloud(
       updatedAt: new Date().toISOString(),
       deviceLabel,
       byteSize: blob.size,
-      htmlSnapshotFile: htmlBlob ? HTML_SNAPSHOT_FILE : undefined,
+      backupFileId: uploadedBackupId,
+      htmlSnapshotFile: htmlUploaded ? HTML_SNAPSHOT_FILE : undefined,
     };
     const existingManifest = await findInFolder(token, folderId, MANIFEST_FILE);
     await uploadBlob(token, folderId, MANIFEST_FILE, 'application/json', new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' }), existingManifest?.id ?? null);
 
+    // Promote staged backup to backup-latest.dc and trash the superseded file (best-effort; manifest already points to uploadedBackupId)
+    try {
+      await driveJson(`${DRIVE_API}/files/${uploadedBackupId}?fields=id`, token, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: BACKUP_FILE }),
+      });
+      if (existingBackup && existingBackup.id !== uploadedBackupId) {
+        await driveJson(`${DRIVE_API}/files/${existingBackup.id}?fields=id`, token, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ trashed: true }),
+        });
+      }
+    } catch {
+      // Non-fatal: manifest.backupFileId already references the verified uploaded file
+    }
+
     writeRegistry(readRegistry().map((d) => (d.id === desktop.id && d.ownerId === desktop.ownerId ? { ...d, lastCloudSyncAt: manifest.updatedAt, driveFolderId: folderId, updatedAt: manifest.updatedAt } : d)));
-    await cleanupSupersededRetainedAfterCloudSave(desktop.ownerId, activeDbName());
-    onProgress?.({ stage: 'done', percent: 100, message: 'Saved (.dc + HTML) to Google Drive.' });
+    await cleanupSupersededRetainedAfterCloudSave(desktop.ownerId, activeDbName(), desktop.id);
+    onProgress?.({
+      stage: 'done',
+      percent: 100,
+      message: htmlUploaded
+        ? 'Saved (.dc + HTML) to Google Drive.'
+        : 'Saved (.dc) to Google Drive (HTML export skipped).',
+    });
     return manifest;
   } finally {
     activeUploadCount = Math.max(0, activeUploadCount - 1);
   }
+}
+
+export async function saveDesktopToCloud(
+  desktop: DesktopRecord,
+  token: string,
+  onProgress?: (p: SyncProgress) => void,
+  options?: { forceOverwrite?: boolean }
+): Promise<CloudDesktopManifest> {
+  return runWithSyncMutex(() => saveDesktopToCloudInternal(desktop, token, onProgress, options));
 }
 
 export async function listCloudDesktops(token: string): Promise<CloudDesktopEntry[]> {
@@ -648,10 +718,13 @@ export async function listCloudDesktops(token: string): Promise<CloudDesktopEntr
   const out: CloudDesktopEntry[] = [];
   for (const f of res.files ?? []) {
     const [m, b] = await Promise.all([findInFolder(token, f.id, MANIFEST_FILE), findInFolder(token, f.id, BACKUP_FILE)]);
-    if (!m || !b) continue;
+    if (!m) continue;
     const mr = await fetchWithRetry(`${DRIVE_API}/files/${m.id}?alt=media`, { headers: { Authorization: `Bearer ${token}` } });
     if (!mr.ok) continue;
-    out.push({ folderId: f.id, backupFileId: b.id, manifest: (await mr.json()) as CloudDesktopManifest });
+    const manifest = (await mr.json()) as CloudDesktopManifest;
+    const backupFileId = manifest.backupFileId || b?.id;
+    if (!backupFileId) continue;
+    out.push({ folderId: f.id, backupFileId, manifest });
   }
   return out.sort((a, b) => b.manifest.updatedAt.localeCompare(a.manifest.updatedAt));
 }
@@ -859,7 +932,10 @@ async function applyTransactionalMerge(targetDbName: string, savedLocal: Record<
   }
 }
 
-export async function pullDesktopFromCloud(entry: CloudDesktopEntry, ownerId: string, token: string, onProgress?: (p: SyncProgress) => void): Promise<void> {
+async function pullDesktopFromCloudInternal(entry: CloudDesktopEntry, ownerId: string, token: string, onProgress?: (p: SyncProgress) => void): Promise<void> {
+  if (getAuthMode() === 'guest') {
+    throw new Error('Cloud sync is disabled in Guest Mode. Exit Guest Mode to sync from Google Drive.');
+  }
   const ac = new AbortController();
   onProgress?.({ stage: 'downloading', percent: 25, message: 'Downloading backup from Google Drive...' });
   const r = await fetchWithRetry(`${DRIVE_API}/files/${entry.backupFileId}?alt=media`, { headers: { Authorization: `Bearer ${token}` } });
@@ -868,7 +944,8 @@ export async function pullDesktopFromCloud(entry: CloudDesktopEntry, ownerId: st
   onProgress?.({ stage: 'importing', percent: 65, message: 'Verifying and activating desktop...' });
 
   const prevDbName = activeDbName();
-  const savedLocal = canMergeLocalSource(prevDbName, ownerId)
+  const canMergePrev = canMergeLocalSource(prevDbName, ownerId);
+  const savedLocal = canMergePrev
     ? await readLocalSnapshotTables(prevDbName)
     : {};
 
@@ -882,6 +959,9 @@ export async function pullDesktopFromCloud(entry: CloudDesktopEntry, ownerId: st
   if (Object.keys(savedLocal).length > 0) {
     onProgress?.({ stage: 'importing', percent: 85, message: 'Merging local browser changes safely...' });
     await applyTransactionalMerge(newDb, savedLocal);
+    if (prevDbName && prevDbName !== newDb) {
+      recordMergedWorkspaces([prevDbName], newDb, ownerId, entry.manifest.desktopId);
+    }
   }
 
   const all = readRegistry();
@@ -893,6 +973,10 @@ export async function pullDesktopFromCloud(entry: CloudDesktopEntry, ownerId: st
       : [...all, { id: entry.manifest.desktopId, ownerId, name: entry.manifest.desktopName, dbName: newDb, createdAt: now, updatedAt: now, lastCloudSyncAt: now, driveFolderId: entry.folderId }]
   );
   onProgress?.({ stage: 'done', percent: 100, message: 'Desktop synced from Google Drive.' });
+}
+
+export async function pullDesktopFromCloud(entry: CloudDesktopEntry, ownerId: string, token: string, onProgress?: (p: SyncProgress) => void): Promise<void> {
+  return runWithSyncMutex(() => pullDesktopFromCloudInternal(entry, ownerId, token, onProgress));
 }
 
 export async function restoreFromLocalDcFile(file: File, onProgress?: (p: SyncProgress) => void): Promise<void> {
@@ -914,6 +998,9 @@ export async function restoreFromLocalDcFile(file: File, onProgress?: (p: SyncPr
 
 export async function saveCurrentDesktopToDrive(clientId: string, onProgress?: (p: SyncProgress) => void): Promise<{ user: GoogleUser; manifest: CloudDesktopManifest }> {
   const mode = getAuthMode();
+  if (mode === 'guest') {
+    throw new Error('Cloud sync is disabled in Guest Mode. Exit Guest Mode to save your workspace to Google Drive.');
+  }
   const currentOwner = mode === 'google' ? (getCachedGoogleUser()?.sub ?? 'local') : 'local';
   const active = getActiveDesktop(currentOwner);
   const tok = mode === 'google' ? await ensureAccessToken(clientId) : await signInWithGoogle(clientId);
@@ -940,23 +1027,28 @@ export async function checkAndSyncWithDrive(
   onProgress?: (p: SyncProgress) => void,
   hasLocalUnsavedChanges = false
 ): Promise<CheckSyncResult> {
-  const tok = await ensureAccessToken(clientId);
-  const active = getActiveDesktop(tok.user.sub);
-  const cloudList = await listCloudDesktops(tok.accessToken);
-  const match = cloudList.find((c) => c.manifest.desktopId === active.id);
-  if (match && (!active.lastCloudSyncAt || match.manifest.updatedAt > active.lastCloudSyncAt)) {
-    await pullDesktopFromCloud(match, tok.user.sub, tok.accessToken, onProgress);
-    return { status: 'pulled', updatedAt: match.manifest.updatedAt, deviceLabel: match.manifest.deviceLabel };
+  if (getAuthMode() === 'guest') {
+    throw new Error('Cloud sync is disabled in Guest Mode. Exit Guest Mode to sync with Google Drive.');
   }
-  if (match && active.lastCloudSyncAt && match.manifest.updatedAt <= active.lastCloudSyncAt && !hasLocalUnsavedChanges) {
-    return { status: 'up-to-date', lastSavedAt: active.lastCloudSyncAt };
-  }
-  const manifest = await saveDesktopToCloud(active, tok.accessToken, onProgress);
-  return { status: 'uploaded', updatedAt: manifest.updatedAt };
+  return runWithSyncMutex(async () => {
+    const tok = await ensureAccessToken(clientId);
+    const active = getActiveDesktop(tok.user.sub);
+    const cloudList = await listCloudDesktops(tok.accessToken);
+    const match = cloudList.find((c) => c.manifest.desktopId === active.id);
+    if (match && (!active.lastCloudSyncAt || match.manifest.updatedAt > active.lastCloudSyncAt)) {
+      await pullDesktopFromCloudInternal(match, tok.user.sub, tok.accessToken, onProgress);
+      return { status: 'pulled', updatedAt: match.manifest.updatedAt, deviceLabel: match.manifest.deviceLabel };
+    }
+    if (match && active.lastCloudSyncAt && match.manifest.updatedAt <= active.lastCloudSyncAt && !hasLocalUnsavedChanges) {
+      return { status: 'up-to-date', lastSavedAt: active.lastCloudSyncAt };
+    }
+    const manifest = await saveDesktopToCloudInternal(active, tok.accessToken, onProgress);
+    return { status: 'uploaded', updatedAt: manifest.updatedAt };
+  });
 }
 
 export async function silentBackgroundSave(clientId: string): Promise<string | null> {
-  if (getAuthMode() !== 'google' || !hasActiveGoogleToken() || isCloudUploadActive()) return null;
+  if (getAuthMode() !== 'google' || !hasActiveGoogleToken() || isCloudSyncInFlight()) return null;
   const user = getCachedGoogleUser();
   if (!user || !clientId.trim()) return null;
   try {
@@ -1009,6 +1101,7 @@ export async function mergeSavedWorkspacesIntoActive(
     const savedLocal = await readLocalSnapshotTables(srcName);
     const part = await applyTransactionalMerge(targetDb, savedLocal);
     if (!part) continue;
+    recordMergedWorkspaces([srcName], targetDb);
     total.insertedEntries += part.insertedEntries;
     total.conflictCopies += part.conflictCopies;
     total.insertedAssets += part.insertedAssets;
@@ -1019,23 +1112,80 @@ export async function mergeSavedWorkspacesIntoActive(
   return total;
 }
 
+export interface MergedWorkspaceRecord {
+  dbName: string;
+  targetDbName: string;
+  ownerId?: string;
+  desktopId?: string;
+  mergedAt: string;
+}
+
+function readMergedWorkspaces(): MergedWorkspaceRecord[] {
+  try {
+    const raw = localStorage.getItem(MERGED_WORKSPACES_KEY);
+    return raw ? (JSON.parse(raw) as MergedWorkspaceRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeMergedWorkspaces(list: MergedWorkspaceRecord[]): void {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(MERGED_WORKSPACES_KEY, JSON.stringify(list));
+  } catch {}
+}
+
+export function recordMergedWorkspaces(
+  sourceDbNames: string[],
+  targetDbName: string,
+  ownerId?: string,
+  desktopId?: string
+): void {
+  const existing = readMergedWorkspaces();
+  const now = new Date().toISOString();
+  const next = [...existing];
+  for (const dbName of sourceDbNames) {
+    if (!dbName || dbName === targetDbName) continue;
+    const idx = next.findIndex((r) => r.dbName === dbName && r.targetDbName === targetDbName);
+    const rec: MergedWorkspaceRecord = { dbName, targetDbName, ownerId, desktopId, mergedAt: now };
+    if (idx >= 0) next[idx] = rec;
+    else next.push(rec);
+  }
+  writeMergedWorkspaces(next);
+}
+
 /**
- * After a verified Google Drive backup completes, removes old superseded local
- * workspaces belonging to the same owner (or unowned 'local') so Saved Workspaces
- * does not accumulate stale duplicates. Never touches the active DB or another
- * Google account's DB, and skips any workspace protected by unresolved recovery drafts.
+ * After a verified Google Drive backup completes, prunes ONLY local workspaces
+ * that were explicitly recorded as already merged/superseded into `activeDb`
+ * for this owner/desktop. Never deletes unmerged workspaces, the active DB, or
+ * another Google account's DB.
  */
 export async function cleanupSupersededRetainedAfterCloudSave(
   ownerId: string,
-  activeDb: string = activeDbName()
+  activeDb: string = activeDbName(),
+  desktopId?: string
 ): Promise<string[]> {
   const removed: string[] = [];
   if (!ownerId || ownerId === 'local') return removed;
   try {
+    const mergedRecords = readMergedWorkspaces();
+    if (mergedRecords.length === 0) return removed;
+    const eligible = new Set(
+      mergedRecords
+        .filter((r) =>
+          r.targetDbName === activeDb &&
+          (!r.ownerId || r.ownerId === ownerId) &&
+          (!desktopId || !r.desktopId || r.desktopId === desktopId)
+        )
+        .map((r) => r.dbName)
+    );
+    if (eligible.size === 0) return removed;
+
     const refs = await discoverRetainedLibraries();
     const registry = readRegistry();
     for (const ref of refs) {
       if (!ref.name || ref.name === activeDb) continue;
+      if (!eligible.has(ref.name)) continue;
       if (!canMergeLocalSource(ref.name, ownerId, registry)) continue;
       try {
         await deleteRetainedLibrary(ref, selectionRaw());
@@ -1047,6 +1197,7 @@ export async function cleanupSupersededRetainedAfterCloudSave(
     if (removed.length > 0) {
       const removedSet = new Set(removed);
       writeRegistry(readRegistry().filter((d) => d.dbName === activeDb || !removedSet.has(d.dbName)));
+      writeMergedWorkspaces(mergedRecords.filter((r) => !removedSet.has(r.dbName)));
     }
   } catch {
     // Non-fatal post-save cleanup; Drive backup itself already succeeded
@@ -1055,11 +1206,13 @@ export async function cleanupSupersededRetainedAfterCloudSave(
 }
 
 const GUEST_SESSION_KEY = 'study-desktop-guest-session-v1';
+const GUEST_DB_MARKER_KEY = 'study-desktop-guest-db-v1';
 
 export function getGuestSessionInfo(): { dbName: string; previousDbName: string } | null {
   try {
-    if (typeof sessionStorage === 'undefined') return null;
-    const raw = sessionStorage.getItem(GUEST_SESSION_KEY);
+    const raw =
+      (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(GUEST_SESSION_KEY) : null) ??
+      (typeof localStorage !== 'undefined' ? localStorage.getItem(GUEST_DB_MARKER_KEY) : null);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { dbName?: string; previousDbName?: string };
     return parsed?.dbName ? { dbName: parsed.dbName, previousDbName: parsed.previousDbName || DEFAULT_LIBRARY } : null;
@@ -1069,21 +1222,61 @@ export function getGuestSessionInfo(): { dbName: string; previousDbName: string 
 }
 
 /**
+ * Cleans up an orphaned Guest Mode workspace (e.g., if the user closed the tab
+ * without clicking Exit Guest Mode), restoring the previous workspace pointer
+ * and deleting the temporary guest database.
+ */
+export async function cleanupOrphanedGuestWorkspace(): Promise<boolean> {
+  if (getAuthMode() === 'guest') return false;
+  const info = getGuestSessionInfo();
+  if (!info) return false;
+  try {
+    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(GUEST_SESSION_KEY);
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(GUEST_DB_MARKER_KEY);
+  } catch { /* ignore */ }
+  try {
+    if (activeDbName() === info.dbName) {
+      const restoreTarget = info.previousDbName && info.previousDbName !== info.dbName ? info.previousDbName : DEFAULT_LIBRARY;
+      try {
+        await openRetainedLibrary(restoreTarget);
+      } catch {
+        const ref = await inspectExistingLibrary(restoreTarget).catch(() => ({ name: DEFAULT_LIBRARY, transcript: null }));
+        switchSelection(selectionRaw(), ref);
+      }
+    }
+    try {
+      const guestRef = await inspectExistingLibrary(info.dbName);
+      await deleteRetainedLibrary(guestRef, selectionRaw());
+    } catch {
+      // Guest DB already removed or unavailable
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Finds the best existing browser workspace with real user data so "Use in Browser"
- * never switches away from a non-empty browser workspace to an empty database.
+ * never switches away from a non-empty browser workspace to an empty database,
+ * and never opens a signed-out Google account's DB or an orphaned Guest DB.
  */
 export async function resolveBestBrowserWorkspaceDb(): Promise<string> {
+  await cleanupOrphanedGuestWorkspace();
   const current = activeDbName();
+  const guestDb = getGuestSessionInfo()?.dbName ?? null;
   const registry = readRegistry();
   const isOwnedByGoogle = (dbName: string) => registry.some((d) => d.dbName === dbName && d.ownerId !== 'local');
 
-  // 1. If the currently selected DB already has data, keep it!
-  try {
-    const curRef = await inspectExistingLibrary(current);
-    const curDesc = await describeLibrary(curRef);
-    if (curDesc.entries > 0) return current;
-  } catch {
-    // Active DB may not exist yet or may be empty
+  // 1. If the currently selected DB is a browser-owned (non-Google, non-Guest) DB with data, keep it!
+  if (!isOwnedByGoogle(current) && current !== guestDb) {
+    try {
+      const curRef = await inspectExistingLibrary(current);
+      const curDesc = await describeLibrary(curRef);
+      if (curDesc.entries > 0) return current;
+    } catch {
+      // Active DB may not exist yet or may be empty
+    }
   }
 
   // 2. Otherwise pick the most recently updated non-empty browser workspace
@@ -1091,7 +1284,7 @@ export async function resolveBestBrowserWorkspaceDb(): Promise<string> {
     const refs = await discoverRetainedLibraries();
     const candidates: Array<{ name: string; entries: number; ts: number }> = [];
     for (const ref of refs) {
-      if (isOwnedByGoogle(ref.name)) continue;
+      if (isOwnedByGoogle(ref.name) || ref.name === guestDb) continue;
       try {
         const desc = await describeLibrary(ref);
         if (desc.entries > 0) {
@@ -1127,10 +1320,10 @@ export async function startGuestWorkspace(): Promise<string> {
   await initEmptyPortableDb(guestDbName, guestId, 'Guest Workspace', new Date().toISOString());
   const ref = await inspectExistingLibrary(guestDbName);
   switchSelection(selectionRaw(), ref);
+  const payload = JSON.stringify({ dbName: guestDbName, previousDbName });
   try {
-    if (typeof sessionStorage !== 'undefined') {
-      sessionStorage.setItem(GUEST_SESSION_KEY, JSON.stringify({ dbName: guestDbName, previousDbName }));
-    }
+    if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(GUEST_SESSION_KEY, payload);
+    if (typeof localStorage !== 'undefined') localStorage.setItem(GUEST_DB_MARKER_KEY, payload);
   } catch { /* ignore */ }
   setAuthMode('guest');
   return guestDbName;
@@ -1144,6 +1337,7 @@ export async function exitGuestWorkspace(): Promise<void> {
   const info = getGuestSessionInfo();
   try {
     if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(GUEST_SESSION_KEY);
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(GUEST_DB_MARKER_KEY);
   } catch { /* ignore */ }
   setAuthMode(null);
   if (!info) return;

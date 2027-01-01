@@ -88,7 +88,7 @@ async function importUI(file){
  await selectFile(file)
 }
 async function portableReady(){await until(()=>button('Export Study Desktop backup',panel()),'portable backup panel loaded')}
-async function staged(){return until(()=>panel()?.textContent.includes('Backup verified.')&&panel(),'verified staging',120000)}
+async function staged(){return until(()=>panel()?.textContent.includes('Backup file verified.')&&panel(),'verified staging',120000)}
 async function typeReplace(value){
  const input=await until(()=>panel()?.querySelector('[aria-label="Confirm verified backup replacement"]'),'replace confirmation')
  setValue(input,value);await sleep(50)
@@ -117,7 +117,7 @@ try{
   assert.match(downloaded.filename,/^StudyDesktop-.*\.dc$/)
   assert.equal(await archive.slice(0,8).text(),'SDESK01\n','Renaming extension must not change v1 magic')
   const receipt=module.readLastPortableBackup();assert.ok(receipt);assert.match(receipt.name,/\.dc$/);assert.equal(receipt.bytes,archive.size);assert.ok(Number.isSafeInteger(receipt.rawBytes)&&receipt.rawBytes>0)
-  await until(()=>panel().textContent.includes('Original data payload:'),'measured original size visible');assert.match(panel().textContent,/Prepared archive: .* bytes/);assert.match(panel().textContent,/than raw payload|Same size as raw payload/)
+  await until(()=>panel().textContent.includes('Original data size:'),'measured original size visible');assert.match(panel().textContent,/Saved backup file: .* bytes/);assert.match(panel().textContent,/than raw payload|Same size as raw payload/)
   const receiptKey='study.desktop.last-portable-backup.v1'
   const {rawBytes,...oldReceipt}=receipt
   localStorage.setItem(receiptKey,JSON.stringify({...oldReceipt,name:'StudyDesktop-legacy.sdesk'}))
@@ -138,16 +138,16 @@ try{
   try{assert.equal(prepared.report.verified,true);assert.equal(rawBytes,receipt.rawBytes);assert.equal(archiveBytes,receipt.bytes);assert.equal(archiveBytes,archive.size)}finally{await prepared.stage.dispose()}
   const realDelta=100*(rawBytes-archiveBytes)/rawBytes
   const realDirection=realDelta===0?'Same size as raw payload':(Math.abs(realDelta)<.1?'<0.1':Math.abs(realDelta).toFixed(1))+'% '+(realDelta>0?'smaller':'larger')+' than raw payload'
-  assert.ok(panel().textContent.includes('Original data payload: '+rawBytes.toLocaleString()+' bytes'))
-  assert.ok(panel().textContent.includes('Prepared archive: '+archiveBytes.toLocaleString()+' bytes · '+realDirection))
+  assert.ok(panel().textContent.includes('Original data size: '+rawBytes.toLocaleString()+' bytes'))
+  assert.ok(panel().textContent.includes('Saved backup file: '+archiveBytes.toLocaleString()+' bytes · '+realDirection))
   const {rawBytes:removed,...base}=receipt
   const cases=[
    {name:'smaller',value:{...base,rawBytes:2000,bytes:1000},expected:'50.0% smaller than raw payload',measurement:true},
    {name:'larger',value:{...base,rawBytes:1000,bytes:1200},expected:'20.0% larger than raw payload',measurement:true},
    {name:'same',value:{...base,rawBytes:1000,bytes:1000},expected:'Same size as raw payload',measurement:true},
    {name:'small nonzero',value:{...base,rawBytes:10000,bytes:10005},expected:'<0.1% larger than raw payload',measurement:true},
-   {name:'old .sdesk',value:{...base,name:'StudyDesktop-legacy.sdesk'},expected:'Original payload size not recorded for this older backup.',measurement:false},
-   ...[-1,0,null,'100',1.25,9007199254740992].map(raw=>({name:'invalid '+String(raw),value:{...base,rawBytes:raw},expected:'Original payload size not recorded for this older backup.',measurement:false}))
+   {name:'old .sdesk',value:{...base,name:'StudyDesktop-legacy.sdesk'},expected:'Original data size not recorded for this older backup.',measurement:false},
+   ...[-1,0,null,'100',1.25,9007199254740992].map(raw=>({name:'invalid '+String(raw),value:{...base,rawBytes:raw},expected:'Original data size not recorded for this older backup.',measurement:false}))
   ]
   const rendered=[]
   for(const c of cases){
@@ -156,8 +156,8 @@ try{
    assert.equal(parsed.name,c.value.name);assert.equal(parsed.bytes,c.value.bytes)
    if(!c.measurement)assert.equal(parsed.rawBytes,undefined)
    await backupPanel();await portableReady();await until(()=>panel().textContent.includes(c.expected),'receipt '+c.name)
-   assert.equal(panel().textContent.includes('Original data payload:'),c.measurement)
-   assert.equal(panel().textContent.includes('Prepared archive:'),c.measurement)
+   assert.equal(panel().textContent.includes('Original data size:'),c.measurement)
+   assert.equal(panel().textContent.includes('Saved backup file:'),c.measurement)
    assert.ok(panel().textContent.includes(c.value.name));rendered.push({case:c.name,expected:c.expected,visible:true})
   }
   localStorage.setItem(receiptKey,JSON.stringify(receipt))

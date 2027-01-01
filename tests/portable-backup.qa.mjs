@@ -88,7 +88,7 @@ async function importUI(file){
  await selectFile(file)
 }
 async function portableReady(){await until(()=>button('Export Study Desktop backup',panel()),'portable backup panel loaded')}
-async function staged(){return until(()=>panel()?.textContent.includes('Backup verified.')&&panel(),'verified staging',120000)}
+async function staged(){return until(()=>panel()?.textContent.includes('Backup file verified.')&&panel(),'verified staging',120000)}
 async function typeReplace(value){
  const input=await until(()=>panel()?.querySelector('[aria-label="Confirm verified backup replacement"]'),'replace confirmation')
  setValue(input,value);await sleep(50)
@@ -117,7 +117,7 @@ try{
   assert.match(downloaded.filename,/^StudyDesktop-.*\.dc$/)
   assert.equal(await archive.slice(0,8).text(),'SDESK01\n','Renaming extension must not change v1 magic')
   const receipt=module.readLastPortableBackup();assert.ok(receipt);assert.match(receipt.name,/\.dc$/);assert.equal(receipt.bytes,archive.size);assert.ok(Number.isSafeInteger(receipt.rawBytes)&&receipt.rawBytes>0)
-  await until(()=>panel().textContent.includes('Original data payload:'),'measured original size visible');assert.match(panel().textContent,/Prepared archive: .* bytes/);assert.match(panel().textContent,/than raw payload|Same size as raw payload/)
+  await until(()=>panel().textContent.includes('Original data size:'),'measured original size visible');assert.match(panel().textContent,/Saved backup file: .* bytes/);assert.match(panel().textContent,/than raw payload|Same size as raw payload/)
   const receiptKey='study.desktop.last-portable-backup.v1'
   const {rawBytes,...oldReceipt}=receipt
   localStorage.setItem(receiptKey,JSON.stringify({...oldReceipt,name:'StudyDesktop-legacy.sdesk'}))
@@ -167,7 +167,7 @@ try{
   assert.ok(button('Replace with verified backup',panel()).disabled)
   await typeReplace('replace');assert.ok(button('Replace with verified backup',panel()).disabled)
   await click('Discard verified backup',panel())
-  await until(()=>!panel().textContent.includes('Backup verified.'),'staging discarded')
+  await until(()=>!panel().textContent.includes('Backup file verified.'),'staging discarded')
   assert.equal((await portableNames()).length,0);assert.equal(await previous.entries.count(),6);assert.equal(localStorage.getItem(SELECTION),null)
  })
  await test('Actual UI pointer commit failure keeps previous database and verified staging; retry commits one pointer without any clear',async()=>{

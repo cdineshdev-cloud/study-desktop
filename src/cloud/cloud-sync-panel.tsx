@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Cloud, CloudDownload, CloudUpload, Laptop, LogIn, LogOut, RefreshCw } from 'lucide-react';
 import {
   type CloudDesktopEntry,
@@ -7,6 +7,7 @@ import {
   type SyncProgress,
   ensureAccessToken,
   getActiveDesktop,
+  getAuthMode,
   getCachedGoogleUser,
   getSavedClientId,
   listCloudDesktops,
@@ -26,6 +27,13 @@ export function CloudSyncPanel({ defaultClientId = '' }: { defaultClientId?: str
   const [progress, setProgress] = useState<SyncProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const isGuest = getAuthMode() === 'guest';
+
+  const setBusySync = useCallback((v: boolean) => {
+    busyRef.current = v;
+    setBusy(v);
+  }, []);
 
   const reloadLocal = useCallback((id: string) => {
     setActive(getActiveDesktop(id));
@@ -42,19 +50,23 @@ export function CloudSyncPanel({ defaultClientId = '' }: { defaultClientId?: str
   }, [progress]);
 
   const checkDrive = useCallback(async () => {
-    if (!user || !clientId.trim()) return;
+    if (isGuest || busyRef.current || !user || !clientId.trim()) return;
     setError(null);
+    setBusySync(true);
     try {
       const s = await ensureAccessToken(clientId);
       setCloudList(await listCloudDesktops(s.accessToken));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to check Google Drive.');
+    } finally {
+      setBusySync(false);
     }
-  }, [clientId, user]);
+  }, [clientId, isGuest, setBusySync, user]);
 
   const handleSignIn = async () => {
+    if (isGuest || busyRef.current) return;
     setError(null);
-    setBusy(true);
+    setBusySync(true);
     try {
       const s = await signInWithGoogle(clientId);
       setUser(s.user);
@@ -63,11 +75,12 @@ export function CloudSyncPanel({ defaultClientId = '' }: { defaultClientId?: str
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Google Sign-In failed.');
     } finally {
-      setBusy(false);
+      setBusySync(false);
     }
   };
 
   const handleSignOut = () => {
+    if (busyRef.current) return;
     signOutGoogle();
     setUser(null);
     setCloudList([]);
@@ -75,8 +88,9 @@ export function CloudSyncPanel({ defaultClientId = '' }: { defaultClientId?: str
   };
 
   const handleSaveToCloud = async () => {
+    if (isGuest || busyRef.current) return;
     setError(null);
-    setBusy(true);
+    setBusySync(true);
     try {
       const s = await ensureAccessToken(clientId);
       setUser(s.user);
@@ -86,20 +100,22 @@ export function CloudSyncPanel({ defaultClientId = '' }: { defaultClientId?: str
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Save to Cloud failed.');
     } finally {
-      setBusy(false);
+      setBusySync(false);
     }
   };
 
   const handlePull = async (entry: CloudDesktopEntry) => {
+    if (isGuest || busyRef.current) return;
     setError(null);
-    setBusy(true);
+    setBusySync(true);
     try {
       const s = await ensureAccessToken(clientId);
       await pullDesktopFromCloud(entry, s.user.sub, s.accessToken, setProgress);
+      try { sessionStorage.setItem('study-desktop-auto-unlock-v1', '1'); } catch {}
       location.reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Pull from Cloud failed.');
-      setBusy(false);
+      setBusySync(false);
     }
   };
 
@@ -116,7 +132,7 @@ export function CloudSyncPanel({ defaultClientId = '' }: { defaultClientId?: str
         <h3>
           Google Drive Backup & Sync{' '}
           <span
-            title="Unga data ellam unga own Google Drive-la 'Study Desktop Backups' folder-la safe-aa save aagum."
+            title="All your study data is safely saved in the 'Study Desktop Backups' folder in your own Google Drive."
             aria-label="Info"
             style={{
               display: 'inline-flex',
@@ -142,6 +158,12 @@ export function CloudSyncPanel({ defaultClientId = '' }: { defaultClientId?: str
         Sign in with Google to save your desktop into your <strong>Study Desktop Backups</strong> Drive folder and open it on laptop or mobile.
       </p>
 
+      {isGuest && (
+        <p className="backup-error" role="status">
+          Google Drive sync is disabled in Guest Mode. Exit Guest Mode to sync your personal workspace.
+        </p>
+      )}
+
       <div className="backup-list-row">
         <span aria-hidden="true" className="backup-setting-icon backup-icon-download">
           {user ? <Cloud /> : <LogIn />}
@@ -156,7 +178,7 @@ export function CloudSyncPanel({ defaultClientId = '' }: { defaultClientId?: str
               <LogOut size={14} /> Sign out
             </button>
           ) : (
-            <button type="button" className="primary" onClick={() => void handleSignIn()} disabled={busy || !clientId.trim()}>
+            <button type="button" className="primary" onClick={() => void handleSignIn()} disabled={isGuest || busy || !clientId.trim()}>
               <LogIn size={14} /> Sign in with Google
             </button>
           )}
@@ -174,11 +196,11 @@ export function CloudSyncPanel({ defaultClientId = '' }: { defaultClientId?: str
           </small>
         </div>
         <div className="backup-row-actions">
-          <button type="button" className="primary" onClick={() => void handleSaveToCloud()} disabled={busy || !user}>
+          <button type="button" className="primary" onClick={() => void handleSaveToCloud()} disabled={isGuest || busy || !user}>
             <CloudUpload size={14} /> Save to Drive
           </button>
           {user && (
-            <button type="button" onClick={() => void checkDrive()} disabled={busy}>
+            <button type="button" onClick={() => void checkDrive()} disabled={isGuest || busy}>
               <RefreshCw size={14} /> Check Drive
             </button>
           )}
@@ -191,7 +213,7 @@ export function CloudSyncPanel({ defaultClientId = '' }: { defaultClientId?: str
             Newer backup available from <strong>{match.manifest.deviceLabel}</strong> (
             {new Date(match.manifest.updatedAt).toLocaleString()}).
           </p>
-          <button type="button" className="primary" onClick={() => void handlePull(match)} disabled={busy}>
+          <button type="button" className="primary" onClick={() => void handlePull(match)} disabled={isGuest || busy}>
             <CloudDownload size={14} /> Pull latest from Cloud
           </button>
         </div>

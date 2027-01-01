@@ -85,9 +85,9 @@ try{
   await module.saveAsset({id:'image1',name:'synthetic.png',blob:new Blob([imageBytes],{type:'image/png'})})
   await module.put({...note,html:'<p>English and தமிழ்</p><figure data-asset="image1"></figure>'})
   await backupPanel();await until(()=>button('Export Study Desktop backup',dialog()),'portable controls')
-  assert.match(dialog().textContent,/temporary device storage/)
+  assert.match(dialog().textContent,/temporary storage/)
   await click('Export Study Desktop backup',dialog())
-  await until(()=>dialog()?.textContent.includes('Temporary backup prepared.')&&downloaded?.filename?.endsWith('.dc'),'OPFS export completion',120000)
+  await until(()=>dialog()?.textContent.includes('Temporary backup ready.')&&downloaded?.filename?.endsWith('.dc'),'OPFS export completion',120000)
   archive=downloaded.blob
   const manifest=(await module.inspectSdesk(archive)).manifest;assert.equal(manifest.counts.entries,1);assert.equal(manifest.counts.assets,1)
   const files=await module.listTemporaryBackups();assert.equal(files.length,1);assert.equal(files[0].ready,true);assert.equal(files[0].bytes,archive.size)
@@ -107,7 +107,7 @@ try{
  await test('Explicit confirmed removal deletes only temporary archive/marker, original data intact',async()=>{
   await click('Remove temporary backup',dialog())
   const d=await until(()=>[...document.querySelectorAll('dialog[open]')].find(x=>x.getAttribute('aria-label')==='Remove temporary backup copy?'),'removal confirm')
-  assert.match(d.textContent,/Make sure your saved backup is confirmed/)
+  assert.match(d.textContent,/Make sure your downloaded file is saved first/)
   const confirm=[...d.querySelectorAll('button')].find(x=>x.textContent==='Remove temporary copy')
   assert.ok(confirm);confirm.click()
   await until(async()=>true,'confirm click')
@@ -135,7 +135,7 @@ try{
  })
  await test('Storage persistence request is explicit user action and truthful status',async()=>{
   const b=await until(()=>button('Request persistent storage',dialog()),'persistent storage button')
-  b.click();await until(()=>dialog().textContent.includes('Browser reports persistent storage is granted'),'persist granted')
+  b.click();await until(()=>dialog().textContent.includes('Persistent storage is granted by your browser'),'persist granted')
   assert.equal(await navigator.storage.persisted(),true)
  })
 }finally{

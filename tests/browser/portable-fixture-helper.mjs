@@ -29,7 +29,7 @@ export async function portableFixture(fixture,name='synthetic.dc'){
  return {name:name.replace(/\.json$/i,'.dc'),mimeType:'application/octet-stream',buffer}
 }
 export async function activateVerifiedFixture(page,backup=page.getByRole('dialog',{name:'Backups & storage'})){
- await backup.getByText('Backup verified.',{exact:true}).waitFor({state:'visible',timeout:120000})
+ await backup.getByText('Backup file verified.',{exact:true}).waitFor({state:'visible',timeout:120000})
  const replace=backup.getByRole('button',{name:'Replace with verified backup',exact:true})
  assert.equal(await replace.isEnabled(),false)
  await backup.getByRole('textbox',{name:'Confirm verified backup replacement'}).fill('REPLACE')

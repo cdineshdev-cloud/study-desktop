@@ -73,7 +73,7 @@ try{
  assert.equal(before.assets.length,3);for(const asset of before.assets)assert.equal(asset.base64,base64)
  const openBackup=async()=>{
   await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
-  const d=page.getByRole('dialog',{name:'Backups & storage',exact:true});await d.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}).waitFor();return d
+  const d=page.getByRole('dialog',{name:'Backups & storage',exact:true});await d.getByRole('heading',{name:'Offline Backup (.dc)',exact:true}).waitFor();return d
  }
  // Use the existing supported OPFS/download fallback (browser save picker
  // deliberately disabled, no codec, worker, storage or verification bypass).
@@ -83,13 +83,13 @@ try{
  const download=page.waitForEvent('download',{timeout:45000});await btn(dlg,'Export Study Desktop backup').click()
  const file=await download;assert.match(file.suggestedFilename(),/\.dc$/);assert.equal(await file.failure(),null)
  const archive=await readFile(await file.path());assert.equal(archive.subarray(0,8).toString(),'SDESK01\n')
- await dlg.getByText(/Temporary backup prepared\. Download offered/).waitFor()
+ await dlg.getByText(/Temporary backup ready\. Download started/).waitFor()
  assert.ok(workerUrls.some(u=>new URL(u).pathname.endsWith('/backup-worker.js')))
  await btn(dlg,'Close dialog').click();await dlg.waitFor({state:'hidden'});await closeSettingsWindow(page)
  dlg=await openBackup();const importStart=workerUrls.length
  const picker=page.waitForEvent('filechooser');await btn(dlg,'Import Study Desktop backup').click()
  await (await picker).setFiles({name:'legacy-attributes.dc',mimeType:'application/octet-stream',buffer:archive})
- await dlg.getByText('Backup verified.',{exact:true}).waitFor({timeout:45000})
+ await dlg.getByText('Backup file verified.',{exact:true}).waitFor({timeout:45000})
  assert.ok(workerUrls.slice(importStart).some(u=>new URL(u).pathname.endsWith('/backup-worker.js')))
  const replace=btn(dlg,'Replace with verified backup');assert.equal(await replace.isEnabled(),false)
  await dlg.getByRole('textbox',{name:'Confirm verified backup replacement',exact:true}).fill('REPLACE')

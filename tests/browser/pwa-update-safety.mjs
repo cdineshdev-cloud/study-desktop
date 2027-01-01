@@ -325,8 +325,8 @@ try{
 
  phase='second tab lock safe refusal while A remains open'
  const blockedTab=await context.newPage();watch(blockedTab,'second-tab');await blockedTab.goto(url,{waitUntil:'domcontentloaded'})
- await blockedTab.getByText('Study Desktop is open in another tab. Close that tab, then reload.',{exact:true}).waitFor({timeout:45000})
- await blockedTab.getByText('No local database was cleared during this startup failure.',{exact:true}).waitFor()
+ await blockedTab.getByText('Study Desktop is already open in another tab. Please close that tab and click Retry.',{exact:true}).waitFor({timeout:45000})
+ await blockedTab.getByText('Don’t worry — none of your saved data was deleted.',{exact:true}).waitFor()
  assert.equal(await blockedTab.locator('#desktop .finder-desktop[role="region"]').count(),0)
  await page.bringToFront();const beforeSecond=await page.evaluate(()=>performance.timeOrigin)
  await click(page,'Update ready');const twoDialog=page.getByRole('dialog',{name:'Finish Study Desktop update',exact:true});await twoDialog.waitFor()
@@ -388,7 +388,7 @@ try{
  // closure; closing must not force B or reload A.
  await wait(btn(waitingPrompt,'Close Study Desktop'))
  const lateTab=await context.newPage();watch(lateTab,'late-before-close');await lateTab.goto(url,{waitUntil:'domcontentloaded'})
- await lateTab.getByText('Study Desktop is open in another tab. Close that tab, then reload.',{exact:true}).waitFor()
+ await lateTab.getByText('Study Desktop is already open in another tab. Please close that tab and click Retry.',{exact:true}).waitFor()
  await page.bringToFront();await click(waitingPrompt,'Close Study Desktop');await waitingPrompt.getByText(/Another Study Desktop tab or app window is open/).waitFor();assert.equal(page.isClosed(),false);assert.equal(await page.evaluate(()=>performance.timeOrigin),beforeManual.timeOrigin)
  await lateTab.close();await page.bringToFront();await click(waitingPrompt,'Check if safe to close');await waitingPrompt.getByText(/This window is safe to close/).waitFor()
  // The primary browsing context was not opened by a script. Multiple

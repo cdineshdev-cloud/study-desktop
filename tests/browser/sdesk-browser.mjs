@@ -185,7 +185,7 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  const openBackup=async()=>{
   await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
   const dlg=page.locator('dialog[open]').last()
-  await wait(dlg.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}));return dlg
+  await wait(dlg.getByRole('heading',{name:'Offline Backup (.dc)',exact:true}));return dlg
  }
  const closeBackup=async dlg=>{await click(dlg,'Close dialog');await dlg.waitFor({state:'hidden'});await closeSettingsWindow(page)}
  // Disable ONLY native save picker in this isolated page. Never disable workers or integrity checks.
@@ -201,14 +201,14 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
   new MutationObserver(inspect).observe(document.body,{subtree:true,childList:true,characterData:true})
  })
  let dlg=await openBackup()
- await dlg.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}).waitFor()
+ await dlg.getByRole('heading',{name:'Offline Backup (.dc)',exact:true}).waitFor()
  assert.equal(await page.evaluate(()=>typeof window.showSaveFilePicker),'undefined')
  assert.equal(await page.evaluate(()=>typeof navigator.storage.getDirectory),'function')
  const download=page.waitForEvent('download',{timeout:45000}),exportStart=workerURLs.length,exportTimer=performance.now()
  await click(dlg,'Export Study Desktop backup')
  const file=await download;assert.match(file.suggestedFilename(),/\.dc$/);assert.equal(await file.failure(),null)
  const data=await readFile(await file.path());assert.equal(data.subarray(0,8).toString(),'SDESK01\n')
- await dlg.getByText(/Temporary backup prepared\. Download offered/).waitFor({state:'visible',timeout:45000})
+ await dlg.getByText(/Temporary backup ready\. Download started/).waitFor({state:'visible',timeout:45000})
  const exportMs=ms(exportTimer)
  const opfs=await page.evaluate(async()=>{
   const root=await navigator.storage.getDirectory(),dir=await root.getDirectoryHandle('study-desktop-portable-downloads-v1')
@@ -244,7 +244,7 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  console.log('PASS corrupt .sdesk rejected without replacing current library '+label)
  const importStart=workerURLs.length,importTimer=performance.now()
  await importBytes(data)
- await dlg.getByText('Backup verified.',{exact:true}).waitFor({state:'visible',timeout:45000})
+ await dlg.getByText('Backup file verified.',{exact:true}).waitFor({state:'visible',timeout:45000})
  const importVerifiedMs=ms(importTimer)
  assert.ok(workerURLs.slice(importStart).some(u=>new URL(u).pathname.endsWith('/backup-worker.js')),'Import did not start real backup worker')
  const replace=btn(dlg,'Replace with verified backup'),confirmation=dlg.getByRole('textbox',{name:'Confirm verified backup replacement',exact:true})
@@ -267,7 +267,7 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
   const modal=await openBackup(),row=modal.locator('[data-library-key='+JSON.stringify(target)+']')
   await row.waitFor({state:'visible',timeout:30000});await row.getByRole('button',{name:/^Open /}).click()
   const confirm=page.locator('dialog[open]').last();await confirm.getByRole('heading',{name:'Open saved workspace?',exact:true}).waitFor()
-  await reloadClick(page,()=>click(confirm,'Open library'))
+  await reloadClick(page,()=>click(confirm,'Open workspace'))
  }
  await chooseRetained(live.dbName)
  assert.deepEqual(await snapshot(page),live)
