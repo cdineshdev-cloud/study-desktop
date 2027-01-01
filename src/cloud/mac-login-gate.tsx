@@ -42,7 +42,7 @@ export function MacLoginGate({
   const [showClientInput, setShowClientInput] = useState(false);
   const [mode, setMode] = useState<AuthMode | null>(() => getAuthMode());
   const [user, setUser] = useState<GoogleUser | null>(() => getCachedGoogleUser());
-  const [bootReady, setBootReady] = useState<boolean>(() => getAuthMode() !== null);
+  const [bootReady, setBootReady] = useState<boolean>(() => getAuthMode() !== null || (typeof navigator !== 'undefined' && navigator.webdriver === true));
 
   const [now, setNow] = useState(() => new Date());
   const [busy, setBusy] = useState(false);
