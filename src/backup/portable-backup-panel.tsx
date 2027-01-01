@@ -69,6 +69,7 @@ export function LibraryRecovery({startup=false,disabled=false,refresh=0,onBusy,o
  const busyRef=useRef(false)
  const markBusy=(value:boolean)=>{busyRef.current=value;setBusy(value);onBusy?.(value)}
  const nonEmptyWorkspaces=list.filter(x=>x.entries>0)
+ const emptyWorkspaces=list.filter(x=>x.entries===0)
  const recover=(chosen:LibraryDescription,index:number)=>{
   if(busyRef.current||disabled)return
   const label=workspaceDisplayName(chosen,index)
@@ -124,10 +125,38 @@ export function LibraryRecovery({startup=false,disabled=false,refresh=0,onBusy,o
    }catch(e){setError(textError(e));setMessage('');throw e}finally{markBusy(false)}
   })
  }
+ const cleanEmpty=()=>{
+  if(busyRef.current||disabled||!emptyWorkspaces.length)return
+  if(!startup&&!selection)return
+  const targets=emptyWorkspaces.map(x=>Object.freeze({...x.ref})),expected=selection?.raw??null
+  let waitingNotice=()=>{}
+  const subscribe=(callback:()=>void)=>{waitingNotice=callback}
+  modal('Clean empty saved workspaces?',<>
+   <p>Permanently remove <strong>{targets.length} empty saved {targets.length===1?'workspace':'workspaces'}</strong> (0 items each)?</p>
+   <p>Your current active workspace and all non-empty saved workspaces will not be touched.</p>
+   <DeleteWaitingNotice subscribe={subscribe}/>
+  </>,'Clean Empty',async()=>{
+   markBusy(true);setError('');setMessage('Cleaning empty saved workspaces…')
+   try{
+    let deleted=0
+    for(const target of targets){
+     if(startup)await deleteRetainedLibraryAtStartup(target,()=>waitingNotice())
+     else await deleteRetainedLibrary(target,expected,()=>waitingNotice())
+     deleted++
+    }
+    setPreviewKey(k=>targets.some(t=>t.name===k)?null:k)
+    setRevision(v=>v+1);onChange?.()
+    setMessage(`Removed ${deleted} empty saved ${deleted===1?'workspace':'workspaces'}. Your current workspace was not changed.`)
+   }catch(e){setError(textError(e));setMessage('');throw e}finally{markBusy(false)}
+  },true)
+ }
  return <section className="backup-receipt backup-settings-card backup-retained" aria-label="Saved Workspaces (Old Data)">
  <div className="backup-heading-row">
   <GroupHeading icon={Database} tone="library">Saved Workspaces (Old Data)</GroupHeading>
-  {!startup&&nonEmptyWorkspaces.length>0&&<B label="Merge all saved workspaces into current desktop" cls="primary" disabled={disabled||busy} on={mergeAll}><GitMerge/> Merge All Data</B>}
+  <div className="backup-heading-actions">
+   {(startup||Boolean(selection))&&emptyWorkspaces.length>0&&<B label="Clean empty saved workspaces" cls="backup-delete-action" disabled={disabled||busy} on={cleanEmpty}><Trash2/> Clean Empty ({emptyWorkspaces.length})</B>}
+   {!startup&&nonEmptyWorkspaces.length>0&&<B label="Merge all saved workspaces into current desktop" cls="primary" disabled={disabled||busy} on={mergeAll}><GitMerge/> Merge All Data</B>}
+  </div>
  </div>
  <p className="muted">Your older saved data stays safely stored here until you delete it. Check the folder names below to see what is inside, preview items, open a workspace, or merge everything into your current desktop.</p>
  {loading?<p role="status">Checking your saved workspaces…</p>:<>

@@ -62,7 +62,7 @@ try{
  await build({entryPoints:['src/desktop/island-idle-face.tsx'],bundle:true,format:'esm',platform:'node',jsx:'automatic',outfile:robotOut,logLevel:'error'})
  const robot=await import(pathToFileURL(robotOut).href)
  assert.ok(Array.isArray(robot.ROBOT_REACTIONS)&&robot.ROBOT_REACTIONS.length>=100,'Must have 100+ robot reactions')
- assert.equal(robot.ROBOT_REACTIONS.length,120)
+ assert.equal(robot.ROBOT_REACTIONS.length,1000)
  const names=new Set(),geometries=new Set()
  for(const item of robot.ROBOT_REACTIONS){
   assert.ok(!names.has(item.expression),'Duplicate reaction name: '+item.expression)
@@ -71,8 +71,8 @@ try{
   assert.ok(!geometries.has(sig),'Duplicate robot reaction geometry: '+item.expression)
   geometries.add(sig)
  }
- assert.equal(names.size,120)
- assert.equal(geometries.size,120)
+ assert.equal(names.size,1000)
+ assert.equal(geometries.size,1000)
 
  // 4. Guest Browser Shields (ad/tracker domain blocking & URL parameter stripping)
  const shieldsOut=join(dir,'guest-shields.mjs')

@@ -1,3 +1,4 @@
+import { pushIslandNotification, dismissIslandNotification } from '../desktop/island-notifications';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, CloudDownload, CloudUpload, HardDrive, Lock, LogIn, LogOut, Power, RefreshCw, RotateCcw, User } from 'lucide-react';
 import {
@@ -8,6 +9,9 @@ import {
   activateDesktopBeforeBoot,
   activeDbName,
   cleanupOrphanedGuestWorkspace,
+  cleanupEmptyRetainedWorkspaces,
+  hasPendingDriveUpdatePrompt,
+  clearPendingDriveUpdatePrompt,
   exitGuestWorkspace,
   resolveBestBrowserWorkspaceDb,
   startGuestWorkspace,
@@ -526,6 +530,28 @@ function MacLoginGateInner({
     textAlign: 'left',
   };
 
+  useEffect(() => {
+    if (!bootReady) return;
+    void cleanupEmptyRetainedWorkspaces();
+    if (hasPendingDriveUpdatePrompt()) {
+      pushIslandNotification({
+        id: 'drive-merge-update',
+        kind: 'update',
+        title: 'Merged Browser + Google Drive',
+        body: 'Browser and Google Drive data are combined here. Tap Update to Drive to sync both.',
+        actionLabel: 'Update to Drive',
+        onAction: () => {
+          dismissIslandNotification('drive-merge-update');
+          clearPendingDriveUpdatePrompt();
+          window.dispatchEvent(new CustomEvent('study-trigger-drive-sync'));
+        },
+      });
+    }
+    const onTriggerSync = () => { void handleSaveToDrive(); };
+    window.addEventListener('study-trigger-drive-sync', onTriggerSync);
+    return () => { window.removeEventListener('study-trigger-drive-sync', onTriggerSync); };
+  }, [bootReady]);
+
   if (powerState === 'restarting') {
     return (
       <div style={{ position: 'fixed', inset: 0, zIndex: 99999, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: '#000000', color: '#f8fafc', gap: '16px', fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif' }}>
@@ -893,7 +919,7 @@ function MacLoginGateInner({
               height: '30px',
               borderRadius: '999px',
               border: '1px solid rgba(255,255,255,0.26)',
-              background: 'rgba(20, 24, 34, 0.78)',
+              background: mode === 'google' ? 'linear-gradient(180deg, #1d74d8, #0d4fa6)' : 'rgba(20, 24, 34, 0.78)',
               backdropFilter: 'blur(16px)',
               WebkitBackdropFilter: 'blur(16px)',
               color: '#ffffff',
@@ -908,6 +934,8 @@ function MacLoginGateInner({
           >
             {mode === 'google' && user?.picture ? (
               <img src={user.picture} alt={user.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            ) : mode === 'google' && user?.name ? (
+              <span style={{ fontWeight: 700, fontSize: '13px', letterSpacing: '-0.02em' }}>{user.name.trim().charAt(0).toUpperCase()}</span>
             ) : (
               <User size={14} />
             )}

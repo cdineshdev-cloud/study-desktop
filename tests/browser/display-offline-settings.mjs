@@ -31,7 +31,7 @@ try{
   await openDesktopActions(page);await openSettingsTile(page,'Themes');const themeDialog=page.getByRole('dialog',{name:'Themes'});await themeDialog.getByRole('radio',{name:theme+' theme',exact:true}).check();await btn(themeDialog,'Apply').click();await themeDialog.waitFor({state:'hidden'});await closeSettingsWindow(page);await page.waitForFunction(theme=>document.documentElement.dataset.theme===theme,theme)
   await open()
   assert.deepEqual(await display.locator('.display-setting-section>h3').allTextContents(),['Desktop','Windows & motion','Pronunciation','Offline & updates'])
-  assert.equal(await display.getByRole('slider').count(),3)
+  assert.equal(await display.getByRole('slider').count(),5)
   const size=display.getByRole('slider',{name:'Icon size',exact:true}),gap=display.getByRole('slider',{name:'Grid spacing',exact:true}),opacity=display.getByRole('slider',{name:'Window opacity',exact:true}),reduce=display.getByRole('checkbox',{name:'Reduce motion',exact:true})
   for(const [control,min,max] of [[size,'45','100'],[gap,'4','28'],[opacity,'85','100']]){
    assert.equal(await control.getAttribute('min'),min);assert.equal(await control.getAttribute('max'),max)

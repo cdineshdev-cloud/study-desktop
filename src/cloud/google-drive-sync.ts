@@ -1,3 +1,4 @@
+import { publishCloudSyncStatus, notifySavedSuccess, pushIslandNotification } from '../desktop/island-notifications';
 import Dexie from 'dexie';
 import {
   CONTENT_SCHEMA,
@@ -702,13 +703,106 @@ async function saveDesktopToCloudInternal(
   }
 }
 
+
+const PENDING_DRIVE_UPDATE_KEY = 'study-desktop-pending-drive-update-v1';
+
+export function hasPendingDriveUpdatePrompt(): boolean {
+  try { return sessionStorage.getItem(PENDING_DRIVE_UPDATE_KEY) === '1'; } catch { return false; }
+}
+
+export function clearPendingDriveUpdatePrompt(): void {
+  try { sessionStorage.removeItem(PENDING_DRIVE_UPDATE_KEY); } catch {}
+}
+
+/** Silently removes empty (0-item) inactive retained workspaces so empty ghosts never pile up. */
+export async function cleanupEmptyRetainedWorkspaces(activeDb: string = activeDbName()): Promise<string[]> {
+  const removed: string[] = [];
+  try {
+    const refs = await discoverRetainedLibraries();
+    const expected = selectionRaw();
+    for (const ref of refs) {
+      if (!ref.name || ref.name === activeDb) continue;
+      try {
+        const desc = await describeLibrary(ref);
+        if (desc.entries === 0) {
+          await deleteRetainedLibrary(ref, expected);
+          removed.push(ref.name);
+        }
+      } catch {
+        // Safely skip if locked or unreadable
+      }
+    }
+    if (removed.length > 0) {
+      const removedSet = new Set(removed);
+      writeRegistry(readRegistry().filter((d) => d.dbName === activeDb || !removedSet.has(d.dbName)));
+    }
+  } catch {
+    // Non-fatal background hygiene
+  }
+  return removed;
+}
+
+async function cleanupSupersededSourceDb(prevDbName: string, newDb: string): Promise<void> {
+  if (!prevDbName || prevDbName === newDb) return;
+  try {
+    const refs = await discoverRetainedLibraries();
+    const ref = refs.find((r) => r.name === prevDbName);
+    if (ref) {
+      await deleteRetainedLibrary(ref, selectionRaw());
+      writeRegistry(readRegistry().filter((d) => d.dbName === newDb || d.dbName !== prevDbName));
+    }
+  } catch {
+    // Non-fatal: if blocked by another tab, keep safely
+  }
+}
+
+function emitIslandSyncProgress(p: SyncProgress) {
+  if (p.stage === 'done') {
+    notifySavedSuccess('Saved Successfully', p.message);
+    return;
+  }
+  const kind =
+    p.stage === 'uploading' ? 'uploading' :
+    p.stage === 'downloading' ? 'downloading' :
+    p.stage === 'importing' && /merg/i.test(p.message) ? 'merging' :
+    'syncing';
+  const title =
+    kind === 'uploading' ? 'Uploading...' :
+    kind === 'downloading' ? 'Downloading...' :
+    kind === 'merging' ? 'Merging Data...' :
+    'Syncing Drive...';
+  publishCloudSyncStatus({
+    kind,
+    title,
+    detail: p.message,
+    percent: Number.isFinite(p.percent) ? Math.max(0, Math.min(100, Math.round(p.percent))) : null,
+  });
+}
+
 export async function saveDesktopToCloud(
   desktop: DesktopRecord,
   token: string,
   onProgress?: (p: SyncProgress) => void,
   options?: { forceOverwrite?: boolean }
 ): Promise<CloudDesktopManifest> {
-  return runWithSyncMutex(() => saveDesktopToCloudInternal(desktop, token, onProgress, options));
+  const wrapped = (p: SyncProgress) => { emitIslandSyncProgress(p); onProgress?.(p); };
+  return runWithSyncMutex(async () => {
+    try {
+      const manifest = await saveDesktopToCloudInternal(desktop, token, wrapped, options);
+      clearPendingDriveUpdatePrompt();
+      void cleanupEmptyRetainedWorkspaces(activeDbName());
+      return manifest;
+    } catch (err) {
+      publishCloudSyncStatus({
+        kind: 'sync-failed',
+        title: 'Sync Failed',
+        detail: err instanceof Error ? err.message : 'Google Drive sync failed.',
+        percent: null,
+        onRetry: () => { void saveDesktopToCloud(desktop, token, onProgress, options).catch(() => {}); },
+      });
+      throw err;
+    }
+  });
 }
 
 export async function listCloudDesktops(token: string): Promise<CloudDesktopEntry[]> {
@@ -763,8 +857,19 @@ export function planNonDestructiveMerge(
     skippedDangling: 0,
   };
 
+  const entryFingerprint = (row: Record<string, unknown>): string => {
+    const type = String(row.type ?? '');
+    const parent = String(row.parentId ?? '');
+    const name = String(row.name ?? '').trim().toLowerCase();
+    const created = String(row.created ?? '');
+    const updated = String(row.updated ?? '');
+    const body = String(row.html ?? '') + '|' + String(row.answer ?? '') + '|' + String(row.trick ?? '') + '|' + String(row.source ?? '');
+    return `${type}::${parent}::${name}::${created}::${updated}::${body}`;
+  };
+
   const remoteEntries = remoteTables.entries ?? [];
   const remoteEntryById = new Map<string, Record<string, unknown>>();
+  const remoteFingerprints = new Set<string>();
   const existingKeys = new Set<string>();
   const finalEntryIds = new Set<string>();
   const finalCardIds = new Set<string>();
@@ -773,6 +878,7 @@ export function planNonDestructiveMerge(
     const id = String(row.id ?? '');
     if (!id) continue;
     remoteEntryById.set(id, row);
+    remoteFingerprints.add(entryFingerprint(row));
     finalEntryIds.add(id);
     if (row.type === 'card') finalCardIds.add(id);
     const parentKey = String(row.parentId ?? '');
@@ -806,6 +912,12 @@ export function planNonDestructiveMerge(
       }
       continue;
     }
+
+    const fp = entryFingerprint(item);
+    if (remoteFingerprints.has(fp)) {
+      continue;
+    }
+    remoteFingerprints.add(fp);
 
     const key = `${parentKey}::${name.toLowerCase()}`;
     const finalName = name && existingKeys.has(key) ? withBrowserSuffix(name, existingKeys, parentKey) : name;
@@ -956,27 +1068,77 @@ async function pullDesktopFromCloudInternal(entry: CloudDesktopEntry, ownerId: s
   await confirmPortableReplace(candidate, ac.signal);
 
   const newDb = activeDbName();
+  let mergedNewItems = 0;
   if (Object.keys(savedLocal).length > 0) {
     onProgress?.({ stage: 'importing', percent: 85, message: 'Merging local browser changes safely...' });
-    await applyTransactionalMerge(newDb, savedLocal);
+    const mergeResult = await applyTransactionalMerge(newDb, savedLocal);
+    if (mergeResult) {
+      mergedNewItems = mergeResult.insertedEntries + mergeResult.conflictCopies + mergeResult.insertedAssets;
+    }
     if (prevDbName && prevDbName !== newDb) {
       recordMergedWorkspaces([prevDbName], newDb, ownerId, entry.manifest.desktopId);
     }
   }
+  if (prevDbName && prevDbName !== newDb) {
+    await cleanupSupersededSourceDb(prevDbName, newDb);
+  }
+  await cleanupEmptyRetainedWorkspaces(newDb);
 
   const all = readRegistry();
   const exists = all.some((d) => d.id === entry.manifest.desktopId && d.ownerId === ownerId);
   const now = entry.manifest.updatedAt;
+  const updatedRecord: DesktopRecord = {
+    id: entry.manifest.desktopId,
+    ownerId,
+    name: entry.manifest.desktopName,
+    dbName: newDb,
+    createdAt: now,
+    updatedAt: now,
+    lastCloudSyncAt: now,
+    driveFolderId: entry.folderId,
+  };
   writeRegistry(
     exists
       ? all.map((d) => (d.id === entry.manifest.desktopId && d.ownerId === ownerId ? { ...d, name: entry.manifest.desktopName, dbName: newDb, lastCloudSyncAt: now, driveFolderId: entry.folderId, updatedAt: now } : d))
-      : [...all, { id: entry.manifest.desktopId, ownerId, name: entry.manifest.desktopName, dbName: newDb, createdAt: now, updatedAt: now, lastCloudSyncAt: now, driveFolderId: entry.folderId }]
+      : [...all, updatedRecord]
   );
+
+  if (mergedNewItems > 0) {
+    onProgress?.({ stage: 'uploading', percent: 92, message: 'Uploading merged workspace to Google Drive...' });
+    try {
+      await saveDesktopToCloudInternal(updatedRecord, token, onProgress);
+      clearPendingDriveUpdatePrompt();
+    } catch {
+      try { sessionStorage.setItem(PENDING_DRIVE_UPDATE_KEY, '1'); } catch {}
+      pushIslandNotification({
+        id: 'drive-merge-update',
+        kind: 'update',
+        title: 'Merged Browser + Google Drive',
+        body: 'Local browser data was merged. Tap Update to Drive to finish uploading.',
+        actionLabel: 'Update to Drive',
+        onAction: () => { window.dispatchEvent(new CustomEvent('study-trigger-drive-sync')); },
+      });
+    }
+  }
   onProgress?.({ stage: 'done', percent: 100, message: 'Desktop synced from Google Drive.' });
 }
 
 export async function pullDesktopFromCloud(entry: CloudDesktopEntry, ownerId: string, token: string, onProgress?: (p: SyncProgress) => void): Promise<void> {
-  return runWithSyncMutex(() => pullDesktopFromCloudInternal(entry, ownerId, token, onProgress));
+  const wrapped = (p: SyncProgress) => { emitIslandSyncProgress(p); onProgress?.(p); };
+  return runWithSyncMutex(async () => {
+    try {
+      await pullDesktopFromCloudInternal(entry, ownerId, token, wrapped);
+    } catch (err) {
+      publishCloudSyncStatus({
+        kind: 'sync-failed',
+        title: 'Sync Failed',
+        detail: err instanceof Error ? err.message : 'Could not download from Google Drive.',
+        percent: null,
+        onRetry: () => { void pullDesktopFromCloud(entry, ownerId, token, onProgress).catch(() => {}); },
+      });
+      throw err;
+    }
+  });
 }
 
 export async function restoreFromLocalDcFile(file: File, onProgress?: (p: SyncProgress) => void): Promise<void> {
@@ -990,9 +1152,14 @@ export async function restoreFromLocalDcFile(file: File, onProgress?: (p: SyncPr
   await confirmPortableReplace(candidate, ac.signal);
   const newDb = activeDbName();
   if (Object.keys(savedLocal).length > 0) {
-    onProgress?.({ stage: 'importing', percent: 80, message: 'Preserving existing browser data...' });
+    onProgress?.({ stage: 'importing', percent: 80, message: 'Merging .dc backup with existing browser data...' });
     await applyTransactionalMerge(newDb, savedLocal);
   }
+  if (prevDbName && prevDbName !== newDb) {
+    await cleanupSupersededSourceDb(prevDbName, newDb);
+  }
+  await cleanupEmptyRetainedWorkspaces(newDb);
+  notifySavedSuccess('Saved Successfully', 'Merged .dc backup with browser data.');
   onProgress?.({ stage: 'done', percent: 100, message: 'Desktop restored from .dc file.' });
 }
 
@@ -1096,7 +1263,14 @@ export async function mergeSavedWorkspacesIntoActive(
   };
   for (let i = 0; i < uniqueSources.length; i++) {
     const srcName = uniqueSources[i];
-    onProgress?.(`Merging saved workspace ${i + 1} of ${uniqueSources.length}...`);
+    const mergeMsg = `Merging saved workspace ${i + 1} of ${uniqueSources.length}...`;
+    publishCloudSyncStatus({
+      kind: 'merging',
+      title: 'Merging Data...',
+      detail: mergeMsg,
+      percent: Math.round(((i + 1) / Math.max(1, uniqueSources.length)) * 100),
+    });
+    onProgress?.(mergeMsg);
     await inspectExistingLibrary(srcName);
     const savedLocal = await readLocalSnapshotTables(srcName);
     const part = await applyTransactionalMerge(targetDb, savedLocal);

@@ -1,12 +1,13 @@
 import React,{useEffect,useState} from 'react'
-import {Grid2X2,MoveHorizontal,PanelsTopLeft,Accessibility,Rotate3D,CloudDownload,ChevronRight,Volume2} from 'lucide-react'
+import {Grid2X2,MoveHorizontal,PanelsTopLeft,Accessibility,Rotate3D,CloudDownload,ChevronRight,Volume2,Sparkles,Droplets} from 'lucide-react'
 import {prefs} from '../storage/store'
 import {flashcardMotionOverride} from '../shared/flashcard-motion-preference'
+import {readGlassBlur,readGlassIntensity,applyGlassVariables} from '../shared/glass-preference'
 import {listSpeechVoiceSummary,pronunciationOnlineAllowed} from '../shared/pronunciation-preference'
 import {pronounceLocal} from '../shared/concept-assist'
 import OfflinePreparationStatus,{useOfflinePreparation} from '../pwa/offline-status'
 
-type RangeSettings={name:'size'|'gap'|'opacity';label:string;min:number;max:number;value:number;unit:'px'|'%';onChange:(value:number)=>void;icon:React.ReactNode;low:string;high:string}
+type RangeSettings={name:'size'|'gap'|'opacity'|'glassIntensity'|'glassBlur';label:string;min:number;max:number;value:number;unit:'px'|'%';onChange:(value:number)=>void;icon:React.ReactNode;low:string;high:string}
 function DisplayRange({name,label,min,max,value,unit,onChange,icon,low,high}:RangeSettings){
  return <div className="display-setting-row">
   <span aria-hidden="true" className="display-setting-icon">{icon}</span>
@@ -22,7 +23,8 @@ function DisplayRange({name,label,min,max,value,unit,onChange,icon,low,high}:Ran
  * Offline UI reads the verified PWA state; it never downloads or restarts
  * automatically and does not alter the app's backup/storage contract. */
 export default function DisplayOfflinePanel({onSoftwareUpdate}:{onSoftwareUpdate:()=>void}){
- const [size,setSize]=useState(prefs.size),[gap,setGap]=useState(prefs.gap),[opacity,setOpacity]=useState(prefs.opacity),[reduce,setReduce]=useState(prefs.reduce),[rotate,setRotate]=useState(flashcardMotionOverride),[onlineVoices,setOnlineVoices]=useState(pronunciationOnlineAllowed)
+ const [size,setSize]=useState(prefs.size),[gap,setGap]=useState(prefs.gap),[opacity,setOpacity]=useState(prefs.opacity),[glassIntensity,setGlassIntensity]=useState(readGlassIntensity),[glassBlur,setGlassBlur]=useState(readGlassBlur),[reduce,setReduce]=useState(prefs.reduce),[rotate,setRotate]=useState(flashcardMotionOverride),[onlineVoices,setOnlineVoices]=useState(pronunciationOnlineAllowed)
+ useEffect(()=>()=>applyGlassVariables(),[])
  const [voices,setVoices]=useState(listSpeechVoiceSummary)
  useEffect(()=>{
   const refresh=()=>setVoices(listSpeechVoiceSummary())
@@ -33,7 +35,7 @@ export default function DisplayOfflinePanel({onSoftwareUpdate}:{onSoftwareUpdate
   return()=>synth.removeEventListener('voiceschanged',refresh)
  },[])
  const state=useOfflinePreparation()
- const changed=size!==prefs.size||gap!==prefs.gap||opacity!==prefs.opacity||reduce!==prefs.reduce||rotate!==flashcardMotionOverride()||onlineVoices!==pronunciationOnlineAllowed()
+ const changed=size!==prefs.size||gap!==prefs.gap||opacity!==prefs.opacity||glassIntensity!==readGlassIntensity()||glassBlur!==readGlassBlur()||reduce!==prefs.reduce||rotate!==flashcardMotionOverride()||onlineVoices!==pronunciationOnlineAllowed()
  const status={ready:'Ready offline',preparing:'Preparing','update-waiting':'Update ready','not-ready':'Not verified',unsupported:'Unavailable'}[state]
  const isLinux=typeof navigator!=='undefined'&&/linux/i.test(navigator.userAgent||'')&&!/android/i.test(navigator.userAgent||'')
  return <div className="display-offline-settings">
@@ -48,6 +50,8 @@ export default function DisplayOfflinePanel({onSoftwareUpdate}:{onSoftwareUpdate
    <h3 id="display-windows-heading">Windows & motion</h3>
    <div className="display-setting-card">
     <DisplayRange name="opacity" label="Window opacity" unit="%" min={85} max={100} value={opacity} onChange={setOpacity} icon={<PanelsTopLeft/>} low="More transparent" high="Opaque"/>
+    <DisplayRange name="glassIntensity" label="Glass intensity" unit="%" min={0} max={100} value={glassIntensity} onChange={v=>{setGlassIntensity(v);applyGlassVariables(v,glassBlur,true)}} icon={<Sparkles/>} low="Subtle" high="Crystal"/>
+    <DisplayRange name="glassBlur" label="Glass blur" unit="px" min={0} max={40} value={glassBlur} onChange={v=>{setGlassBlur(v);applyGlassVariables(glassIntensity,v,true)}} icon={<Droplets/>} low="Sharp" high="Frosted"/>
     <label className="display-setting-row display-reduce-row">
      <span aria-hidden="true" className="display-setting-icon"><Accessibility/></span>
      <span className="display-motion-copy"><strong>Reduce motion</strong><small>Limit interface animations.</small></span>

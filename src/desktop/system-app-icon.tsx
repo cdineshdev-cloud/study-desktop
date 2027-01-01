@@ -52,6 +52,14 @@ export default function SystemAppIcon({kind}:{kind:SystemAppKind}){
    <rect x="3" y="2" width="58" height="58" rx="14" fill={url('book')} stroke="#b9eeff"/>
    <path d="m32 9 7 15 16 2-12 12 3 17-14-8-14 8 3-17L9 26l16-2Z" fill={url('gold')} stroke="#fff0ab" strokeWidth="1.5" strokeLinejoin="round"/>
    <path d="m32 12 5.8 14.3 14 1.8-14 3.1L32 12" fill="white" opacity=".32"/>
+  </>:kind==='Browser'?<>
+   <rect x="4" y="5" width="56" height="57" rx="14" fill="#0f2948" opacity=".25"/>
+   <rect x="3" y="2" width="58" height="58" rx="14" fill="#f8fbff" stroke="#dbeafe" strokeWidth="1"/>
+   <circle cx="32" cy="31" r="22" fill={url('book')}/>
+   <circle cx="32" cy="31" r="19" fill="none" stroke="#ffffff" strokeOpacity=".42" strokeWidth="1.2" strokeDasharray="2 3"/>
+   <polygon points="32,16 37,31 32,33 27,31" fill="#ff5b4d" transform="rotate(42 32 31)"/>
+   <polygon points="32,46 37,31 32,29 27,31" fill="#f8fafc" transform="rotate(42 32 31)"/>
+   <circle cx="32" cy="31" r="2.2" fill="#e2e8f0"/>
   </>:<>
    <rect x="7" y="4" width="49" height="56" rx="8" fill={url('book')} stroke="#b9eeff"/>
    <path d="M15 6v52" stroke="#185eac" strokeWidth="4"/>
