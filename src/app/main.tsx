@@ -926,7 +926,7 @@ function App(){
 
  </div>}
  {dockMenu&&menuWin&&dockShown&&<DockContextMenu request={dockMenu} label={menuLabel} actions={menuActions} onClose={closeDockMenu} onDismissTouch={()=>{closeDockMenu(false);if(dockCollapsible)setDockOpen(false)}}/>}
- <DynamicIsland dockVisible={dockShown&&wins.length>0}/>
+ <DynamicIsland dockVisible={dockShown&&wins.length>0} onOpenUpdate={openRestartPrompt}/>
  <FullscreenStatusBand/>
  <ClipboardTray activeKey={top?top.key+'|'+top.id+'|'+(top.childId??''):''}/>
  <SelectionTerms onOpen={openSelectedTerm}/>
