@@ -25,7 +25,7 @@ const button=(scope,name)=>scope.getByRole('button',{name,exact:true}),sha=bytes
 const image='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPgUbL4DwACCgFmeGgpMwAAAABJRU5ErkJggg==',ts=1700000000000,row=(id,parentId,type,name,fields={})=>({id,parentId,type,name,order:0,updated:ts,...fields})
 const fixture=await portableFixture({entries:[row('folder','','folder','OPFS fixture'),row('notes','folder','notes','OPFS Notes'),row('note','notes','note','தமிழ் retained note',{html:'<p>தமிழ்மொழி வாழ்க <strong>Exact formatting</strong></p><figure data-asset="raster" data-media="image" data-caption="Exact attachment"></figure>'}),row('terms','folder','deck','OPFS Terms'),row('card','terms','card','Exact term',{answer:'Exact definition',trick:'Tamil memory தமிழ்',html:'<p>Example exact</p>'})],prefs:{id:'prefs',theme:'Light',wall:'Lake',custom:'',size:74,gap:12,opacity:94,reduce:false,view:'grid',sort:'Manual',migrated:true},progress:[],positions:[],history:[],assets:[{id:'raster',name:'fixture.png',mime:'image/png',data:image}]},'native-opfs-fixture.dc')
 const ready=page=>page.locator('#desktop .finder-desktop[role="region"]').waitFor({state:'visible',timeout:120000})
-async function openBackup(page){await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore');const d=page.getByRole('dialog',{name:'Backups & storage'});await d.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}).waitFor();return d}
+async function openBackup(page){await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore');const d=page.getByRole('dialog',{name:'Backups & storage'});await d.getByRole('heading',{name:'Offline Backup (.dc)',exact:true}).waitFor();return d}
 async function closeBackup(page,d){await button(d,'Close dialog').click();await d.waitFor({state:'hidden'});await closeSettingsWindow(page)}
 async function importBytes(page,file){const d=await openBackup(page),pick=page.waitForEvent('filechooser');await button(d,'Import Study Desktop backup').click();await(await pick).setFiles(file);await activateVerifiedFixture(page,d);await ready(page)}
 async function snapshot(page){return page.evaluate(async()=>{
@@ -84,7 +84,7 @@ try{
  assert.equal(capability.picker,'undefined')
  if(capability.opfs!=='function')throw Error('Native OPFS API unavailable in this engine; no OPFS route can be verified.')
  let dialog=await openBackup(page);const start=downloads.length;await button(dialog,'Export Study Desktop backup').click()
- const completion=dialog.getByText(/Temporary backup prepared\.|Backup prepared\. Save the downloaded file:/),alert=dialog.getByRole('alert').filter({hasText:/\S/})
+ const completion=dialog.getByText(/Temporary backup ready\.|Backup ready\. Save the downloaded file:/),alert=dialog.getByRole('alert').filter({hasText:/\S/})
  try{await completion.or(alert).first().waitFor({state:'visible',timeout:120000})}catch(e){console.error('NATIVE_OPFS_NO_COMPLETION '+JSON.stringify(await diagnostics(page,dialog)));throw e}
  const receipt=(await diagnostics(page,dialog));console.log('NATIVE_OPFS_RECEIPT '+JSON.stringify(receipt))
  assert.ok(receipt.receipt?.bytes>0&&typeof receipt.receipt?.downloadOffered==='boolean',JSON.stringify(receipt))
