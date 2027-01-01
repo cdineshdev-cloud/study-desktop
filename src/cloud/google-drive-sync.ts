@@ -395,6 +395,7 @@ async function uploadBlob(token: string, folderId: string, name: string, mime: s
 async function exportActiveDcBlob(signal: AbortSignal): Promise<Blob> {
   await flushAll();
   const frozen = await freezePortableSnapshot();
+  try {
   const source = await sourceFromFrozenIdb(frozen.connection, frozen.check);
   signal.throwIfAborted();
   const codecSession = await createBackupCodec(signal);
@@ -417,6 +418,9 @@ async function exportActiveDcBlob(signal: AbortSignal): Promise<Blob> {
     codecSession.close();
   }
   return new Blob(parts, { type: 'application/octet-stream' });
+  } finally {
+    frozen.release();
+  }
 }
 
 function captureFullHtmlSnapshot(): Blob {
