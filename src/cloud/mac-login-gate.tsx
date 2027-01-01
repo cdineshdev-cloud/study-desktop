@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Cloud, CloudDownload, CloudUpload, HardDrive, Lock, LogIn, LogOut, RefreshCw } from 'lucide-react';
+import { CheckCircle2, CloudDownload, CloudUpload, HardDrive, Lock, LogIn, LogOut, Power, RefreshCw, RotateCcw, User } from 'lucide-react';
 import {
   type AuthMode,
   type CloudDesktopEntry,
@@ -13,12 +13,11 @@ import {
   getSavedClientId,
   isCloudUploadActive,
   listCloudDesktops,
-  logoutAndLock,
   pullDesktopFromCloud,
-  saveClientId,
   saveCurrentDesktopToDrive,
   setAuthMode,
   signInWithGoogle,
+  signOutGoogle,
   silentBackgroundSave,
 } from './google-drive-sync';
 
@@ -30,6 +29,7 @@ function formatShortTime(iso: string | null): string {
     return iso;
   }
 }
+
 function isAutomatedTestEnv(): boolean {
   if (typeof navigator === 'undefined') return true;
   if (navigator.webdriver === true) return true;
@@ -45,11 +45,13 @@ export function MacLoginGate({
   children: React.ReactNode;
 }) {
   if (isAutomatedTestEnv()) return <>{children}</>;
-  const [clientId, setClientId] = useState(() => getSavedClientId(defaultClientId));
-  const [showClientInput, setShowClientInput] = useState(false);
+
+  const clientId = getSavedClientId(defaultClientId);
   const [mode, setMode] = useState<AuthMode | null>(() => getAuthMode());
   const [user, setUser] = useState<GoogleUser | null>(() => getCachedGoogleUser());
-  const [bootReady, setBootReady] = useState<boolean>(() => getAuthMode() !== null || (typeof navigator !== 'undefined' && navigator.webdriver === true));
+  const [bootReady, setBootReady] = useState<boolean>(() => getAuthMode() !== null);
+  const [powerState, setPowerState] = useState<'on' | 'restarting' | 'shutdown'>('on');
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const [now, setNow] = useState(() => new Date());
   const [busy, setBusy] = useState(false);
@@ -68,14 +70,12 @@ export function MacLoginGate({
     return getActiveDesktop(owner).lastCloudSyncAt;
   });
 
-  // Live macOS lock-screen clock
   useEffect(() => {
     if (bootReady) return;
     const t = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(t);
   }, [bootReady]);
 
-  // Accidental close guard while an active Google Drive upload is running
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       if (isCloudUploadActive()) {
@@ -87,7 +87,6 @@ export function MacLoginGate({
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, []);
 
-  // Automatic background save to Google Drive (every 3 min + on tab hide/sleep)
   useEffect(() => {
     if (!bootReady || mode !== 'google' || !clientId.trim()) return;
     let lastAuto = 0;
@@ -96,9 +95,7 @@ export function MacLoginGate({
       if (ts - lastAuto < 60_000) return;
       lastAuto = ts;
       const savedAt = await silentBackgroundSave(clientId);
-      if (savedAt) {
-        setLastSavedAt(savedAt);
-      }
+      if (savedAt) setLastSavedAt(savedAt);
     };
     const interval = setInterval(() => void runBg(), 180_000);
     const onVis = () => {
@@ -142,13 +139,11 @@ export function MacLoginGate({
   const handleContinueWithGoogle = async () => {
     setError(null);
     if (!clientId.trim()) {
-      setShowClientInput(true);
-      setError('Enter your Google OAuth Client ID first.');
+      setError('Google Sign-In is not configured (missing GOOGLE_CLIENT_ID).');
       return;
     }
     setBusy(true);
     try {
-      saveClientId(clientId);
       const tok = await signInWithGoogle(clientId);
       setUser(tok.user);
       const cloudEntries = await listCloudDesktops(tok.accessToken).catch(() => [] as CloudDesktopEntry[]);
@@ -185,19 +180,17 @@ export function MacLoginGate({
     }
   };
 
-  const handleTaskbarSaveToDrive = useCallback(async () => {
+  const handleSaveToDrive = useCallback(async () => {
+    setMenuOpen(false);
     setError(null);
     setStatusNote(null);
     if (!clientId.trim()) {
-      const entered = window.prompt('Enter your Google OAuth Client ID (.apps.googleusercontent.com):', clientId);
-      if (!entered?.trim()) return;
-      saveClientId(entered);
-      setClientId(entered.trim());
+      setError('Google Sign-In is not configured (missing GOOGLE_CLIENT_ID).');
+      return;
     }
-    const activeId = getSavedClientId(clientId);
     setBusy(true);
     try {
-      const res = await saveCurrentDesktopToDrive(activeId, setProgress);
+      const res = await saveCurrentDesktopToDrive(clientId, setProgress);
       setUser(res.user);
       setMode('google');
       setLastSavedAt(res.manifest.updatedAt);
@@ -212,6 +205,7 @@ export function MacLoginGate({
   }, [clientId]);
 
   const handleCheckSync = useCallback(async () => {
+    setMenuOpen(false);
     setError(null);
     setStatusNote(null);
     if (!clientId.trim()) return;
@@ -239,23 +233,71 @@ export function MacLoginGate({
     }
   }, [clientId]);
 
-  const handleLogout = async () => {
-    setError(null);
-    setBusy(true);
-    try {
-      await logoutAndLock(clientId, setProgress);
-      setUser(null);
-      setMode(null);
-      setBootReady(false);
-      setProgress(null);
-      setStatusNote(null);
-      location.reload();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save to Drive before logout.');
-      setBusy(false);
-      setProgress(null);
-    }
+  const handleLockScreen = () => {
+    setMenuOpen(false);
+    setBootReady(false);
   };
+
+  const handleSignOut = () => {
+    setMenuOpen(false);
+    signOutGoogle();
+    setUser(null);
+    setMode(null);
+    setBootReady(false);
+    location.reload();
+  };
+
+  const handleRestart = () => {
+    setMenuOpen(false);
+    setPowerState('restarting');
+    setTimeout(() => location.reload(), 1000);
+  };
+
+  const handleShutdown = () => {
+    setMenuOpen(false);
+    setBootReady(false);
+    setPowerState('shutdown');
+  };
+
+  const menuItemStyle: React.CSSProperties = {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    width: '100%',
+    padding: '7px 10px',
+    borderRadius: '8px',
+    border: 'none',
+    background: 'transparent',
+    color: '#f8fafc',
+    fontSize: '12px',
+    cursor: 'pointer',
+    textAlign: 'left',
+  };
+
+  if (powerState === 'restarting') {
+    return (
+      <div style={{ position: 'fixed', inset: 0, zIndex: 99999, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: '#020617', color: '#f8fafc', gap: '14px', fontFamily: '-apple-system, BlinkMacSystemFont, sans-serif' }}>
+        <RotateCcw size={32} />
+        <div style={{ fontSize: '15px', opacity: 0.85 }}>Restarting Study Desktop...</div>
+      </div>
+    );
+  }
+
+  if (powerState === 'shutdown') {
+    return (
+      <div style={{ position: 'fixed', inset: 0, zIndex: 99999, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: '#000000', color: '#94a3b8', gap: '18px', fontFamily: '-apple-system, BlinkMacSystemFont, sans-serif' }}>
+        <button
+          type="button"
+          onClick={() => setPowerState('on')}
+          style={{ width: '68px', height: '68px', borderRadius: '999px', border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(255,255,255,0.06)', color: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+          title="Power On Study Desktop"
+        >
+          <Power size={28} />
+        </button>
+        <div style={{ fontSize: '13px' }}>Study Desktop is shut down. Click Power to turn on.</div>
+      </div>
+    );
+  }
 
   if (!bootReady) {
     const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -270,23 +312,21 @@ export function MacLoginGate({
           flexDirection: 'column',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '48px 20px 40px',
+          padding: '48px 20px 36px',
           background: 'radial-gradient(circle at 20% 20%, #1d4ed8 0%, #0f172a 55%, #020617 100%)',
           color: '#f8fafc',
           fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif',
         }}
       >
-        {/* macOS Top Lock Clock */}
         <div style={{ textAlign: 'center', marginTop: '12px' }}>
           <div style={{ fontSize: '18px', fontWeight: 500, opacity: 0.85 }}>{dateStr}</div>
           <div style={{ fontSize: '76px', fontWeight: 700, letterSpacing: '-2px', lineHeight: 1.05 }}>{timeStr}</div>
         </div>
 
-        {/* macOS Frosted Glass Login Card */}
         <div
           style={{
             width: '100%',
-            maxWidth: '380px',
+            maxWidth: '350px',
             borderRadius: '24px',
             padding: '28px 24px',
             background: 'rgba(15, 23, 42, 0.58)',
@@ -299,8 +339,8 @@ export function MacLoginGate({
         >
           <div
             style={{
-              width: '76px',
-              height: '76px',
+              width: '72px',
+              height: '72px',
               borderRadius: '999px',
               margin: '0 auto 14px',
               background: 'rgba(255, 255, 255, 0.14)',
@@ -314,19 +354,19 @@ export function MacLoginGate({
             {user?.picture ? (
               <img src={user.picture} alt={user.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
             ) : (
-              <Lock size={30} />
+              <Lock size={28} />
             )}
           </div>
 
           <h1 style={{ margin: 0, fontSize: '20px', fontWeight: 600 }}>Study Desktop</h1>
           <p style={{ margin: '6px 0 20px', fontSize: '13px', opacity: 0.78 }}>
-            Private per-user desktops. Sign in with Google to sync with Drive or use locally in this browser.
+            Sign in with your Google account to sync with your own Drive, or use offline in this browser.
           </p>
 
           {pendingCloudChoices ? (
             <div style={{ textAlign: 'left' }}>
               <p style={{ fontSize: '12px', opacity: 0.85, marginBottom: '10px' }}>
-                Signed in as <strong>{pendingCloudChoices.user.email}</strong>. Choose a Drive desktop to open:
+                Signed in as <strong>{pendingCloudChoices.user.email}</strong>. Choose a Drive desktop:
               </p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '180px', overflowY: 'auto' }}>
                 {pendingCloudChoices.entries.map((entry) => (
@@ -335,25 +375,12 @@ export function MacLoginGate({
                     type="button"
                     disabled={busy}
                     onClick={() => void handlePullAndEnter(entry)}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      padding: '10px 12px',
-                      borderRadius: '12px',
-                      border: '1px solid rgba(255,255,255,0.18)',
-                      background: 'rgba(255,255,255,0.1)',
-                      color: '#fff',
-                      cursor: 'pointer',
-                      fontSize: '13px',
-                    }}
+                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.18)', background: 'rgba(255,255,255,0.1)', color: '#fff', cursor: 'pointer', fontSize: '13px' }}
                   >
                     <span>
                       <strong>{entry.manifest.desktopName}</strong>
                       <br />
-                      <small style={{ opacity: 0.75 }}>
-                        {entry.manifest.deviceLabel} · {formatShortTime(entry.manifest.updatedAt)}
-                      </small>
+                      <small style={{ opacity: 0.75 }}>{entry.manifest.deviceLabel} · {formatShortTime(entry.manifest.updatedAt)}</small>
                     </span>
                     <CloudDownload size={16} />
                   </button>
@@ -363,17 +390,7 @@ export function MacLoginGate({
                 type="button"
                 disabled={busy}
                 onClick={() => void enterGoogleDesktop(pendingCloudChoices.user)}
-                style={{
-                  width: '100%',
-                  marginTop: '12px',
-                  padding: '10px',
-                  borderRadius: '12px',
-                  border: '1px solid rgba(255,255,255,0.22)',
-                  background: 'transparent',
-                  color: '#fff',
-                  cursor: 'pointer',
-                  fontSize: '13px',
-                }}
+                style={{ width: '100%', marginTop: '12px', padding: '10px', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.22)', background: 'transparent', color: '#fff', cursor: 'pointer', fontSize: '13px' }}
               >
                 Open my local copy instead
               </button>
@@ -384,21 +401,7 @@ export function MacLoginGate({
                 type="button"
                 disabled={busy}
                 onClick={() => void handleContinueWithGoogle()}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '8px',
-                  width: '100%',
-                  padding: '12px 16px',
-                  borderRadius: '12px',
-                  border: 'none',
-                  background: '#ffffff',
-                  color: '#0f172a',
-                  fontWeight: 600,
-                  fontSize: '14px',
-                  cursor: 'pointer',
-                }}
+                style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', width: '100%', padding: '12px 16px', borderRadius: '12px', border: 'none', background: '#ffffff', color: '#0f172a', fontWeight: 600, fontSize: '14px', cursor: 'pointer' }}
               >
                 <LogIn size={16} />
                 Continue with Google
@@ -408,94 +411,25 @@ export function MacLoginGate({
                 type="button"
                 disabled={busy}
                 onClick={() => void unlockWithLocal()}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '8px',
-                  width: '100%',
-                  padding: '12px 16px',
-                  borderRadius: '12px',
-                  border: '1px solid rgba(255, 255, 255, 0.24)',
-                  background: 'rgba(255, 255, 255, 0.1)',
-                  color: '#f8fafc',
-                  fontWeight: 500,
-                  fontSize: '14px',
-                  cursor: 'pointer',
-                }}
+                style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', width: '100%', padding: '12px 16px', borderRadius: '12px', border: '1px solid rgba(255, 255, 255, 0.24)', background: 'rgba(255, 255, 255, 0.1)', color: '#f8fafc', fontWeight: 500, fontSize: '14px', cursor: 'pointer' }}
               >
                 <HardDrive size={16} />
                 Use in Browser (Offline)
               </button>
-
-              {showClientInput ? (
-                <div style={{ marginTop: '6px', display: 'flex', gap: '6px' }}>
-                  <input
-                    type="text"
-                    value={clientId}
-                    onChange={(e) => setClientId(e.target.value)}
-                    placeholder="Google OAuth Client ID"
-                    style={{
-                      flex: 1,
-                      padding: '8px 10px',
-                      borderRadius: '10px',
-                      border: '1px solid rgba(255,255,255,0.25)',
-                      background: 'rgba(0,0,0,0.35)',
-                      color: '#fff',
-                      fontSize: '12px',
-                    }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      saveClientId(clientId);
-                      setShowClientInput(false);
-                    }}
-                    style={{
-                      padding: '8px 12px',
-                      borderRadius: '10px',
-                      border: 'none',
-                      background: '#3b82f6',
-                      color: '#fff',
-                      fontSize: '12px',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    Save
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setShowClientInput(true)}
-                  style={{
-                    marginTop: '4px',
-                    background: 'none',
-                    border: 'none',
-                    color: 'rgba(255,255,255,0.65)',
-                    fontSize: '11px',
-                    cursor: 'pointer',
-                    textDecoration: 'underline',
-                  }}
-                >
-                  {clientId ? 'Change Google Client ID' : 'Set Google Client ID'}
-                </button>
-              )}
             </div>
           )}
 
-          {progress && (
-            <div style={{ marginTop: '14px', fontSize: '12px' }}>
-              <div>{progress.message} ({progress.percent}%)</div>
-            </div>
-          )}
-          {error && (
-            <p style={{ marginTop: '12px', fontSize: '12px', color: '#fca5a5' }}>{error}</p>
-          )}
+          {progress && <div style={{ marginTop: '14px', fontSize: '12px' }}>{progress.message} ({progress.percent}%)</div>}
+          {error && <p style={{ marginTop: '12px', fontSize: '12px', color: '#fca5a5' }}>{error}</p>}
         </div>
 
-        <div style={{ fontSize: '12px', opacity: 0.6 }}>
-          Each account stays completely isolated · Auto-saves to Google Drive on logout
+        <div style={{ display: 'flex', alignItems: 'center', gap: '18px', fontSize: '12px', opacity: 0.78 }}>
+          <button type="button" onClick={handleRestart} style={{ background: 'none', border: 'none', color: '#fff', display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer', fontSize: '12px' }}>
+            <RotateCcw size={14} /> Restart
+          </button>
+          <button type="button" onClick={handleShutdown} style={{ background: 'none', border: 'none', color: '#fff', display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer', fontSize: '12px' }}>
+            <Power size={14} /> Shut Down
+          </button>
         </div>
       </div>
     );
@@ -505,101 +439,135 @@ export function MacLoginGate({
     <>
       {children}
 
-      {/* Top Taskbar Cloud Sync & macOS Logout Pill */}
+      {/* Minimal Top-Right Taskbar: Compact Save to Drive + User Avatar Menu */}
       <div
         style={{
           position: 'fixed',
           top: '8px',
-          right: '12px',
-          zIndex: 9999,
+          right: '10px',
+          zIndex: 9000,
           display: 'flex',
           alignItems: 'center',
           gap: '6px',
-          padding: '5px 10px',
-          borderRadius: '999px',
-          background: 'rgba(15, 23, 42, 0.78)',
-          backdropFilter: 'blur(16px)',
-          WebkitBackdropFilter: 'blur(16px)',
-          border: '1px solid rgba(255, 255, 255, 0.16)',
-          color: '#f8fafc',
-          fontSize: '12px',
-          boxShadow: '0 6px 20px rgba(0,0,0,0.28)',
         }}
       >
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', opacity: 0.9 }}>
-          <Cloud size={13} />
-          <span>{mode === 'google' && user ? user.name.split(' ')[0] : 'Browser'}</span>
-          <span style={{ opacity: 0.65 }}>· {formatShortTime(lastSavedAt)}</span>
-        </span>
-
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void handleTaskbarSaveToDrive()}
-          title={mode === 'google' ? 'Save (.dc + HTML) to Google Drive' : 'Sign in with Google and save to Drive'}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '4px',
-            padding: '4px 9px',
-            borderRadius: '999px',
-            border: 'none',
-            background: '#10b981',
-            color: '#fff',
-            fontWeight: 600,
-            fontSize: '11px',
-            cursor: 'pointer',
-          }}
-        >
-          <CloudUpload size={12} />
-          Save to Drive
-        </button>
-
-        {mode === 'google' && (
+        {mode !== 'google' && (
           <button
             type="button"
             disabled={busy}
-            onClick={() => void handleCheckSync()}
-            title="Check Google Drive for updates or sync"
+            onClick={() => void handleSaveToDrive()}
+            title="Sign in with Google and save to Drive"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '4px',
-              padding: '4px 9px',
+              gap: '5px',
+              padding: '5px 10px',
               borderRadius: '999px',
-              border: '1px solid rgba(255,255,255,0.22)',
-              background: 'rgba(255,255,255,0.1)',
-              color: '#fff',
+              border: '1px solid rgba(255,255,255,0.18)',
+              background: 'rgba(15, 23, 42, 0.78)',
+              backdropFilter: 'blur(12px)',
+              WebkitBackdropFilter: 'blur(12px)',
+              color: '#f8fafc',
+              fontWeight: 600,
               fontSize: '11px',
               cursor: 'pointer',
             }}
           >
-            <RefreshCw size={12} />
-            Check Sync
+            <CloudUpload size={13} color="#34d399" />
+            Save to Drive
           </button>
         )}
 
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void handleLogout()}
-          title={mode === 'google' ? 'Save to Google Drive and Log Out' : 'Return to Login Screen'}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '4px',
-            padding: '4px 9px',
-            borderRadius: '999px',
-            border: '1px solid rgba(255,255,255,0.22)',
-            background: 'rgba(239,68,68,0.25)',
-            color: '#fecaca',
-            fontSize: '11px',
-            cursor: 'pointer',
-          }}
-        >
-          <LogOut size={12} />
-          Log Out
-        </button>
+        <div style={{ position: 'relative' }}>
+          <button
+            type="button"
+            onClick={() => setMenuOpen((v) => !v)}
+            title={user ? `${user.name} · System & Drive Menu` : 'System Menu'}
+            style={{
+              width: '30px',
+              height: '30px',
+              borderRadius: '999px',
+              border: '1px solid rgba(255,255,255,0.22)',
+              background: 'rgba(15, 23, 42, 0.82)',
+              backdropFilter: 'blur(12px)',
+              WebkitBackdropFilter: 'blur(12px)',
+              color: '#f8fafc',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              overflow: 'hidden',
+              padding: 0,
+              cursor: 'pointer',
+              boxShadow: '0 4px 12px rgba(0,0,0,0.28)',
+            }}
+          >
+            {mode === 'google' && user?.picture ? (
+              <img src={user.picture} alt={user.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            ) : (
+              <User size={14} />
+            )}
+          </button>
+
+          {menuOpen && (
+            <div
+              style={{
+                position: 'absolute',
+                top: '36px',
+                right: 0,
+                width: '215px',
+                borderRadius: '14px',
+                padding: '6px',
+                background: 'rgba(15, 23, 42, 0.95)',
+                backdropFilter: 'blur(20px)',
+                WebkitBackdropFilter: 'blur(20px)',
+                border: '1px solid rgba(255,255,255,0.16)',
+                boxShadow: '0 14px 36px rgba(0,0,0,0.5)',
+                color: '#f8fafc',
+              }}
+            >
+              <div style={{ padding: '6px 10px 8px', borderBottom: '1px solid rgba(255,255,255,0.1)', marginBottom: '4px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {mode === 'google' && user ? user.name : 'Browser Offline'}
+                </div>
+                <div style={{ fontSize: '11px', opacity: 0.7 }}>
+                  Last saved: {formatShortTime(lastSavedAt)}
+                </div>
+              </div>
+
+              <button type="button" disabled={busy} onClick={() => void handleSaveToDrive()} style={menuItemStyle}>
+                <CloudUpload size={13} color="#34d399" />
+                {mode === 'google' ? 'Save to Drive (.dc + HTML)' : 'Sign in & Save to Drive'}
+              </button>
+
+              {mode === 'google' && (
+                <button type="button" disabled={busy} onClick={() => void handleCheckSync()} style={menuItemStyle}>
+                  <RefreshCw size={13} />
+                  Check Sync
+                </button>
+              )}
+
+              <div style={{ height: '1px', background: 'rgba(255,255,255,0.1)', margin: '4px 0' }} />
+
+              <button type="button" onClick={handleLockScreen} style={menuItemStyle}>
+                <Lock size={13} /> Lock Screen
+              </button>
+
+              {mode === 'google' && (
+                <button type="button" disabled={busy} onClick={handleSignOut} style={{ ...menuItemStyle, color: '#fca5a5' }}>
+                  <LogOut size={13} /> Sign Out
+                </button>
+              )}
+
+              <button type="button" onClick={handleRestart} style={menuItemStyle}>
+                <RotateCcw size={13} /> Restart
+              </button>
+
+              <button type="button" onClick={handleShutdown} style={menuItemStyle}>
+                <Power size={13} /> Shut Down
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {(progress || statusNote || error) && (
@@ -607,15 +575,15 @@ export function MacLoginGate({
           role="status"
           style={{
             position: 'fixed',
-            top: '48px',
-            right: '12px',
-            zIndex: 9999,
+            top: '46px',
+            right: '10px',
+            zIndex: 9000,
             display: 'inline-flex',
             alignItems: 'center',
             gap: '6px',
-            padding: '7px 12px',
-            borderRadius: '12px',
-            background: error ? 'rgba(127,29,29,0.92)' : 'rgba(15,23,42,0.88)',
+            padding: '6px 11px',
+            borderRadius: '10px',
+            background: error ? 'rgba(127,29,29,0.92)' : 'rgba(15,23,42,0.9)',
             color: '#fff',
             fontSize: '12px',
             border: '1px solid rgba(255,255,255,0.15)',
