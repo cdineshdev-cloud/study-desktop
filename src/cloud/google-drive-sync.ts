@@ -215,7 +215,7 @@ function writeRegistry(list: DesktopRecord[]): void {
   try { if (typeof localStorage !== 'undefined') localStorage.setItem(REGISTRY_KEY, JSON.stringify(list)); } catch {}
 }
 
-function activeDbName(): string {
+export function activeDbName(): string {
   try { return currentSelection().active.name; } catch { return DEFAULT_LIBRARY; }
 }
 
@@ -490,14 +490,14 @@ export async function pullDesktopFromCloud(entry: CloudDesktopEntry, ownerId: st
   if (!r.ok) throw new Error(`Download failed (${r.status}).`);
   const blob = await r.blob();
   onProgress?.({ stage: 'importing', percent: 65, message: 'Verifying and activating desktop...' });
-  await lockWorkspace();
+  const prevDbName = activeDbName(); const savedLocal: Record<string, Array<Record<string, unknown>>> = {}; try { if (prevDbName && (await Dexie.exists(prevDbName))) { const prevDb = new Dexie(prevDbName); prevDb.version(1).stores(isPortableName(prevDbName) ? PORTABLE_SCHEMA : CONTENT_SCHEMA); await prevDb.open(); for (const tName of Object.keys(CONTENT_SCHEMA).filter((t) => t !== 'preferences')) { try { if (prevDb.tables.some((t) => t.name === tName)) { const rows = (await prevDb.table(tName).toArray()) as Array<Record<string, unknown>>; if (rows.length > 0) savedLocal[tName] = rows; } } catch {} } prevDb.close(); } } catch {} await lockWorkspace();
   const existingDevicePrefs = await db.preferences.get('prefs').catch(() => undefined);
   if (!existingDevicePrefs || existingDevicePrefs.id !== 'prefs' || typeof existingDevicePrefs.theme !== 'string' || existingDevicePrefs.migrated !== true) {
     await db.preferences.put({ ...DEFAULT_WORKSPACE_PREFERENCES });
   }
   const candidate = await preparePortableImport(blob, ac.signal, () => {});
   await confirmPortableReplace(candidate, ac.signal);
-  const newDb = activeDbName();
+  const newDb = activeDbName(); if (Object.keys(savedLocal).length > 0 && newDb) { try { const targetDb = new Dexie(newDb); targetDb.version(1).stores(isPortableName(newDb) ? PORTABLE_SCHEMA : CONTENT_SCHEMA); await targetDb.open(); for (const [tName, rows] of Object.entries(savedLocal)) { try { if (!targetDb.tables.some((t) => t.name === tName)) continue; const tbl = targetDb.table(tName); const existingRows = (await tbl.toArray()) as Array<Record<string, unknown>>; const existingIds = new Set(existingRows.map((x) => String(x.id ?? ''))); if (tName === 'entries') { const existingKeys = new Set(existingRows.map((x) => `${String(x.parentId ?? '')}::${String(x.name ?? '')}`)); for (const item of rows) { const id = String(item.id ?? ''); if (id && existingIds.has(id)) continue; const name = typeof item.name === 'string' ? item.name : ''; const key = `${String(item.parentId ?? '')}::${name}`; await tbl.put(name && existingKeys.has(key) ? { ...item, name: `${name} (Browser)` } : item); } } else { for (const item of rows) { const id = String(item.id ?? ''); if (id && existingIds.has(id)) continue; await tbl.put(item); } } } catch {} } targetDb.close(); } catch {} }
   const all = readRegistry();
   const exists = all.some((d) => d.id === entry.manifest.desktopId && d.ownerId === ownerId);
   const now = entry.manifest.updatedAt;
@@ -506,7 +506,7 @@ export async function pullDesktopFromCloud(entry: CloudDesktopEntry, ownerId: st
       ? all.map((d) => (d.id === entry.manifest.desktopId && d.ownerId === ownerId ? { ...d, name: entry.manifest.desktopName, dbName: newDb, lastCloudSyncAt: now, driveFolderId: entry.folderId, updatedAt: now } : d))
       : [...all, { id: entry.manifest.desktopId, ownerId, name: entry.manifest.desktopName, dbName: newDb, createdAt: now, updatedAt: now, lastCloudSyncAt: now, driveFolderId: entry.folderId }]
   );
-  onProgress?.({ stage: 'done', percent: 100, message: 'Desktop synced from Google Drive.' });
+  onProgress?.({ stage: 'done', percent: 100, message: 'Desktop synced from Google Drive.' }); } export async function restoreFromLocalDcFile(file: File, onProgress?: (p: SyncProgress) => void): Promise<void> { const ac = new AbortController(); onProgress?.({ stage: 'importing', percent: 35, message: 'Verifying and restoring .dc backup...' }); await lockWorkspace(); const existingDevicePrefs = await db.preferences.get('prefs').catch(() => undefined); if (!existingDevicePrefs || existingDevicePrefs.id !== 'prefs' || typeof existingDevicePrefs.theme !== 'string' || existingDevicePrefs.migrated !== true) { await db.preferences.put({ ...DEFAULT_WORKSPACE_PREFERENCES }); } const candidate = await preparePortableImport(file, ac.signal, () => {}); await confirmPortableReplace(candidate, ac.signal); onProgress?.({ stage: 'done', percent: 100, message: 'Desktop restored from .dc file.' });
 }
 
 export async function saveCurrentDesktopToDrive(clientId: string, onProgress?: (p: SyncProgress) => void): Promise<{ user: GoogleUser; manifest: CloudDesktopManifest }> {
