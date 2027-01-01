@@ -4519,6 +4519,36 @@ body{background-size:cover;background-repeat:no-repeat;background-position:cente
 /* Backup heading actions (Clean Empty + Merge All Data) */
 .backup-heading-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 
+/* macOS Liquid Glass Taskbar Pill for Desktop System Shortcuts */
+@media(min-width:651px){
+ #desktop .desktop-system-shortcuts{
+  border-radius:22px;
+  padding:6px 10px;
+  backdrop-filter:blur(26px) saturate(185%);
+  -webkit-backdrop-filter:blur(26px) saturate(185%);
+  background:linear-gradient(180deg,color-mix(in srgb,var(--glass) 58%,rgba(255,255,255,.20)),color-mix(in srgb,var(--glass) 44%,rgba(15,23,42,.18)));
+  border:1px solid color-mix(in srgb,#ffffff 42%,var(--line));
+  box-shadow:0 16px 38px rgba(4,12,32,.34),inset 0 1px 0 rgba(255,255,255,.50),inset 0 -1px 0 rgba(255,255,255,.14);
+ }
+ [data-theme="Dark"] #desktop .desktop-system-shortcuts,
+ [data-theme="Glassmorphism Dark"] #desktop .desktop-system-shortcuts{
+  background:linear-gradient(180deg,rgba(46,56,78,.54),rgba(20,26,42,.42));
+  border-color:rgba(255,255,255,.28);
+  box-shadow:0 18px 42px rgba(0,0,0,.44),inset 0 1px 0 rgba(255,255,255,.36),inset 0 -1px 0 rgba(255,255,255,.10);
+ }
+ #desktop .desktop-system-shortcuts>button{
+  transition:transform 180ms cubic-bezier(.22,1,.36,1),background-color 180ms ease;
+  border-radius:14px;
+ }
+ #desktop .desktop-system-shortcuts>button:hover{
+  transform:translateY(-4px) scale(1.06);
+  background:rgba(255,255,255,.14);
+ }
+}
+@media(prefers-reduced-transparency:reduce){
+ #desktop .desktop-system-shortcuts{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--glass)}
+}
+
 /* macOS Liquid Glass Dock (frosted translucent pill + specular border + squircles) */
 #dock-shell:has(>#dock:not([hidden])){
  border-radius:22px;
@@ -4546,17 +4576,52 @@ body{background-size:cover;background-repeat:no-repeat;background-position:cente
  #dock-shell:has(>#dock:not([hidden])){backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--glass)}
 }
 
-/* Desktop & Mobile macOS Floating Window Chrome */
+/* Desktop & Mobile macOS Floating Window Chrome (Liquid Glass) */
 @media(min-width:651px){
  .window:not(.maximized){
-  border-radius:16px;
-  border:1px solid rgba(255,255,255,.42);
-  box-shadow:0 22px 54px rgba(5,14,34,.32),0 2px 8px rgba(5,14,34,.14),inset 0 1px 0 rgba(255,255,255,.52);
+  border-radius:18px;
+  border:1px solid color-mix(in srgb,#ffffff 34%,var(--line));
+  background:color-mix(in srgb,var(--glass) 52%,transparent);
+  backdrop-filter:blur(32px) saturate(185%);
+  -webkit-backdrop-filter:blur(32px) saturate(185%);
+  box-shadow:0 24px 60px rgba(4,10,28,.40),0 2px 10px rgba(4,10,28,.18),inset 0 1px 0 rgba(255,255,255,.36),inset 0 -1px 0 rgba(255,255,255,.10);
+ }
+ .window:not(.maximized)>.panel{
+  background:color-mix(in srgb,var(--sheet) 18%,transparent);
+ }
+ .window:not(.maximized)>.panel>.system-settings,
+ .window:not(.maximized)>.panel>.finder-window{
+  background:transparent;
+ }
+ .window:not(.maximized)>header{
+  background:linear-gradient(180deg,rgba(255,255,255,.08),rgba(255,255,255,.01));
+  border-bottom:1px solid color-mix(in srgb,var(--line) 72%,transparent);
+  min-height:42px;
+  padding:6px 14px;
  }
 }
-.window>header .lights button:nth-child(1){background:#ff5f57;border-color:#e0443e}
-.window>header .lights button:nth-child(2){background:#febc2e;border-color:#d89e24}
-.window>header .lights button:nth-child(3){background:#28c840;border-color:#1aab29}
+:root[data-theme="Sepia" i] .window:not(.maximized),
+:root[data-theme="Sepia" i] .window:not(.maximized)>.panel,
+:root[data-theme="Sketch" i] .window:not(.maximized),
+:root[data-theme="Sketch" i] .window:not(.maximized)>.panel,
+:root[data-theme="Retro" i] .window:not(.maximized),
+:root[data-theme="Retro" i] .window:not(.maximized)>.panel,
+:root[data-theme="Notebook" i] .window:not(.maximized),
+:root[data-theme="Notebook" i] .window:not(.maximized)>.panel,
+:root[data-theme="Index Cards" i] .window:not(.maximized),
+:root[data-theme="Index Cards" i] .window:not(.maximized)>.panel{
+ background:var(--sheet);
+ backdrop-filter:none;
+ -webkit-backdrop-filter:none;
+}
+/* Crisp 12px macOS traffic-light dots inside transparent hit-target buttons */
+.window>header .lights{gap:2px}
+.window>header .lights button{background:transparent;border-color:transparent;padding:5px;min-height:24px;min-width:24px}
+.window>header .lights button b,.window>header .lights button .light{width:12px;height:12px;border-radius:999px;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.22),0 1px 2px rgba(0,0,0,.18)}
+.window>header .lights button:nth-child(1) b,.window>header .lights button:nth-child(1) .light{background:#ff5f57;color:#6b130b}
+.window>header .lights button:nth-child(2) b,.window>header .lights button:nth-child(2) .light{background:#febc2e;color:#754d00}
+.window>header .lights button:nth-child(3) b,.window>header .lights button:nth-child(3) .light{background:#28c840;color:#154a1c}
+.window>header .lights button:not(:hover):not(:focus-visible) b,.window>header .lights button:not(:hover):not(:focus-visible) .light{color:transparent}
 
 /* Mobile Floating macOS Window Card (responsive, touch-friendly, zero overflow) */
 @media(max-width:650px),(max-height:480px) and (pointer:coarse){
