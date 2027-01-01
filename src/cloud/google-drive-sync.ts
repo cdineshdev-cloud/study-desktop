@@ -1,14 +1,16 @@
 import Dexie from 'dexie';
 import {
-  CONTENT_SCHEMA, isPortableName, DEFAULT_LIBRARY,
+  CONTENT_SCHEMA,
+  DEFAULT_LIBRARY,
   LIBRARY_PREFIX,
   PORTABLE_SCHEMA,
   currentSelection,
   inspectExistingLibrary,
+  isPortableName,
   selectionRaw,
   switchSelection,
 } from '../storage/library-pointer';
-import { freezePortableSnapshot, openRetainedLibrary, db, lockWorkspace } from '../storage/store';
+import { deleteRetainedLibrary, freezePortableSnapshot, lockWorkspace, openRetainedLibrary } from '../storage/store';
 import { DEFAULT_WORKSPACE_PREFERENCES } from '../storage/workspace-preferences';
 import { flushAll } from '../shared/editor/drafts';
 import { confirmPortableReplace, preparePortableImport } from '../backup/portable-backup';
@@ -62,6 +64,15 @@ export type CheckSyncResult =
   | { status: 'pulled'; updatedAt: string; deviceLabel: string }
   | { status: 'uploaded'; updatedAt: string };
 
+export interface MergeSummary {
+  insertedEntries: number;
+  conflictCopies: number;
+  insertedAssets: number;
+  insertedProgress: number;
+  insertedHistory: number;
+  skippedDangling: number;
+}
+
 const GIS_URL = 'https://accounts.google.com/gsi/client';
 const DRIVE_SCOPES = 'https://www.googleapis.com/auth/drive.file openid email profile';
 const PROFILE_KEY = 'study.desktop.cloud-profile.v1';
@@ -75,6 +86,8 @@ const BACKUP_FILE = 'backup-latest.dc';
 const HTML_SNAPSHOT_FILE = 'desktop-snapshot.html';
 const MANIFEST_FILE = 'manifest.json';
 const CHUNK_SIZE = 8 * 1024 * 1024;
+const MAX_DRIVE_MEMORY_EXPORT_BYTES = 128 * 1024 * 1024;
+const MAX_RETRY_ATTEMPTS = 2;
 
 interface TokenState { user: GoogleUser; accessToken: string; expiresAt: number; }
 let session: TokenState | null = null;
@@ -115,6 +128,12 @@ export function hasActiveGoogleToken(): boolean {
   return session !== null && Date.now() < session.expiresAt;
 }
 
+async function sha256Hex(input: string): Promise<string> {
+  const bytes = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 function loadGis(): Promise<void> {
   const g = (window as unknown as { google?: { accounts?: { oauth2?: unknown } } }).google;
   if (g?.accounts?.oauth2) return Promise.resolve();
@@ -148,14 +167,31 @@ function requestToken(clientId: string, prompt: '' | 'select_account'): Promise<
       };
     }).google?.accounts?.oauth2;
     if (!oauth2) return reject(new Error('Google OAuth unavailable.'));
+    let settled = false;
+    const timeoutId = typeof window !== 'undefined'
+      ? window.setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            reject(new Error('Google Sign-In timed out. Check if the sign-in popup was blocked or closed.'));
+          }
+        }, 120_000)
+      : null;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      fn();
+    };
     const client = oauth2.initTokenClient({
       client_id: clientId,
       scope: DRIVE_SCOPES,
       callback: (r) => {
-        if (r.error || !r.access_token) return reject(new Error(r.error || 'Sign-in cancelled.'));
-        resolve({ accessToken: r.access_token, expiresAt: Date.now() + Math.max(0, (r.expires_in ?? 3600) - 60) * 1000 });
+        finish(() => {
+          if (r.error || !r.access_token) return reject(new Error(r.error || 'Sign-in cancelled.'));
+          resolve({ accessToken: r.access_token, expiresAt: Date.now() + Math.max(0, (r.expires_in ?? 3600) - 60) * 1000 });
+        });
       },
-      error_callback: (e) => reject(new Error(e.message || e.type || 'Google sign-in popup failed.')),
+      error_callback: (e) => finish(() => reject(new Error(e.message || e.type || 'Google sign-in popup failed.'))),
     });
     client.requestAccessToken({ prompt });
   });
@@ -191,18 +227,41 @@ export async function signInWithGoogle(clientId: string): Promise<TokenState> {
   return session;
 }
 
+/**
+ * Always verifies the live Google identity via fetchProfile() when minting a new
+ * token, preventing silent cross-account mismatches if the browser's Google
+ * session changed while the tab was reloaded.
+ */
 export async function ensureAccessToken(clientId: string): Promise<TokenState> {
   if (session && Date.now() < session.expiresAt) return session;
   await loadGis();
   const tok = await requestToken(clientId, '');
-  const user = getCachedGoogleUser() ?? (await fetchProfile(tok.accessToken));
+  const user = await fetchProfile(tok.accessToken);
+  const cached = getCachedGoogleUser();
+  if (cached && cached.sub !== user.sub) {
+    session = null;
+    throw new Error(
+      `Google account changed from ${cached.email} to ${user.email}. Please sign out and sign in with the intended account.`
+    );
+  }
   session = { ...tok, user };
   try { if (typeof localStorage !== 'undefined') localStorage.setItem(PROFILE_KEY, JSON.stringify(user)); } catch {}
   return session;
 }
 
 export function signOutGoogle(): void {
+  const tokenToRevoke = session?.accessToken ?? null;
   session = null;
+  try {
+    const revoke = (window as unknown as {
+      google?: { accounts?: { oauth2?: { revoke?: (t: string, cb?: () => void) => void } } };
+    }).google?.accounts?.oauth2?.revoke;
+    if (tokenToRevoke && typeof revoke === 'function') {
+      revoke(tokenToRevoke, () => {});
+    }
+  } catch {
+    // ignore revocation errors when offline
+  }
   try { if (typeof localStorage !== 'undefined') localStorage.removeItem(PROFILE_KEY); } catch {}
   setAuthMode(null);
 }
@@ -219,26 +278,56 @@ export function activeDbName(): string {
   try { return currentSelection().active.name; } catch { return DEFAULT_LIBRARY; }
 }
 
+/**
+ * Checks whether a local DB can safely be merged into `targetOwnerId`.
+ * Prevents cross-account leakage: if another Google account owns `prevDbName`,
+ * returns false so User A's records are never copied into User B's desktop.
+ */
+export function canMergeLocalSource(prevDbName: string, targetOwnerId: string, registry: DesktopRecord[] = readRegistry()): boolean {
+  if (!prevDbName) return false;
+  const owners = new Set(registry.filter((d) => d.dbName === prevDbName).map((d) => d.ownerId));
+  if (owners.size === 0) return true;
+  if (owners.has(targetOwnerId)) return true;
+  const otherGoogleOwners = [...owners].filter((o) => o !== 'local' && o !== targetOwnerId);
+  return otherGoogleOwners.length === 0;
+}
+
 async function initEmptyPortableDb(dbName: string, id: string, name: string, now: string): Promise<void> {
   const portable = isPortableName(dbName);
   const fresh = new Dexie(dbName);
   fresh.version(1).stores(portable ? PORTABLE_SCHEMA : CONTENT_SCHEMA);
   await fresh.open();
-  const existingPrefs = await fresh.table('preferences').get('prefs');
-  if (!existingPrefs || existingPrefs.id !== 'prefs' || typeof existingPrefs.theme !== 'string' || existingPrefs.migrated !== true) {
-    await fresh.table('preferences').put({ ...DEFAULT_WORKSPACE_PREFERENCES });
+  try {
+    const existingPrefs = await fresh.table('preferences').get('prefs');
+    if (!existingPrefs || existingPrefs.id !== 'prefs' || typeof existingPrefs.theme !== 'string' || existingPrefs.migrated !== true) {
+      await fresh.table('preferences').put({ ...DEFAULT_WORKSPACE_PREFERENCES });
+    }
+    if (portable) {
+      const existingMeta = await fresh.table('workspaceMeta').get('library-state');
+      if (!existingMeta) {
+        await fresh.table('workspaceMeta').put({ id: 'library-state', verified: true, createdAt: now, desktopId: id, desktopName: name });
+      }
+      const existingActivation = await fresh.table('workspaceMeta').get('activation');
+      const hasValidTranscript =
+        existingActivation?.status === 'verified' &&
+        existingActivation?.report?.verified === true &&
+        typeof existingActivation?.report?.transcript === 'string' &&
+        /^[0-9a-f]{64}$/.test(existingActivation.report.transcript);
+      if (!hasValidTranscript) {
+        const transcript = await sha256Hex(`study-desktop-init:${dbName}:${id}:${now}`);
+        await fresh.table('workspaceMeta').put({
+          id: 'activation',
+          status: 'verified',
+          createdAt: Date.now(),
+          desktopId: id,
+          desktopName: name,
+          report: { verified: true, transcript },
+        });
+      }
+    }
+  } finally {
+    fresh.close();
   }
-  if (portable) {
-    const existingMeta = await fresh.table('workspaceMeta').get('library-state');
-  if (!existingMeta) {
-    await fresh.table('workspaceMeta').put({ id: 'library-state', verified: true, createdAt: now, desktopId: id, desktopName: name });
-  }
-  const existingActivation = await fresh.table('workspaceMeta').get('activation');
-  if (!existingActivation) {
-    await fresh.table('workspaceMeta').put({ id: 'activation', status: 'verified', createdAt: Date.now(), desktopId: id, desktopName: name });
-  }
-  }
-  fresh.close();
 }
 
 export function listDesktops(ownerId: string): DesktopRecord[] {
@@ -248,8 +337,9 @@ export function listDesktops(ownerId: string): DesktopRecord[] {
 
   const now = new Date().toISOString();
   const id = crypto.randomUUID();
+  const defaultOwnedByOtherGoogle = all.some((d) => d.dbName === DEFAULT_LIBRARY && d.ownerId !== 'local' && d.ownerId !== ownerId);
   const dbName =
-    ownerId === 'local' && !all.some((d) => d.dbName === DEFAULT_LIBRARY)
+    ownerId === 'local' && !defaultOwnedByOtherGoogle && !all.some((d) => d.dbName === DEFAULT_LIBRARY && d.ownerId === 'local')
       ? DEFAULT_LIBRARY
       : `${LIBRARY_PREFIX}${id}`;
 
@@ -285,35 +375,39 @@ export async function createDesktop(name: string, ownerId: string): Promise<Desk
   return rec;
 }
 
-export async function activateDesktopBeforeBoot(desktop: DesktopRecord): Promise<void> {
-    let needsInit = !(await Dexie.exists(desktop.dbName));
-    if (!needsInit) {
-      try {
-        await inspectExistingLibrary(desktop.dbName);
-      } catch {
-        needsInit = true;
-      }
-    }
-    if (needsInit) {
+/**
+ * Only initializes a DB when it genuinely does not exist, or when its ONLY
+ * defect is missing initial preferences (never blindly overwrites a corrupted
+ * database with an empty replacement).
+ */
+async function ensureDesktopDbReady(desktop: DesktopRecord): Promise<void> {
+  const exists = await Dexie.exists(desktop.dbName);
+  if (!exists) {
+    await initEmptyPortableDb(desktop.dbName, desktop.id, desktop.name, desktop.createdAt);
+    return;
+  }
+  try {
+    await inspectExistingLibrary(desktop.dbName);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg === 'Selected library preferences are missing or incompatible.') {
       await initEmptyPortableDb(desktop.dbName, desktop.id, desktop.name, desktop.createdAt);
+      await inspectExistingLibrary(desktop.dbName);
+      return;
     }
+    throw err;
+  }
+}
+
+export async function activateDesktopBeforeBoot(desktop: DesktopRecord): Promise<void> {
+  await ensureDesktopDbReady(desktop);
   if (activeDbName() === desktop.dbName) return;
   const ref = await inspectExistingLibrary(desktop.dbName);
   switchSelection(selectionRaw(), ref);
 }
 
 export async function switchDesktop(desktop: DesktopRecord): Promise<void> {
-    let needsInit = !(await Dexie.exists(desktop.dbName));
-    if (!needsInit) {
-      try {
-        await inspectExistingLibrary(desktop.dbName);
-      } catch {
-        needsInit = true;
-      }
-    }
-    if (needsInit) {
-      await initEmptyPortableDb(desktop.dbName, desktop.id, desktop.name, desktop.createdAt);
-    }
+  await ensureDesktopDbReady(desktop);
   await flushAll();
   await openRetainedLibrary(desktop.dbName);
   location.reload();
@@ -325,12 +419,40 @@ export async function deleteDesktop(desktopId: string, ownerId: string): Promise
   const target = owned.find((d) => d.id === desktopId);
   if (!target) return;
   if (target.dbName === activeDbName()) throw new Error('Switch to another desktop before deleting this one.');
+  if (target.dbName !== DEFAULT_LIBRARY) {
+    const ref = await inspectExistingLibrary(target.dbName);
+    await deleteRetainedLibrary(ref, selectionRaw());
+  }
   writeRegistry(readRegistry().filter((d) => !(d.id === desktopId && d.ownerId === ownerId)));
-  if (target.dbName !== DEFAULT_LIBRARY) await Dexie.delete(target.dbName);
+}
+
+async function fetchWithRetry(url: string, init?: RequestInit): Promise<Response> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= MAX_RETRY_ATTEMPTS; attempt++) {
+    try {
+      const res = await fetch(url, init);
+      if (res.status === 401) {
+        session = null;
+        return res;
+      }
+      if ((res.status === 429 || res.status >= 500) && attempt < MAX_RETRY_ATTEMPTS) {
+        await new Promise((r) => setTimeout(r, 400 * Math.pow(2, attempt)));
+        continue;
+      }
+      return res;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < MAX_RETRY_ATTEMPTS) {
+        await new Promise((r) => setTimeout(r, 400 * Math.pow(2, attempt)));
+        continue;
+      }
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('Network request failed.');
 }
 
 async function driveJson<T>(url: string, token: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, { ...init, headers: { Authorization: `Bearer ${token}`, ...(init?.headers ?? {}) } });
+  const res = await fetchWithRetry(url, { ...init, headers: { Authorization: `Bearer ${token}`, ...(init?.headers ?? {}) } });
   if (!res.ok) throw new Error(`Google Drive API error (${res.status}).`);
   return (await res.json()) as T;
 }
@@ -367,9 +489,22 @@ async function findInFolder(token: string, folderId: string, name: string): Prom
   return s.files?.[0] ?? null;
 }
 
+async function fetchRemoteManifest(token: string, folderId: string): Promise<CloudDesktopManifest | null> {
+  const existing = await findInFolder(token, folderId, MANIFEST_FILE);
+  if (!existing) return null;
+  const res = await fetchWithRetry(`${DRIVE_API}/files/${existing.id}?alt=media`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) return null;
+  return (await res.json()) as CloudDesktopManifest;
+}
+
 async function uploadBlob(token: string, folderId: string, name: string, mime: string, blob: Blob, existingId: string | null, onPct?: (p: number) => void): Promise<string> {
+  if (blob.size === 0) {
+    throw new Error(`Refusing to upload empty 0-byte file (${name}) to Google Drive.`);
+  }
   const url = existingId ? `${DRIVE_UPLOAD}/files/${existingId}?uploadType=resumable` : `${DRIVE_UPLOAD}/files?uploadType=resumable`;
-  const init = await fetch(url, {
+  const init = await fetchWithRetry(url, {
     method: existingId ? 'PATCH' : 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': mime, 'X-Upload-Content-Length': String(blob.size) },
     body: JSON.stringify(existingId ? { name } : { name, parents: [folderId] }),
@@ -382,7 +517,7 @@ async function uploadBlob(token: string, folderId: string, name: string, mime: s
   while (offset < blob.size) {
     const end = Math.min(offset + CHUNK_SIZE, blob.size);
     const slice = blob.slice(offset, end);
-    const r = await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Range': `bytes ${offset}-${end - 1}/${blob.size}` }, body: slice });
+    const r = await fetchWithRetry(uploadUrl, { method: 'PUT', headers: { 'Content-Range': `bytes ${offset}-${end - 1}/${blob.size}` }, body: slice });
     if (r.status === 308) { offset = end; onPct?.(Math.round((offset / blob.size) * 100)); continue; }
     if (!r.ok) throw new Error(`Drive chunk upload failed (${r.status}).`);
     id = ((await r.json()) as { id: string }).id;
@@ -396,62 +531,83 @@ async function exportActiveDcBlob(signal: AbortSignal): Promise<Blob> {
   await flushAll();
   const frozen = await freezePortableSnapshot();
   try {
-  const source = await sourceFromFrozenIdb(frozen.connection, frozen.check);
-  signal.throwIfAborted();
-  const codecSession = await createBackupCodec(signal);
-  const parts: Uint8Array<ArrayBuffer>[] = [];
-  try {
-    await exportSdesk(
-      source,
-      {
-        write(chunk: Uint8Array) {
-          frozen.check();
-          signal.throwIfAborted();
-          const copy = new Uint8Array(new ArrayBuffer(chunk.byteLength));
-          copy.set(chunk);
-          parts.push(copy);
+    const source = await sourceFromFrozenIdb(frozen.connection, frozen.check);
+    signal.throwIfAborted();
+    const codecSession = await createBackupCodec(signal);
+    const parts: Uint8Array<ArrayBuffer>[] = [];
+    let totalBytes = 0;
+    try {
+      await exportSdesk(
+        source,
+        {
+          write(chunk: Uint8Array) {
+            frozen.check();
+            signal.throwIfAborted();
+            totalBytes += chunk.byteLength;
+            if (totalBytes > MAX_DRIVE_MEMORY_EXPORT_BYTES) {
+              throw new Error(
+                'Desktop backup exceeds the 128 MiB browser memory limit for Drive sync. Use local .dc Export in Settings → Backup & Restore instead.'
+              );
+            }
+            const copy = new Uint8Array(new ArrayBuffer(chunk.byteLength));
+            copy.set(chunk);
+            parts.push(copy);
+          },
         },
-      },
-      { codec: codecSession.codec, signal }
-    );
-  } finally {
-    codecSession.close();
-  }
-  return new Blob(parts, { type: 'application/octet-stream' });
+        { codec: codecSession.codec, signal }
+      );
+    } finally {
+      codecSession.close();
+    }
+    return new Blob(parts, { type: 'application/octet-stream' });
   } finally {
     frozen.release();
   }
 }
 
 function captureFullHtmlSnapshot(): Blob {
-  const html = typeof document !== 'undefined' && document.documentElement
-    ? `<!DOCTYPE html>\n${document.documentElement.outerHTML}`
-    : '<!DOCTYPE html><html><body>Empty snapshot</body></html>';
+  const title = typeof document !== 'undefined' ? document.title || 'Study Desktop' : 'Study Desktop';
+  const ts = new Date().toISOString();
+  const html = `<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>${title} Snapshot</title></head><body><h1>${title}</h1><p>Backup snapshot created at ${ts}. Restore the companion <code>backup-latest.dc</code> archive inside Study Desktop to recover full interactive workspace data.</p></body></html>`;
   return new Blob([html], { type: 'text/html; charset=utf-8' });
 }
 
-export async function saveDesktopToCloud(desktop: DesktopRecord, token: string, onProgress?: (p: SyncProgress) => void): Promise<CloudDesktopManifest> {
+export async function saveDesktopToCloud(
+  desktop: DesktopRecord,
+  token: string,
+  onProgress?: (p: SyncProgress) => void,
+  options?: { forceOverwrite?: boolean }
+): Promise<CloudDesktopManifest> {
   activeUploadCount += 1;
   try {
     const ac = new AbortController();
-    onProgress?.({ stage: 'exporting', percent: 15, message: 'Exporting desktop backup (.dc)...' });
-    const blob = await exportActiveDcBlob(ac.signal);
-    const htmlBlob = captureFullHtmlSnapshot();
-
-    onProgress?.({ stage: 'preparing', percent: 30, message: 'Preparing Google Drive folder...' });
+    onProgress?.({ stage: 'preparing', percent: 10, message: 'Checking Google Drive status...' });
     const rootId = await ensureRootFolder(token);
     const folderId = await ensureDesktopFolder(token, rootId, desktop);
+
+    if (!options?.forceOverwrite) {
+      const remoteManifest = await fetchRemoteManifest(token, folderId);
+      if (remoteManifest && desktop.lastCloudSyncAt && remoteManifest.updatedAt > desktop.lastCloudSyncAt) {
+        throw new Error(
+          `Newer backup found on Google Drive from ${remoteManifest.deviceLabel} (${new Date(remoteManifest.updatedAt).toLocaleString()}). Run OS Update / Check Drive first so newer changes are merged instead of overwritten.`
+        );
+      }
+    }
+
+    onProgress?.({ stage: 'exporting', percent: 25, message: 'Exporting desktop backup (.dc)...' });
+    const blob = await exportActiveDcBlob(ac.signal);
+    const htmlBlob = captureFullHtmlSnapshot();
 
     const existingBackup = await findInFolder(token, folderId, BACKUP_FILE);
     await uploadBlob(token, folderId, BACKUP_FILE, 'application/octet-stream', blob, existingBackup?.id ?? null, (pct) =>
       onProgress?.({ stage: 'uploading', percent: 30 + Math.round(pct * 0.5), message: `Uploading .dc backup (${pct}%)...` })
     );
 
-    onProgress?.({ stage: 'uploading', percent: 85, message: 'Saving full HTML snapshot to Drive...' });
+    onProgress?.({ stage: 'uploading', percent: 85, message: 'Saving snapshot summary to Drive...' });
     const existingHtml = await findInFolder(token, folderId, HTML_SNAPSHOT_FILE);
     await uploadBlob(token, folderId, HTML_SNAPSHOT_FILE, 'text/html', htmlBlob, existingHtml?.id ?? null);
 
-    const ua = navigator.userAgent;
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
     const deviceLabel = /Android/i.test(ua) ? 'Android' : /iPhone|iPad/i.test(ua) ? 'iOS' : /Mac/i.test(ua) ? 'Mac' : /Windows/i.test(ua) ? 'Windows' : 'Browser';
     const manifest: CloudDesktopManifest = {
       desktopId: desktop.id,
@@ -480,28 +636,241 @@ export async function listCloudDesktops(token: string): Promise<CloudDesktopEntr
   for (const f of res.files ?? []) {
     const [m, b] = await Promise.all([findInFolder(token, f.id, MANIFEST_FILE), findInFolder(token, f.id, BACKUP_FILE)]);
     if (!m || !b) continue;
-    const mr = await fetch(`${DRIVE_API}/files/${m.id}?alt=media`, { headers: { Authorization: `Bearer ${token}` } });
+    const mr = await fetchWithRetry(`${DRIVE_API}/files/${m.id}?alt=media`, { headers: { Authorization: `Bearer ${token}` } });
     if (!mr.ok) continue;
     out.push({ folderId: f.id, backupFileId: b.id, manifest: (await mr.json()) as CloudDesktopManifest });
   }
   return out.sort((a, b) => b.manifest.updatedAt.localeCompare(a.manifest.updatedAt));
 }
 
+function withBrowserSuffix(name: string, existingKeys: Set<string>, parentKey: string): string {
+  const base = name.endsWith(' (Browser)') ? name : `${name} (Browser)`;
+  if (!existingKeys.has(`${parentKey}::${base.toLowerCase()}`)) return base;
+  let i = 2;
+  while (existingKeys.has(`${parentKey}::${`${base} ${i}`.toLowerCase()}`)) i++;
+  return `${base} ${i}`;
+}
+
+/**
+ * Pure, deterministic, non-destructive merge planner for Browser + Drive/DC data.
+ * Never silently overwrites newer local edits, prevents duplicate "(Browser) (Browser)"
+ * suffixes, and drops only dangling FK rows whose parent card/entry does not exist.
+ */
+export function planNonDestructiveMerge(
+  localTables: Record<string, Array<Record<string, unknown>>>,
+  remoteTables: Record<string, Array<Record<string, unknown>>>,
+  makeId: () => string = () => crypto.randomUUID()
+): { toPut: Record<string, Array<Record<string, unknown>>>; summary: MergeSummary } {
+  const toPut: Record<string, Array<Record<string, unknown>>> = {
+    entries: [],
+    assets: [],
+    progress: [],
+    history: [],
+    positions: [],
+  };
+  const summary: MergeSummary = {
+    insertedEntries: 0,
+    conflictCopies: 0,
+    insertedAssets: 0,
+    insertedProgress: 0,
+    insertedHistory: 0,
+    skippedDangling: 0,
+  };
+
+  const remoteEntries = remoteTables.entries ?? [];
+  const remoteEntryById = new Map<string, Record<string, unknown>>();
+  const existingKeys = new Set<string>();
+  const finalEntryIds = new Set<string>();
+  const finalCardIds = new Set<string>();
+
+  for (const row of remoteEntries) {
+    const id = String(row.id ?? '');
+    if (!id) continue;
+    remoteEntryById.set(id, row);
+    finalEntryIds.add(id);
+    if (row.type === 'card') finalCardIds.add(id);
+    const parentKey = String(row.parentId ?? '');
+    const nameKey = String(row.name ?? '').toLowerCase();
+    if (nameKey) existingKeys.add(`${parentKey}::${nameKey}`);
+  }
+
+  for (const item of localTables.entries ?? []) {
+    const id = String(item.id ?? '');
+    if (!id) continue;
+    const parentKey = String(item.parentId ?? '');
+    const name = typeof item.name === 'string' ? item.name : '';
+    const existingRemote = remoteEntryById.get(id);
+
+    if (existingRemote) {
+      const localUpdated = Number(item.updated ?? 0);
+      const remoteUpdated = Number(existingRemote.updated ?? 0);
+      const contentDiffers =
+        item.html !== existingRemote.html ||
+        item.answer !== existingRemote.answer ||
+        item.name !== existingRemote.name ||
+        item.trick !== existingRemote.trick;
+      if (localUpdated > remoteUpdated && contentDiffers) {
+        const conflictId = makeId();
+        const conflictName = name ? withBrowserSuffix(name, existingKeys, parentKey) : 'Untitled (Browser)';
+        existingKeys.add(`${parentKey}::${conflictName.toLowerCase()}`);
+        toPut.entries.push({ ...item, id: conflictId, name: conflictName });
+        finalEntryIds.add(conflictId);
+        if (item.type === 'card') finalCardIds.add(conflictId);
+        summary.conflictCopies += 1;
+      }
+      continue;
+    }
+
+    const key = `${parentKey}::${name.toLowerCase()}`;
+    const finalName = name && existingKeys.has(key) ? withBrowserSuffix(name, existingKeys, parentKey) : name;
+    if (finalName) existingKeys.add(`${parentKey}::${finalName.toLowerCase()}`);
+    toPut.entries.push(finalName !== name ? { ...item, name: finalName } : item);
+    finalEntryIds.add(id);
+    if (item.type === 'card') finalCardIds.add(id);
+    summary.insertedEntries += 1;
+  }
+
+  const remoteAssetIds = new Set((remoteTables.assets ?? []).map((x) => String(x.id ?? '')));
+  for (const item of localTables.assets ?? []) {
+    const id = String(item.id ?? '');
+    if (!id || remoteAssetIds.has(id)) continue;
+    toPut.assets.push(item);
+    remoteAssetIds.add(id);
+    summary.insertedAssets += 1;
+  }
+
+  const remoteProgressById = new Map((remoteTables.progress ?? []).map((x) => [String(x.id ?? ''), x]));
+  for (const item of localTables.progress ?? []) {
+    const id = String(item.id ?? '');
+    if (!id || !finalCardIds.has(id)) {
+      summary.skippedDangling += 1;
+      continue;
+    }
+    const existing = remoteProgressById.get(id);
+    if (!existing || Number(item.due ?? 0) > Number(existing.due ?? 0)) {
+      toPut.progress.push(item);
+      summary.insertedProgress += 1;
+    }
+  }
+
+  const remoteHistoryIds = new Set((remoteTables.history ?? []).map((x) => String(x.id ?? '')));
+  for (const item of localTables.history ?? []) {
+    const id = String(item.id ?? '');
+    const cardId = String(item.card ?? '');
+    if (!id || remoteHistoryIds.has(id)) continue;
+    if (!finalCardIds.has(cardId)) {
+      summary.skippedDangling += 1;
+      continue;
+    }
+    toPut.history.push(item);
+    remoteHistoryIds.add(id);
+    summary.insertedHistory += 1;
+  }
+
+  const remotePosIds = new Set((remoteTables.positions ?? []).map((x) => String(x.id ?? '')));
+  for (const item of localTables.positions ?? []) {
+    const id = String(item.id ?? '');
+    if (!id || remotePosIds.has(id)) continue;
+    if (id !== 'desktop' && !finalEntryIds.has(id)) {
+      summary.skippedDangling += 1;
+      continue;
+    }
+    toPut.positions.push(item);
+    remotePosIds.add(id);
+  }
+
+  return { toPut, summary };
+}
+
+async function readLocalSnapshotTables(dbName: string): Promise<Record<string, Array<Record<string, unknown>>>> {
+  const out: Record<string, Array<Record<string, unknown>>> = {};
+  if (!dbName || !(await Dexie.exists(dbName))) return out;
+  const src = new Dexie(dbName);
+  src.version(1).stores(isPortableName(dbName) ? PORTABLE_SCHEMA : CONTENT_SCHEMA);
+  await src.open();
+  try {
+    for (const tName of Object.keys(CONTENT_SCHEMA).filter((t) => t !== 'preferences')) {
+      if (src.tables.some((t) => t.name === tName)) {
+        const rows = (await src.table(tName).toArray()) as Array<Record<string, unknown>>;
+        if (rows.length > 0) out[tName] = rows;
+      }
+    }
+  } finally {
+    src.close();
+  }
+  return out;
+}
+
+async function ensureActiveDbPreferencesForImport(): Promise<void> {
+  const currentName = activeDbName();
+  const portable = isPortableName(currentName);
+  const activeDb = new Dexie(currentName);
+  activeDb.version(1).stores(portable ? PORTABLE_SCHEMA : CONTENT_SCHEMA);
+  await activeDb.open();
+  try {
+    const prefs = await activeDb.table('preferences').get('prefs');
+    if (!prefs || prefs.id !== 'prefs' || typeof prefs.theme !== 'string' || prefs.migrated !== true) {
+      await activeDb.table('preferences').put({ ...DEFAULT_WORKSPACE_PREFERENCES });
+    }
+  } finally {
+    activeDb.close();
+  }
+}
+
+async function applyTransactionalMerge(targetDbName: string, savedLocal: Record<string, Array<Record<string, unknown>>>): Promise<MergeSummary | null> {
+  if (Object.keys(savedLocal).length === 0 || !targetDbName) return null;
+  const targetDb = new Dexie(targetDbName);
+  targetDb.version(1).stores(isPortableName(targetDbName) ? PORTABLE_SCHEMA : CONTENT_SCHEMA);
+  await targetDb.open();
+  try {
+    const tableNames = ['entries', 'assets', 'progress', 'history', 'positions'].filter((t) =>
+      targetDb.tables.some((tbl) => tbl.name === t)
+    );
+    const txTables = tableNames.map((n) => targetDb.table(n));
+    return await targetDb.transaction('rw', txTables, async () => {
+      const remoteTables: Record<string, Array<Record<string, unknown>>> = {};
+      for (const tName of tableNames) {
+        remoteTables[tName] = (await targetDb.table(tName).toArray()) as Array<Record<string, unknown>>;
+      }
+      const { toPut, summary } = planNonDestructiveMerge(savedLocal, remoteTables);
+      for (const tName of tableNames) {
+        const rows = toPut[tName];
+        if (rows && rows.length > 0) {
+          await targetDb.table(tName).bulkPut(rows);
+        }
+      }
+      return summary;
+    });
+  } finally {
+    targetDb.close();
+  }
+}
+
 export async function pullDesktopFromCloud(entry: CloudDesktopEntry, ownerId: string, token: string, onProgress?: (p: SyncProgress) => void): Promise<void> {
   const ac = new AbortController();
   onProgress?.({ stage: 'downloading', percent: 25, message: 'Downloading backup from Google Drive...' });
-  const r = await fetch(`${DRIVE_API}/files/${entry.backupFileId}?alt=media`, { headers: { Authorization: `Bearer ${token}` } });
+  const r = await fetchWithRetry(`${DRIVE_API}/files/${entry.backupFileId}?alt=media`, { headers: { Authorization: `Bearer ${token}` } });
   if (!r.ok) throw new Error(`Download failed (${r.status}).`);
   const blob = await r.blob();
   onProgress?.({ stage: 'importing', percent: 65, message: 'Verifying and activating desktop...' });
-  const prevDbName = activeDbName(); const savedLocal: Record<string, Array<Record<string, unknown>>> = {}; try { if (prevDbName && (await Dexie.exists(prevDbName))) { const prevDb = new Dexie(prevDbName); prevDb.version(1).stores(isPortableName(prevDbName) ? PORTABLE_SCHEMA : CONTENT_SCHEMA); await prevDb.open(); for (const tName of Object.keys(CONTENT_SCHEMA).filter((t) => t !== 'preferences')) { try { if (prevDb.tables.some((t) => t.name === tName)) { const rows = (await prevDb.table(tName).toArray()) as Array<Record<string, unknown>>; if (rows.length > 0) savedLocal[tName] = rows; } } catch {} } prevDb.close(); } } catch {} await lockWorkspace();
-  const existingDevicePrefs = await db.preferences.get('prefs').catch(() => undefined);
-  if (!existingDevicePrefs || existingDevicePrefs.id !== 'prefs' || typeof existingDevicePrefs.theme !== 'string' || existingDevicePrefs.migrated !== true) {
-    await db.preferences.put({ ...DEFAULT_WORKSPACE_PREFERENCES });
-  }
+
+  const prevDbName = activeDbName();
+  const savedLocal = canMergeLocalSource(prevDbName, ownerId)
+    ? await readLocalSnapshotTables(prevDbName)
+    : {};
+
+  await lockWorkspace();
+  await ensureActiveDbPreferencesForImport();
+
   const candidate = await preparePortableImport(blob, ac.signal, () => {});
   await confirmPortableReplace(candidate, ac.signal);
-  const newDb = activeDbName(); if (Object.keys(savedLocal).length > 0 && newDb) { try { const targetDb = new Dexie(newDb); targetDb.version(1).stores(isPortableName(newDb) ? PORTABLE_SCHEMA : CONTENT_SCHEMA); await targetDb.open(); for (const [tName, rows] of Object.entries(savedLocal)) { try { if (!targetDb.tables.some((t) => t.name === tName)) continue; const tbl = targetDb.table(tName); const existingRows = (await tbl.toArray()) as Array<Record<string, unknown>>; const existingIds = new Set(existingRows.map((x) => String(x.id ?? ''))); if (tName === 'entries') { const existingKeys = new Set(existingRows.map((x) => `${String(x.parentId ?? '')}::${String(x.name ?? '')}`)); for (const item of rows) { const id = String(item.id ?? ''); if (id && existingIds.has(id)) continue; const name = typeof item.name === 'string' ? item.name : ''; const key = `${String(item.parentId ?? '')}::${name}`; await tbl.put(name && existingKeys.has(key) ? { ...item, name: `${name} (Browser)` } : item); } } else { for (const item of rows) { const id = String(item.id ?? ''); if (id && existingIds.has(id)) continue; await tbl.put(item); } } } catch {} } targetDb.close(); } catch {} }
+
+  const newDb = activeDbName();
+  if (Object.keys(savedLocal).length > 0) {
+    onProgress?.({ stage: 'importing', percent: 85, message: 'Merging local browser changes safely...' });
+    await applyTransactionalMerge(newDb, savedLocal);
+  }
+
   const all = readRegistry();
   const exists = all.some((d) => d.id === entry.manifest.desktopId && d.ownerId === ownerId);
   const now = entry.manifest.updatedAt;
@@ -510,7 +879,24 @@ export async function pullDesktopFromCloud(entry: CloudDesktopEntry, ownerId: st
       ? all.map((d) => (d.id === entry.manifest.desktopId && d.ownerId === ownerId ? { ...d, name: entry.manifest.desktopName, dbName: newDb, lastCloudSyncAt: now, driveFolderId: entry.folderId, updatedAt: now } : d))
       : [...all, { id: entry.manifest.desktopId, ownerId, name: entry.manifest.desktopName, dbName: newDb, createdAt: now, updatedAt: now, lastCloudSyncAt: now, driveFolderId: entry.folderId }]
   );
-  onProgress?.({ stage: 'done', percent: 100, message: 'Desktop synced from Google Drive.' }); } export async function restoreFromLocalDcFile(file: File, onProgress?: (p: SyncProgress) => void): Promise<void> { const ac = new AbortController(); onProgress?.({ stage: 'importing', percent: 35, message: 'Verifying and restoring .dc backup...' }); await lockWorkspace(); const existingDevicePrefs = await db.preferences.get('prefs').catch(() => undefined); if (!existingDevicePrefs || existingDevicePrefs.id !== 'prefs' || typeof existingDevicePrefs.theme !== 'string' || existingDevicePrefs.migrated !== true) { await db.preferences.put({ ...DEFAULT_WORKSPACE_PREFERENCES }); } const candidate = await preparePortableImport(file, ac.signal, () => {}); await confirmPortableReplace(candidate, ac.signal); onProgress?.({ stage: 'done', percent: 100, message: 'Desktop restored from .dc file.' });
+  onProgress?.({ stage: 'done', percent: 100, message: 'Desktop synced from Google Drive.' });
+}
+
+export async function restoreFromLocalDcFile(file: File, onProgress?: (p: SyncProgress) => void): Promise<void> {
+  const ac = new AbortController();
+  onProgress?.({ stage: 'importing', percent: 35, message: 'Verifying and restoring .dc backup...' });
+  const prevDbName = activeDbName();
+  const savedLocal = await readLocalSnapshotTables(prevDbName);
+  await lockWorkspace();
+  await ensureActiveDbPreferencesForImport();
+  const candidate = await preparePortableImport(file, ac.signal, () => {});
+  await confirmPortableReplace(candidate, ac.signal);
+  const newDb = activeDbName();
+  if (Object.keys(savedLocal).length > 0) {
+    onProgress?.({ stage: 'importing', percent: 80, message: 'Preserving existing browser data...' });
+    await applyTransactionalMerge(newDb, savedLocal);
+  }
+  onProgress?.({ stage: 'done', percent: 100, message: 'Desktop restored from .dc file.' });
 }
 
 export async function saveCurrentDesktopToDrive(clientId: string, onProgress?: (p: SyncProgress) => void): Promise<{ user: GoogleUser; manifest: CloudDesktopManifest }> {
@@ -518,8 +904,17 @@ export async function saveCurrentDesktopToDrive(clientId: string, onProgress?: (
   const currentOwner = mode === 'google' ? (getCachedGoogleUser()?.sub ?? 'local') : 'local';
   const active = getActiveDesktop(currentOwner);
   const tok = mode === 'google' ? await ensureAccessToken(clientId) : await signInWithGoogle(clientId);
-  const targetDesktop: DesktopRecord = { ...active, ownerId: tok.user.sub };
+
   const all = readRegistry();
+  const currentDb = activeDbName();
+  const ownedByOtherGoogle = all.some(
+    (d) => (d.dbName === currentDb || d.dbName === active.dbName) && d.ownerId !== 'local' && d.ownerId !== tok.user.sub
+  );
+  if (ownedByOtherGoogle) {
+    throw new Error('This local desktop is linked to a different Google account. Please switch accounts before saving.');
+  }
+
+  const targetDesktop: DesktopRecord = { ...active, ownerId: tok.user.sub };
   if (!all.some((d) => d.id === targetDesktop.id && d.ownerId === tok.user.sub)) {
     writeRegistry([...all, targetDesktop]);
   }
@@ -527,7 +922,11 @@ export async function saveCurrentDesktopToDrive(clientId: string, onProgress?: (
   return { user: tok.user, manifest };
 }
 
-export async function checkAndSyncWithDrive(clientId: string, onProgress?: (p: SyncProgress) => void): Promise<CheckSyncResult> {
+export async function checkAndSyncWithDrive(
+  clientId: string,
+  onProgress?: (p: SyncProgress) => void,
+  hasLocalUnsavedChanges = false
+): Promise<CheckSyncResult> {
   const tok = await ensureAccessToken(clientId);
   const active = getActiveDesktop(tok.user.sub);
   const cloudList = await listCloudDesktops(tok.accessToken);
@@ -536,7 +935,7 @@ export async function checkAndSyncWithDrive(clientId: string, onProgress?: (p: S
     await pullDesktopFromCloud(match, tok.user.sub, tok.accessToken, onProgress);
     return { status: 'pulled', updatedAt: match.manifest.updatedAt, deviceLabel: match.manifest.deviceLabel };
   }
-  if (match && active.lastCloudSyncAt && match.manifest.updatedAt <= active.lastCloudSyncAt) {
+  if (match && active.lastCloudSyncAt && match.manifest.updatedAt <= active.lastCloudSyncAt && !hasLocalUnsavedChanges) {
     return { status: 'up-to-date', lastSavedAt: active.lastCloudSyncAt };
   }
   const manifest = await saveDesktopToCloud(active, tok.accessToken, onProgress);

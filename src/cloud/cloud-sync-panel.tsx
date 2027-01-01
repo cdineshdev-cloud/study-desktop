@@ -1,23 +1,19 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Cloud, CloudDownload, CloudUpload, Laptop, LogIn, LogOut, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Cloud, CloudDownload, CloudUpload, Laptop, LogIn, LogOut, RefreshCw } from 'lucide-react';
 import {
   type CloudDesktopEntry,
   type DesktopRecord,
   type GoogleUser,
   type SyncProgress,
-  createDesktop,
-  deleteDesktop,
   ensureAccessToken,
   getActiveDesktop,
   getCachedGoogleUser,
   getSavedClientId,
   listCloudDesktops,
-  listDesktops,
   pullDesktopFromCloud,
   saveDesktopToCloud,
   signInWithGoogle,
   signOutGoogle,
-  switchDesktop,
 } from './google-drive-sync';
 
 export function CloudSyncPanel({ defaultClientId = '' }: { defaultClientId?: string }) {
@@ -25,16 +21,13 @@ export function CloudSyncPanel({ defaultClientId = '' }: { defaultClientId?: str
   const [user, setUser] = useState<GoogleUser | null>(() => getCachedGoogleUser());
   const ownerId = user?.sub ?? 'local';
 
-  const [desktops, setDesktops] = useState<DesktopRecord[]>(() => listDesktops(ownerId));
   const [active, setActive] = useState<DesktopRecord>(() => getActiveDesktop(ownerId));
   const [cloudList, setCloudList] = useState<CloudDesktopEntry[]>([]);
-  const [newName, setNewName] = useState('');
   const [progress, setProgress] = useState<SyncProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const reloadLocal = useCallback((id: string) => {
-    setDesktops(listDesktops(id));
     setActive(getActiveDesktop(id));
   }, []);
 
@@ -42,11 +35,11 @@ export function CloudSyncPanel({ defaultClientId = '' }: { defaultClientId?: str
     reloadLocal(ownerId);
   }, [ownerId, reloadLocal]);
 
-useEffect(() => {
-if (progress?.stage !== 'done') return;
-const t = window.setTimeout(() => setProgress(null), 2500);
-return () => window.clearTimeout(t);
-}, [progress]);
+  useEffect(() => {
+    if (progress?.stage !== 'done') return;
+    const t = window.setTimeout(() => setProgress(null), 2500);
+    return () => window.clearTimeout(t);
+  }, [progress]);
 
   const checkDrive = useCallback(async () => {
     if (!user || !clientId.trim()) return;
@@ -79,43 +72,6 @@ return () => window.clearTimeout(t);
     setUser(null);
     setCloudList([]);
     reloadLocal('local');
-  };
-
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newName.trim()) return;
-    setError(null);
-    setBusy(true);
-    try {
-      const created = await createDesktop(newName, ownerId);
-      setNewName('');
-      reloadLocal(ownerId);
-      await switchDesktop(created);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not create desktop.');
-      setBusy(false);
-    }
-  };
-
-  const handleSwitch = async (d: DesktopRecord) => {
-    setError(null);
-    setBusy(true);
-    try {
-      await switchDesktop(d);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not switch desktop.');
-      setBusy(false);
-    }
-  };
-
-  const handleDelete = async (id: string) => {
-    setError(null);
-    try {
-      await deleteDesktop(id, ownerId);
-      reloadLocal(ownerId);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not delete desktop.');
-    }
   };
 
   const handleSaveToCloud = async () => {
@@ -152,15 +108,38 @@ return () => window.clearTimeout(t);
     match != null && (!active.lastCloudSyncAt || match.manifest.updatedAt > active.lastCloudSyncAt);
 
   return (
-    <section className="backup-settings-card" aria-label="Google Drive cloud sync and separate desktops">
+    <section className="backup-settings-card" aria-label="Google Drive cloud sync">
       <header className="backup-group-heading">
         <span aria-hidden="true" className="backup-setting-icon backup-icon-download">
           <Cloud />
         </span>
-  <h3>Google Drive Backup &amp; Sync <span title="Unga data ellam unga own Google Drive-la 'Study Desktop Backups' folder-la safe-aa save aagum." aria-label="Info" style={{display:'inline-flex',alignItems:'center',justifyContent:'center',width:18,height:18,borderRadius:'50%',border:'1px solid currentColor',fontSize:11,fontWeight:600,opacity:0.72,cursor:'help',marginLeft:6,verticalAlign:'middle'}}>i</span></h3>
+        <h3>
+          Google Drive Backup & Sync{' '}
+          <span
+            title="Unga data ellam unga own Google Drive-la 'Study Desktop Backups' folder-la safe-aa save aagum."
+            aria-label="Info"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              width: 18,
+              height: 18,
+              borderRadius: '50%',
+              border: '1px solid currentColor',
+              fontSize: 11,
+              fontWeight: 600,
+              opacity: 0.72,
+              cursor: 'help',
+              marginLeft: 6,
+              verticalAlign: 'middle',
+            }}
+          >
+            i
+          </span>
+        </h3>
       </header>
       <p className="muted">
-        Sign in with Google to save each desktop into your <strong>Study Desktop Backups</strong> Drive folder and open it on laptop or mobile.
+        Sign in with Google to save your desktop into your <strong>Study Desktop Backups</strong> Drive folder and open it on laptop or mobile.
       </p>
 
       <div className="backup-list-row">
@@ -196,7 +175,7 @@ return () => window.clearTimeout(t);
         </div>
         <div className="backup-row-actions">
           <button type="button" className="primary" onClick={() => void handleSaveToCloud()} disabled={busy || !user}>
-         <CloudUpload size={14} /> Save to Drive
+            <CloudUpload size={14} /> Save to Drive
           </button>
           {user && (
             <button type="button" onClick={() => void checkDrive()} disabled={busy}>
@@ -227,7 +206,6 @@ return () => window.clearTimeout(t);
           <progress value={progress.percent} max={100} />
         </div>
       )}
-
 
       {error && (
         <p className="backup-error" role="alert">

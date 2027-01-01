@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, CloudDownload, CloudUpload, HardDrive, Lock, LogIn, LogOut, Power, RefreshCw, RotateCcw, User } from 'lucide-react';
 import {
   type AuthMode,
@@ -6,6 +6,7 @@ import {
   type GoogleUser,
   type SyncProgress,
   activateDesktopBeforeBoot,
+  activeDbName,
   checkAndSyncWithDrive,
   getActiveDesktop,
   getAuthMode,
@@ -14,15 +15,82 @@ import {
   isCloudUploadActive,
   listCloudDesktops,
   pullDesktopFromCloud,
+  restoreFromLocalDcFile,
   saveCurrentDesktopToDrive,
   setAuthMode,
   signInWithGoogle,
   signOutGoogle,
-  activeDbName, restoreFromLocalDcFile, silentBackgroundSave,
+  silentBackgroundSave,
 } from './google-drive-sync';
 
 const AUTO_UNLOCK_KEY = 'study-desktop-auto-unlock-v1';
-function InfoTip({ text, place = 'top' }: { text: string; place?: 'top' | 'bottom' }) { const [open, setOpen] = useState(false); return (<span onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} tabIndex={0} role="note" aria-label={text} onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 15, height: 15, borderRadius: '50%', border: '1px solid currentColor', fontSize: 10, fontWeight: 700, opacity: 0.72, cursor: 'help', flexShrink: 0, lineHeight: 1, marginLeft: 4 }}>i{open && (<span style={{ position: 'absolute', [place === 'top' ? 'bottom' : 'top']: '135%', left: '50%', transform: 'translateX(-50%)', background: 'rgba(18,18,22,0.92)', backdropFilter: 'blur(12px)', color: '#fff', fontSize: 11, fontWeight: 400, lineHeight: 1.35, padding: '6px 9px', borderRadius: 8, width: 220, maxWidth: '75vw', whiteSpace: 'normal', textAlign: 'left', boxShadow: '0 8px 24px rgba(0,0,0,0.38)', border: '1px solid rgba(255,255,255,0.16)', zIndex: 99999, pointerEvents: 'none' }}>{text}</span>)}</span>); }
+
+function InfoTip({ text, place = 'top' }: { text: string; place?: 'top' | 'bottom' }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+      onFocus={() => setOpen(true)}
+      onBlur={() => setOpen(false)}
+      tabIndex={0}
+      role="note"
+      aria-label={text}
+      onClick={(e) => {
+        e.stopPropagation();
+        setOpen((v) => !v);
+      }}
+      style={{
+        position: 'relative',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        width: 15,
+        height: 15,
+        borderRadius: '50%',
+        border: '1px solid currentColor',
+        fontSize: 10,
+        fontWeight: 700,
+        opacity: 0.72,
+        cursor: 'help',
+        flexShrink: 0,
+        lineHeight: 1,
+        marginLeft: 4,
+      }}
+    >
+      i
+      {open && (
+        <span
+          style={{
+            position: 'absolute',
+            [place === 'top' ? 'bottom' : 'top']: '135%',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            background: 'rgba(18,18,22,0.92)',
+            backdropFilter: 'blur(12px)',
+            WebkitBackdropFilter: 'blur(12px)',
+            color: '#fff',
+            fontSize: 11,
+            fontWeight: 400,
+            lineHeight: 1.35,
+            padding: '6px 9px',
+            borderRadius: 8,
+            width: 220,
+            maxWidth: '75vw',
+            whiteSpace: 'normal',
+            textAlign: 'left',
+            boxShadow: '0 8px 24px rgba(0,0,0,0.38)',
+            border: '1px solid rgba(255,255,255,0.16)',
+            zIndex: 99999,
+            pointerEvents: 'none',
+          }}
+        >
+          {text}
+        </span>
+      )}
+    </span>
+  );
+}
 
 function formatShortTime(iso: string | null): string {
   if (!iso) return 'Not saved yet';
@@ -40,15 +108,18 @@ function isAutomatedTestEnv(): boolean {
   return false;
 }
 
-export function MacLoginGate({
+export function MacLoginGate(props: { defaultClientId?: string; children: React.ReactNode }) {
+  if (isAutomatedTestEnv()) return <>{props.children}</>;
+  return <MacLoginGateInner {...props} />;
+}
+
+function MacLoginGateInner({
   defaultClientId = '',
   children,
 }: {
   defaultClientId?: string;
   children: React.ReactNode;
 }) {
-  if (isAutomatedTestEnv()) return <>{children}</>;
-
   const clientId = getSavedClientId(defaultClientId);
   const [mode, setMode] = useState<AuthMode | null>(() => getAuthMode());
   const [user, setUser] = useState<GoogleUser | null>(() => getCachedGoogleUser());
@@ -82,69 +153,99 @@ export function MacLoginGate({
     return getActiveDesktop(owner).lastCloudSyncAt;
   });
 
-  // Live macOS clock on lock screen
+  const hasUnsavedRef = useRef(hasUnsavedChanges);
+  hasUnsavedRef.current = hasUnsavedChanges;
+  const lastAutoRef = useRef<number>(0);
+  const timersRef = useRef<number[]>([]);
+
+  const scheduleTimer = useCallback((fn: () => void, ms: number) => {
+    const id = window.setTimeout(() => {
+      timersRef.current = timersRef.current.filter((t) => t !== id);
+      fn();
+    }, ms);
+    timersRef.current.push(id);
+    return id;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      for (const id of timersRef.current) window.clearTimeout(id);
+      timersRef.current = [];
+    };
+  }, []);
+
+  // Live macOS clock on lock screen (minute-aligned tick reduces unnecessary redraws)
   useEffect(() => {
     if (bootReady) return;
-    const t = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(t);
+    setNow(new Date());
+    const t = window.setInterval(() => setNow(new Date()), 10_000);
+    return () => window.clearInterval(t);
   }, [bootReady]);
 
-  // Mark workspace dirty when user types or clicks inside the desktop
+  // Mark workspace dirty on ANY IndexedDB store mutation ('study-change') as well as DOM edits
   useEffect(() => {
     if (!bootReady || mode !== 'google') return;
     const markDirty = () => setHasUnsavedChanges(true);
+    window.addEventListener('study-change', markDirty);
     window.addEventListener('input', markDirty, true);
     window.addEventListener('drop', markDirty, true);
     return () => {
+      window.removeEventListener('study-change', markDirty);
       window.removeEventListener('input', markDirty, true);
       window.removeEventListener('drop', markDirty, true);
     };
   }, [bootReady, mode]);
 
-  // Accidental close guard while an active Drive upload is running
+  // Accidental close guard while an active Drive upload is running or unsaved Drive changes exist
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (isCloudUploadActive()) {
+      if (isCloudUploadActive() || (mode === 'google' && hasUnsavedRef.current)) {
         e.preventDefault();
         e.returnValue = '';
       }
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, []);
+  }, [mode]);
 
   // Silent background auto-save to Google Drive when dirty (every 3 min + on tab hide)
   useEffect(() => {
     if (!bootReady || mode !== 'google' || !clientId.trim()) return;
-    let lastAuto = 0;
     const runBg = async () => {
-      if (!hasUnsavedChanges) return;
+      if (!hasUnsavedRef.current) return;
       const ts = Date.now();
-      if (ts - lastAuto < 60_000) return;
-      lastAuto = ts;
+      if (ts - lastAutoRef.current < 60_000) return;
+      lastAutoRef.current = ts;
       const savedAt = await silentBackgroundSave(clientId);
       if (savedAt) {
         setLastSavedAt(savedAt);
         setHasUnsavedChanges(false);
       }
     };
-    const interval = setInterval(() => void runBg(), 180_000);
+    const interval = window.setInterval(() => void runBg(), 180_000);
     const onVis = () => {
       if (document.visibilityState === 'hidden') void runBg();
     };
     document.addEventListener('visibilitychange', onVis);
     return () => {
-      clearInterval(interval);
+      window.clearInterval(interval);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [bootReady, mode, clientId, hasUnsavedChanges]);
+  }, [bootReady, mode, clientId]);
 
   const unlockWithLocal = async () => {
     setError(null);
     setBusy(true);
     try {
       const localDesktop = getActiveDesktop('local');
-      const prevDb = activeDbName(); await activateDesktopBeforeBoot(localDesktop); if (activeDbName() !== prevDb) { try { sessionStorage.setItem(AUTO_UNLOCK_KEY, '1'); } catch { /* ignore */ } window.location.reload(); return; }
+      const prevDb = activeDbName();
+      await activateDesktopBeforeBoot(localDesktop);
+      if (activeDbName() !== prevDb) {
+        try { sessionStorage.setItem(AUTO_UNLOCK_KEY, '1'); } catch { /* ignore */ }
+        setAuthMode('local');
+        window.location.reload();
+        return;
+      }
       setAuthMode('local');
       setMode('local');
       setLastSavedAt(localDesktop.lastCloudSyncAt);
@@ -179,17 +280,36 @@ export function MacLoginGate({
     try {
       const tok = await signInWithGoogle(clientId);
       setUser(tok.user);
-      const cloudEntries = await listCloudDesktops(tok.accessToken).catch(() => [] as CloudDesktopEntry[]);
-      if (cloudEntries.length > 0) {
-             await pullDesktopFromCloud(cloudEntries[0], tok.user.sub, tok.accessToken, setProgress); setMode('google'); setAuthMode('google'); setLastSavedAt(cloudEntries[0].manifest.updatedAt); setHasUnsavedChanges(false); try { sessionStorage.setItem(AUTO_UNLOCK_KEY, '1'); } catch { /* ignore */ } window.location.reload();
-        setBusy(false);
+      const cloudEntries = await listCloudDesktops(tok.accessToken);
+      const activeDesk = getActiveDesktop(tok.user.sub);
+      const exactMatch = cloudEntries.find((c) => c.manifest.desktopId === activeDesk.id);
+
+      if (exactMatch && cloudEntries.length === 1) {
+        await pullDesktopFromCloud(exactMatch, tok.user.sub, tok.accessToken, setProgress);
+        setMode('google');
+        setAuthMode('google');
+        setLastSavedAt(exactMatch.manifest.updatedAt);
+        setHasUnsavedChanges(false);
+        try { sessionStorage.setItem(AUTO_UNLOCK_KEY, '1'); } catch { /* ignore */ }
+        window.location.reload();
         return;
       }
+
+      if (cloudEntries.length > 0) {
+        setPendingCloudChoices({ token: tok.accessToken, user: tok.user, entries: cloudEntries });
+        return;
+      }
+
       await enterGoogleDesktop(tok.user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Google Sign-In failed.');
+      setError(
+        err instanceof Error
+          ? `${err.message} You can still click "Use in Browser" to access your local desktop.`
+          : 'Google Sign-In failed. You can still use your browser desktop.'
+      );
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   };
 
@@ -232,14 +352,14 @@ export function MacLoginGate({
       setLastSavedAt(res.manifest.updatedAt);
       setHasUnsavedChanges(false);
       setStatusNote('Saved to Google Drive');
-      setTimeout(() => setStatusNote(null), 3500);
+      scheduleTimer(() => setStatusNote(null), 3500);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Save to Drive failed.');
     } finally {
       setBusy(false);
       setProgress(null);
     }
-  }, [clientId]);
+  }, [clientId, scheduleTimer]);
 
   const handleCheckSync = useCallback(async () => {
     setMenuOpen(false);
@@ -248,22 +368,23 @@ export function MacLoginGate({
     if (!clientId.trim()) return;
     setBusy(true);
     try {
-      const res = await checkAndSyncWithDrive(clientId, setProgress);
+      const res = await checkAndSyncWithDrive(clientId, setProgress, hasUnsavedRef.current);
       if (res.status === 'up-to-date') {
         setLastSavedAt(res.lastSavedAt);
         setHasUnsavedChanges(false);
         setStatusNote('Already up to date');
-        setTimeout(() => setStatusNote(null), 3500);
+        scheduleTimer(() => setStatusNote(null), 3500);
       } else if (res.status === 'pulled') {
         setLastSavedAt(res.updatedAt);
         setHasUnsavedChanges(false);
         setStatusNote(`Synced from ${res.deviceLabel} — reloading...`);
-        setTimeout(() => location.reload(), 600);
+        try { sessionStorage.setItem(AUTO_UNLOCK_KEY, '1'); } catch { /* ignore */ }
+        scheduleTimer(() => location.reload(), 600);
       } else {
         setLastSavedAt(res.updatedAt);
         setHasUnsavedChanges(false);
         setStatusNote('Synced to Google Drive');
-        setTimeout(() => setStatusNote(null), 3500);
+        scheduleTimer(() => setStatusNote(null), 3500);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Check Sync failed.');
@@ -271,32 +392,64 @@ export function MacLoginGate({
       setBusy(false);
       setProgress(null);
     }
-  }, [clientId]);
+  }, [clientId, scheduleTimer]);
 
-  const saveBeforeLeave = async () => { if (mode === 'google' && hasUnsavedChanges && clientId.trim()) { try { await saveCurrentDesktopToDrive(clientId); setHasUnsavedChanges(false); } catch { /* ignore if offline */ } } }; const logoutAndLock = () => { signOutGoogle(); setUser(null); setMode(null); setBootReady(false); }; const handleLockScreen = async () => {
+  const saveBeforeLeave = async (): Promise<boolean> => {
+    if (mode !== 'google' || !hasUnsavedRef.current || !clientId.trim()) return true;
+    try {
+      const res = await saveCurrentDesktopToDrive(clientId, setProgress);
+      setLastSavedAt(res.manifest.updatedAt);
+      setHasUnsavedChanges(false);
+      return true;
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? `Sync failed before leaving: ${err.message}`
+          : 'Could not save to Google Drive before leaving.'
+      );
+      return false;
+    } finally {
+      setProgress(null);
+    }
+  };
+
+  const clearSessionAndLock = () => {
+    signOutGoogle();
+    setUser(null);
+    setMode(null);
+    setBootReady(false);
+  };
+
+  const handleLockScreen = async () => {
     setMenuOpen(false);
-    await saveBeforeLeave(); setBootReady(false);
+    const saved = await saveBeforeLeave();
+    if (!saved) return;
+    setBootReady(false);
   };
 
   const handleSignOut = async () => {
     setMenuOpen(false);
-    await saveBeforeLeave(); logoutAndLock();
-    setUser(null);
-    setMode(null);
-    setBootReady(false);
+    const saved = await saveBeforeLeave();
+    if (!saved) return;
+    clearSessionAndLock();
     location.reload();
   };
 
   const handleRestart = async () => {
     setMenuOpen(false);
-    await saveBeforeLeave(); logoutAndLock(); setPowerState('restarting');
-    setTimeout(() => location.reload(), 1000);
+    const saved = await saveBeforeLeave();
+    if (!saved) return;
+    clearSessionAndLock();
+    setPowerState('restarting');
+    scheduleTimer(() => location.reload(), 1000);
   };
 
   const handleShutdown = async () => {
     setMenuOpen(false);
-    setBootReady(false);
-    await saveBeforeLeave(); logoutAndLock(); setPowerState('shutdown');
+    const saved = await saveBeforeLeave();
+    if (!saved) return;
+    clearSessionAndLock();
+    setPowerState('shutdown');
   };
 
   const isUpToDate = mode === 'google' && lastSavedAt !== null && !hasUnsavedChanges;
@@ -364,13 +517,11 @@ export function MacLoginGate({
           userSelect: 'none',
         }}
       >
-        {/* Authentic macOS Sonoma/Sequoia Top Clock */}
         <div style={{ textAlign: 'center', textShadow: '0 4px 24px rgba(0, 0, 0, 0.32)' }}>
           <div style={{ fontSize: '20px', fontWeight: 500, opacity: 0.92, letterSpacing: '-0.2px' }}>{dateStr}</div>
           <div style={{ fontSize: '88px', fontWeight: 600, letterSpacing: '-3px', lineHeight: 1.02, opacity: 0.94 }}>{timeStr}</div>
         </div>
 
-        {/* Authentic macOS Bottom-Center User Login (No Giant Box) */}
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', maxWidth: '280px', marginBottom: '8px' }}>
           <div
             style={{
@@ -416,7 +567,7 @@ export function MacLoginGate({
               }}
             >
               <div style={{ fontSize: '11.5px', opacity: 0.85, textAlign: 'center' }}>
-                Select a desktop from your Drive
+                Select a desktop from your Drive (merges safely with local)
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '150px', overflowY: 'auto' }}>
                 {pendingCloudChoices.entries.map((entry) => (
@@ -512,10 +663,62 @@ export function MacLoginGate({
             </div>
           )}
 
-          {!pendingCloudChoices && (<div style={{ width: '220px', marginTop: '9px' }}><input id="study-desktop-dc-restore-input" type="file" accept=".dc" style={{ display: 'none' }} onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (!file) return; setError(null); setBusy(true); void restoreFromLocalDcFile(file, setProgress).then(() => { try { sessionStorage.setItem(AUTO_UNLOCK_KEY, '1'); } catch {} window.location.reload(); }).catch((err) => { setError(err instanceof Error ? err.message : 'Failed to restore .dc file.'); setBusy(false); setProgress(null); }); }} /><button type="button" disabled={busy} onClick={() => document.getElementById('study-desktop-dc-restore-input')?.click()} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '7px', width: '100%', height: '34px', borderRadius: '999px', border: '1px solid rgba(255, 255, 255, 0.28)', background: 'rgba(255, 255, 255, 0.14)', backdropFilter: 'blur(20px)', WebkitBackdropFilter: 'blur(20px)', color: '#ffffff', fontWeight: 500, fontSize: '12.5px', cursor: 'pointer' }}><CloudDownload size={13} />Restore from .dc File <InfoTip text="Unga computer-la save panni vachirukura .dc backup file-a select panni direct-aa restore pannalam." /></button></div>)} {progress && <div style={{ marginTop: '10px', fontSize: '12px', textShadow: '0 1px 6px rgba(0,0,0,0.5)' }}>{progress.message} ({progress.percent}%)</div>}
+          {!pendingCloudChoices && (
+            <div style={{ width: '220px', marginTop: '9px' }}>
+              <input
+                id="study-desktop-dc-restore-input"
+                type="file"
+                accept=".dc"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  setError(null);
+                  setBusy(true);
+                  void restoreFromLocalDcFile(file, setProgress)
+                    .then(() => {
+                      try { sessionStorage.setItem(AUTO_UNLOCK_KEY, '1'); } catch {}
+                      window.location.reload();
+                    })
+                    .catch((err) => {
+                      setError(err instanceof Error ? err.message : 'Failed to restore .dc file.');
+                      setBusy(false);
+                      setProgress(null);
+                    });
+                }}
+              />
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => document.getElementById('study-desktop-dc-restore-input')?.click()}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '7px',
+                  width: '100%',
+                  height: '34px',
+                  borderRadius: '999px',
+                  border: '1px solid rgba(255, 255, 255, 0.28)',
+                  background: 'rgba(255, 255, 255, 0.14)',
+                  backdropFilter: 'blur(20px)',
+                  WebkitBackdropFilter: 'blur(20px)',
+                  color: '#ffffff',
+                  fontWeight: 500,
+                  fontSize: '12.5px',
+                  cursor: 'pointer',
+                }}
+              >
+                <CloudDownload size={13} />
+                Restore from .dc File <InfoTip text="Unga computer-la save panni vachirukura .dc backup file-a select panni direct-aa restore pannalam." />
+              </button>
+            </div>
+          )}
+
+          {progress && <div style={{ marginTop: '10px', fontSize: '12px', textShadow: '0 1px 6px rgba(0,0,0,0.5)' }}>{progress.message} ({progress.percent}%)</div>}
           {error && <p style={{ marginTop: '10px', fontSize: '12px', color: '#fecaca', textAlign: 'center', textShadow: '0 1px 6px rgba(0,0,0,0.6)' }}>{error}</p>}
 
-          {/* Subtle macOS Bottom Power Controls */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '20px', marginTop: '22px', opacity: 0.85 }}>
             <button type="button" onClick={handleRestart} style={{ background: 'none', border: 'none', color: '#fff', display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer', fontSize: '11.5px', textShadow: '0 1px 4px rgba(0,0,0,0.4)' }}>
               <RotateCcw size={13} /> Restart <InfoTip text="Study Desktop-a fresh-aa restart pannum. Unga data edhuvum delete aagadhu." />
@@ -533,12 +736,11 @@ export function MacLoginGate({
     <>
       {children}
 
-      {/* Minimal Apple-Style Top-Right User Control */}
       <div
         style={{
           position: 'fixed',
-          top: '8px',
-          right: '60px',
+          top: 'max(8px, env(safe-area-inset-top))',
+          right: 'max(60px, calc(env(safe-area-inset-right) + 52px))',
           zIndex: 9000,
           display: 'flex',
           alignItems: 'center',
@@ -631,41 +833,66 @@ export function MacLoginGate({
 
               {isUpToDate ? (
                 <div style={{ ...menuItemStyle, color: '#6ee7b7', cursor: 'default' }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}><Check size={14} /><span>
-                  Already up to date</span></span> <InfoTip place="bottom" text="Unga data ellam already Google Drive-la latest-aa save aagirukku." />
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
+                    <Check size={14} />
+                    <span>Already up to date</span>
+                  </span>
+                  <InfoTip place="bottom" text="Unga data ellam already Google Drive-la latest-aa save aagirukku." />
                 </div>
               ) : (
                 <button type="button" disabled={busy} onClick={() => void handleSaveToDrive()} style={menuItemStyle}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}><CloudUpload size={14} color="#34d399" /><span>
-                  {mode === 'google' ? 'Save to Drive' : 'Sign in & Save to Drive'}</span></span> <InfoTip place="bottom" text="Ippo irukura unga desktop data-a Google Drive-la backup panni save pannum." />
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
+                    <CloudUpload size={14} color="#34d399" />
+                    <span>{mode === 'google' ? 'Save to Drive' : 'Sign in & Save to Drive'}</span>
+                  </span>
+                  <InfoTip place="bottom" text="Ippo irukura unga desktop data-a Google Drive-la backup panni save pannum." />
                 </button>
               )}
 
               {mode === 'google' && (
                 <button type="button" disabled={busy} onClick={() => void handleCheckSync()} style={menuItemStyle}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}><RefreshCw size={13} /><span>
-                  OS Update</span></span> <InfoTip place="bottom" text="Pudhu OS update & vera device-la save panna Drive update irukka-nu check pannum." />
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
+                    <RefreshCw size={13} />
+                    <span>OS Update</span>
+                  </span>
+                  <InfoTip place="bottom" text="Pudhu OS update & vera device-la save panna Drive update irukka-nu check pannum." />
                 </button>
               )}
 
               <div style={{ height: '1px', background: 'rgba(255,255,255,0.1)', margin: '4px 0' }} />
 
               <button type="button" onClick={handleLockScreen} style={menuItemStyle}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}><Lock size={13} /><span>Lock Screen</span></span> <InfoTip place="bottom" text="Desktop-a lock panni login screen-ku pogum. Unga data safe-aa irukkum." />
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
+                  <Lock size={13} />
+                  <span>Lock Screen</span>
+                </span>
+                <InfoTip place="bottom" text="Desktop-a lock panni login screen-ku pogum. Unga data safe-aa irukkum." />
               </button>
 
               {mode === 'google' && (
                 <button type="button" disabled={busy} onClick={handleSignOut} style={{ ...menuItemStyle, color: '#fca5a5' }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}><LogOut size={13} /><span>Sign Out</span></span> <InfoTip place="bottom" text="Google account-la irundhu sign out panni login screen-ku pogum. Save pannadhu safe-aa irukkum." />
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
+                    <LogOut size={13} />
+                    <span>Sign Out</span>
+                  </span>
+                  <InfoTip place="bottom" text="Google account-la irundhu sign out panni login screen-ku pogum. Save pannadhu safe-aa irukkum." />
                 </button>
               )}
 
               <button type="button" onClick={handleRestart} style={menuItemStyle}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}><RotateCcw size={13} /><span>Restart</span></span> <InfoTip text="Study Desktop-a fresh-aa restart pannum. Unga data edhuvum delete aagadhu." />
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
+                  <RotateCcw size={13} />
+                  <span>Restart</span>
+                </span>
+                <InfoTip text="Study Desktop-a fresh-aa restart pannum. Unga data edhuvum delete aagadhu." />
               </button>
 
               <button type="button" onClick={handleShutdown} style={menuItemStyle}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}><Power size={13} /><span>Shut Down</span></span> <InfoTip text="Desktop-a close panni standby screen-ku pogum. Click panna thirumba on aagum." />
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
+                  <Power size={13} />
+                  <span>Shut Down</span>
+                </span>
+                <InfoTip text="Desktop-a close panni standby screen-ku pogum. Click panna thirumba on aagum." />
               </button>
             </div>
           )}
