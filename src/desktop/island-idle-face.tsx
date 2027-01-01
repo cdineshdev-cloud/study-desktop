@@ -36,7 +36,7 @@ const r=(
 
 // 120 cute, story-connected OLED robot reactions organized into 10 flowing
 // mini-arcs so every reaction transitions naturally into the next.
-export const ROBOT_REACTIONS:readonly RobotFaceSpec[]=[
+const BASE_ROBOT_REACTIONS:readonly RobotFaceSpec[]=[
  // Arc 1 (1-12): Waking Up & Friendly Hello
  r('calm',1500,pair('normal',0,0),'none','none'),
  r('blink',210,pair('closed',0,0),'none','none'),
@@ -178,7 +178,41 @@ export const ROBOT_REACTIONS:readonly RobotFaceSpec[]=[
  r('peaceful',2200,pair('closed',0,0.4),'smile','blush')
 ] as const
 
-export type Expression=typeof ROBOT_REACTIONS[number]['expression']
+const MATRIX_EYES:readonly RobotEyeShape[]=['normal','tall','wide','squint','half','happy','joy','wink','closed','sad','angry','heart','star','cross','ring','dot','spiral','upArc','pixel','bolt']
+const MATRIX_MOUTHS:readonly RobotMouth[]=['none','smile','grin','flat','wave','o','sad','zigzag','cute','dots','eq','smirk']
+const MATRIX_DETAILS:readonly RobotDetail[]=['none','blush','sparkles','zzz','heart','bolt','sweat','question','exclaim','music','wifi','thought','anger','scan','battery','fire']
+const MATRIX_GAZES:readonly (readonly [number,number])[]=[[0,0],[-2.4,0],[2.4,0],[0,-1.5],[0,1.4],[-2,-1.1],[2,-1.1],[-1.8,1.1],[1.8,1.1]]
+
+function buildThousandReactions():readonly RobotFaceSpec[]{
+ const list:RobotFaceSpec[]=[...BASE_ROBOT_REACTIONS]
+ const seen=new Set<string>(list.map(item=>`${item.eyes[0].shape}:${item.eyes[1].shape}:${item.eyes[0].x}:${item.eyes[0].y}:${item.mouth}:${item.detail??'none'}:${item.visor?1:0}`))
+ let seq=1
+ for(let dIdx=0;dIdx<MATRIX_DETAILS.length&&list.length<1000;dIdx++){
+  const detail=MATRIX_DETAILS[dIdx]
+  for(let eIdx=0;eIdx<MATRIX_EYES.length&&list.length<1000;eIdx++){
+   const leftEye=MATRIX_EYES[eIdx]
+   const rightEye=dIdx%5===4?MATRIX_EYES[(eIdx+3)%MATRIX_EYES.length]:leftEye
+   for(let mIdx=0;mIdx<MATRIX_MOUTHS.length&&list.length<1000;mIdx++){
+    const mouth=MATRIX_MOUTHS[mIdx]
+    const gaze=MATRIX_GAZES[(eIdx+mIdx+dIdx)%MATRIX_GAZES.length]
+    const visor=(eIdx+mIdx+dIdx)%11===0
+    const sig=`${leftEye}:${rightEye}:${gaze[0]}:${gaze[1]}:${mouth}:${detail}:${visor?1:0}`
+    if(seen.has(sig))continue
+    seen.add(sig)
+    const duration=leftEye==='closed'&&rightEye==='closed'?360:1650+((seq*137)%750)
+    list.push(r(`mood-${seq}`,duration,[e(leftEye,gaze[0],gaze[1]),e(rightEye,gaze[0],gaze[1])],mouth,detail,visor))
+    seq++
+   }
+  }
+ }
+ return Object.freeze(list)
+}
+
+// 1,000 curated + combinatorial OLED robot reactions (preserving the first 120
+// story-connected mini-arcs and exact initial 8-expression sequence).
+export const ROBOT_REACTIONS:readonly RobotFaceSpec[]=buildThousandReactions()
+
+export type Expression=string
 
 const filledLed=(shape:RobotEyeShape)=>
  shape==='normal'||shape==='tall'||shape==='wide'||shape==='squint'||
@@ -275,7 +309,7 @@ function renderMouth(mouth:RobotMouth){
 
 function renderDetail(detail?:RobotDetail){
  switch(detail){
-  case 'blush':return <g data-robot-detail="blush" fill="currentColor" opacity=".52"><rect x="7" y="16.4" width="5.2" height="2.4" rx="1.2"/><rect x="55.8" y="16.4" width="5.2" height="2.4" rx="1.2"/></g>
+  case 'blush':return <g data-robot-detail="blush" stroke="var(--island-robot-blush,#ff7d95)" strokeWidth="1.25" strokeLinecap="round" opacity=".92"><path d="M8.6 18.6 L10.2 15.6 M11.1 18.6 L12.7 15.6 M13.6 18.6 L15.2 15.6"/><path d="M52.8 18.6 L54.4 15.6 M55.3 18.6 L56.9 15.6 M57.8 18.6 L59.4 15.6"/></g>
   case 'sparkles':return <path data-robot-detail="sparkles" d="M4.5 2.5 L5.4 4.6 L7.5 5.5 L5.4 6.4 L4.5 8.5 L3.6 6.4 L1.5 5.5 L3.6 4.6 Z M63.5 2.5 L64.4 4.6 L66.5 5.5 L64.4 6.4 L63.5 8.5 L62.6 6.4 L60.5 5.5 L62.6 4.6 Z" fill="currentColor" opacity=".82"/>
   case 'zzz':return <path data-robot-detail="zzz" d="M58 5.2 H62.2 L58 9.2 H62.2 M63.4 2 H66.2 L63.4 4.6 H66.2" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" opacity=".85"/>
   case 'heart':return <path data-robot-detail="heart" d="M62.5 7.4 C59.8 5.6 59 3.4 60.7 2.4 C61.7 1.8 62.5 2.8 62.5 3.4 C62.5 2.8 63.3 1.8 64.3 2.4 C66 3.4 65.2 5.6 62.5 7.4 Z" fill="currentColor" opacity=".88"/>
