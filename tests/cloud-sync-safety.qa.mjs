@@ -475,6 +475,52 @@ try {
     for (const dead of ['createDesktop', 'deleteDesktop', 'switchDesktop', 'Plus', 'Trash2']) {
       assert.equal(src.includes(dead), false, `dead symbol ${dead} should be removed from cloud-sync-panel.tsx`);
     }
+    assert.equal(src.includes("sessionStorage.setItem('study-desktop-auto-unlock-v1', '1')"), true, 'handlePull must set AUTO_UNLOCK_KEY before reload (DEF-6)');
+  });
+
+  await test('Guest Mode auth persistence and cloud sync blocking (DEF-1)', async () => {
+    sessionStorage.clear();
+    cloud.setAuthMode('guest');
+    assert.equal(cloud.getAuthMode(), 'guest', 'getAuthMode must return guest');
+    await assert.rejects(() => cloud.saveCurrentDesktopToDrive('client-123'), /disabled in Guest Mode/i);
+    await assert.rejects(() => cloud.checkAndSyncWithDrive('client-123'), /disabled in Guest Mode/i);
+    await assert.rejects(
+      () => cloud.saveDesktopToCloud({ id: 'g1', ownerId: 'sub-a', name: 'Guest', dbName: 'study-desktop-v1', createdAt: '', updatedAt: '', lastCloudSyncAt: null, driveFolderId: null }, 'tok-1'),
+      /disabled in Guest Mode/i
+    );
+    cloud.setAuthMode(null);
+  });
+
+  await test('Conflict overwrite guard triggers even when lastCloudSyncAt is null (DEF-7)', async () => {
+    sessionStorage.clear();
+    const desktop = {
+      id: 'desk-null-sync',
+      ownerId: 'sub-alice',
+      name: 'Main Desktop',
+      dbName: 'study-desktop-v1',
+      driveFolderId: 'folder-null',
+      createdAt: '2027-01-01T00:00:00.000Z',
+      updatedAt: '2027-01-01T01:00:00.000Z',
+      lastCloudSyncAt: null,
+    };
+    globalThis.fetch = async (url) => {
+      const s = String(url);
+      if (s.includes('Study%20Desktop%20Backups')) return new Response(JSON.stringify({ files: [{ id: 'root-1' }] }), { status: 200 });
+      if (s.includes('studyDesktopId')) return new Response(JSON.stringify({ files: [{ id: 'folder-null' }] }), { status: 200 });
+      if (s.includes('manifest.json')) return new Response(JSON.stringify({ files: [{ id: 'm-1' }] }), { status: 200 });
+      if (s.includes('m-1?alt=media')) return new Response(JSON.stringify({ desktopId: 'desk-null-sync', desktopName: 'Main Desktop', updatedAt: '2027-01-01T02:00:00.000Z', deviceLabel: 'Mac', byteSize: 1024 }), { status: 200 });
+      throw new Error(`Unexpected fetch: ${s}`);
+    };
+    await assert.rejects(() => cloud.saveDesktopToCloud(desktop, 'tok-1'), /Newer backup found on Google Drive from Mac/i);
+  });
+
+  await test('No dead captureFullHtmlSnapshot or Tanglish tooltips remain (DEF-9 & DEF-10)', () => {
+    const syncSrc = readFileSync(join(ROOT, 'src/cloud/google-drive-sync.ts'), 'utf8');
+    const gateSrc = readFileSync(join(ROOT, 'src/cloud/mac-login-gate.tsx'), 'utf8');
+    const panelSrc = readFileSync(join(ROOT, 'src/cloud/cloud-sync-panel.tsx'), 'utf8');
+    assert.equal(syncSrc.includes('captureFullHtmlSnapshot'), false, 'dead captureFullHtmlSnapshot must be removed');
+    assert.equal(syncSrc.includes('Saved (.dc) to Google Drive (HTML export skipped).'), true, 'honest message when HTML export skipped');
+    assert.equal(/Unga |pannalam|aagum|irukkum/.test(gateSrc + panelSrc), false, 'tooltips must use plain English');
   });
 } finally {
   try { unlinkSync(outFile); } catch {}
