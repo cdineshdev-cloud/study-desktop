@@ -239,12 +239,12 @@ async function run(name){
   assert.equal(forced.picker,'undefined','native picker was not disabled for fallback test')
   assert.equal(forced.opfs,'undefined','OPFS was not disabled for fallback test')
   await openDesktopActions(page);await openSettingsTile(page,'Backup & Restore')
-  const dlg=page.locator('dialog[open]').last();await wait(dlg.getByRole('heading',{name:'Portable Study Desktop backup (.dc)',exact:true}))
+  const dlg=page.locator('dialog[open]').last();await wait(dlg.getByRole('heading',{name:'Offline Backup (.dc)',exact:true}))
   const afterOpen=await page.evaluate(()=>({picker:typeof window.showSaveFilePicker,opfs:typeof navigator.storage?.getDirectory,storage:typeof navigator.storage}))
   console.log('FORCED_BACKUP_MODAL '+JSON.stringify({name,...afterOpen,text:(await dlg.innerText()).slice(0,3200)}))
   assert.equal(afterOpen.picker,'undefined','picker override lost before modal rendered')
   assert.equal(afterOpen.opfs,'undefined','OPFS override lost before modal rendered')
-  await dlg.getByText(/memory download compatibility mode limited to 64 MiB/).waitFor()
+  await dlg.getByText(/memory download mode \(up to 64 MiB\)/).waitFor()
   const [file]=await Promise.all([page.waitForEvent('download',{timeout:120000}),click(dlg,'Export Study Desktop backup')])
   assert.match(file.suggestedFilename(),/\.dc$/);assert.equal(await file.failure(),null)
   const bytes=await readFile(await file.path());assert.equal(bytes.subarray(0,8).toString(),'SDESK01\n')
@@ -256,7 +256,7 @@ async function run(name){
   assert.equal(receipt?.downloadOffered,true,'download was not offered')
   const fileChooser=page.waitForEvent('filechooser');await click(dlg,'Import Study Desktop backup');await (await fileChooser).setFiles({name:'matrix.sdesk',mimeType:'application/octet-stream',buffer:bytes})
   await dlg.getByRole('button',{name:'Discard verified backup',exact:true}).waitFor({state:'visible',timeout:120000})
-  await click(dlg,'Discard verified backup');await dlg.getByText(/Your current library was not changed/).waitFor({timeout:60000});await click(dlg,'Close dialog');await dlg.waitFor({state:'hidden'});await closeSettingsWindow(page)
+  await click(dlg,'Discard verified backup');await dlg.getByText(/Your current workspace was not changed/).waitFor({timeout:60000});await click(dlg,'Close dialog');await dlg.waitFor({state:'hidden'});await closeSettingsWindow(page)
   stages.push({name:'simulated no picker/OPFS backup fallback: actual memory-mode receipt, download and validated import staging',bytes:bytes.length,mode:receipt.mode})
   // Stronger than a navigation-only check: a second offline process restart
   // must retain the unsimulated local database and its offline edit.
