@@ -38,7 +38,7 @@ const r=(
 // mini-arcs so every reaction transitions naturally into the next.
 const BASE_ROBOT_REACTIONS:readonly RobotFaceSpec[]=[
  // Arc 1 (1-12): Waking Up & Friendly Hello
- r('calm',1500,pair('normal',0,0),'none','none'),
+ r('calm',2200,pair('normal',0,0),'none','none'),
  r('blink',210,pair('closed',0,0),'none','none'),
  r('look-left',1500,pair('normal',-3.4,0),'none','none'),
  r('look-right',1500,pair('normal',3.4,0),'none','none'),
