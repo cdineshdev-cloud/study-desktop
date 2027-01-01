@@ -8,7 +8,8 @@ import {
   selectionRaw,
   switchSelection,
 } from '../storage/library-pointer';
-import { freezePortableSnapshot, openRetainedLibrary } from '../storage/store';
+import { freezePortableSnapshot, openRetainedLibrary, db, lockWorkspace } from '../storage/store';
+import { DEFAULT_WORKSPACE_PREFERENCES } from '../storage/workspace-preferences';
 import { flushAll } from '../shared/editor/drafts';
 import { confirmPortableReplace, preparePortableImport } from '../backup/portable-backup';
 import { exportSdesk } from '../backup/sdesk';
@@ -222,7 +223,18 @@ async function initEmptyPortableDb(dbName: string, id: string, name: string, now
   const fresh = new Dexie(dbName);
   fresh.version(1).stores(PORTABLE_SCHEMA);
   await fresh.open();
-  await fresh.table('workspaceMeta').put({ id: 'library-state', verified: true, createdAt: now, desktopId: id, desktopName: name });
+  const existingPrefs = await fresh.table('preferences').get('prefs');
+  if (!existingPrefs || existingPrefs.id !== 'prefs' || typeof existingPrefs.theme !== 'string' || existingPrefs.migrated !== true) {
+    await fresh.table('preferences').put({ ...DEFAULT_WORKSPACE_PREFERENCES });
+  }
+  const existingMeta = await fresh.table('workspaceMeta').get('library-state');
+  if (!existingMeta) {
+    await fresh.table('workspaceMeta').put({ id: 'library-state', verified: true, createdAt: now, desktopId: id, desktopName: name });
+  }
+  const existingActivation = await fresh.table('workspaceMeta').get('activation');
+  if (!existingActivation) {
+    await fresh.table('workspaceMeta').put({ id: 'activation', status: 'verified', createdAt: Date.now(), desktopId: id, desktopName: name });
+  }
   fresh.close();
 }
 
@@ -272,8 +284,15 @@ export async function createDesktop(name: string, ownerId: string): Promise<Desk
 
 export async function activateDesktopBeforeBoot(desktop: DesktopRecord): Promise<void> {
   if (desktop.dbName !== DEFAULT_LIBRARY) {
-    const exists = await Dexie.exists(desktop.dbName);
-    if (!exists) {
+    let needsInit = !(await Dexie.exists(desktop.dbName));
+    if (!needsInit) {
+      try {
+        await inspectExistingLibrary(desktop.dbName);
+      } catch {
+        needsInit = true;
+      }
+    }
+    if (needsInit) {
       await initEmptyPortableDb(desktop.dbName, desktop.id, desktop.name, desktop.createdAt);
     }
   }
@@ -284,8 +303,15 @@ export async function activateDesktopBeforeBoot(desktop: DesktopRecord): Promise
 
 export async function switchDesktop(desktop: DesktopRecord): Promise<void> {
   if (desktop.dbName !== DEFAULT_LIBRARY) {
-    const exists = await Dexie.exists(desktop.dbName);
-    if (!exists) {
+    let needsInit = !(await Dexie.exists(desktop.dbName));
+    if (!needsInit) {
+      try {
+        await inspectExistingLibrary(desktop.dbName);
+      } catch {
+        needsInit = true;
+      }
+    }
+    if (needsInit) {
       await initEmptyPortableDb(desktop.dbName, desktop.id, desktop.name, desktop.createdAt);
     }
   }
@@ -465,6 +491,11 @@ export async function pullDesktopFromCloud(entry: CloudDesktopEntry, ownerId: st
   if (!r.ok) throw new Error(`Download failed (${r.status}).`);
   const blob = await r.blob();
   onProgress?.({ stage: 'importing', percent: 65, message: 'Verifying and activating desktop...' });
+  await lockWorkspace();
+  const existingDevicePrefs = await db.preferences.get('prefs').catch(() => undefined);
+  if (!existingDevicePrefs || existingDevicePrefs.id !== 'prefs' || typeof existingDevicePrefs.theme !== 'string' || existingDevicePrefs.migrated !== true) {
+    await db.preferences.put({ ...DEFAULT_WORKSPACE_PREFERENCES });
+  }
   const candidate = await preparePortableImport(blob, ac.signal, () => {});
   await confirmPortableReplace(candidate, ac.signal);
   const newDb = activeDbName();
