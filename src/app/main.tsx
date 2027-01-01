@@ -1,4 +1,5 @@
-import CollectionSearch from '../shared/collection-search'
+import { MacLoginGate } from '../cloud/mac-login-gate'
+ import CollectionSearch from '../shared/collection-search'
 import React,{useEffect,useLayoutEffect,useState,useRef,useMemo,useCallback,useSyncExternalStore,lazy,Suspense} from 'react'
 import {createRoot} from 'react-dom/client'
 import {ArrowLeft,ChevronLeft,ChevronRight,Settings,Trash2,FileText,Layers3,Folder,Plus,X,Maximize2,Minus,Copy,Monitor,Keyboard,GitBranch,Play,Pause} from 'lucide-react'
@@ -935,4 +936,4 @@ function App(){
  <OfflineUpdateAnnouncement/>
  </>
 }
-createRoot(document.getElementById('root')!).render(<App/>)
+createRoot(document.getElementById('root')!).render(<MacLoginGate defaultClientId={(globalThis as {__STUDY_DESKTOP_GOOGLE_CLIENT_ID__?:string}).__STUDY_DESKTOP_GOOGLE_CLIENT_ID__??''}><App/></MacLoginGate>)
