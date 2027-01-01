@@ -1,6 +1,14 @@
 import Dexie from 'dexie';
-import { DEFAULT_LIBRARY, LIBRARY_PREFIX, PORTABLE_SCHEMA, currentSelection } from '../storage/library-pointer';
-import { clearPortableExportSnapshot, freezePortableSnapshot, openRetainedLibrary } from '../storage/store';
+import {
+  DEFAULT_LIBRARY,
+  LIBRARY_PREFIX,
+  PORTABLE_SCHEMA,
+  currentSelection,
+  inspectExistingLibrary,
+  selectionRaw,
+  switchSelection,
+} from '../storage/library-pointer';
+import { freezePortableSnapshot, openRetainedLibrary } from '../storage/store';
 import { flushAll } from '../shared/editor/drafts';
 import { confirmPortableReplace, preparePortableImport } from '../backup/portable-backup';
 import { exportSdesk } from '../backup/sdesk';
@@ -13,6 +21,8 @@ export interface GoogleUser {
   name: string;
   picture?: string;
 }
+
+export type AuthMode = 'google' | 'local';
 
 export interface DesktopRecord {
   id: string;
@@ -31,6 +41,7 @@ export interface CloudDesktopManifest {
   updatedAt: string;
   deviceLabel: string;
   byteSize: number;
+  htmlSnapshotFile?: string;
 }
 
 export interface CloudDesktopEntry {
@@ -45,21 +56,51 @@ export interface SyncProgress {
   message: string;
 }
 
+export type CheckSyncResult =
+  | { status: 'up-to-date'; lastSavedAt: string }
+  | { status: 'pulled'; updatedAt: string; deviceLabel: string }
+  | { status: 'uploaded'; updatedAt: string };
+
 const GIS_URL = 'https://accounts.google.com/gsi/client';
 const DRIVE_SCOPES = 'https://www.googleapis.com/auth/drive.file openid email profile';
 const PROFILE_KEY = 'study.desktop.cloud-profile.v1';
+const AUTH_MODE_KEY = 'study.desktop.auth-mode.v1';
 const REGISTRY_KEY = 'study.desktop.desktops.v1';
 const CLIENT_ID_KEY = 'study.desktop.google-client-id.v1';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
 const ROOT_FOLDER = 'Study Desktop Backups';
 const BACKUP_FILE = 'backup-latest.dc';
+const HTML_SNAPSHOT_FILE = 'desktop-snapshot.html';
 const MANIFEST_FILE = 'manifest.json';
 const CHUNK_SIZE = 8 * 1024 * 1024;
 
 interface TokenState { user: GoogleUser; accessToken: string; expiresAt: number; }
 let session: TokenState | null = null;
 let gisPromise: Promise<void> | null = null;
+let activeUploadCount = 0;
+
+export function isCloudUploadActive(): boolean {
+  return activeUploadCount > 0;
+}
+
+export function getAuthMode(): AuthMode | null {
+  try {
+    const v = sessionStorage.getItem(AUTH_MODE_KEY);
+    return v === 'google' || v === 'local' ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthMode(mode: AuthMode | null): void {
+  try {
+    if (mode === null) sessionStorage.removeItem(AUTH_MODE_KEY);
+    else sessionStorage.setItem(AUTH_MODE_KEY, mode);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function getSavedClientId(fallback = ''): string {
   try { return localStorage.getItem(CLIENT_ID_KEY)?.trim() || fallback.trim(); } catch { return fallback.trim(); }
@@ -67,6 +108,10 @@ export function getSavedClientId(fallback = ''): string {
 
 export function saveClientId(clientId: string): void {
   localStorage.setItem(CLIENT_ID_KEY, clientId.trim());
+}
+
+export function hasActiveGoogleToken(): boolean {
+  return session !== null && Date.now() < session.expiresAt;
 }
 
 function loadGis(): Promise<void> {
@@ -141,6 +186,7 @@ export async function signInWithGoogle(clientId: string): Promise<TokenState> {
   const user = await fetchProfile(tok.accessToken);
   session = { ...tok, user };
   localStorage.setItem(PROFILE_KEY, JSON.stringify(user));
+  setAuthMode('google');
   return session;
 }
 
@@ -157,6 +203,7 @@ export async function ensureAccessToken(clientId: string): Promise<TokenState> {
 export function signOutGoogle(): void {
   session = null;
   localStorage.removeItem(PROFILE_KEY);
+  setAuthMode(null);
 }
 
 function readRegistry(): DesktopRecord[] {
@@ -171,17 +218,31 @@ function activeDbName(): string {
   try { return currentSelection().active.name; } catch { return DEFAULT_LIBRARY; }
 }
 
+async function initEmptyPortableDb(dbName: string, id: string, name: string, now: string): Promise<void> {
+  const fresh = new Dexie(dbName);
+  fresh.version(1).stores(PORTABLE_SCHEMA);
+  await fresh.open();
+  await fresh.table('workspaceMeta').put({ id: 'library-state', verified: true, createdAt: now, desktopId: id, desktopName: name });
+  fresh.close();
+}
+
 export function listDesktops(ownerId: string): DesktopRecord[] {
   const all = readRegistry();
   const owned = all.filter((d) => d.ownerId === ownerId);
   if (owned.length) return owned.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const current = activeDbName();
+
   const now = new Date().toISOString();
+  const id = crypto.randomUUID();
+  const dbName =
+    ownerId === 'local' && !all.some((d) => d.dbName === DEFAULT_LIBRARY)
+      ? DEFAULT_LIBRARY
+      : `${LIBRARY_PREFIX}${id}`;
+
   const initial: DesktopRecord = {
-    id: crypto.randomUUID(),
+    id,
     ownerId,
-    name: 'Main Desktop',
-    dbName: all.some((d) => d.dbName === current) ? `${LIBRARY_PREFIX}${crypto.randomUUID()}` : current,
+    name: ownerId === 'local' ? 'Browser Desktop' : 'My Desktop',
+    dbName,
     createdAt: now,
     updatedAt: now,
     lastCloudSyncAt: null,
@@ -203,17 +264,31 @@ export async function createDesktop(name: string, ownerId: string): Promise<Desk
   const id = crypto.randomUUID();
   const dbName = `${LIBRARY_PREFIX}${id}`;
   const now = new Date().toISOString();
-  const fresh = new Dexie(dbName);
-  fresh.version(1).stores(PORTABLE_SCHEMA);
-  await fresh.open();
-  await fresh.table('workspaceMeta').put({ id: 'library-state', verified: true, createdAt: now, desktopId: id, desktopName: trimmed });
-  fresh.close();
+  await initEmptyPortableDb(dbName, id, trimmed, now);
   const rec: DesktopRecord = { id, ownerId, name: trimmed, dbName, createdAt: now, updatedAt: now, lastCloudSyncAt: null, driveFolderId: null };
   writeRegistry([...readRegistry(), rec]);
   return rec;
 }
 
+export async function activateDesktopBeforeBoot(desktop: DesktopRecord): Promise<void> {
+  if (desktop.dbName !== DEFAULT_LIBRARY) {
+    const exists = await Dexie.exists(desktop.dbName);
+    if (!exists) {
+      await initEmptyPortableDb(desktop.dbName, desktop.id, desktop.name, desktop.createdAt);
+    }
+  }
+  if (activeDbName() === desktop.dbName) return;
+  const ref = await inspectExistingLibrary(desktop.dbName);
+  switchSelection(selectionRaw(), ref);
+}
+
 export async function switchDesktop(desktop: DesktopRecord): Promise<void> {
+  if (desktop.dbName !== DEFAULT_LIBRARY) {
+    const exists = await Dexie.exists(desktop.dbName);
+    if (!exists) {
+      await initEmptyPortableDb(desktop.dbName, desktop.id, desktop.name, desktop.createdAt);
+    }
+  }
   await flushAll();
   await openRetainedLibrary(desktop.dbName);
   location.reload();
@@ -294,42 +369,78 @@ async function uploadBlob(token: string, folderId: string, name: string, mime: s
 
 async function exportActiveDcBlob(signal: AbortSignal): Promise<Blob> {
   await flushAll();
-  const snapshot = await freezePortableSnapshot();
-  const parts: Uint8Array[] = [];
+  const frozen = await freezePortableSnapshot();
+  const source = await sourceFromFrozenIdb(frozen.connection, frozen.check);
+  signal.throwIfAborted();
+  const codecSession = await createBackupCodec(signal);
+  const parts: Uint8Array<ArrayBuffer>[] = [];
   try {
-    const source = sourceFromFrozenIdb(snapshot);
-    const codec = await createBackupCodec();
-    try {
-      const writer = { write: async (chunk: Uint8Array) => { parts.push(new Uint8Array(chunk)); }, close: async () => {}, abort: async () => {} };
-      await (exportSdesk as unknown as (s: unknown, w: unknown, o: unknown) => Promise<unknown>)(source, writer, { codec, signal });
-    } finally {
-      (codec as unknown as { dispose?: () => void }).dispose?.();
-    }
+    await exportSdesk(
+      source,
+      {
+        write(chunk: Uint8Array) {
+          frozen.check();
+          signal.throwIfAborted();
+          const copy = new Uint8Array(new ArrayBuffer(chunk.byteLength));
+          copy.set(chunk);
+          parts.push(copy);
+        },
+      },
+      { codec: codecSession.codec, signal }
+    );
   } finally {
-    clearPortableExportSnapshot();
+    codecSession.close();
   }
   return new Blob(parts, { type: 'application/octet-stream' });
 }
 
+function captureFullHtmlSnapshot(): Blob {
+  const html = typeof document !== 'undefined' && document.documentElement
+    ? `<!DOCTYPE html>\n${document.documentElement.outerHTML}`
+    : '<!DOCTYPE html><html><body>Empty snapshot</body></html>';
+  return new Blob([html], { type: 'text/html; charset=utf-8' });
+}
+
 export async function saveDesktopToCloud(desktop: DesktopRecord, token: string, onProgress?: (p: SyncProgress) => void): Promise<CloudDesktopManifest> {
-  const ac = new AbortController();
-  onProgress?.({ stage: 'exporting', percent: 15, message: 'Exporting desktop backup (.dc)...' });
-  const blob = await exportActiveDcBlob(ac.signal);
-  onProgress?.({ stage: 'preparing', percent: 30, message: 'Preparing Google Drive folder...' });
-  const rootId = await ensureRootFolder(token);
-  const folderId = await ensureDesktopFolder(token, rootId, desktop);
-  const existingBackup = await findInFolder(token, folderId, BACKUP_FILE);
-  await uploadBlob(token, folderId, BACKUP_FILE, 'application/octet-stream', blob, existingBackup?.id ?? null, (pct) =>
-    onProgress?.({ stage: 'uploading', percent: 30 + Math.round(pct * 0.6), message: `Uploading to Google Drive (${pct}%)...` })
-  );
-  const ua = navigator.userAgent;
-  const deviceLabel = /Android/i.test(ua) ? 'Android' : /iPhone|iPad/i.test(ua) ? 'iOS' : /Mac/i.test(ua) ? 'Mac' : /Windows/i.test(ua) ? 'Windows' : 'Browser';
-  const manifest: CloudDesktopManifest = { desktopId: desktop.id, desktopName: desktop.name, updatedAt: new Date().toISOString(), deviceLabel, byteSize: blob.size };
-  const existingManifest = await findInFolder(token, folderId, MANIFEST_FILE);
-  await uploadBlob(token, folderId, MANIFEST_FILE, 'application/json', new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' }), existingManifest?.id ?? null);
-  writeRegistry(readRegistry().map((d) => (d.id === desktop.id && d.ownerId === desktop.ownerId ? { ...d, lastCloudSyncAt: manifest.updatedAt, driveFolderId: folderId, updatedAt: manifest.updatedAt } : d)));
-  onProgress?.({ stage: 'done', percent: 100, message: 'Saved to Google Drive.' });
-  return manifest;
+  activeUploadCount += 1;
+  try {
+    const ac = new AbortController();
+    onProgress?.({ stage: 'exporting', percent: 15, message: 'Exporting desktop backup (.dc)...' });
+    const blob = await exportActiveDcBlob(ac.signal);
+    const htmlBlob = captureFullHtmlSnapshot();
+
+    onProgress?.({ stage: 'preparing', percent: 30, message: 'Preparing Google Drive folder...' });
+    const rootId = await ensureRootFolder(token);
+    const folderId = await ensureDesktopFolder(token, rootId, desktop);
+
+    const existingBackup = await findInFolder(token, folderId, BACKUP_FILE);
+    await uploadBlob(token, folderId, BACKUP_FILE, 'application/octet-stream', blob, existingBackup?.id ?? null, (pct) =>
+      onProgress?.({ stage: 'uploading', percent: 30 + Math.round(pct * 0.5), message: `Uploading .dc backup (${pct}%)...` })
+    );
+
+    onProgress?.({ stage: 'uploading', percent: 85, message: 'Saving full HTML snapshot to Drive...' });
+    const existingHtml = await findInFolder(token, folderId, HTML_SNAPSHOT_FILE);
+    await uploadBlob(token, folderId, HTML_SNAPSHOT_FILE, 'text/html', htmlBlob, existingHtml?.id ?? null);
+
+    const ua = navigator.userAgent;
+    const deviceLabel = /Android/i.test(ua) ? 'Android' : /iPhone|iPad/i.test(ua) ? 'iOS' : /Mac/i.test(ua) ? 'Mac' : /Windows/i.test(ua) ? 'Windows' : 'Browser';
+    const manifest: CloudDesktopManifest = {
+      desktopId: desktop.id,
+      desktopName: desktop.name,
+      updatedAt: new Date().toISOString(),
+      deviceLabel,
+      byteSize: blob.size,
+      htmlSnapshotFile: HTML_SNAPSHOT_FILE,
+    };
+    const existingManifest = await findInFolder(token, folderId, MANIFEST_FILE);
+    await uploadBlob(token, folderId, MANIFEST_FILE, 'application/json', new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' }), existingManifest?.id ?? null);
+
+    writeRegistry(readRegistry().map((d) => (d.id === desktop.id && d.ownerId === desktop.ownerId ? { ...d, lastCloudSyncAt: manifest.updatedAt, driveFolderId: folderId, updatedAt: manifest.updatedAt } : d)));
+    onProgress?.({ stage: 'done', percent: 100, message: 'Saved (.dc + HTML) to Google Drive.' });
+    return manifest;
+  } finally {
+    activeUploadCount = Math.max(0, activeUploadCount - 1);
+  }
 }
 
 export async function listCloudDesktops(token: string): Promise<CloudDesktopEntry[]> {
@@ -366,4 +477,61 @@ export async function pullDesktopFromCloud(entry: CloudDesktopEntry, ownerId: st
       : [...all, { id: entry.manifest.desktopId, ownerId, name: entry.manifest.desktopName, dbName: newDb, createdAt: now, updatedAt: now, lastCloudSyncAt: now, driveFolderId: entry.folderId }]
   );
   onProgress?.({ stage: 'done', percent: 100, message: 'Desktop synced from Google Drive.' });
+}
+
+export async function saveCurrentDesktopToDrive(clientId: string, onProgress?: (p: SyncProgress) => void): Promise<{ user: GoogleUser; manifest: CloudDesktopManifest }> {
+  const mode = getAuthMode();
+  const currentOwner = mode === 'google' ? (getCachedGoogleUser()?.sub ?? 'local') : 'local';
+  const active = getActiveDesktop(currentOwner);
+  const tok = mode === 'google' ? await ensureAccessToken(clientId) : await signInWithGoogle(clientId);
+  const targetDesktop: DesktopRecord = { ...active, ownerId: tok.user.sub };
+  const all = readRegistry();
+  if (!all.some((d) => d.id === targetDesktop.id && d.ownerId === tok.user.sub)) {
+    writeRegistry([...all, targetDesktop]);
+  }
+  const manifest = await saveDesktopToCloud(targetDesktop, tok.accessToken, onProgress);
+  return { user: tok.user, manifest };
+}
+
+export async function checkAndSyncWithDrive(clientId: string, onProgress?: (p: SyncProgress) => void): Promise<CheckSyncResult> {
+  const tok = await ensureAccessToken(clientId);
+  const active = getActiveDesktop(tok.user.sub);
+  const cloudList = await listCloudDesktops(tok.accessToken);
+  const match = cloudList.find((c) => c.manifest.desktopId === active.id);
+  if (match && (!active.lastCloudSyncAt || match.manifest.updatedAt > active.lastCloudSyncAt)) {
+    await pullDesktopFromCloud(match, tok.user.sub, tok.accessToken, onProgress);
+    return { status: 'pulled', updatedAt: match.manifest.updatedAt, deviceLabel: match.manifest.deviceLabel };
+  }
+  if (match && active.lastCloudSyncAt && match.manifest.updatedAt <= active.lastCloudSyncAt) {
+    return { status: 'up-to-date', lastSavedAt: active.lastCloudSyncAt };
+  }
+  const manifest = await saveDesktopToCloud(active, tok.accessToken, onProgress);
+  return { status: 'uploaded', updatedAt: manifest.updatedAt };
+}
+
+export async function silentBackgroundSave(clientId: string): Promise<string | null> {
+  if (getAuthMode() !== 'google' || !hasActiveGoogleToken() || isCloudUploadActive()) return null;
+  const user = getCachedGoogleUser();
+  if (!user || !clientId.trim()) return null;
+  try {
+    const desktop = getActiveDesktop(user.sub);
+    const tok = await ensureAccessToken(clientId);
+    const m = await saveDesktopToCloud(desktop, tok.accessToken);
+    return m.updatedAt;
+  } catch {
+    return null;
+  }
+}
+
+export async function logoutAndLock(clientId: string, onProgress?: (p: SyncProgress) => void): Promise<void> {
+  const mode = getAuthMode();
+  const user = getCachedGoogleUser();
+  if (mode === 'google' && user && clientId.trim()) {
+    const desktop = getActiveDesktop(user.sub);
+    const tok = await ensureAccessToken(clientId);
+    await saveDesktopToCloud(desktop, tok.accessToken, onProgress);
+  } else {
+    await flushAll();
+  }
+  signOutGoogle();
 }
