@@ -1,6 +1,6 @@
 import Dexie from 'dexie';
 import {
-  DEFAULT_LIBRARY,
+  CONTENT_SCHEMA, isPortableName, DEFAULT_LIBRARY,
   LIBRARY_PREFIX,
   PORTABLE_SCHEMA,
   currentSelection,
@@ -220,20 +220,23 @@ function activeDbName(): string {
 }
 
 async function initEmptyPortableDb(dbName: string, id: string, name: string, now: string): Promise<void> {
+  const portable = isPortableName(dbName);
   const fresh = new Dexie(dbName);
-  fresh.version(1).stores(PORTABLE_SCHEMA);
+  fresh.version(1).stores(portable ? PORTABLE_SCHEMA : CONTENT_SCHEMA);
   await fresh.open();
   const existingPrefs = await fresh.table('preferences').get('prefs');
   if (!existingPrefs || existingPrefs.id !== 'prefs' || typeof existingPrefs.theme !== 'string' || existingPrefs.migrated !== true) {
     await fresh.table('preferences').put({ ...DEFAULT_WORKSPACE_PREFERENCES });
   }
-  const existingMeta = await fresh.table('workspaceMeta').get('library-state');
+  if (portable) {
+    const existingMeta = await fresh.table('workspaceMeta').get('library-state');
   if (!existingMeta) {
     await fresh.table('workspaceMeta').put({ id: 'library-state', verified: true, createdAt: now, desktopId: id, desktopName: name });
   }
   const existingActivation = await fresh.table('workspaceMeta').get('activation');
   if (!existingActivation) {
     await fresh.table('workspaceMeta').put({ id: 'activation', status: 'verified', createdAt: Date.now(), desktopId: id, desktopName: name });
+  }
   }
   fresh.close();
 }
@@ -283,7 +286,6 @@ export async function createDesktop(name: string, ownerId: string): Promise<Desk
 }
 
 export async function activateDesktopBeforeBoot(desktop: DesktopRecord): Promise<void> {
-  if (desktop.dbName !== DEFAULT_LIBRARY) {
     let needsInit = !(await Dexie.exists(desktop.dbName));
     if (!needsInit) {
       try {
@@ -295,14 +297,12 @@ export async function activateDesktopBeforeBoot(desktop: DesktopRecord): Promise
     if (needsInit) {
       await initEmptyPortableDb(desktop.dbName, desktop.id, desktop.name, desktop.createdAt);
     }
-  }
   if (activeDbName() === desktop.dbName) return;
   const ref = await inspectExistingLibrary(desktop.dbName);
   switchSelection(selectionRaw(), ref);
 }
 
 export async function switchDesktop(desktop: DesktopRecord): Promise<void> {
-  if (desktop.dbName !== DEFAULT_LIBRARY) {
     let needsInit = !(await Dexie.exists(desktop.dbName));
     if (!needsInit) {
       try {
@@ -314,7 +314,6 @@ export async function switchDesktop(desktop: DesktopRecord): Promise<void> {
     if (needsInit) {
       await initEmptyPortableDb(desktop.dbName, desktop.id, desktop.name, desktop.createdAt);
     }
-  }
   await flushAll();
   await openRetainedLibrary(desktop.dbName);
   location.reload();
