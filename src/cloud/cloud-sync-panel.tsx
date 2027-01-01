@@ -14,7 +14,6 @@ import {
   listCloudDesktops,
   listDesktops,
   pullDesktopFromCloud,
-  saveClientId,
   saveDesktopToCloud,
   signInWithGoogle,
   signOutGoogle,
@@ -22,8 +21,7 @@ import {
 } from './google-drive-sync';
 
 export function CloudSyncPanel({ defaultClientId = '' }: { defaultClientId?: string }) {
-  const [clientId, setClientId] = useState(() => getSavedClientId(defaultClientId));
-  const [editingId, setEditingId] = useState(() => !getSavedClientId(defaultClientId));
+  const clientId = getSavedClientId(defaultClientId);
   const [user, setUser] = useState<GoogleUser | null>(() => getCachedGoogleUser());
   const ownerId = user?.sub ?? 'local';
 
@@ -59,8 +57,6 @@ export function CloudSyncPanel({ defaultClientId = '' }: { defaultClientId?: str
     setError(null);
     setBusy(true);
     try {
-      saveClientId(clientId);
-      setEditingId(false);
       const s = await signInWithGoogle(clientId);
       setUser(s.user);
       reloadLocal(s.user.sub);
@@ -161,39 +157,15 @@ export function CloudSyncPanel({ defaultClientId = '' }: { defaultClientId?: str
         Sign in with Google to save each desktop into your <strong>Study Desktop Backups</strong> Drive folder and open it on laptop or mobile.
       </p>
 
-      {editingId && (
-        <div className="backup-list-row" style={{ gap: '8px', flexWrap: 'wrap' }}>
-          <input
-            type="text"
-            value={clientId}
-            onChange={(e) => setClientId(e.target.value)}
-            placeholder="Google OAuth Client ID (xxxx.apps.googleusercontent.com)"
-            style={{ flex: 1, minWidth: '220px' }}
-          />
-          <button
-            type="button"
-            onClick={() => {
-              saveClientId(clientId);
-              setEditingId(false);
-            }}
-            disabled={!clientId.trim()}
-          >
-            Save ID
-          </button>
-        </div>
-      )}
-
       <div className="backup-list-row">
+        <span aria-hidden="true" className="backup-setting-icon backup-icon-download">
+          {user ? <Cloud /> : <LogIn />}
+        </span>
         <div className="backup-row-copy">
           <strong>{user ? user.name : 'Local Mode (Signed Out)'}</strong>
           <small>{user ? user.email : 'Sign in to sync backups across laptop and mobile.'}</small>
         </div>
         <div className="backup-row-actions">
-          {!editingId && (
-            <button type="button" onClick={() => setEditingId(true)} disabled={busy}>
-              Client ID
-            </button>
-          )}
           {user ? (
             <button type="button" onClick={handleSignOut} disabled={busy}>
               <LogOut size={14} /> Sign out
@@ -207,6 +179,9 @@ export function CloudSyncPanel({ defaultClientId = '' }: { defaultClientId?: str
       </div>
 
       <div className="backup-list-row">
+        <span aria-hidden="true" className="backup-setting-icon backup-icon-library">
+          <Laptop />
+        </span>
         <div className="backup-row-copy">
           <strong>Active Desktop: {active.name}</strong>
           <small>
@@ -302,6 +277,9 @@ export function CloudSyncPanel({ defaultClientId = '' }: { defaultClientId?: str
       </div>
 
       <form onSubmit={(e) => void handleCreate(e)} className="backup-list-row" style={{ gap: '8px', marginTop: '8px' }}>
+        <span aria-hidden="true" className="backup-setting-icon backup-icon-library">
+          <Plus />
+        </span>
         <input
           type="text"
           value={newName}
