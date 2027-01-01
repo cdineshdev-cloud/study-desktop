@@ -4578,7 +4578,7 @@ body{background-size:cover;background-repeat:no-repeat;background-position:cente
 
 /* Desktop & Mobile macOS Floating Window Chrome (Liquid Glass) */
 @media(min-width:651px){
- .window:not(.maximized){
+ .window:not(.maximized):not([data-system-window="Pod"]):not([data-system-window="Browser"]){
   border-radius:18px;
   border:1px solid color-mix(in srgb,#ffffff 34%,var(--line));
   background:color-mix(in srgb,var(--glass) 52%,transparent);
@@ -4586,14 +4586,14 @@ body{background-size:cover;background-repeat:no-repeat;background-position:cente
   -webkit-backdrop-filter:blur(32px) saturate(185%);
   box-shadow:0 24px 60px rgba(4,10,28,.40),0 2px 10px rgba(4,10,28,.18),inset 0 1px 0 rgba(255,255,255,.36),inset 0 -1px 0 rgba(255,255,255,.10);
  }
- .window:not(.maximized)>.panel{
+ .window:not(.maximized):not([data-system-window="Pod"]):not([data-system-window="Browser"])>.panel{
   background:color-mix(in srgb,var(--sheet) 18%,transparent);
  }
- .window:not(.maximized)>.panel>.system-settings,
- .window:not(.maximized)>.panel>.finder-window{
+ .window:not(.maximized):not([data-system-window="Pod"]):not([data-system-window="Browser"])>.panel>.system-settings,
+ .window:not(.maximized):not([data-system-window="Pod"]):not([data-system-window="Browser"])>.panel>.finder-window{
   background:transparent;
  }
- .window:not(.maximized)>header{
+ .window:not(.maximized):not([data-system-window="Pod"]):not([data-system-window="Browser"])>header{
   background:linear-gradient(180deg,rgba(255,255,255,.08),rgba(255,255,255,.01));
   border-bottom:1px solid color-mix(in srgb,var(--line) 72%,transparent);
   min-height:42px;
