@@ -88,7 +88,7 @@ async function importUI(file){
  await selectFile(file)
 }
 async function portableReady(){await until(()=>button('Export Study Desktop backup',panel()),'portable backup panel loaded')}
-async function staged(){return until(()=>panel()?.textContent.includes('Backup verified.')&&panel(),'verified staging',120000)}
+async function staged(){return until(()=>panel()?.textContent.includes('Backup file verified.')&&panel(),'verified staging',120000)}
 async function typeReplace(value){
  const input=await until(()=>panel()?.querySelector('[aria-label="Confirm verified backup replacement"]'),'replace confirmation')
  setValue(input,value);await sleep(50)
@@ -128,7 +128,7 @@ try{
   const confirm=await until(()=>panel()?.querySelector('[aria-label="Confirm backup clearing"]'),'portable confirmation')
   setValue(confirm,'clear');assert.equal(button('Clear verified active workspace',panel()).disabled,true)
   assert.deepEqual(await module.db.entries.toArray(),initial)
-  await click('Cancel optional portable clearing',panel())
+  await click('Cancel optional clearing',panel())
   assert.deepEqual(await module.db.entries.toArray(),initial)
  })
  await test('Invalid .dc and cancelled verified staging preserve actual existing data',async()=>{
@@ -139,7 +139,7 @@ try{
   await staged()
   assert.deepEqual(await module.db.entries.toArray(),initial);assert.equal(await module.db.assets.count(),1)
   assert.equal(button('Replace with verified backup',panel()).disabled,true)
-  await click('Discard verified backup',panel());await until(()=>!panel()?.textContent.includes('Backup verified.'),'cancelled staging')
+  await click('Discard verified backup',panel());await until(()=>!panel()?.textContent.includes('Backup file verified.'),'cancelled staging')
   assert.deepEqual(await module.db.entries.toArray(),initial)
   await click('Close dialog',panel());await until(()=>!panel(),'backup closed')
  })
