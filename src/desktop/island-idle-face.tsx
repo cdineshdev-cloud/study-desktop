@@ -38,14 +38,14 @@ const r=(
 // mini-arcs so every reaction transitions naturally into the next.
 const BASE_ROBOT_REACTIONS:readonly RobotFaceSpec[]=[
  // Arc 1 (1-12): Waking Up & Friendly Hello
- r('calm',1500,pair('normal',0,0),'none','none'),
- r('blink',210,pair('closed',0,0),'none','none'),
- r('look-left',1500,pair('normal',-3.4,0),'none','none'),
- r('look-right',1500,pair('normal',3.4,0),'none','none'),
- r('curious-left',1700,[e('wide',-1.4,0),e('normal',-1.4,0.4)],'none','question'),
- r('curious-right',1700,[e('normal',1.4,0.4),e('wide',1.4,0)],'none','question'),
- r('perk-up',1600,pair('tall',0,-0.8),'smile','none'),
- r('happy',1900,pair('happy',0,0),'smile','none'),
+ r('calm',1050,pair('normal',0,0),'smile','none'),
+ r('blink',200,pair('closed',0,0),'smile','none'),
+ r('look-left',950,pair('normal',-3.6,0),'none','none'),
+ r('look-right',950,pair('normal',3.6,0),'cute','none'),
+ r('curious-left',1150,[e('wide',-1.6,0),e('normal',-1.6,0.4)],'o','question'),
+ r('curious-right',1150,[e('normal',1.6,0.4),e('wide',1.6,0)],'smile','question'),
+ r('perk-up',1150,pair('tall',0,-0.8),'grin','sparkles'),
+ r('happy',1450,pair('happy',0,0),'smile','blush'),
  r('wink-left',1600,[e('wink',0,0),e('normal',-0.6,0)],'smile','none'),
  r('wink-right',1600,[e('normal',0.6,0),e('wink',0,0)],'smile','none'),
  r('warm-smile',2000,pair('upArc',0,0),'smile','blush'),
@@ -346,7 +346,7 @@ export const IslandIdleFace=memo(function IslandIdleFace({explicitMotion=false}:
    timeout=window.setTimeout(()=>{
     timeout=undefined
     if(!allowed())return
-    index=(index+1)%ROBOT_REACTIONS.length
+    index=index<7?index+1:((index-7+17)%(ROBOT_REACTIONS.length-8))+8
     setExpression(ROBOT_REACTIONS[index].expression)
     schedule(ROBOT_REACTIONS[index].duration)
    },duration)
@@ -389,8 +389,8 @@ export const IslandIdleFace=memo(function IslandIdleFace({explicitMotion=false}:
   data-reaction-count={ROBOT_REACTIONS.length}
  >
   {face.visor&&<rect data-robot-visor="true" x="7" y="1.6" width="54" height="20.8" rx="7.5" fill="none" stroke="currentColor" strokeWidth="1.2" opacity=".45"/>}
-  <path data-robot-frame="left" d="M8 9.8 Q4.6 9 2.2 6.9 M7.5 12.7 Q3.8 12.4 1.8 11.8 M8.1 15.4 Q4.7 16.2 2.7 18.1" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" opacity=".85"/>
-  <path data-robot-frame="right" d="M60 9.8 Q63.4 9 65.8 6.9 M60.5 12.7 Q64.2 12.4 66.2 11.8 M59.9 15.4 Q63.3 16.2 65.3 18.1" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" opacity=".85"/>
+  <path data-robot-frame="left" d="M4.8 9.2 V14.8" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" opacity=".32"/>
+  <path data-robot-frame="right" d="M63.2 9.2 V14.8" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" opacity=".32"/>
   {renderEye('left',21.5,face.eyes[0])}
   {renderEye('right',46.5,face.eyes[1])}
   {renderMouth(face.mouth)}
