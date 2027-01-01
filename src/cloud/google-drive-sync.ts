@@ -20,6 +20,12 @@ import { confirmPortableReplace, preparePortableImport } from '../backup/portabl
 import { exportSdesk } from '../backup/sdesk';
 import { sourceFromFrozenIdb } from '../backup/idb-source';
 import { createBackupCodec } from '../backup/backup-codec';
+import {
+  sha256Hex as sha256BytesHex,
+  updateWorkspaceSyncMeta,
+  getWorkspaceSyncMeta,
+  saveRememberedProfile,
+} from '../storage/version-history';
 
 export interface GoogleUser {
   sub: string;
@@ -49,6 +55,7 @@ export interface CloudDesktopManifest {
   byteSize: number;
   backupFileId?: string;
   htmlSnapshotFile?: string;
+  backupSha256?: string;
 }
 
 export interface CloudDesktopEntry {
@@ -247,6 +254,7 @@ export async function signInWithGoogle(clientId: string): Promise<TokenState> {
   session = { ...tok, user };
   try { if (typeof localStorage !== 'undefined') localStorage.setItem(PROFILE_KEY, JSON.stringify(user)); } catch {}
   setAuthMode('google');
+  void saveRememberedProfile({ lastLoginMethod: 'google', googleProfile: session.user }).catch(() => {});
   return session;
 }
 
@@ -490,8 +498,33 @@ async function fetchWithRetry(
   throw lastErr instanceof Error ? lastErr : new Error('Network request failed.');
 }
 
+async function tryRefreshGoogleToken(): Promise<string | null> {
+  const cid = getSavedClientId();
+  if (!cid || getAuthMode() !== 'google') return null;
+  try {
+    const refreshed = await ensureAccessToken(cid);
+    return refreshed.accessToken;
+  } catch {
+    void updateWorkspaceSyncMeta(activeDbName(), {
+      syncStatus: 'reauth-required',
+      lastSyncError: 'Google session expired. Sign in again to resume cloud sync (local changes are preserved).',
+    }).catch(() => {});
+    return null;
+  }
+}
+
 async function driveJson<T>(url: string, token: string, init?: RequestInit): Promise<T> {
-  const res = await fetchWithRetry(url, { ...init, headers: { Authorization: `Bearer ${token}`, ...(init?.headers ?? {}) } });
+  const res = await fetchWithRetry(
+    url,
+    { ...init, headers: { Authorization: `Bearer ${token}`, ...(init?.headers ?? {}) } },
+    tryRefreshGoogleToken,
+  );
+  if (res.status === 401) {
+    void updateWorkspaceSyncMeta(activeDbName(), {
+      syncStatus: 'reauth-required',
+      lastSyncError: 'Google authentication expired (401). Re-authenticate to sync.',
+    }).catch(() => {});
+  }
   if (!res.ok) throw new Error(`Google Drive API error (${res.status}).`);
   return (await res.json()) as T;
 }
@@ -630,7 +663,9 @@ async function saveDesktopToCloudInternal(
     }
 
     onProgress?.({ stage: 'exporting', percent: 25, message: 'Exporting desktop backup (.dc)...' });
+    void updateWorkspaceSyncMeta(activeDbName(), { syncStatus: 'syncing', lastSyncError: null }).catch(() => {});
     const blob = await exportActiveDcBlob(ac.signal);
+    const backupSha256 = await sha256BytesHex(await blob.arrayBuffer());
     let htmlBlob: Blob | null = null;
     try {
       const { buildWorkspaceHtmlBlob } = await import('../shared/workspace-html-export');
@@ -666,6 +701,7 @@ async function saveDesktopToCloudInternal(
       byteSize: blob.size,
       backupFileId: uploadedBackupId,
       htmlSnapshotFile: htmlUploaded ? HTML_SNAPSHOT_FILE : undefined,
+      backupSha256,
     };
     const existingManifest = await findInFolder(token, folderId, MANIFEST_FILE);
     await uploadBlob(token, folderId, MANIFEST_FILE, 'application/json', new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' }), existingManifest?.id ?? null);
@@ -690,6 +726,18 @@ async function saveDesktopToCloudInternal(
 
     writeRegistry(readRegistry().map((d) => (d.id === desktop.id && d.ownerId === desktop.ownerId ? { ...d, lastCloudSyncAt: manifest.updatedAt, driveFolderId: folderId, updatedAt: manifest.updatedAt } : d)));
     await cleanupSupersededRetainedAfterCloudSave(desktop.ownerId, activeDbName(), desktop.id);
+    const nowMs = Date.now();
+    await updateWorkspaceSyncMeta(activeDbName(), {
+      lastSuccessfulSyncAt: nowMs,
+      lastKnownDriveRevision: uploadedBackupId,
+      lastKnownLocalRevision: nowMs,
+      pendingChanges: 0,
+      pendingQueue: [],
+      syncStatus: 'synced',
+      retryCount: 0,
+      lastSyncError: null,
+      lastBackupSha256: backupSha256,
+    }).catch(() => {});
     onProgress?.({
       stage: 'done',
       percent: 100,
@@ -1159,6 +1207,40 @@ export async function restoreFromLocalDcFile(file: File, onProgress?: (p: SyncPr
     await cleanupSupersededSourceDb(prevDbName, newDb);
   }
   await cleanupEmptyRetainedWorkspaces(newDb);
+
+  // Scenario D: When Google is authenticated, reconcile merged local workspace with Google Drive
+  // and upload the verified merged backup (or queue cleanly if offline / re-auth needed).
+  if (getAuthMode() === 'google') {
+    const cid = getSavedClientId();
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (isOffline) {
+      await updateWorkspaceSyncMeta(newDb, {
+        syncStatus: 'offline',
+        pendingChanges: 1,
+        lastSyncError: 'Offline after .dc restore. Merged backup queued for automatic Google Drive sync.',
+      }).catch(() => {});
+      notifySavedSuccess('Saved Locally (Offline)', 'Merged .dc backup locally; will sync to Google Drive when online.');
+      onProgress?.({ stage: 'done', percent: 100, message: 'Merged .dc locally; queued for Drive sync.' });
+      return;
+    }
+    if (cid) {
+      try {
+        onProgress?.({ stage: 'uploading', percent: 90, message: 'Reconciling merged .dc workspace with Google Drive...' });
+        await checkAndSyncWithDrive(cid, onProgress, true);
+        notifySavedSuccess('Saved & Synced', 'Merged .dc backup and synced verified workspace to Google Drive.');
+        onProgress?.({ stage: 'done', percent: 100, message: 'Merged .dc backup and synced to Google Drive.' });
+        return;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Drive sync deferred after .dc restore.';
+        await updateWorkspaceSyncMeta(newDb, {
+          syncStatus: /401|auth|token|sign in/i.test(msg) ? 'reauth-required' : 'pending',
+          pendingChanges: 1,
+          lastSyncError: msg,
+        }).catch(() => {});
+      }
+    }
+  }
+
   notifySavedSuccess('Saved Successfully', 'Merged .dc backup with browser data.');
   onProgress?.({ stage: 'done', percent: 100, message: 'Desktop restored from .dc file.' });
 }
@@ -1405,10 +1487,6 @@ export async function cleanupOrphanedGuestWorkspace(): Promise<boolean> {
   const info = getGuestSessionInfo();
   if (!info) return false;
   try {
-    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(GUEST_SESSION_KEY);
-    if (typeof localStorage !== 'undefined') localStorage.removeItem(GUEST_DB_MARKER_KEY);
-  } catch { /* ignore */ }
-  try {
     if (activeDbName() === info.dbName) {
       const restoreTarget = info.previousDbName && info.previousDbName !== info.dbName ? info.previousDbName : DEFAULT_LIBRARY;
       try {
@@ -1418,13 +1496,25 @@ export async function cleanupOrphanedGuestWorkspace(): Promise<boolean> {
         switchSelection(selectionRaw(), ref);
       }
     }
+    let deletedOrAbsent = false;
     try {
       const guestRef = await inspectExistingLibrary(info.dbName);
       await deleteRetainedLibrary(guestRef, selectionRaw());
-    } catch {
-      // Guest DB already removed or unavailable
+      deletedOrAbsent = true;
+    } catch (err) {
+      // Only treat as absent if DB does not exist; keep markers if deletion was blocked so next boot retries
+      const msg = err instanceof Error ? err.message : '';
+      if (/not found|missing|does not exist|unavailable/i.test(msg)) {
+        deletedOrAbsent = true;
+      }
     }
-    return true;
+    if (deletedOrAbsent) {
+      try {
+        if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(GUEST_SESSION_KEY);
+        if (typeof localStorage !== 'undefined') localStorage.removeItem(GUEST_DB_MARKER_KEY);
+      } catch { /* ignore */ }
+    }
+    return deletedOrAbsent;
   } catch {
     return false;
   }
@@ -1509,12 +1599,14 @@ export async function startGuestWorkspace(): Promise<string> {
  */
 export async function exitGuestWorkspace(): Promise<void> {
   const info = getGuestSessionInfo();
-  try {
-    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(GUEST_SESSION_KEY);
-    if (typeof localStorage !== 'undefined') localStorage.removeItem(GUEST_DB_MARKER_KEY);
-  } catch { /* ignore */ }
   setAuthMode(null);
-  if (!info) return;
+  if (!info) {
+    try {
+      if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(GUEST_SESSION_KEY);
+      if (typeof localStorage !== 'undefined') localStorage.removeItem(GUEST_DB_MARKER_KEY);
+    } catch { /* ignore */ }
+    return;
+  }
   try {
     await flushAll();
     const restoreTarget = info.previousDbName && info.previousDbName !== info.dbName ? info.previousDbName : DEFAULT_LIBRARY;
@@ -1524,13 +1616,68 @@ export async function exitGuestWorkspace(): Promise<void> {
       const ref = await inspectExistingLibrary(restoreTarget).catch(() => ({ name: DEFAULT_LIBRARY, transcript: null }));
       switchSelection(selectionRaw(), ref);
     }
+    let deletedOrAbsent = false;
     try {
       const guestRef = await inspectExistingLibrary(info.dbName);
       await deleteRetainedLibrary(guestRef, selectionRaw());
-    } catch {
-      // Guest DB already removed or unavailable
+      deletedOrAbsent = true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (/not found|missing|does not exist|unavailable/i.test(msg)) {
+        deletedOrAbsent = true;
+      }
+    }
+    if (deletedOrAbsent) {
+      try {
+        if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(GUEST_SESSION_KEY);
+        if (typeof localStorage !== 'undefined') localStorage.removeItem(GUEST_DB_MARKER_KEY);
+      } catch { /* ignore */ }
     }
   } catch {
-    // Best-effort cleanup; user's real workspace is untouched
+    // Best-effort cleanup; markers remain so next boot retries guest DB deletion
   }
+}
+
+let offlineListenerInstalled = false;
+
+/**
+ * Installs browser `online`/`offline` listeners so queued local changes
+ * automatically sync to Google Drive as soon as connectivity returns.
+ */
+export function registerOfflineSyncAutoRetry(clientId: string): () => void {
+  if (typeof window === 'undefined' || offlineListenerInstalled) return () => {};
+  offlineListenerInstalled = true;
+
+  const onOffline = () => {
+    if (getAuthMode() === 'guest') return;
+    void updateWorkspaceSyncMeta(activeDbName(), { syncStatus: 'offline' }).catch(() => {});
+  };
+
+  const onOnline = () => {
+    if (getAuthMode() !== 'google' || !clientId.trim()) return;
+    void (async () => {
+      const meta = await getWorkspaceSyncMeta(activeDbName()).catch(() => null);
+      if (!meta) return;
+      if (meta.syncStatus === 'offline' || meta.syncStatus === 'pending' || meta.syncStatus === 'failed' || meta.pendingChanges > 0) {
+        try {
+          await checkAndSyncWithDrive(clientId, undefined, true);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Auto-retry sync failed.';
+          await updateWorkspaceSyncMeta(activeDbName(), {
+            syncStatus: /401|auth|token/i.test(msg) ? 'reauth-required' : 'failed',
+            retryCount: (meta.retryCount ?? 0) + 1,
+            lastSyncError: msg,
+          }).catch(() => {});
+        }
+      }
+    })();
+  };
+
+  window.addEventListener('offline', onOffline);
+  window.addEventListener('online', onOnline);
+  return () => {
+    window.removeEventListener('offline', onOffline);
+    window.removeEventListener('online', onOnline);
+    offlineListenerInstalled = false;
+  };
 }
