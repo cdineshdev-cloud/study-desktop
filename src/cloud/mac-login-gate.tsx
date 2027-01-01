@@ -7,6 +7,7 @@ import {
   type SyncProgress,
   activateDesktopBeforeBoot,
   activeDbName,
+  cleanupOrphanedGuestWorkspace,
   exitGuestWorkspace,
   resolveBestBrowserWorkspaceDb,
   startGuestWorkspace,
@@ -158,8 +159,14 @@ function MacLoginGateInner({
 
   const hasUnsavedRef = useRef(hasUnsavedChanges);
   hasUnsavedRef.current = hasUnsavedChanges;
+  const busyRef = useRef(false);
   const lastAutoRef = useRef<number>(0);
   const timersRef = useRef<number[]>([]);
+
+  const setBusySync = useCallback((v: boolean) => {
+    busyRef.current = v;
+    setBusy(v);
+  }, []);
 
   const scheduleTimer = useCallback((fn: () => void, ms: number) => {
     const id = window.setTimeout(() => {
@@ -176,6 +183,12 @@ function MacLoginGateInner({
       timersRef.current = [];
     };
   }, []);
+
+  // Clean up any orphaned Guest Mode DB on lock screen (e.g. after closing a Guest tab)
+  useEffect(() => {
+    if (bootReady || mode === 'guest') return;
+    void cleanupOrphanedGuestWorkspace();
+  }, [bootReady, mode]);
 
   // Live macOS clock on lock screen (minute-aligned tick reduces unnecessary redraws)
   useEffect(() => {
@@ -237,8 +250,9 @@ function MacLoginGateInner({
   }, [bootReady, mode, clientId]);
 
   const unlockWithLocal = async () => {
+    if (busyRef.current) return;
     setError(null);
-    setBusy(true);
+    setBusySync(true);
     try {
       const prevDb = activeDbName();
       const targetDb = await resolveBestBrowserWorkspaceDb();
@@ -259,13 +273,14 @@ function MacLoginGateInner({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not open browser desktop.');
     } finally {
-      setBusy(false);
+      setBusySync(false);
     }
   };
 
   const handleStartGuest = async () => {
+    if (busyRef.current) return;
     setError(null);
-    setBusy(true);
+    setBusySync(true);
     try {
       await startGuestWorkspace();
       try { sessionStorage.setItem(AUTO_UNLOCK_KEY, '1'); } catch { /* ignore */ }
@@ -273,19 +288,20 @@ function MacLoginGateInner({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not open Guest Mode.');
     } finally {
-      setBusy(false);
+      setBusySync(false);
     }
   };
 
   const handleExitGuest = async () => {
+    if (busyRef.current) return;
     setMenuOpen(false);
-    setBusy(true);
+    setBusySync(true);
     try {
       await exitGuestWorkspace();
       window.location.reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not exit Guest Mode.');
-      setBusy(false);
+      setBusySync(false);
     }
   };
 
@@ -302,12 +318,13 @@ function MacLoginGateInner({
   };
 
   const handleContinueWithGoogle = async () => {
+    if (busyRef.current) return;
     setError(null);
     if (!clientId.trim()) {
       setError('Google Sign-In is not configured (missing GOOGLE_CLIENT_ID).');
       return;
     }
-    setBusy(true);
+    setBusySync(true);
     try {
       const tok = await signInWithGoogle(clientId);
       setUser(tok.user);
@@ -339,15 +356,15 @@ function MacLoginGateInner({
           : 'Google Sign-In failed. You can still use your browser desktop.'
       );
     } finally {
-      setBusy(false);
+      setBusySync(false);
       setProgress(null);
     }
   };
 
   const handlePullAndEnter = async (entry: CloudDesktopEntry) => {
-    if (!pendingCloudChoices) return;
+    if (!pendingCloudChoices || busyRef.current) return;
     setError(null);
-    setBusy(true);
+    setBusySync(true);
     try {
       await pullDesktopFromCloud(entry, pendingCloudChoices.user.sub, pendingCloudChoices.token, setProgress);
       setUser(pendingCloudChoices.user);
@@ -362,12 +379,13 @@ function MacLoginGateInner({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load desktop from Drive.');
     } finally {
-      setBusy(false);
+      setBusySync(false);
       setProgress(null);
     }
   };
 
   const handleSaveToDrive = useCallback(async () => {
+    if (busyRef.current || mode === 'guest') return;
     setMenuOpen(false);
     setError(null);
     setStatusNote(null);
@@ -375,7 +393,7 @@ function MacLoginGateInner({
       setError('Google Sign-In is not configured (missing GOOGLE_CLIENT_ID).');
       return;
     }
-    setBusy(true);
+    setBusySync(true);
     try {
       const res = await saveCurrentDesktopToDrive(clientId, setProgress);
       setUser(res.user);
@@ -387,17 +405,18 @@ function MacLoginGateInner({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Save to Drive failed.');
     } finally {
-      setBusy(false);
+      setBusySync(false);
       setProgress(null);
     }
-  }, [clientId, scheduleTimer]);
+  }, [clientId, mode, scheduleTimer, setBusySync]);
 
   const handleCheckSync = useCallback(async () => {
+    if (busyRef.current || mode === 'guest') return;
     setMenuOpen(false);
     setError(null);
     setStatusNote(null);
     if (!clientId.trim()) return;
-    setBusy(true);
+    setBusySync(true);
     try {
       const res = await checkAndSyncWithDrive(clientId, setProgress, hasUnsavedRef.current);
       if (res.status === 'up-to-date') {
@@ -420,13 +439,14 @@ function MacLoginGateInner({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Check Sync failed.');
     } finally {
-      setBusy(false);
+      setBusySync(false);
       setProgress(null);
     }
-  }, [clientId, scheduleTimer]);
+  }, [clientId, mode, scheduleTimer, setBusySync]);
 
   const saveBeforeLeave = async (): Promise<boolean> => {
     if (mode !== 'google' || !hasUnsavedRef.current || !clientId.trim()) return true;
+    setBusySync(true);
     try {
       const res = await saveCurrentDesktopToDrive(clientId, setProgress);
       setLastSavedAt(res.manifest.updatedAt);
@@ -440,6 +460,7 @@ function MacLoginGateInner({
       );
       return false;
     } finally {
+      setBusySync(false);
       setProgress(null);
     }
   };
@@ -452,6 +473,7 @@ function MacLoginGateInner({
   };
 
   const handleLockScreen = async () => {
+    if (busyRef.current) return;
     setMenuOpen(false);
     const saved = await saveBeforeLeave();
     if (!saved) return;
@@ -459,6 +481,7 @@ function MacLoginGateInner({
   };
 
   const handleSignOut = async () => {
+    if (busyRef.current) return;
     setMenuOpen(false);
     const saved = await saveBeforeLeave();
     if (!saved) return;
@@ -467,6 +490,7 @@ function MacLoginGateInner({
   };
 
   const handleRestart = async () => {
+    if (busyRef.current) return;
     setMenuOpen(false);
     const saved = await saveBeforeLeave();
     if (!saved) return;
@@ -476,6 +500,7 @@ function MacLoginGateInner({
   };
 
   const handleShutdown = async () => {
+    if (busyRef.current) return;
     setMenuOpen(false);
     const saved = await saveBeforeLeave();
     if (!saved) return;
@@ -663,7 +688,7 @@ function MacLoginGateInner({
                 }}
               >
                 <LogIn size={14} />
-                Continue with Google <InfoTip text="Unga Google account-la login panni unga Google Drive-la data sync pannalam. Laptop & mobile rendu-layum same data varum." />
+                Continue with Google <InfoTip text="Sign in with your Google account to sync your workspace to Google Drive across laptop and mobile." />
               </button>
 
               <button
@@ -689,7 +714,7 @@ function MacLoginGateInner({
                 }}
               >
                 <HardDrive size={13} />
-                Use in Browser <InfoTip text="Google login illama indha browser-la mattum offline-aa use pannalam. Unga browser-la irukura old data safe-aa open aagum." />
+                Use in Browser <InfoTip text="Use Study Desktop offline in this browser without signing in. Your existing browser data opens safely." />
               </button>
             </div>
           )}
@@ -719,7 +744,7 @@ function MacLoginGateInner({
                 }}
               >
                 <User size={13} />
-                Guest Mode (Temporary) <InfoTip text="Incognito / Guest mode maari fresh temporary workspace open aagum. Exit panna udane temporary data clear aagidum — unga real browser/Drive data touch aagadhu." />
+                Guest Mode (Temporary) <InfoTip text="Opens a fresh temporary workspace like Guest mode. Temporary data is deleted when you exit without touching your saved browser or Drive data." />
               </button>
 
               <input
@@ -768,7 +793,7 @@ function MacLoginGateInner({
                 }}
               >
                 <CloudDownload size={13} />
-                Restore from .dc File <InfoTip text="Unga computer-la save panni vachirukura .dc backup file-a select panni direct-aa restore pannalam." />
+                Restore from .dc File <InfoTip text="Select a saved .dc backup file from your device to restore your workspace directly." />
               </button>
             </div>
           )}
@@ -777,11 +802,11 @@ function MacLoginGateInner({
           {error && <p style={{ marginTop: '10px', fontSize: '12px', color: '#fecaca', textAlign: 'center', textShadow: '0 1px 6px rgba(0,0,0,0.6)' }}>{error}</p>}
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '20px', marginTop: '22px', opacity: 0.85 }}>
-            <button type="button" onClick={handleRestart} style={{ background: 'none', border: 'none', color: '#fff', display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer', fontSize: '11.5px', textShadow: '0 1px 4px rgba(0,0,0,0.4)' }}>
-              <RotateCcw size={13} /> Restart <InfoTip text="Study Desktop-a fresh-aa restart pannum. Unga data edhuvum delete aagadhu." />
+            <button type="button" disabled={busy} onClick={handleRestart} style={{ background: 'none', border: 'none', color: '#fff', display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer', fontSize: '11.5px', textShadow: '0 1px 4px rgba(0,0,0,0.4)' }}>
+              <RotateCcw size={13} /> Restart <InfoTip text="Restarts Study Desktop cleanly without deleting any of your saved data." />
             </button>
-            <button type="button" onClick={handleShutdown} style={{ background: 'none', border: 'none', color: '#fff', display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer', fontSize: '11.5px', textShadow: '0 1px 4px rgba(0,0,0,0.4)' }}>
-              <Power size={13} /> Shut Down <InfoTip text="Desktop-a close panni standby screen-ku pogum. Click panna thirumba on aagum." />
+            <button type="button" disabled={busy} onClick={handleShutdown} style={{ background: 'none', border: 'none', color: '#fff', display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer', fontSize: '11.5px', textShadow: '0 1px 4px rgba(0,0,0,0.4)' }}>
+              <Power size={13} /> Shut Down <InfoTip text="Closes the desktop to a standby screen. Click the Power button to turn it back on." />
             </button>
           </div>
         </div>
@@ -854,7 +879,7 @@ function MacLoginGateInner({
             }}
           >
             <CloudUpload size={13} color="#34d399" />
-            Save to Drive <InfoTip place="bottom" text="Unga data-a Google Drive-la save pannalam. Laptop & mobile-la sync aagum." />
+            Save to Drive <InfoTip place="bottom" text="Save your study data to Google Drive to sync across laptop and mobile." />
           </button>
         )}
 
@@ -907,20 +932,32 @@ function MacLoginGateInner({
             >
               <div style={{ padding: '6px 10px 8px', borderBottom: '1px solid rgba(255,255,255,0.1)', marginBottom: '4px' }}>
                 <div style={{ fontSize: '12.5px', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {mode === 'google' && user ? user.name : 'Browser Offline'}
+                  {mode === 'guest' ? 'Guest Mode (Temporary)' : mode === 'google' && user ? user.name : 'Browser Offline'}
                 </div>
                 <div style={{ fontSize: '11px', opacity: 0.72, marginTop: '2px' }}>
-                  {isUpToDate ? `Up to date · ${formatShortTime(lastSavedAt)}` : `Last saved: ${formatShortTime(lastSavedAt)}`}
+                  {mode === 'guest'
+                    ? 'Temporary session · Not synced'
+                    : isUpToDate
+                      ? `Up to date · ${formatShortTime(lastSavedAt)}`
+                      : `Last saved: ${formatShortTime(lastSavedAt)}`}
                 </div>
               </div>
 
-              {isUpToDate ? (
+              {mode === 'guest' ? (
+                <button type="button" disabled={busy} onClick={handleExitGuest} style={{ ...menuItemStyle, color: '#fde68a' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
+                    <LogOut size={14} />
+                    <span>Exit Guest Mode</span>
+                  </span>
+                  <InfoTip place="bottom" text="Closes Guest Mode, deletes temporary guest data, and returns to your saved workspace." />
+                </button>
+              ) : isUpToDate ? (
                 <div style={{ ...menuItemStyle, color: '#6ee7b7', cursor: 'default' }}>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
                     <Check size={14} />
                     <span>Already up to date</span>
                   </span>
-                  <InfoTip place="bottom" text="Unga data ellam already Google Drive-la latest-aa save aagirukku." />
+                  <InfoTip place="bottom" text="Your latest workspace data is already saved to Google Drive." />
                 </div>
               ) : (
                 <button type="button" disabled={busy} onClick={() => void handleSaveToDrive()} style={menuItemStyle}>
@@ -928,7 +965,7 @@ function MacLoginGateInner({
                     <CloudUpload size={14} color="#34d399" />
                     <span>{mode === 'google' ? 'Save to Drive' : 'Sign in & Save to Drive'}</span>
                   </span>
-                  <InfoTip place="bottom" text="Ippo irukura unga desktop data-a Google Drive-la backup panni save pannum." />
+                  <InfoTip place="bottom" text="Backs up and saves your current desktop data to Google Drive." />
                 </button>
               )}
 
@@ -938,18 +975,18 @@ function MacLoginGateInner({
                     <RefreshCw size={13} />
                     <span>OS Update</span>
                   </span>
-                  <InfoTip place="bottom" text="Pudhu OS update & vera device-la save panna Drive update irukka-nu check pannum." />
+                  <InfoTip place="bottom" text="Checks Google Drive for newer backups saved from another device." />
                 </button>
               )}
 
               <div style={{ height: '1px', background: 'rgba(255,255,255,0.1)', margin: '4px 0' }} />
 
-              <button type="button" onClick={handleLockScreen} style={menuItemStyle}>
+              <button type="button" disabled={busy} onClick={handleLockScreen} style={menuItemStyle}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
                   <Lock size={13} />
                   <span>Lock Screen</span>
                 </span>
-                <InfoTip place="bottom" text="Desktop-a lock panni login screen-ku pogum. Unga data safe-aa irukkum." />
+                <InfoTip place="bottom" text="Locks the desktop and returns to the login screen. Your data stays safe." />
               </button>
 
               {mode === 'google' && (
@@ -958,24 +995,24 @@ function MacLoginGateInner({
                     <LogOut size={13} />
                     <span>Sign Out</span>
                   </span>
-                  <InfoTip place="bottom" text="Google account-la irundhu sign out panni login screen-ku pogum. Save pannadhu safe-aa irukkum." />
+                  <InfoTip place="bottom" text="Signs out of your Google account and returns to the login screen. Your saved data stays safe." />
                 </button>
               )}
 
-              <button type="button" onClick={handleRestart} style={menuItemStyle}>
+              <button type="button" disabled={busy} onClick={handleRestart} style={menuItemStyle}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
                   <RotateCcw size={13} />
                   <span>Restart</span>
                 </span>
-                <InfoTip text="Study Desktop-a fresh-aa restart pannum. Unga data edhuvum delete aagadhu." />
+                <InfoTip text="Restarts Study Desktop cleanly without deleting any of your saved data." />
               </button>
 
-              <button type="button" onClick={handleShutdown} style={menuItemStyle}>
+              <button type="button" disabled={busy} onClick={handleShutdown} style={menuItemStyle}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
                   <Power size={13} />
                   <span>Shut Down</span>
                 </span>
-                <InfoTip text="Desktop-a close panni standby screen-ku pogum. Click panna thirumba on aagum." />
+                <InfoTip text="Closes the desktop to a standby screen. Click the Power button to turn it back on." />
               </button>
             </div>
           )}
