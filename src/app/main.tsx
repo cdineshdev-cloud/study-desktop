@@ -10,6 +10,7 @@ import SystemSettings from '../desktop/system-settings'
 import {openWorkspaceHtmlExport} from '../shared/html-export-action'
 import DisplayOfflinePanel from '../desktop/display-offline-panel'
 import {setFlashcardMotionOverride,syncFlashcardMotionPreference} from '../shared/flashcard-motion-preference'
+import {applyGlassVariables,saveGlassPreferences} from '../shared/glass-preference'
 import {setPronunciationOnlineAllowed} from '../shared/pronunciation-preference'
 import SystemInfo from '../desktop/system-info'
 import SystemAppIcon from '../desktop/system-app-icon'
@@ -123,7 +124,7 @@ const refreshSystemChrome=()=>applyThemeChrome(committedChromeTheme??readThemePa
 function appearance(){
  const root=document.documentElement
  committedChromeTheme=applyThemeChrome(prefs.theme,true,podChromeActive);root.classList.toggle('reduce-motion',prefs.reduce);syncFlashcardMotionPreference()
- root.style.setProperty('--icon-size',prefs.size+'px');root.style.setProperty('--grid-gap',prefs.gap+'px');root.style.setProperty('--window-opacity',String(prefs.opacity/100))
+ root.style.setProperty('--icon-size',prefs.size+'px');root.style.setProperty('--grid-gap',prefs.gap+'px');root.style.setProperty('--window-opacity',String(prefs.opacity/100));applyGlassVariables()
  const custom=prefs.wall==='Custom'?prefs.custom:'',generation=++wallpaperGeneration
  // Theme/spacing changes and resize do not manufacture another URL for the
  // same rendered asset. Only the latest asynchronous read may set the screen.
@@ -236,7 +237,7 @@ function wallpapers(){
 function softwareUpdate(){modal('Software Update',close=><OfflinePreparationStatus softwareUpdate onRestart={()=>{close();setTimeout(openRestartPrompt,0)}}/>,undefined,undefined,false,'software-update-dialog')}
 function preferences(){
  if(!settingsAvailable())return
- modal('Display & Offline',close=><DisplayOfflinePanel onSoftwareUpdate={()=>{close();setTimeout(softwareUpdate,0)}}/>,'Apply',async f=>{await applySettings({size:Number(f.get('size')),gap:Number(f.get('gap')),opacity:Number(f.get('opacity')),reduce:f.has('reduce')});if(!setFlashcardMotionOverride(f.has('flashcardMotion')))toast('Flashcard rotation applies for this session; your browser blocked saving the setting.');if(!setPronunciationOnlineAllowed(f.has('onlineVoices')))toast('Voice setting applies for this session; your browser blocked saving the setting.')},false,'wallpaper-dialog display-offline-dialog')
+ modal('Display & Offline',close=><DisplayOfflinePanel onSoftwareUpdate={()=>{close();setTimeout(softwareUpdate,0)}}/>,'Apply',async f=>{await applySettings({size:Number(f.get('size')),gap:Number(f.get('gap')),opacity:Number(f.get('opacity')),reduce:f.has('reduce')});saveGlassPreferences(Number(f.get('glassIntensity')),Number(f.get('glassBlur')));if(!setFlashcardMotionOverride(f.has('flashcardMotion')))toast('Flashcard rotation applies for this session; your browser blocked saving the setting.');if(!setPronunciationOnlineAllowed(f.has('onlineVoices')))toast('Voice setting applies for this session; your browser blocked saving the setting.')},false,'wallpaper-dialog display-offline-dialog')
 }
 
 function RecoveryStartup({onOpen}:{onOpen:(id:string)=>void}){
