@@ -273,30 +273,30 @@ export function MacLoginGate({
     }
   }, [clientId]);
 
-  const handleLockScreen = () => {
+  const saveBeforeLeave = async () => { if (mode === 'google' && hasUnsavedChanges && clientId.trim()) { try { await saveCurrentDesktopToDrive(clientId); setHasUnsavedChanges(false); } catch { /* ignore if offline */ } } }; const logoutAndLock = () => { signOutGoogle(); setUser(null); setMode(null); setBootReady(false); }; const handleLockScreen = async () => {
     setMenuOpen(false);
-    setBootReady(false);
+    await saveBeforeLeave(); setBootReady(false);
   };
 
-  const handleSignOut = () => {
+  const handleSignOut = async () => {
     setMenuOpen(false);
-    signOutGoogle();
+    await saveBeforeLeave(); logoutAndLock();
     setUser(null);
     setMode(null);
     setBootReady(false);
     location.reload();
   };
 
-  const handleRestart = () => {
+  const handleRestart = async () => {
     setMenuOpen(false);
-    setPowerState('restarting');
+    await saveBeforeLeave(); logoutAndLock(); setPowerState('restarting');
     setTimeout(() => location.reload(), 1000);
   };
 
-  const handleShutdown = () => {
+  const handleShutdown = async () => {
     setMenuOpen(false);
     setBootReady(false);
-    setPowerState('shutdown');
+    await saveBeforeLeave(); logoutAndLock(); setPowerState('shutdown');
   };
 
   const isUpToDate = mode === 'google' && lastSavedAt !== null && !hasUnsavedChanges;
@@ -304,7 +304,7 @@ export function MacLoginGate({
   const menuItemStyle: React.CSSProperties = {
     display: 'flex',
     alignItems: 'center',
-    gap: '9px',
+    justifyContent: 'space-between',
     width: '100%',
     padding: '7px 10px',
     borderRadius: '8px',
@@ -538,7 +538,7 @@ export function MacLoginGate({
         style={{
           position: 'fixed',
           top: '8px',
-          right: '10px',
+          right: '60px',
           zIndex: 9000,
           display: 'flex',
           alignItems: 'center',
@@ -631,41 +631,41 @@ export function MacLoginGate({
 
               {isUpToDate ? (
                 <div style={{ ...menuItemStyle, color: '#6ee7b7', cursor: 'default' }}>
-                  <Check size={14} />
-                  Already up to date <InfoTip place="bottom" text="Unga data ellam already Google Drive-la latest-aa save aagirukku." />
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}><Check size={14} /><span>
+                  Already up to date</span></span> <InfoTip place="bottom" text="Unga data ellam already Google Drive-la latest-aa save aagirukku." />
                 </div>
               ) : (
                 <button type="button" disabled={busy} onClick={() => void handleSaveToDrive()} style={menuItemStyle}>
-                  <CloudUpload size={14} color="#34d399" />
-                  {mode === 'google' ? 'Save to Drive' : 'Sign in & Save to Drive'} <InfoTip place="bottom" text="Ippo irukura unga desktop data-a Google Drive-la backup panni save pannum." />
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}><CloudUpload size={14} color="#34d399" /><span>
+                  {mode === 'google' ? 'Save to Drive' : 'Sign in & Save to Drive'}</span></span> <InfoTip place="bottom" text="Ippo irukura unga desktop data-a Google Drive-la backup panni save pannum." />
                 </button>
               )}
 
               {mode === 'google' && (
                 <button type="button" disabled={busy} onClick={() => void handleCheckSync()} style={menuItemStyle}>
-                  <RefreshCw size={13} />
-                  Check for Updates <InfoTip place="bottom" text="Vera device-la pudhusa save panna data Google Drive-la irukka nu check panni sync pannum." />
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}><RefreshCw size={13} /><span>
+                  OS Update</span></span> <InfoTip place="bottom" text="Pudhu OS update & vera device-la save panna Drive update irukka-nu check pannum." />
                 </button>
               )}
 
               <div style={{ height: '1px', background: 'rgba(255,255,255,0.1)', margin: '4px 0' }} />
 
               <button type="button" onClick={handleLockScreen} style={menuItemStyle}>
-                <Lock size={13} /> Lock Screen <InfoTip place="bottom" text="Desktop-a lock panni login screen-ku pogum. Unga data safe-aa irukkum." />
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}><Lock size={13} /><span>Lock Screen</span></span> <InfoTip place="bottom" text="Desktop-a lock panni login screen-ku pogum. Unga data safe-aa irukkum." />
               </button>
 
               {mode === 'google' && (
                 <button type="button" disabled={busy} onClick={handleSignOut} style={{ ...menuItemStyle, color: '#fca5a5' }}>
-                  <LogOut size={13} /> Sign Out <InfoTip place="bottom" text="Google account-la irundhu sign out panni login screen-ku pogum. Save pannadhu safe-aa irukkum." />
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}><LogOut size={13} /><span>Sign Out</span></span> <InfoTip place="bottom" text="Google account-la irundhu sign out panni login screen-ku pogum. Save pannadhu safe-aa irukkum." />
                 </button>
               )}
 
               <button type="button" onClick={handleRestart} style={menuItemStyle}>
-                <RotateCcw size={13} /> Restart <InfoTip text="Study Desktop-a fresh-aa restart pannum. Unga data edhuvum delete aagadhu." />
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}><RotateCcw size={13} /><span>Restart</span></span> <InfoTip text="Study Desktop-a fresh-aa restart pannum. Unga data edhuvum delete aagadhu." />
               </button>
 
               <button type="button" onClick={handleShutdown} style={menuItemStyle}>
-                <Power size={13} /> Shut Down <InfoTip text="Desktop-a close panni standby screen-ku pogum. Click panna thirumba on aagum." />
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}><Power size={13} /><span>Shut Down</span></span> <InfoTip text="Desktop-a close panni standby screen-ku pogum. Click panna thirumba on aagum." />
               </button>
             </div>
           )}
