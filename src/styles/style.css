@@ -4788,17 +4788,18 @@ body{background-size:cover;background-repeat:no-repeat;background-position:cente
 
 /* Smooth universal animations across ALL themes (respecting Reduce motion) */
 @keyframes window-pop-in{
- from{opacity:.86;transform:scale(.975) translateY(6px)}
- to{opacity:1;transform:scale(1) translateY(0)}
+ from{opacity:.88}
+ to{opacity:1}
 }
 .window.active:not(.maximized):not(.snapped){
  animation:window-pop-in .22s cubic-bezier(.22,1,.36,1);
 }
 #dock-shell .dock-items>button{
- transition:transform .18s cubic-bezier(.22,1,.36,1),background-color .18s ease;
+ transition:background-color .18s ease,box-shadow .18s ease;
 }
 #dock-shell:not(.mobile-dock) .dock-items>button:hover{
- transform:translateY(-3px) scale(1.06);
+ background:color-mix(in srgb,var(--active) 92%,rgba(255,255,255,.32));
+ box-shadow:0 4px 12px rgba(15,23,42,.14),inset 0 1px 0 rgba(255,255,255,.65);
 }
 .dynamic-island .island-pill{
  transition:background-color .18s ease,box-shadow .2s ease,border-color .2s ease;
