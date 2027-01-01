@@ -14,6 +14,8 @@ import {
   clearPendingDriveUpdatePrompt,
   exitGuestWorkspace,
   resolveBestBrowserWorkspaceDb,
+  registerOfflineSyncAutoRetry,
+  saveDesktopToCloud,
   startGuestWorkspace,
   checkAndSyncWithDrive,
   getActiveDesktop,
@@ -30,6 +32,13 @@ import {
   signOutGoogle,
   silentBackgroundSave,
 } from './google-drive-sync';
+import {
+  readRememberedProfileSync,
+  loadRememberedProfile,
+  saveRememberedProfile,
+  type PersistentAuthProfile,
+} from '../storage/version-history';
+import { ensurePersistentStorage } from '../storage/external-storage';
 
 const AUTO_UNLOCK_KEY = 'study-desktop-auto-unlock-v1';
 
@@ -131,6 +140,9 @@ function MacLoginGateInner({
   const clientId = getSavedClientId(defaultClientId);
   const [mode, setMode] = useState<AuthMode | null>(() => getAuthMode());
   const [user, setUser] = useState<GoogleUser | null>(() => getCachedGoogleUser());
+  const [rememberedProfile, setRememberedProfile] = useState<PersistentAuthProfile>(() => readRememberedProfileSync());
+  const [promptingBrowserName, setPromptingBrowserName] = useState(false);
+  const [browserNameInput, setBrowserNameInput] = useState('');
   const [bootReady, setBootReady] = useState<boolean>(() => {
     try {
       if (sessionStorage.getItem(AUTO_UNLOCK_KEY) === '1') {
@@ -187,6 +199,20 @@ function MacLoginGateInner({
       timersRef.current = [];
     };
   }, []);
+
+  // Hydrate persistent lock-screen identity (independent of session tokens) & request durable storage
+  useEffect(() => {
+    void loadRememberedProfile().then((prof) => setRememberedProfile(prof)).catch(() => {});
+    if (mode !== 'guest') {
+      void ensurePersistentStorage().catch(() => {});
+    }
+  }, [mode]);
+
+  // Register online/offline auto-retry sync listener when authenticated
+  useEffect(() => {
+    if (!bootReady || mode !== 'google' || !clientId.trim()) return;
+    return registerOfflineSyncAutoRetry(clientId);
+  }, [bootReady, mode, clientId]);
 
   // Clean up any orphaned Guest Mode DB on lock screen (e.g. after closing a Guest tab)
   useEffect(() => {
@@ -253,11 +279,28 @@ function MacLoginGateInner({
     };
   }, [bootReady, mode, clientId]);
 
-  const unlockWithLocal = async () => {
+  const unlockWithLocal = async (providedName?: string) => {
     if (busyRef.current) return;
+    // Prompt for user's name on first Browser Mode use only
+    if (!rememberedProfile.browserProfile && providedName === undefined) {
+      setPromptingBrowserName(true);
+      return;
+    }
     setError(null);
     setBusySync(true);
     try {
+      const cleanName = (providedName ?? rememberedProfile.browserProfile?.name ?? 'Browser User').trim() || 'Browser User';
+      const nextBrowserProfile = rememberedProfile.browserProfile ?? {
+        id: crypto.randomUUID(),
+        name: cleanName,
+        createdAt: Date.now(),
+      };
+      const updatedProf = await saveRememberedProfile({
+        lastLoginMethod: 'browser',
+        browserProfile: nextBrowserProfile,
+      });
+      setRememberedProfile(updatedProf);
+      setPromptingBrowserName(false);
       const prevDb = activeDbName();
       const targetDb = await resolveBestBrowserWorkspaceDb();
       const localDesktop = getActiveDesktop('local');
@@ -353,6 +396,21 @@ function MacLoginGateInner({
       }
 
       await enterGoogleDesktop(tok.user);
+      // Persist Google profile for future lock-screen display
+      const savedProf = await saveRememberedProfile({
+        lastLoginMethod: 'google',
+        googleProfile: tok.user,
+      }).catch(() => null);
+      if (savedProf) setRememberedProfile(savedProf);
+      // Scenario C: Drive is empty — upload existing local workspace as initial cloud backup
+      try {
+        const desk = getActiveDesktop(tok.user.sub);
+        const uploaded = await saveDesktopToCloud(desk, tok.accessToken, setProgress);
+        setLastSavedAt(uploaded.updatedAt);
+        setHasUnsavedChanges(false);
+      } catch {
+        // Non-blocking: local workspace stays intact and will retry on next sync
+      }
     } catch (err) {
       setError(
         err instanceof Error
@@ -691,57 +749,201 @@ function MacLoginGateInner({
               </button>
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '9px', width: '220px' }}>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleContinueWithGoogle()}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '7px',
-                  width: '100%',
-                  height: '36px',
-                  borderRadius: '999px',
-                  border: '1px solid rgba(255, 255, 255, 0.5)',
-                  background: 'rgba(255, 255, 255, 0.92)',
-                  color: '#0f172a',
-                  fontWeight: 600,
-                  fontSize: '13px',
-                  cursor: 'pointer',
-                  boxShadow: '0 6px 18px rgba(0, 0, 0, 0.22)',
-                }}
-              >
-                <LogIn size={14} />
-                Continue with Google <InfoTip text="Sign in with your Google account to sync your workspace to Google Drive across laptop and mobile." />
-              </button>
-
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void unlockWithLocal()}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '7px',
-                  width: '100%',
-                  height: '34px',
-                  borderRadius: '999px',
-                  border: '1px solid rgba(255, 255, 255, 0.28)',
-                  background: 'rgba(255, 255, 255, 0.16)',
-                  backdropFilter: 'blur(20px)',
-                  WebkitBackdropFilter: 'blur(20px)',
-                  color: '#ffffff',
-                  fontWeight: 500,
-                  fontSize: '12.5px',
-                  cursor: 'pointer',
-                }}
-              >
-                <HardDrive size={13} />
-                Use in Browser <InfoTip text="Use Study Desktop offline in this browser without signing in. Your existing browser data opens safely." />
-              </button>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '9px', width: '250px' }}>
+              {promptingBrowserName ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void unlockWithLocal(browserNameInput.trim() || 'Browser User');
+                  }}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '8px',
+                    padding: '12px',
+                    borderRadius: '14px',
+                    background: 'rgba(15, 23, 42, 0.65)',
+                    border: '1px solid rgba(255, 255, 255, 0.22)',
+                    backdropFilter: 'blur(20px)',
+                    WebkitBackdropFilter: 'blur(20px)',
+                  }}
+                >
+                  <label htmlFor="browser-profile-name-input" style={{ fontSize: '11.5px', color: 'rgba(255,255,255,0.88)', fontWeight: 500 }}>
+                    Your name for Browser Workspace
+                  </label>
+                  <input
+                    id="browser-profile-name-input"
+                    type="text"
+                    value={browserNameInput}
+                    onChange={(e) => setBrowserNameInput(e.target.value)}
+                    placeholder="e.g. Dinesh"
+                    autoFocus
+                    maxLength={64}
+                    style={{
+                      height: '32px',
+                      borderRadius: '8px',
+                      border: '1px solid rgba(255,255,255,0.28)',
+                      background: 'rgba(255,255,255,0.12)',
+                      color: '#ffffff',
+                      padding: '0 10px',
+                      fontSize: '12.5px',
+                      outline: 'none',
+                    }}
+                  />
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      style={{
+                        flex: 1,
+                        height: '32px',
+                        borderRadius: '999px',
+                        border: 'none',
+                        background: 'rgba(255,255,255,0.92)',
+                        color: '#0f172a',
+                        fontWeight: 600,
+                        fontSize: '12px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Continue with Browser
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPromptingBrowserName(false)}
+                      style={{
+                        height: '32px',
+                        padding: '0 10px',
+                        borderRadius: '999px',
+                        border: '1px solid rgba(255,255,255,0.24)',
+                        background: 'transparent',
+                        color: '#ffffff',
+                        fontSize: '11.5px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  {rememberedProfile.lastLoginMethod === 'browser' && rememberedProfile.browserProfile ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void unlockWithLocal(rememberedProfile.browserProfile?.name)}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '7px',
+                          width: '100%',
+                          height: '36px',
+                          borderRadius: '999px',
+                          border: '1px solid rgba(255, 255, 255, 0.5)',
+                          background: 'rgba(255, 255, 255, 0.92)',
+                          color: '#0f172a',
+                          fontWeight: 600,
+                          fontSize: '12.5px',
+                          cursor: 'pointer',
+                          boxShadow: '0 6px 18px rgba(0, 0, 0, 0.22)',
+                        }}
+                      >
+                        <HardDrive size={13} />
+                        Continue with Browser — {rememberedProfile.browserProfile.name}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleContinueWithGoogle()}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '7px',
+                          width: '100%',
+                          height: '34px',
+                          borderRadius: '999px',
+                          border: '1px solid rgba(255, 255, 255, 0.28)',
+                          background: 'rgba(255, 255, 255, 0.16)',
+                          backdropFilter: 'blur(20px)',
+                          WebkitBackdropFilter: 'blur(20px)',
+                          color: '#ffffff',
+                          fontWeight: 500,
+                          fontSize: '12.5px',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <LogIn size={14} />
+                        {rememberedProfile.googleProfile?.name
+                          ? `Continue with Google — ${rememberedProfile.googleProfile.name}`
+                          : 'Continue with Google'}
+                        <InfoTip text="Sign in with your Google account to sync your workspace to Google Drive across laptop and mobile." />
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleContinueWithGoogle()}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '7px',
+                          width: '100%',
+                          height: '36px',
+                          borderRadius: '999px',
+                          border: '1px solid rgba(255, 255, 255, 0.5)',
+                          background: 'rgba(255, 255, 255, 0.92)',
+                          color: '#0f172a',
+                          fontWeight: 600,
+                          fontSize: '12.5px',
+                          cursor: 'pointer',
+                          boxShadow: '0 6px 18px rgba(0, 0, 0, 0.22)',
+                        }}
+                      >
+                        <LogIn size={14} />
+                        {rememberedProfile.googleProfile?.name
+                          ? `Continue with Google — ${rememberedProfile.googleProfile.name}`
+                          : 'Continue with Google'}
+                        <InfoTip text="Sign in with your Google account to sync your workspace to Google Drive across laptop and mobile." />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void unlockWithLocal(rememberedProfile.browserProfile?.name)}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '7px',
+                          width: '100%',
+                          height: '34px',
+                          borderRadius: '999px',
+                          border: '1px solid rgba(255, 255, 255, 0.28)',
+                          background: 'rgba(255, 255, 255, 0.16)',
+                          backdropFilter: 'blur(20px)',
+                          WebkitBackdropFilter: 'blur(20px)',
+                          color: '#ffffff',
+                          fontWeight: 500,
+                          fontSize: '12.5px',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <HardDrive size={13} />
+                        {rememberedProfile.browserProfile?.name
+                          ? `Continue with Browser — ${rememberedProfile.browserProfile.name}`
+                          : 'Use in Browser'}
+                        <InfoTip text="Use Study Desktop offline in this browser without signing in. Your existing browser data opens safely." />
+                      </button>
+                    </>
+                  )}
+                </>
+              )}
             </div>
           )}
 
@@ -960,7 +1162,7 @@ function MacLoginGateInner({
             >
               <div style={{ padding: '6px 10px 8px', borderBottom: '1px solid rgba(255,255,255,0.1)', marginBottom: '4px' }}>
                 <div style={{ fontSize: '12.5px', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {mode === 'guest' ? 'Guest Mode (Temporary)' : mode === 'google' && user ? user.name : 'Browser Offline'}
+                  {mode === 'guest' ? 'Guest Mode (Temporary)' : mode === 'google' && user ? user.name : (rememberedProfile.browserProfile?.name ? `${rememberedProfile.browserProfile.name} (Browser)` : 'Browser Offline')}
                 </div>
                 <div style={{ fontSize: '11px', opacity: 0.72, marginTop: '2px' }}>
                   {mode === 'guest'
