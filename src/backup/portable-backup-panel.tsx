@@ -1,4 +1,5 @@
-import {beginOperationProgress,reportPortableProgress,type OperationKind} from '../shared/operation-progress'
+import {CloudSyncPanel} from '../cloud/cloud-sync-panel'
+ import {beginOperationProgress,reportPortableProgress,type OperationKind} from '../shared/operation-progress'
 import {PORTABLE_IMPORT_ACCEPT} from './portable-name'
 import React,{useEffect,useRef,useState} from 'react'
 import {Download,Upload,HardDrive,Clock3,FolderOpen,Archive,ShieldCheck,Trash2,Database,CheckCircle2,AlertCircle,type LucideIcon} from 'lucide-react'
@@ -210,6 +211,7 @@ export function PortableBackupPanel({disabled,onBusy}:{disabled:boolean;onBusy:(
  const blocked=disabled||working||candidate!==null||libraryBusy
  const measured=status?.totalBytes&&status.totalBytes>0&&stats?{label:'Backup file read progress',phase:'File read',value:Math.min(stats.archiveBytes,status.totalBytes),max:status.totalBytes}:status?.totalMediaBytes&&status.totalMediaBytes>0&&stats&&stats.mediaBytes>0?{label:'Backup media progress',phase:'Media',value:Math.min(stats.mediaBytes,status.totalMediaBytes),max:status.totalMediaBytes}:status?.totalRecords&&status.totalRecords>0&&stats?{label:'Backup item progress',phase:'Records',value:Math.min(records,status.totalRecords),max:status.totalRecords}:null
  return <section className="backup-receipt portable-backup-settings">
+  <CloudSyncPanel defaultClientId={(globalThis as {__STUDY_DESKTOP_GOOGLE_CLIENT_ID__?:string}).__STUDY_DESKTOP_GOOGLE_CLIENT_ID__??''}/>
   <PortableStorageStatus refresh={refresh} last={lastBackup}/>
   <section className="backup-settings-card" aria-label="Portable backup operations">
    <GroupHeading icon={Archive} tone="download">Portable Study Desktop backup (.dc)</GroupHeading>

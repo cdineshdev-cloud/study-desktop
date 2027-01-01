@@ -2,7 +2,8 @@
   "buildCommand": "npm ci --prefix qa && npm run build && npm test && node scripts/verify-pages.mjs",
   "outputDirectory": "dist",
   "installCommand": "npm ci",
-  "git": {"deploymentEnabled": {"*": false, "main": true}},
+  "ignoreCommand": "[ \"$VERCEL_GIT_COMMIT_REF\" != \"main\" ]",
+  "git": {"deploymentEnabled": {"*": false, "**/*": false, "main": true}},
   "headers": [
     {"source": "/sw.js", "headers": [{"key":"Cache-Control","value":"no-cache, no-store, must-revalidate"}]},
     {"source": "/(.*)", "headers": [{"key":"X-Content-Type-Options","value":"nosniff"},{"key":"Referrer-Policy","value":"no-referrer"},{"key":"Content-Security-Policy","value":"frame-ancestors 'none'"},{"key":"X-Frame-Options","value":"DENY"}]}
