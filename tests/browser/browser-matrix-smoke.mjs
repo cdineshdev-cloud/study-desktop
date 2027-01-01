@@ -188,7 +188,7 @@ async function run(name){
   await blocked.page.goto(url,{waitUntil:'domcontentloaded'})
   await blocked.page.getByText('This browser cannot safely coordinate local writes. Please use a current browser.',{exact:true}).waitFor()
   assert.equal(await blocked.page.locator('#desktop .finder-desktop[role="region"]').count(),0)
-  await blocked.page.getByText('No local database was cleared during this startup failure.',{exact:true}).waitFor()
+  await blocked.page.getByText('Don’t worry — none of your saved data was deleted.',{exact:true}).waitFor()
   await close(blocked.context);stages.push({name:'simulated missing Web Locks: explicit safe refusal'})
   phase='missing service worker simulation keeps local writes usable'
   const nosw=await launch('no-sw')
