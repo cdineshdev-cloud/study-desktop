@@ -22,6 +22,7 @@ import {
 } from './google-drive-sync';
 
 const AUTO_UNLOCK_KEY = 'study-desktop-auto-unlock-v1';
+function InfoTip({ text, place = 'top' }: { text: string; place?: 'top' | 'bottom' }) { const [open, setOpen] = useState(false); return (<span onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} tabIndex={0} role="note" aria-label={text} onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 15, height: 15, borderRadius: '50%', border: '1px solid currentColor', fontSize: 10, fontWeight: 700, opacity: 0.72, cursor: 'help', flexShrink: 0, lineHeight: 1, marginLeft: 4 }}>i{open && (<span style={{ position: 'absolute', [place === 'top' ? 'bottom' : 'top']: '135%', left: '50%', transform: 'translateX(-50%)', background: 'rgba(18,18,22,0.92)', backdropFilter: 'blur(12px)', color: '#fff', fontSize: 11, fontWeight: 400, lineHeight: 1.35, padding: '6px 9px', borderRadius: 8, width: 220, maxWidth: '75vw', whiteSpace: 'normal', textAlign: 'left', boxShadow: '0 8px 24px rgba(0,0,0,0.38)', border: '1px solid rgba(255,255,255,0.16)', zIndex: 99999, pointerEvents: 'none' }}>{text}</span>)}</span>); }
 
 function formatShortTime(iso: string | null): string {
   if (!iso) return 'Not saved yet';
@@ -180,7 +181,7 @@ export function MacLoginGate({
       setUser(tok.user);
       const cloudEntries = await listCloudDesktops(tok.accessToken).catch(() => [] as CloudDesktopEntry[]);
       if (cloudEntries.length > 0) {
-        setPendingCloudChoices({ token: tok.accessToken, user: tok.user, entries: cloudEntries });
+             await pullDesktopFromCloud(cloudEntries[0], tok.user.sub, tok.accessToken, setProgress); setMode('google'); setAuthMode('google'); setLastSavedAt(cloudEntries[0].manifest.updatedAt); setHasUnsavedChanges(false); try { sessionStorage.setItem(AUTO_UNLOCK_KEY, '1'); } catch { /* ignore */ } window.location.reload();
         setBusy(false);
         return;
       }
