@@ -21,6 +21,8 @@ import {
   silentBackgroundSave,
 } from './google-drive-sync';
 
+const AUTO_UNLOCK_KEY = 'study-desktop-auto-unlock-v1';
+
 function formatShortTime(iso: string | null): string {
   if (!iso) return 'Not saved yet';
   try {
@@ -49,7 +51,15 @@ export function MacLoginGate({
   const clientId = getSavedClientId(defaultClientId);
   const [mode, setMode] = useState<AuthMode | null>(() => getAuthMode());
   const [user, setUser] = useState<GoogleUser | null>(() => getCachedGoogleUser());
-  const [bootReady, setBootReady] = useState<boolean>(() => getAuthMode() !== null);
+  const [bootReady, setBootReady] = useState<boolean>(() => {
+    try {
+      if (sessionStorage.getItem(AUTO_UNLOCK_KEY) === '1') {
+        sessionStorage.removeItem(AUTO_UNLOCK_KEY);
+        return true;
+      }
+    } catch { /* ignore */ }
+    return getAuthMode() !== null;
+  });
   const [powerState, setPowerState] = useState<'on' | 'restarting' | 'shutdown'>('on');
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -193,8 +203,10 @@ export function MacLoginGate({
       setAuthMode('google');
       setLastSavedAt(entry.manifest.updatedAt);
       setHasUnsavedChanges(false);
-      setPendingCloudChoices(null);
-      setBootReady(true);
+      try {
+        sessionStorage.setItem(AUTO_UNLOCK_KEY, '1');
+      } catch { /* ignore */ }
+      window.location.reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load desktop from Drive.');
     } finally {
