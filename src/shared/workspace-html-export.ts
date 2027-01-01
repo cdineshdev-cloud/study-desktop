@@ -215,7 +215,7 @@ async function prepareItem(row:PlannedItem,theme:ReturnType<typeof captureReadin
  const section:StudyHtmlSection={id:entry.id,kind:row.kind,title:title(entry),fileId:row.fileId,fileName:row.fileName,breadcrumb:row.breadcrumb,article,hasLinkedSticky:row.linked.length>0,...(row.kind==='terms'?{hideTitle:true,wide:true}:{}),...(topic?{topic}:{}),...(row.kind==='sticky'?{...(entry.color?{color:entry.color}:{}),hideTitle:!stickySavedTitle(entry),wide:stickyWideBody(body)}:{})}
  return {section,images:prepared.images+extraImages,bytes:prepared.imageBytes+extraMedia}
 }
-async function execute(scope:Scope,options:HtmlExportOptions={}):Promise<{items:number;bytes:number}>{
+async function buildHtmlBlob(scope:Scope,options:HtmlExportOptions={}):Promise<{blob:Blob;fileName:string;items:number}>{
  checkScope(scope)
  const signal=options.signal??new AbortController().signal,held=guard(signal,scope.kind==='workspace')
  try{
@@ -236,10 +236,15 @@ async function execute(scope:Scope,options:HtmlExportOptions={}):Promise<{items:
   const model:StudyHtmlModel={title:snapshot.title,sections,locations:snapshot.locations,theme:{name:held.themeName,...theme},...(scope.kind!=='workspace'?{scopeMode:scope.kind==='item'?'single' as const:'collection' as const}:{}),...(scope.kind!=='workspace'&&sections.length>0&&sections.every(s=>s.kind==='notes')?{notesMode:scope.kind==='collection'?'book' as const:'single' as const}:{})}
   const blob=await renderStudyHtmlDocument(model,signal,held.stillCurrent);held.check()
   if(blob.type!=='text/html'&&!blob.type.startsWith('text/html;')||!blob.size||blob.size>MAX_HTML_BLOB)throw failure('The standalone HTML is invalid or exceeds the safe download limit.')
-  downloadVisualBlob(blob,safeName(snapshot.title))
-  return {items:sections.length,bytes:blob.size}
+  return {blob,fileName:safeName(snapshot.title),items:sections.length}
  }finally{held.close()}
 }
+async function execute(scope:Scope,options:HtmlExportOptions={}):Promise<{items:number;bytes:number}>{
+ const built=await buildHtmlBlob(scope,options)
+ downloadVisualBlob(built.blob,built.fileName)
+ return {items:built.items,bytes:built.blob.size}
+}
+export function buildWorkspaceHtmlBlob(options?:HtmlExportOptions){return buildHtmlBlob({kind:'workspace'},options)}
 export function exportWorkspaceHtml(options?:HtmlExportOptions){return execute({kind:'workspace'},options)}
 export function exportCollectionHtml(ownerId:string,options?:HtmlExportOptions){return execute({kind:'collection',id:ownerId},options)}
 export function exportItemHtml(itemId:string,options?:HtmlExportOptions){return execute({kind:'item',id:itemId},options)}

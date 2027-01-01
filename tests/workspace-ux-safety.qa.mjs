@@ -38,7 +38,7 @@ const cloudMockPlugin = {
   name: 'qa-workspace-merge-mock',
   setup(build) {
     build.onResolve({
-      filter: /^(dexie|\.\.\/storage\/(library-pointer|store|workspace-preferences)|\.\.\/shared\/editor\/drafts|\.\.\/backup\/(portable-backup|sdesk|idb-source|backup-codec))$/,
+      filter: /^(dexie|\.\.\/storage\/(library-pointer|store|workspace-preferences)|\.\.\/shared\/(editor\/drafts|workspace-html-export)|\.\.\/backup\/(portable-backup|sdesk|idb-source|backup-codec))$/,
     }, (args) => ({ path: args.path, namespace: 'qa-mock' }));
     build.onLoad({ filter: /.*/, namespace: 'qa-mock' }, (args) => {
       if (args.path === 'dexie') {
@@ -104,6 +104,7 @@ const cloudMockPlugin = {
         return { contents: 'export async function freezePortableSnapshot() { return { connection: {}, check() {}, release() {} }; } export function lockWorkspace() { return () => {}; } export async function openRetainedLibrary() {} export async function deleteRetainedLibrary(ref) { globalThis.__QA_DELETED_REFS__.push(ref.name); }' };
       }
       if (args.path === '../storage/workspace-preferences') return { contents: 'export const DEFAULT_WORKSPACE_PREFERENCES = {};' };
+      if (args.path === '../shared/workspace-html-export') return { contents: 'export async function buildWorkspaceHtmlBlob() { return { blob: new Blob(["<!doctype html><html><body>Study Content</body></html>"], { type: "text/html" }), fileName: "study-content.html", items: 1 }; }' };
       if (args.path === '../shared/editor/drafts') return { contents: 'export async function flushAll() {}' };
       if (args.path === '../backup/portable-backup') return { contents: 'export async function preparePortableImport() { return {}; } export async function confirmPortableReplace() {}' };
       if (args.path === '../backup/sdesk') return { contents: 'export async function exportSdesk() {}' };
@@ -308,6 +309,15 @@ try {
     assert.equal(gateSrc.includes('Guest Mode · Exit'), true);
     assert.equal(gateSrc.includes('resolveBestBrowserWorkspaceDb()'), true);
     assert.equal(panelSrc.includes("sessionStorage.setItem('study-desktop-auto-unlock-v1','1')"), true, 'Open saved workspace must auto-unlock instead of bouncing to lock screen');
+  });
+
+
+  await test('Google Drive sync uploads real Export Study Content HTML (study-content.html) via buildWorkspaceHtmlBlob', () => {
+    const syncSrc = readFileSync(join(ROOT, 'src/cloud/google-drive-sync.ts'), 'utf8');
+    const expSrc = readFileSync(join(ROOT, 'src/shared/workspace-html-export.ts'), 'utf8');
+    assert.equal(syncSrc.includes("const HTML_SNAPSHOT_FILE = 'study-content.html';"), true);
+    assert.equal(syncSrc.includes("buildWorkspaceHtmlBlob"), true);
+    assert.equal(expSrc.includes("export function buildWorkspaceHtmlBlob"), true);
   });
 
 } finally {

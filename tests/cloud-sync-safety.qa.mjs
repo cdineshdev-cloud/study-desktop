@@ -48,7 +48,7 @@ const storageMockPlugin = {
   name: 'qa-storage-mock',
   setup(build) {
     build.onResolve({
-      filter: /^(dexie|\.\.\/storage\/(library-pointer|store|workspace-preferences)|\.\.\/shared\/editor\/drafts|\.\.\/backup\/(portable-backup|sdesk|idb-source|backup-codec))$/,
+      filter: /^(dexie|\.\.\/storage\/(library-pointer|store|workspace-preferences)|\.\.\/shared\/(editor\/drafts|workspace-html-export)|\.\.\/backup\/(portable-backup|sdesk|idb-source|backup-codec))$/,
     }, (args) => ({
       path: args.path,
       namespace: 'qa-mock',
@@ -105,6 +105,7 @@ const storageMockPlugin = {
       if (args.path === '../storage/workspace-preferences') {
         return { contents: 'export const DEFAULT_WORKSPACE_PREFERENCES = {};' };
       }
+      if (args.path === '../shared/workspace-html-export') return { contents: 'export async function buildWorkspaceHtmlBlob() { return { blob: new Blob(["<!doctype html><html><body>Study Content</body></html>"], { type: "text/html" }), fileName: "study-content.html", items: 1 }; }' };
       if (args.path === '../shared/editor/drafts') {
         return { contents: 'export async function flushAll() {}' };
       }

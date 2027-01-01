@@ -85,7 +85,7 @@ const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
 const ROOT_FOLDER = 'Study Desktop Backups';
 const BACKUP_FILE = 'backup-latest.dc';
-const HTML_SNAPSHOT_FILE = 'desktop-snapshot.html';
+const HTML_SNAPSHOT_FILE = 'study-content.html';
 const MANIFEST_FILE = 'manifest.json';
 const CHUNK_SIZE = 8 * 1024 * 1024;
 const MAX_DRIVE_MEMORY_EXPORT_BYTES = 128 * 1024 * 1024;
@@ -598,16 +598,26 @@ export async function saveDesktopToCloud(
 
     onProgress?.({ stage: 'exporting', percent: 25, message: 'Exporting desktop backup (.dc)...' });
     const blob = await exportActiveDcBlob(ac.signal);
-    const htmlBlob = captureFullHtmlSnapshot();
+    let htmlBlob: Blob | null = null;
+    try {
+      const { buildWorkspaceHtmlBlob } = await import('../shared/workspace-html-export');
+      const built = await buildWorkspaceHtmlBlob({ signal: ac.signal });
+      htmlBlob = built.blob;
+    } catch {
+      // If workspace is empty or has no exportable study items yet, skip HTML upload without blocking .dc backup
+      htmlBlob = null;
+    }
 
     const existingBackup = await findInFolder(token, folderId, BACKUP_FILE);
     await uploadBlob(token, folderId, BACKUP_FILE, 'application/octet-stream', blob, existingBackup?.id ?? null, (pct) =>
       onProgress?.({ stage: 'uploading', percent: 30 + Math.round(pct * 0.5), message: `Uploading .dc backup (${pct}%)...` })
     );
 
-    onProgress?.({ stage: 'uploading', percent: 85, message: 'Saving snapshot summary to Drive...' });
-    const existingHtml = await findInFolder(token, folderId, HTML_SNAPSHOT_FILE);
-    await uploadBlob(token, folderId, HTML_SNAPSHOT_FILE, 'text/html', htmlBlob, existingHtml?.id ?? null);
+    if (htmlBlob && htmlBlob.size > 0) {
+      onProgress?.({ stage: 'uploading', percent: 85, message: 'Saving study content HTML to Drive...' });
+      const existingHtml = await findInFolder(token, folderId, HTML_SNAPSHOT_FILE);
+      await uploadBlob(token, folderId, HTML_SNAPSHOT_FILE, 'text/html', htmlBlob, existingHtml?.id ?? null);
+    }
 
     const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
     const deviceLabel = /Android/i.test(ua) ? 'Android' : /iPhone|iPad/i.test(ua) ? 'iOS' : /Mac/i.test(ua) ? 'Mac' : /Windows/i.test(ua) ? 'Windows' : 'Browser';
@@ -617,7 +627,7 @@ export async function saveDesktopToCloud(
       updatedAt: new Date().toISOString(),
       deviceLabel,
       byteSize: blob.size,
-      htmlSnapshotFile: HTML_SNAPSHOT_FILE,
+      htmlSnapshotFile: htmlBlob ? HTML_SNAPSHOT_FILE : undefined,
     };
     const existingManifest = await findInFolder(token, folderId, MANIFEST_FILE);
     await uploadBlob(token, folderId, MANIFEST_FILE, 'application/json', new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' }), existingManifest?.id ?? null);
