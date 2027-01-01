@@ -107,7 +107,7 @@ export function getSavedClientId(fallback = ''): string {
 }
 
 export function saveClientId(clientId: string): void {
-  localStorage.setItem(CLIENT_ID_KEY, clientId.trim());
+  try { if (typeof localStorage !== 'undefined') localStorage.setItem(CLIENT_ID_KEY, clientId.trim()); } catch {}
 }
 
 export function hasActiveGoogleToken(): boolean {
@@ -185,7 +185,7 @@ export async function signInWithGoogle(clientId: string): Promise<TokenState> {
   const tok = await requestToken(clientId, 'select_account');
   const user = await fetchProfile(tok.accessToken);
   session = { ...tok, user };
-  localStorage.setItem(PROFILE_KEY, JSON.stringify(user));
+  try { if (typeof localStorage !== 'undefined') localStorage.setItem(PROFILE_KEY, JSON.stringify(user)); } catch {}
   setAuthMode('google');
   return session;
 }
@@ -196,13 +196,13 @@ export async function ensureAccessToken(clientId: string): Promise<TokenState> {
   const tok = await requestToken(clientId, '');
   const user = getCachedGoogleUser() ?? (await fetchProfile(tok.accessToken));
   session = { ...tok, user };
-  localStorage.setItem(PROFILE_KEY, JSON.stringify(user));
+  try { if (typeof localStorage !== 'undefined') localStorage.setItem(PROFILE_KEY, JSON.stringify(user)); } catch {}
   return session;
 }
 
 export function signOutGoogle(): void {
   session = null;
-  localStorage.removeItem(PROFILE_KEY);
+  try { if (typeof localStorage !== 'undefined') localStorage.removeItem(PROFILE_KEY); } catch {}
   setAuthMode(null);
 }
 
@@ -211,7 +211,7 @@ function readRegistry(): DesktopRecord[] {
 }
 
 function writeRegistry(list: DesktopRecord[]): void {
-  localStorage.setItem(REGISTRY_KEY, JSON.stringify(list));
+  try { if (typeof localStorage !== 'undefined') localStorage.setItem(REGISTRY_KEY, JSON.stringify(list)); } catch {}
 }
 
 function activeDbName(): string {
