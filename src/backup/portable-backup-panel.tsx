@@ -1,4 +1,5 @@
 import {CloudSyncPanel} from '../cloud/cloud-sync-panel'
+import {VersionHistoryPanel} from '../desktop/version-history-panel'
 import {mergeSavedWorkspacesIntoActive} from '../cloud/google-drive-sync'
 import {beginOperationProgress,reportPortableProgress,type OperationKind} from '../shared/operation-progress'
 import {PORTABLE_IMPORT_ACCEPT} from './portable-name'
@@ -348,6 +349,7 @@ export function PortableBackupPanel({disabled,onBusy}:{disabled:boolean;onBusy:(
    </div>}
    {error&&<p className="backup-error" role="alert">{error}</p>}{success&&<p className="backup-success" role="status">{success}</p>}
   </section>
+  <VersionHistoryPanel/>
   <LibraryRecovery disabled={disabled||working||candidate!==null} refresh={refresh} onBusy={onLibraryBusy} onChange={()=>setRefresh(v=>v+1)}/>
   <TemporaryBackupDownloads disabled={blocked} refresh={refresh} onChange={()=>setRefresh(v=>v+1)}/>
   <section className="backup-settings-card backup-optional-clear" aria-label="Optional local data clearing">
