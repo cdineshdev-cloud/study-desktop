@@ -7,6 +7,9 @@ import {
   type SyncProgress,
   activateDesktopBeforeBoot,
   activeDbName,
+  exitGuestWorkspace,
+  resolveBestBrowserWorkspaceDb,
+  startGuestWorkspace,
   checkAndSyncWithDrive,
   getActiveDesktop,
   getAuthMode,
@@ -237,10 +240,12 @@ function MacLoginGateInner({
     setError(null);
     setBusy(true);
     try {
-      const localDesktop = getActiveDesktop('local');
       const prevDb = activeDbName();
-      await activateDesktopBeforeBoot(localDesktop);
-      if (activeDbName() !== prevDb) {
+      const targetDb = await resolveBestBrowserWorkspaceDb();
+      const localDesktop = getActiveDesktop('local');
+      const targetDesktop = targetDb === localDesktop.dbName ? localDesktop : { ...localDesktop, dbName: targetDb };
+      if (targetDb !== prevDb) {
+        await activateDesktopBeforeBoot(targetDesktop);
         try { sessionStorage.setItem(AUTO_UNLOCK_KEY, '1'); } catch { /* ignore */ }
         setAuthMode('local');
         window.location.reload();
@@ -254,6 +259,32 @@ function MacLoginGateInner({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not open browser desktop.');
     } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStartGuest = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      await startGuestWorkspace();
+      try { sessionStorage.setItem(AUTO_UNLOCK_KEY, '1'); } catch { /* ignore */ }
+      window.location.reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not open Guest Mode.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleExitGuest = async () => {
+    setMenuOpen(false);
+    setBusy(true);
+    try {
+      await exitGuestWorkspace();
+      window.location.reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not exit Guest Mode.');
       setBusy(false);
     }
   };
@@ -665,6 +696,32 @@ function MacLoginGateInner({
 
           {!pendingCloudChoices && (
             <div style={{ width: '220px', marginTop: '9px' }}>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleStartGuest}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '7px',
+                  width: '100%',
+                  height: '34px',
+                  borderRadius: '999px',
+                  border: '1px solid rgba(255, 255, 255, 0.24)',
+                  background: 'rgba(255, 255, 255, 0.10)',
+                  backdropFilter: 'blur(20px)',
+                  WebkitBackdropFilter: 'blur(20px)',
+                  color: '#ffffff',
+                  fontWeight: 500,
+                  fontSize: '12.5px',
+                  cursor: 'pointer',
+                }}
+              >
+                <User size={13} />
+                Guest Mode (Temporary) <InfoTip text="Incognito / Guest mode maari fresh temporary workspace open aagum. Exit panna udane temporary data clear aagidum — unga real browser/Drive data touch aagadhu." />
+              </button>
+
               <input
                 id="study-desktop-dc-restore-input"
                 type="file"
@@ -747,7 +804,33 @@ function MacLoginGateInner({
           gap: '6px',
         }}
       >
-        {mode !== 'google' && (
+        {mode === 'guest' && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleExitGuest}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '5px 11px',
+              borderRadius: '999px',
+              border: '1px solid rgba(251, 191, 36, 0.45)',
+              background: 'rgba(120, 53, 15, 0.72)',
+              backdropFilter: 'blur(16px)',
+              WebkitBackdropFilter: 'blur(16px)',
+              color: '#fef3c7',
+              fontWeight: 500,
+              fontSize: '11.5px',
+              cursor: 'pointer',
+              boxShadow: '0 4px 12px rgba(0,0,0,0.2)',
+            }}
+          >
+            <User size={13} />
+            Guest Mode · Exit
+          </button>
+        )}
+        {mode === 'local' && (
           <button
             type="button"
             disabled={busy}

@@ -5,6 +5,7 @@ import {
   LIBRARY_PREFIX,
   PORTABLE_SCHEMA,
   currentSelection,
+  describeLibrary,
   discoverRetainedLibraries,
   inspectExistingLibrary,
   isPortableName,
@@ -26,7 +27,7 @@ export interface GoogleUser {
   picture?: string;
 }
 
-export type AuthMode = 'google' | 'local';
+export type AuthMode = 'google' | 'local' | 'guest';
 
 export interface DesktopRecord {
   id: string;
@@ -1041,4 +1042,117 @@ export async function cleanupSupersededRetainedAfterCloudSave(
     // Non-fatal post-save cleanup; Drive backup itself already succeeded
   }
   return removed;
+}
+
+const GUEST_SESSION_KEY = 'study-desktop-guest-session-v1';
+
+export function getGuestSessionInfo(): { dbName: string; previousDbName: string } | null {
+  try {
+    if (typeof sessionStorage === 'undefined') return null;
+    const raw = sessionStorage.getItem(GUEST_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { dbName?: string; previousDbName?: string };
+    return parsed?.dbName ? { dbName: parsed.dbName, previousDbName: parsed.previousDbName || DEFAULT_LIBRARY } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Finds the best existing browser workspace with real user data so "Use in Browser"
+ * never switches away from a non-empty browser workspace to an empty database.
+ */
+export async function resolveBestBrowserWorkspaceDb(): Promise<string> {
+  const current = activeDbName();
+  const registry = readRegistry();
+  const isOwnedByGoogle = (dbName: string) => registry.some((d) => d.dbName === dbName && d.ownerId !== 'local');
+
+  // 1. If the currently selected DB already has data, keep it!
+  try {
+    const curRef = await inspectExistingLibrary(current);
+    const curDesc = await describeLibrary(curRef);
+    if (curDesc.entries > 0) return current;
+  } catch {
+    // Active DB may not exist yet or may be empty
+  }
+
+  // 2. Otherwise pick the most recently updated non-empty browser workspace
+  try {
+    const refs = await discoverRetainedLibraries();
+    const candidates: Array<{ name: string; entries: number; ts: number }> = [];
+    for (const ref of refs) {
+      if (isOwnedByGoogle(ref.name)) continue;
+      try {
+        const desc = await describeLibrary(ref);
+        if (desc.entries > 0) {
+          candidates.push({
+            name: ref.name,
+            entries: desc.entries,
+            ts: desc.lastUpdatedAt ?? desc.createdAt ?? 0,
+          });
+        }
+      } catch {
+        // skip unreadable candidate
+      }
+    }
+    if (candidates.length > 0) {
+      candidates.sort((a, b) => (b.ts - a.ts) || (b.entries - a.entries));
+      return candidates[0].name;
+    }
+  } catch {
+    // fall back below
+  }
+
+  return getActiveDesktop('local').dbName;
+}
+
+/**
+ * Starts an isolated temporary Guest Mode workspace (like browser Incognito / Guest mode).
+ * Never mixes with saved browser data or Google Drive, and is deleted on exit.
+ */
+export async function startGuestWorkspace(): Promise<string> {
+  const previousDbName = activeDbName();
+  const guestId = crypto.randomUUID();
+  const guestDbName = `${LIBRARY_PREFIX}${guestId}`;
+  await initEmptyPortableDb(guestDbName, guestId, 'Guest Workspace', new Date().toISOString());
+  const ref = await inspectExistingLibrary(guestDbName);
+  switchSelection(selectionRaw(), ref);
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(GUEST_SESSION_KEY, JSON.stringify({ dbName: guestDbName, previousDbName }));
+    }
+  } catch { /* ignore */ }
+  setAuthMode('guest');
+  return guestDbName;
+}
+
+/**
+ * Exits Guest Mode, restores the user's previous workspace, and deletes the temporary
+ * guest database so zero clutter remains in Saved Workspaces.
+ */
+export async function exitGuestWorkspace(): Promise<void> {
+  const info = getGuestSessionInfo();
+  try {
+    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(GUEST_SESSION_KEY);
+  } catch { /* ignore */ }
+  setAuthMode(null);
+  if (!info) return;
+  try {
+    await flushAll();
+    const restoreTarget = info.previousDbName && info.previousDbName !== info.dbName ? info.previousDbName : DEFAULT_LIBRARY;
+    try {
+      await openRetainedLibrary(restoreTarget);
+    } catch {
+      const ref = await inspectExistingLibrary(restoreTarget).catch(() => ({ name: DEFAULT_LIBRARY, transcript: null }));
+      switchSelection(selectionRaw(), ref);
+    }
+    try {
+      const guestRef = await inspectExistingLibrary(info.dbName);
+      await deleteRetainedLibrary(guestRef, selectionRaw());
+    } catch {
+      // Guest DB already removed or unavailable
+    }
+  } catch {
+    // Best-effort cleanup; user's real workspace is untouched
+  }
 }

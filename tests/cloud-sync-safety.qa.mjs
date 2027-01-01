@@ -80,6 +80,12 @@ const storageMockPlugin = {
             export function isPortableName(n) { return typeof n === 'string' && n.startsWith(LIBRARY_PREFIX); }
             export function switchSelection() {}
             export async function inspectExistingLibrary(name) { return { name, transcript: 'a'.repeat(64) }; }
+            export async function describeLibrary(ref) {
+              const tables = globalThis.__QA_MULTI_DB__?.get(ref.name) || {};
+              const entries = Array.isArray(tables.entries) ? tables.entries.length : 0;
+              const lastUpdatedAt = entries ? Math.max(...tables.entries.map(e => Number(e.updated || 0))) : null;
+              return { ref, entries, createdAt: lastUpdatedAt, folderCount: 0, noteCount: entries, cardCount: 0, folderNames: [], sampleTitles: [], previewItems: [], lastUpdatedAt };
+            }
             export async function discoverRetainedLibraries() { return []; }
           `,
         };

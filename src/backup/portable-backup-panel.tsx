@@ -77,6 +77,7 @@ export function LibraryRecovery({startup=false,disabled=false,refresh=0,onBusy,o
    try{
     if(startup)await recoverLibraryAtStartup(chosen.ref.name)
     else {await flushAll();await openRetainedLibrary(chosen.ref.name)}
+    try{sessionStorage.setItem('study-desktop-auto-unlock-v1','1')}catch{}
     location.reload()
    }catch(e){const msg=textError(e);setError(msg);throw Error(msg)}finally{markBusy(false)}
   })
@@ -118,6 +119,7 @@ export function LibraryRecovery({startup=false,disabled=false,refresh=0,onBusy,o
     const added=summary.insertedEntries+summary.conflictCopies
     setMessage(`Merged ${added} item${added===1?'':'s'} (${summary.conflictCopies} conflict ${summary.conflictCopies===1?'copy':'copies'}, ${summary.insertedAssets} attachment${summary.insertedAssets===1?'':'s'}) into your current workspace. Reloading…`)
     onChange?.()
+    try{sessionStorage.setItem('study-desktop-auto-unlock-v1','1')}catch{}
     setTimeout(()=>location.reload(),700)
    }catch(e){setError(textError(e));setMessage('');throw e}finally{markBusy(false)}
   })
@@ -286,6 +288,7 @@ export function PortableBackupPanel({disabled,onBusy}:{disabled:boolean;onBusy:(
   report({phase:'Opening verified backup; keeping your previous data safe'})
   await confirmPortableReplace(prepared,signal)
   candidateRef.current=null;setCandidate(null);setSuccess('Backup opened. Your previous workspace is safely kept in Saved Workspaces. Reopening…')
+  try{sessionStorage.setItem('study-desktop-auto-unlock-v1','1')}catch{}
   location.reload()
  })}
  const stats=status?.stats,records=stats?Object.values(stats.counts).reduce((a,b)=>a+b,0):0

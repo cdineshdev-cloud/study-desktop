@@ -90,6 +90,12 @@ const cloudMockPlugin = {
               if (!globalThis.__QA_MULTI_DB__.has(name)) throw new Error('Missing DB: ' + name);
               return { name, transcript: 'a'.repeat(64) };
             }
+            export async function describeLibrary(ref) {
+              const tables = globalThis.__QA_MULTI_DB__?.get(ref.name) || {};
+              const entries = Array.isArray(tables.entries) ? tables.entries.length : 0;
+              const lastUpdatedAt = entries ? Math.max(...tables.entries.map(e => Number(e.updated || 0))) : null;
+              return { ref, entries, createdAt: lastUpdatedAt, folderCount: 0, noteCount: entries, cardCount: 0, folderNames: [], sampleTitles: [], previewItems: [], lastUpdatedAt };
+            }
             export async function discoverRetainedLibraries() { return globalThis.__QA_RETAINED_REFS__; }
           `,
         };
@@ -278,6 +284,30 @@ try {
     ]);
     assert.equal(globalThis.__QA_DELETED_REFS__.includes('study-desktop-v1'), false, 'active DB must never be deleted');
     assert.equal(globalThis.__QA_DELETED_REFS__.includes('study-desktop-library-22222222-2222-2222-2222-222222222222'), false, 'other Google account DB must never be deleted');
+  });
+
+
+  await test('resolveBestBrowserWorkspaceDb opens existing non-empty browser data instead of empty DEFAULT_LIBRARY', async () => {
+    localStorage.clear();
+    mockDbs.clear();
+    mockDbs.set('study-desktop-v1', { entries: [] }); // empty active default DB
+    mockDbs.set('study-desktop-library-11111111-1111-1111-1111-111111111111', {
+      entries: Array.from({ length: 12 }, (_, i) => ({ id: 'e-' + i, type: 'note', name: 'Note ' + i, updated: 500 + i })),
+    });
+    globalThis.__QA_RETAINED_REFS__ = [
+      { name: 'study-desktop-library-11111111-1111-1111-1111-111111111111', transcript: 'a'.repeat(64) },
+    ];
+    const best = await cloud.resolveBestBrowserWorkspaceDb();
+    assert.equal(best, 'study-desktop-library-11111111-1111-1111-1111-111111111111', 'must pick the 12-item browser workspace instead of empty default DB');
+  });
+
+  await test('Guest Mode button, exitGuestWorkspace cleanup, and auto-unlock on Open are wired in UI', () => {
+    const gateSrc = readFileSync(join(ROOT, 'src/cloud/mac-login-gate.tsx'), 'utf8');
+    const panelSrc = readFileSync(join(ROOT, 'src/backup/portable-backup-panel.tsx'), 'utf8');
+    assert.equal(gateSrc.includes('Guest Mode (Temporary)'), true);
+    assert.equal(gateSrc.includes('Guest Mode · Exit'), true);
+    assert.equal(gateSrc.includes('resolveBestBrowserWorkspaceDb()'), true);
+    assert.equal(panelSrc.includes("sessionStorage.setItem('study-desktop-auto-unlock-v1','1')"), true, 'Open saved workspace must auto-unlock instead of bouncing to lock screen');
   });
 
 } finally {
