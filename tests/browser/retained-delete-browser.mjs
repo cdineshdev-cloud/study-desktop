@@ -91,7 +91,7 @@ try{
  await page.waitForFunction(()=>window.blocked===true)
  assert.equal(await second.evaluate(async()=>{try{await window.api.init();return false}catch(e){return /another tab/.test(e.message)}}),true)
  const parallel=await page.evaluate(async()=>{let switched='',startup='';try{await window.api.openRetainedLibrary(window.refs.block.name)}catch(e){switched=e.message}try{await window.api.recoverLibraryAtStartup(window.refs.block.name)}catch(e){startup=e.message}return {switched,startup}})
- assert.match(parallel.switched,/portable backup is running/i);assert.match(parallel.startup,/active workspace/i)
+ assert.match(parallel.switched,/backup is running/i);assert.match(parallel.startup,/active workspace/i)
  assert.equal(await page.evaluate(()=>localStorage.getItem(window.api.SELECTION_KEY)),seeded.raw)
  await second.evaluate(()=>window.blocking.close());await page.evaluate(()=>window.pendingDeletion)
  assert.ok(!(await names()).includes(ref.block.name));assert.deepEqual(await active(),before)

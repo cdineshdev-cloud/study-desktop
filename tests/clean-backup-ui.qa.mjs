@@ -119,14 +119,14 @@ try{
   try{assert.equal(prepared.report.verified,true);assert.equal((await prepared.stage.get('entries',seed.id)).html,seed.html);assert.equal(prepared.report.counts.assets,1);assert.deepEqual(new Uint8Array(await (await prepared.stage.getAsset('qa-image')).blob.arrayBuffer()),new Uint8Array(fixtureImage))}finally{await prepared.stage.dispose()}
   assert.deepEqual(await module.db.entries.toArray(),initial)
   const exported=downloaded
-  await click('Verify saved portable backup for clearing',panel())
+  await click('Verify saved backup file for clearing',panel())
   await selectFile(new File(['not the exact file'],'invalid.dc'))
   await until(()=>panel()?.querySelector('[role=alert]')?.textContent?.length,'wrong portable file error')
   assert.deepEqual(await module.db.entries.toArray(),initial)
-  await click('Verify saved portable backup for clearing',panel())
+  await click('Verify saved backup file for clearing',panel())
   await selectFile(new File([exported.blob],exported.filename,{type:exported.blob.type}))
-  const confirm=await until(()=>panel()?.querySelector('[aria-label="Confirm portable backup clearing"]'),'portable confirmation')
-  setValue(confirm,'clear');assert.equal(button('Clear verified active local library',panel()).disabled,true)
+  const confirm=await until(()=>panel()?.querySelector('[aria-label="Confirm backup clearing"]'),'portable confirmation')
+  setValue(confirm,'clear');assert.equal(button('Clear verified active workspace',panel()).disabled,true)
   assert.deepEqual(await module.db.entries.toArray(),initial)
   await click('Cancel optional portable clearing',panel())
   assert.deepEqual(await module.db.entries.toArray(),initial)

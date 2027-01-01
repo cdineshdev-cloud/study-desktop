@@ -109,14 +109,14 @@ export async function lockWorkspace(){
  if(locking)return locking
  if(!navigator.locks)throw Error('This browser cannot safely coordinate local writes. Please use a current browser.')
  locking=new Promise<void>((resolve,reject)=>{void navigator.locks.request('study-desktop-writer',{ifAvailable:true},async lock=>{
-  if(!lock){reject(Error('Study Desktop is open in another tab. Close that tab, then reload.'));return}
+  if(!lock){reject(Error('Study Desktop is already open in another tab. Please close that tab and click Retry.'));return}
   locked=true;resolve();await new Promise<void>(done=>releaseWorkspace=done);locked=false
  }).catch(reject)})
  try{await locking}finally{locking=undefined}
 }
 export function assertWrite(){
  if(!locked||restoring)throw Error('Workspace is not writable. Reload to open the selected data.')
- if(portableFreeze)throw Error('A portable backup is running. Wait for it to finish before saving changes.')
+ if(portableFreeze)throw Error('Backup is running right now. Please wait a moment before saving changes.')
  if(selectionRaw()!==activeSelectionRaw)throw Error('The active local library changed. Reload before saving.')
 }
 /** Freeze committed writers after the UI flushes editor drafts. All current
@@ -254,6 +254,35 @@ export async function deleteRetainedLibrary(target:LibraryRef,expectedSelectionR
 }
 /** Startup recovery is explicit, including malformed pointer repair. When
  * startup could not select data, do not silently switch or create empty DBs. */
+export async function deleteRetainedLibraryAtStartup(target:LibraryRef,onBlocked?:()=>void){
+ const name=target?.name,transcript=target?.transcript
+ if(!((name===DEFAULT_LIBRARY&&transcript===null)||(isPortableName(name)&&typeof transcript==='string'&&/^[0-9a-f]{64}$/.test(transcript))))throw Error('Invalid workspace identity. Nothing was deleted.')
+ if(portableFreeze||restoring||db.isOpen())throw Error('Startup delete is unavailable while an active workspace is open.')
+ await lockWorkspace()
+ try{
+  const expected=selectionRaw()
+  let activeName:string|null=null
+  try{activeName=parseSelection(expected).active.name}catch{activeName=null}
+  if(activeName&&name===activeName)throw Error('Your active workspace cannot be deleted. Nothing was deleted.')
+  const check=()=>{
+   if(selectionRaw()!==expected||db.isOpen())throw Error('Workspace state changed. Please retry.')
+   if(activeName&&name===activeName)throw Error('Your active workspace cannot be deleted. Nothing was deleted.')
+  }
+  check()
+  await inspectExistingLibrary(name,{name,transcript},true)
+  check()
+  await (await import('../recovery/notes-recovery')).guardRetainedLibraryDeletion(name,check,async()=>{
+   await inspectExistingLibrary(name,{name,transcript},true)
+   check()
+   await new Promise<void>((resolve,reject)=>{
+    const request=indexedDB.deleteDatabase(name)
+    request.onsuccess=()=>resolve()
+    request.onerror=()=>reject(request.error??Error('Could not delete the saved workspace.'))
+    request.onblocked=()=>{try{onBlocked?.()}catch{}}
+   })
+  })
+ }finally{releaseWorkspace?.()}
+}
 export async function recoverLibraryAtStartup(name:string){
  if(portableFreeze||restoring||db.isOpen())throw Error('Startup recovery is not available while an active workspace is open.')
  await lockWorkspace()

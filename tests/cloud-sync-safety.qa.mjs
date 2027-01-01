@@ -80,6 +80,7 @@ const storageMockPlugin = {
             export function isPortableName(n) { return typeof n === 'string' && n.startsWith(LIBRARY_PREFIX); }
             export function switchSelection() {}
             export async function inspectExistingLibrary(name) { return { name, transcript: 'a'.repeat(64) }; }
+            export async function discoverRetainedLibraries() { return []; }
           `,
         };
       }

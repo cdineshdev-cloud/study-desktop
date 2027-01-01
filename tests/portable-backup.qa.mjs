@@ -132,7 +132,7 @@ try{
  })
  await test('Frozen committed source rejects concurrent writes and detects later dirty draft',async()=>{
   const frozen=await module.freezePortableSnapshot()
-  try{assert.throws(()=>module.put(module.fresh('note','','blocked')),/portable backup/)
+  try{assert.throws(()=>module.put(module.fresh('note','','blocked')),/Backup is running/i)
    module.markDraftPending(initialNote.id);assert.throws(()=>frozen.check(),/changed/)
    module.markDraftSaved(initialNote.id);frozen.check()
   }finally{frozen.release()}

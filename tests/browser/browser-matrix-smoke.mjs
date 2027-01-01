@@ -248,7 +248,7 @@ async function run(name){
   const [file]=await Promise.all([page.waitForEvent('download',{timeout:120000}),click(dlg,'Export Study Desktop backup')])
   assert.match(file.suggestedFilename(),/\.dc$/);assert.equal(await file.failure(),null)
   const bytes=await readFile(await file.path());assert.equal(bytes.subarray(0,8).toString(),'SDESK01\n')
-  await dlg.getByText('Last portable backup prepared',{exact:true}).waitFor({timeout:60000})
+  await dlg.getByText('Last offline backup saved',{exact:true}).waitFor({timeout:60000})
   const receipt=await page.evaluate(()=>JSON.parse(localStorage.getItem('study.desktop.last-portable-backup.v1')||'null'))
   console.log('FORCED_BACKUP_RECEIPT '+JSON.stringify({name,receipt,bytes:bytes.length}))
   assert.equal(receipt?.mode,'memory','backup did not use the forced memory compatibility writer')

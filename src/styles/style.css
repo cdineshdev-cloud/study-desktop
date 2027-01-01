@@ -3424,10 +3424,10 @@ dialog:has(.portable-backup-settings) .operation-dialog-header{
  dialog:has(.portable-backup-settings) .operation-dialog-header>button{min-width:44px;min-height:44px}
 }
 @media(min-width:360px) and (max-width:650px){
- .backup-storage .backup-persistence,.backup-settings-card[aria-label="Portable backup operations"] .backup-list-row{
+ .backup-storage .backup-persistence,.backup-settings-card[aria-label="Offline Backup (.dc)"] .backup-list-row{
   grid-template-columns:31px minmax(0,1fr) auto;gap:8px
  }
- .backup-storage .backup-persistence .backup-row-actions,.backup-settings-card[aria-label="Portable backup operations"] .backup-row-actions{grid-column:auto;justify-content:flex-end}
+ .backup-storage .backup-persistence .backup-row-actions,.backup-settings-card[aria-label="Offline Backup (.dc)"] .backup-row-actions{grid-column:auto;justify-content:flex-end}
 }
 
 
@@ -4499,3 +4499,13 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
 #windows>.pod-floating-window>.pod-floating-header>button{display:grid;place-items:center;width:30px;height:30px;min-width:30px;min-height:30px;padding:0;}
 #windows>.pod-floating-window>.panel{display:flex;min-height:0;flex:1;overflow:hidden;padding:0;background:#000;}
 #windows>.pod-floating-window .pod-pip-resize{position:absolute;right:0;bottom:0;width:24px;height:24px;cursor:nwse-resize;touch-action:none;z-index:10;background:linear-gradient(135deg,transparent 50%,rgba(255,255,255,.45) 50%,rgba(255,255,255,.45) 62%,transparent 62%,transparent 74%,rgba(255,255,255,.45) 74%);}
+
+.backup-heading-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.backup-heading-row .backup-group-heading{margin:0}
+.backup-workspace-item{display:flex;flex-direction:column;gap:8px}
+.backup-workspace-preview{margin:0 0 4px 44px;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);display:flex;flex-direction:column;gap:8px}
+.backup-preview-stats{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;opacity:.85}
+.backup-preview-stats span{display:inline-flex;align-items:center;gap:5px}
+.backup-preview-list{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
+.backup-preview-list li{font-size:12px;padding:3px 8px;border-radius:6px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08);display:inline-flex;align-items:center;gap:5px}
+.backup-preview-badge{font-size:10px;text-transform:uppercase;letter-spacing:.04em;opacity:.7;font-weight:600}

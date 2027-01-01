@@ -162,14 +162,94 @@ export async function hasVerifiedPortableLibrary(){
  return false
 }
 
-export type LibraryDescription={ref:LibraryRef;entries:number;createdAt:number|null}
+export type LibraryPreviewItem={id:string;name:string;type:string}
+export type LibraryDescription={
+ ref:LibraryRef
+ entries:number
+ createdAt:number|null
+ folderCount:number
+ noteCount:number
+ cardCount:number
+ folderNames:string[]
+ sampleTitles:string[]
+ previewItems:LibraryPreviewItem[]
+ lastUpdatedAt:number|null
+}
 export async function describeLibrary(library:LibraryRef):Promise<LibraryDescription>{
  await inspectExistingLibrary(library.name,library)
  const db=await openExisting(library.name)
  try{
   const portable=isPortableName(library.name),tx=db.transaction(portable?['entries','workspaceMeta']:['entries'],'readonly'),done=completion(tx)
-  try{const count=request(tx.objectStore('entries').count()),marker=portable?request(tx.objectStore('workspaceMeta').get('activation')):Promise.resolve(undefined)
-   const [entries,meta]=await Promise.all([count,marker]);await done;return {ref:library,entries,createdAt:Number.isFinite(meta?.createdAt)?meta.createdAt:null}
+  try{
+   const store=tx.objectStore('entries')
+   const countReq=request(store.count())
+   const markerReq=portable?request(tx.objectStore('workspaceMeta').get('activation')):Promise.resolve(undefined)
+   const summaryReq=new Promise<{
+    folderCount:number;noteCount:number;cardCount:number
+    topFolders:string[];allFolders:string[];sampleTitles:string[]
+    previewItems:LibraryPreviewItem[];lastUpdatedAt:number|null
+   }>((resolve,reject)=>{
+    let folderCount=0,noteCount=0,cardCount=0,seen=0
+    let lastUpdatedAt:number|null=null
+    const topFolders:string[]=[],allFolders:string[]=[],sampleTitles:string[]=[],previewItems:LibraryPreviewItem[]=[]
+    const curReq=store.openCursor()
+    curReq.onerror=()=>reject(curReq.error??Error('Could not read workspace items.'))
+    curReq.onsuccess=()=>{
+     const cursor=curReq.result
+     if(!cursor||seen>=5000){
+      resolve({folderCount,noteCount,cardCount,topFolders,allFolders,sampleTitles,previewItems,lastUpdatedAt})
+      return
+     }
+     seen+=1
+     const row=cursor.value as Record<string,unknown>|null
+     if(row&&typeof row==='object'){
+      const type=typeof row.type==='string'?row.type:''
+      const name=typeof row.name==='string'?row.name.trim():''
+      const id=typeof row.id==='string'?row.id:String(cursor.key??seen)
+      const parentId=typeof row.parentId==='string'?row.parentId:''
+      const trashed=Boolean(row.trashed)
+      const updated=typeof row.updated==='number'&&Number.isFinite(row.updated)?row.updated:null
+      if(updated!==null&&(lastUpdatedAt===null||updated>lastUpdatedAt))lastUpdatedAt=updated
+      if(!trashed){
+       if(type==='folder'){
+        folderCount+=1
+        if(name){
+         if(!parentId&&topFolders.length<8&&!topFolders.includes(name))topFolders.push(name)
+         if(allFolders.length<8&&!allFolders.includes(name))allFolders.push(name)
+         if(!parentId&&previewItems.length<12)previewItems.push({id,name,type:'folder'})
+        }
+       }else if(type==='note'||type==='doc'){
+        noteCount+=1
+        if(name&&sampleTitles.length<8&&!sampleTitles.includes(name))sampleTitles.push(name)
+        if(name&&!parentId&&previewItems.length<12)previewItems.push({id,name,type:'note'})
+       }else if(type==='card'){
+        cardCount+=1
+        if(name&&sampleTitles.length<8&&!sampleTitles.includes(name))sampleTitles.push(name)
+       }else if(name&&sampleTitles.length<8&&!sampleTitles.includes(name)){
+        sampleTitles.push(name)
+       }
+      }
+     }
+     cursor.continue()
+    }
+   })
+   const [entries,meta,summary]=await Promise.all([countReq,markerReq,summaryReq]);await done
+   const folderNames=summary.topFolders.length?summary.topFolders:summary.allFolders
+   const previewItems=summary.previewItems.length
+    ?summary.previewItems
+    :[...folderNames.slice(0,6).map((name,i)=>({id:'f-'+i,name,type:'folder'})),...summary.sampleTitles.slice(0,6).map((name,i)=>({id:'i-'+i,name,type:'note'}))]
+   return {
+    ref:library,
+    entries,
+    createdAt:Number.isFinite(meta?.createdAt)?meta.createdAt:null,
+    folderCount:summary.folderCount,
+    noteCount:summary.noteCount,
+    cardCount:summary.cardCount,
+    folderNames,
+    sampleTitles:summary.sampleTitles,
+    previewItems,
+    lastUpdatedAt:summary.lastUpdatedAt,
+   }
   }catch(e){await done.catch(()=>{});throw e}
  }finally{db.close()}
 }

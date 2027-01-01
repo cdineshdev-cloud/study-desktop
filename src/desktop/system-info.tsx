@@ -75,7 +75,7 @@ export default function SystemInfo(){
      <div className="system-info-storage-values"><div><span>Estimated total used</span><strong data-info="usage">{usage===undefined?'Unavailable':bytes(usage)}</strong></div><div><span>Browser quota</span><strong data-info="quota">{quota===undefined?'Unavailable':bytes(quota)}</strong></div></div>
      {measured&&<><progress aria-label="Estimated browser storage used" max={quota} value={Math.min(usage,quota)}/><div className="system-info-meter-labels"><span><i/> Site storage used</span><span>{bytes(Math.max(0,quota-usage))} estimated available</span></div></>}
     </div>:<p className="muted">Unavailable in this browser.</p>}
-    <p className="system-info-caption">Includes saved data, offline app files (built-in wallpapers, fonts and code), caches and retained libraries. May be several MB even when you have 0 saved images; exact breakdown unavailable.</p>
+    <p className="system-info-caption">Includes saved data, offline app files (built-in wallpapers, fonts and code), caches and saved workspaces. May be several MB even when you have 0 saved images; exact breakdown unavailable.</p>
     <div className="system-info-note"><InfoIcon icon={Clock3} tone="blue"/><p>Your compressed .dc backup has a separate file size, shown after export in Backup &amp; Restore.</p></div>
    </section>
    <section className="system-info-card" aria-label="Your saved learning data">

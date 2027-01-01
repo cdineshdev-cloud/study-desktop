@@ -266,7 +266,7 @@ export async function runSdeskGate({page,phone,label,folder,note,deck,question,a
  async function chooseRetained(target){
   const modal=await openBackup(),row=modal.locator('[data-library-key='+JSON.stringify(target)+']')
   await row.waitFor({state:'visible',timeout:30000});await row.getByRole('button',{name:/^Open /}).click()
-  const confirm=page.locator('dialog[open]').last();await confirm.getByRole('heading',{name:'Open retained library?',exact:true}).waitFor()
+  const confirm=page.locator('dialog[open]').last();await confirm.getByRole('heading',{name:'Open saved workspace?',exact:true}).waitFor()
   await reloadClick(page,()=>click(confirm,'Open library'))
  }
  await chooseRetained(live.dbName)

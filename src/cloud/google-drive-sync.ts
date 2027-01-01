@@ -5,6 +5,7 @@ import {
   LIBRARY_PREFIX,
   PORTABLE_SCHEMA,
   currentSelection,
+  discoverRetainedLibraries,
   inspectExistingLibrary,
   isPortableName,
   selectionRaw,
@@ -621,6 +622,7 @@ export async function saveDesktopToCloud(
     await uploadBlob(token, folderId, MANIFEST_FILE, 'application/json', new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' }), existingManifest?.id ?? null);
 
     writeRegistry(readRegistry().map((d) => (d.id === desktop.id && d.ownerId === desktop.ownerId ? { ...d, lastCloudSyncAt: manifest.updatedAt, driveFolderId: folderId, updatedAt: manifest.updatedAt } : d)));
+    await cleanupSupersededRetainedAfterCloudSave(desktop.ownerId, activeDbName());
     onProgress?.({ stage: 'done', percent: 100, message: 'Saved (.dc + HTML) to Google Drive.' });
     return manifest;
   } finally {
@@ -967,4 +969,76 @@ export async function logoutAndLock(clientId: string, onProgress?: (p: SyncProgr
     await flushAll();
   }
   signOutGoogle();
+}
+
+/**
+ * Non-destructively merges one or more verified saved workspaces into the
+ * currently active workspace inside Dexie rw transactions. Never overwrites
+ * existing data or deletes source workspaces.
+ */
+export async function mergeSavedWorkspacesIntoActive(
+  sourceDbNames: string[],
+  onProgress?: (message: string) => void
+): Promise<MergeSummary> {
+  await flushAll();
+  const targetDb = activeDbName();
+  const uniqueSources = Array.from(new Set(sourceDbNames)).filter((name) => name && name !== targetDb);
+  const total: MergeSummary = {
+    insertedEntries: 0,
+    conflictCopies: 0,
+    insertedAssets: 0,
+    insertedProgress: 0,
+    insertedHistory: 0,
+    skippedDangling: 0,
+  };
+  for (let i = 0; i < uniqueSources.length; i++) {
+    const srcName = uniqueSources[i];
+    onProgress?.(`Merging saved workspace ${i + 1} of ${uniqueSources.length}...`);
+    await inspectExistingLibrary(srcName);
+    const savedLocal = await readLocalSnapshotTables(srcName);
+    const part = await applyTransactionalMerge(targetDb, savedLocal);
+    if (!part) continue;
+    total.insertedEntries += part.insertedEntries;
+    total.conflictCopies += part.conflictCopies;
+    total.insertedAssets += part.insertedAssets;
+    total.insertedProgress += part.insertedProgress;
+    total.insertedHistory += part.insertedHistory;
+    total.skippedDangling += part.skippedDangling;
+  }
+  return total;
+}
+
+/**
+ * After a verified Google Drive backup completes, removes old superseded local
+ * workspaces belonging to the same owner (or unowned 'local') so Saved Workspaces
+ * does not accumulate stale duplicates. Never touches the active DB or another
+ * Google account's DB, and skips any workspace protected by unresolved recovery drafts.
+ */
+export async function cleanupSupersededRetainedAfterCloudSave(
+  ownerId: string,
+  activeDb: string = activeDbName()
+): Promise<string[]> {
+  const removed: string[] = [];
+  if (!ownerId || ownerId === 'local') return removed;
+  try {
+    const refs = await discoverRetainedLibraries();
+    const registry = readRegistry();
+    for (const ref of refs) {
+      if (!ref.name || ref.name === activeDb) continue;
+      if (!canMergeLocalSource(ref.name, ownerId, registry)) continue;
+      try {
+        await deleteRetainedLibrary(ref, selectionRaw());
+        removed.push(ref.name);
+      } catch {
+        // Safely skip if blocked by another tab or protected by unresolved recovery drafts
+      }
+    }
+    if (removed.length > 0) {
+      const removedSet = new Set(removed);
+      writeRegistry(readRegistry().filter((d) => d.dbName === activeDb || !removedSet.has(d.dbName)));
+    }
+  } catch {
+    // Non-fatal post-save cleanup; Drive backup itself already succeeded
+  }
+  return removed;
 }

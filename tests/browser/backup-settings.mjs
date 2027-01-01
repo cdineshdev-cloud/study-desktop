@@ -71,13 +71,13 @@ try{
   const restored=await readActive(page);assert.deepEqual(restored.entries,before.entries);assert.notEqual(restored.name,prior.name)
   dialog=await openBackup(page);const row=dialog.locator('[data-library-key='+JSON.stringify(prior.name)+']');await row.waitFor();assert.ok(await row.getByRole('button',{name:/^Open /}).isEnabled())
   const remove=row.getByRole('button',{name:/^Delete /});await remove.waitFor();await screenshot(page,'retained-library-'+width)
-  await remove.click();let confirm=page.getByRole('dialog',{name:'Delete retained library permanently?',exact:true});await confirm.waitFor();await btn(confirm,'Cancel').click();await confirm.waitFor({state:'hidden'});assert.deepEqual(await readActive(page),restored);assert.ok((await page.evaluate(()=>indexedDB.databases())).some(x=>x.name===prior.name))
+  await remove.click();let confirm=page.getByRole('dialog',{name:'Delete saved workspace permanently?',exact:true});await confirm.waitFor();await btn(confirm,'Cancel').click();await confirm.waitFor({state:'hidden'});assert.deepEqual(await readActive(page),restored);assert.ok((await page.evaluate(()=>indexedDB.databases())).some(x=>x.name===prior.name))
   // Explicit permanent action affects only the disposable retained fixture.
   // At desktop width hold a real inactive database connection open.
   // Native deleteDatabase must stay pending; the confirmation cannot imply
   // cancellation/success while the browser is waiting for that connection.
   if(width===1280)await page.evaluate(async name=>{window.__retainedHold=await new Promise((ok,bad)=>{const r=indexedDB.open(name);r.onsuccess=()=>ok(r.result);r.onerror=()=>bad(r.error);r.onupgradeneeded=()=>{r.transaction.abort();bad(Error('Expected retained DB'))}});window.__retainedHold.onversionchange=()=>{}},prior.name)
-  await remove.click();confirm=page.getByRole('dialog',{name:'Delete retained library permanently?',exact:true});await confirm.waitFor();await btn(confirm,'Delete library').click()
+  await remove.click();confirm=page.getByRole('dialog',{name:'Delete saved workspace permanently?',exact:true});await confirm.waitFor();await btn(confirm,'Delete workspace').click()
   if(width===1280){
    await confirm.getByText(/Deletion is waiting for another open browser tab/).waitFor()
    assert.equal(await btn(confirm,'Cancel').isEnabled(),false);assert.equal(await btn(confirm,'Close dialog').isEnabled(),false)

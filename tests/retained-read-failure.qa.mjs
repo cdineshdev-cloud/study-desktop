@@ -43,7 +43,7 @@ try{
   root=react.createRoot(document.getElementById("root"));
   await react.act(async()=>root.render(react.createElement(Component,Component===react.PortableBackupPanel?{disabled:false,onBusy:()=>{}}:{startup:false,disabled:false})));
  }
- function region(){const r=document.querySelector('section[aria-label="Retained libraries"]');assert.ok(r);return r;}
+ function region(){const r=document.querySelector('section[aria-label="Saved Workspaces (Old Data)"]');assert.ok(r);return r;}
  function retry(r){return Array.from(r.querySelectorAll("button")).find(b=>/retry|refresh/i.test((b.getAttribute("aria-label")??"")+" "+b.textContent)&&!b.disabled);}
  function warn(r){return Array.from(r.querySelectorAll('[role="alert"],[role="status"]')).find(e=>/unavailable|could not|unable|failed|couldn.t/i.test(e.textContent))}
  function row(name){return Array.from(region().querySelectorAll("[data-library-key]")).find(e=>e.getAttribute("data-library-key")===name)}
@@ -52,7 +52,7 @@ try{
   await reset(react.LibraryRecovery,{refs:[active,good,failed],fail:[failed.name]});
   const r=region();assert.ok(row(good.name));assert.equal(row(active.name),undefined);assert.equal(row(failed.name),undefined);
   assert.ok(row(good.name).querySelector('button[aria-label^="Delete "]'),"verified inactive row retains identity-gated deletion control");
-  assert.ok(!r.textContent.includes("No retained libraries."));
+  assert.ok(!r.textContent.includes("No old saved workspaces."));
   assert.ok(warn(r),"missing partial-read warning");const button=retry(r);assert.ok(button,"missing retry");
   state.fail.clear();await react.act(async()=>button.click());
   assert.ok(row(good.name));assert.ok(row(failed.name));assert.equal(warn(r),undefined);
@@ -61,12 +61,12 @@ try{
  await test("all verified descriptions unavailable is not an empty library list",async()=>{
   await reset(react.LibraryRecovery,{refs:[active,failed],fail:[failed.name]});
   const r=region();assert.equal(row(active.name),undefined);assert.equal(row(failed.name),undefined);
-  assert.ok(!r.textContent.includes("No retained libraries."),r.textContent);
+  assert.ok(!r.textContent.includes("No old saved workspaces."),r.textContent);
   assert.ok(warn(r));assert.ok(retry(r));assert.deepEqual(state.mutations,[]);
  });
  await test("genuinely empty verified list still shows empty and no failure",async()=>{
   await reset(react.LibraryRecovery,{refs:[active]});
-  const r=region();assert.ok(r.textContent.includes("No retained libraries."));assert.equal(warn(r),undefined);assert.equal(retry(r),undefined);
+  const r=region();assert.ok(r.textContent.includes("No old saved workspaces."));assert.equal(warn(r),undefined);assert.equal(retry(r),undefined);
   assert.deepEqual(state.mutations,[]);
  });
  await test("stale active selection still cannot expose a destructive control",async()=>{
