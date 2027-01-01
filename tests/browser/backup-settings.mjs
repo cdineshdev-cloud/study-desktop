@@ -40,7 +40,7 @@ try{
   const meter=dialog.getByRole('progressbar',{name:'Estimated site storage usage'});await meter.waitFor()
   await screenshot(page,'after-'+width)
   assert.equal(await btn(dialog,'Export Study Desktop backup').innerText(),'Export .dc');assert.equal(await btn(dialog,'Import Study Desktop backup').innerText(),'Import .dc');assert.doesNotMatch(await dialog.innerText(),/Import older backup|JSON|Parquet/i);assert.equal(await btn(dialog,'Import older backup').count(),0)
-  assert.ok(await dialog.getByText('.dc includes saved study files, the selected theme and wallpaper, and custom images. Device display controls and window geometry stay local.',{exact:true}).isVisible());assert.ok(await dialog.getByText('Verify before replacing. Restore the archive’s theme and wallpaper; keep this device’s controls.',{exact:true}).isVisible())
+  assert.ok(await dialog.getByText('.dc files save all your study folders, notes, flashcards, theme, wallpaper, and images. Device display settings stay local.',{exact:true}).isVisible());assert.ok(await dialog.getByText('Verify the file first before opening. Restores your study data, theme, and wallpaper.',{exact:true}).isVisible())
   const geometry=await dialog.evaluate(d=>{
    const r=d.getBoundingClientRect(),cards=[...d.querySelectorAll('.backup-settings-card')].map(el=>({w:el.clientWidth,scroll:el.scrollWidth,heading:el.querySelector('h3')?.textContent})),p=d.querySelector('progress[aria-label="Estimated site storage usage"]')
    return {width:r.width,x:r.x,right:r.right,viewport:innerWidth,scrollWidth:d.scrollWidth,clientWidth:d.clientWidth,meter:{value:p.value,max:p.max},cards,icons:d.querySelectorAll('.backup-setting-icon').length}
@@ -65,7 +65,7 @@ try{
   await createFolder(page,'Synthetic retained only')
   const prior=await readActive(page);assert.notDeepEqual(prior.entries,before.entries)
   dialog=await openBackup(page);const chooser=page.waitForEvent('filechooser');await btn(dialog,'Import Study Desktop backup').click();await(await chooser).setFiles({name:'synthetic.dc',mimeType:'application/octet-stream',buffer:bytes})
-  await dialog.getByText('Backup verified.',{exact:true}).waitFor();assert.deepEqual(await readActive(page),prior);assert.ok(await dialog.getByText('Opening this verified library switches your workspace and restores its theme and wallpaper, keeping this device’s controls. The previous library remains stored and can be reopened below.',{exact:true}).isVisible())
+  await dialog.getByText('Backup file verified.',{exact:true}).waitFor();assert.deepEqual(await readActive(page),prior);assert.ok(await dialog.getByText('Opening this backup switches your workspace and restores its theme and wallpaper. Your previous workspace stays safe in Saved Workspaces below.',{exact:true}).isVisible())
   const confirmation=dialog.getByRole('textbox',{name:'Confirm verified backup replacement'});await confirmation.fill('REPLACE');await screenshot(page,'verified-import-'+width)
   await reloadBy(page,()=>btn(dialog,'Replace with verified backup').click())
   const restored=await readActive(page);assert.deepEqual(restored.entries,before.entries);assert.notEqual(restored.name,prior.name)
@@ -79,7 +79,7 @@ try{
   if(width===1280)await page.evaluate(async name=>{window.__retainedHold=await new Promise((ok,bad)=>{const r=indexedDB.open(name);r.onsuccess=()=>ok(r.result);r.onerror=()=>bad(r.error);r.onupgradeneeded=()=>{r.transaction.abort();bad(Error('Expected retained DB'))}});window.__retainedHold.onversionchange=()=>{}},prior.name)
   await remove.click();confirm=page.getByRole('dialog',{name:'Delete saved workspace permanently?',exact:true});await confirm.waitFor();await btn(confirm,'Delete workspace').click()
   if(width===1280){
-   await confirm.getByText(/Deletion is waiting for another open browser tab/).waitFor()
+   await confirm.getByText(/Waiting for another open Study Desktop tab to close/).waitFor()
    assert.equal(await btn(confirm,'Cancel').isEnabled(),false);assert.equal(await btn(confirm,'Close dialog').isEnabled(),false)
    assert.deepEqual(await readActive(page),restored)
    await screenshot(page,'delete-waiting-'+width)
