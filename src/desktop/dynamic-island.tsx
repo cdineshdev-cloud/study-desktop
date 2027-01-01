@@ -237,7 +237,7 @@ export default memo(function DynamicIsland({dockVisible=false,onOpenUpdate}:{doc
  const updateWaiting=offlineState==='update-waiting'
  const syncActive=Boolean(cloudSync)
  const hasNotifCenter=syncActive||notifications.length>0||updateWaiting||!online
- const idle=!progress&&!rows.length&&!timerActive&&!podActive&&!swActive&&!syncActive&&notifications.length===0&&!updateWaiting&&online
+ const idle=!progress&&!rows.length&&!timerActive&&!podActive&&!swActive&&!syncActive&&notifications.length===0&&!updateWaiting
  const changeIdleAnimation=()=>{const next=idleAnimation?'off':'on';setIdleChoice(next);try{localStorage.setItem(IDLE_ANIMATION_KEY,next)}catch{/* UI still works without persistent browser storage */}}
  const timerAction=running?'Pause':timerActive&&!complete?'Resume':'Start'
  function toggleTimer(){const current=Date.now();setNow(current);setTimer(t=>t.deadline!==null?pauseTimer(t,current):startTimer(t,current))}
