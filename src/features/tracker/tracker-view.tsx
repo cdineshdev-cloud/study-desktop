@@ -20,6 +20,7 @@ import {
  buildMonthlyActivity,
  buildYearCalendar,
  canApplyGraceDay,
+ canMarkDate,
  computeDayStats,
  computeMilestones,
  computeStreakAndResilience,
@@ -204,7 +205,7 @@ export default function TrackerView({ entry }: { entry: Entry }) {
  } as React.CSSProperties
 
  const showBackdrop = doc.preferences.useManifestoWallpaper || isMinimal
- const isFuture = selectedDate > todayKey
+ const isToday = canMarkDate(selectedDate, todayKey)
  const canGraceSelected = canApplyGraceDay(doc, selectedDate, todayKey)
  const selectedIsGrace = isGraceDay(doc, selectedDate)
 
@@ -216,16 +217,17 @@ export default function TrackerView({ entry }: { entry: Entry }) {
    style={themeVars}
    aria-label={`${doc.meta.title} habit tracker`}
   >
-   {showBackdrop && (
-    <div
-     className={'tracker-bg-pattern' + (isMinimal ? ' blurred' : ' subtle')}
-     style={{ backgroundImage: TRACKER_MANIFESTO_SVG_URI }}
-     aria-hidden="true"
-    />
-   )}
-   <div className="tracker-backdrop-scrim" aria-hidden="true" />
+   <div className="tracker-scroll-wrap">
+    {showBackdrop && (
+     <div
+      className={'tracker-bg-pattern' + (isMinimal ? ' readable' : ' subtle')}
+      style={{ backgroundImage: TRACKER_MANIFESTO_SVG_URI }}
+      aria-hidden="true"
+     />
+    )}
+    <div className="tracker-backdrop-scrim" aria-hidden="true" />
 
-   <div className="tracker-content">
+    <div className="tracker-content">
     {/* Clean Header — Edit & Delete Tracker live exclusively on Right-Click / Long-Press */}
     <header className="tracker-header tracker-glass-card">
      <div className="tracker-brand">
@@ -337,12 +339,26 @@ export default function TrackerView({ entry }: { entry: Entry }) {
       </span>
       <p className="tracker-quote-text">“{dailyQuote.text}”</p>
       <div className="tracker-next-step">
-       <span>{nextUnchecked ? `Next step: ${nextUnchecked.name}` : 'All habits completed today — pattern broken!'}</span>
-       {nextUnchecked && !isFuture && (
+       <span>
+        {!isToday
+         ? 'View only — you can mark habits only for today.'
+         : nextUnchecked
+          ? `Next step: ${nextUnchecked.name}`
+          : 'All habits completed today — pattern broken!'}
+       </span>
+       {!isToday ? (
         <button
          type="button"
          className="tracker-inline-action"
-         onClick={() => commitDoc(toggleHabitForDate(doc, selectedDate, nextUnchecked.id))}
+         onClick={() => setSelectedDate(todayKey)}
+        >
+         Jump to Today
+        </button>
+       ) : nextUnchecked && (
+        <button
+         type="button"
+         className="tracker-inline-action"
+         onClick={() => commitDoc(toggleHabitForDate(doc, selectedDate, nextUnchecked.id, undefined, todayKey))}
         >
          <Check size={12} aria-hidden="true" /> Check off
         </button>
@@ -367,7 +383,9 @@ export default function TrackerView({ entry }: { entry: Entry }) {
       <div className="tracker-panel-head">
        <div>
         <h3>{formatDisplayDate(selectedDate)}</h3>
-        <small className="tracker-tabular">{dayStats.completed}/{dayStats.total} completed</small>
+        <small className="tracker-tabular">
+         {dayStats.completed}/{dayStats.total} completed{!isToday ? ' · View only (mark today only)' : ''}
+        </small>
        </div>
        {(canGraceSelected || selectedIsGrace) && (
         <button
@@ -409,9 +427,13 @@ export default function TrackerView({ entry }: { entry: Entry }) {
            type="button"
            role="checkbox"
            aria-checked={checked}
-           disabled={isFuture}
+           disabled={!isToday}
+           title={!isToday ? 'You can mark habits only for today' : undefined}
            className={'tracker-habit-row' + (checked ? ' checked' : '')}
-           onClick={() => commitDoc(toggleHabitForDate(doc, selectedDate, habit.id))}
+           onClick={() => {
+            if (!isToday) return
+            commitDoc(toggleHabitForDate(doc, selectedDate, habit.id, undefined, todayKey))
+           }}
           >
            <span className="tracker-checkbox" aria-hidden="true">
             {checked && <Check size={15} strokeWidth={2.8} />}
@@ -564,6 +586,7 @@ export default function TrackerView({ entry }: { entry: Entry }) {
     </footer>
    </div>
 
+   </div>
    {tooltip && (
     <div
      className="tracker-heat-tooltip"
