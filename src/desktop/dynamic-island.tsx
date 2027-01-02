@@ -375,7 +375,7 @@ export default memo(function DynamicIsland({dockVisible=false,onOpenUpdate}:{doc
 
  const operationLabel=progress?progress.kind==='import'?'Import':progress.kind==='export'?'Export':progress.kind==='save'?'Saving':progress.kind==='prepare'?'Preparing':'Compressing':null
  const measurableLabel=progress?.phase==='Exporting media'?'Media':progress?.phase==='Preparing backup records'?'Records':progress?.phase==='Reading and staging backup file'?'Reading':operationLabel
- const taskCount=tasks.length+(running?1:0)+(pod?.playing?1:0)+(swRunning?1:0)+(cloudSync&&cloudSync.kind!=='saved'&&cloudSync.kind!=='sync-failed'&&cloudSync.kind!=='save-failed'?1:0)
+ const taskCount=tasks.length+(running?1:0)+(pod?.playing?1:0)+(swRunning?1:0)+(cloudSync&&cloudSync.kind!=='saved'&&cloudSync.kind!=='sync-pending'&&cloudSync.kind!=='sync-failed'&&cloudSync.kind!=='save-failed'?1:0)
  const podSummary=podActive?(pod.title||(pod.playing?'Now Playing':'Pod paused')):''
  const operationText=progress?(progress.kind==='save'?(taskCount>1?'Saving…':'Saving · '+(progress.fileName||'file')):progress.kind==='prepare'?'Preparing · '+(progress.fileName||'highlights'):progress.percent===null?operationLabel+'…':measurableLabel+' '+Math.round(progress.percent)+'%'):''
  const cloudCompactText=cloudSync?(cloudSync.percent!==null&&cloudSync.kind!=='saved'?`${cloudSync.title} ${cloudSync.percent}%`:cloudSync.title):''
@@ -457,6 +457,7 @@ export default memo(function DynamicIsland({dockVisible=false,onOpenUpdate}:{doc
    if(cloudSync.kind==='uploading')return <Upload size={15} className="island-icon-cyan" aria-hidden="true"/>
    if(cloudSync.kind==='downloading')return <Download size={15} className="island-icon-cyan" aria-hidden="true"/>
    if(cloudSync.kind==='merging')return <GitMerge size={15} className="island-icon-cyan" aria-hidden="true"/>
+   if(cloudSync.kind==='sync-pending')return <span className="island-sync-pending-dot" aria-hidden="true"/>
    if(cloudSync.kind==='saved')return <CheckCircle2 size={15} className="island-icon-green" aria-hidden="true"/>
    return <AlertTriangle size={15} className="island-icon-red" aria-hidden="true"/>
   }
@@ -470,7 +471,7 @@ export default memo(function DynamicIsland({dockVisible=false,onOpenUpdate}:{doc
   return <Clock size={15} aria-hidden="true"/>
  }
 
- const pillToneClass=cloudSync?.kind==='sync-failed'||cloudSync?.kind==='save-failed'?' state-failed':cloudSync?.kind==='saved'?' state-success':rows.length||!online?' state-warning':cloudSync||progress?' state-progress':''
+ const pillToneClass=cloudSync?.kind==='sync-pending'?' state-sync-pending':cloudSync?.kind==='sync-failed'||cloudSync?.kind==='save-failed'?' state-failed':cloudSync?.kind==='saved'?' state-success':rows.length||!online?' state-warning':cloudSync||progress?' state-progress':''
  const customStyle:React.CSSProperties|undefined=customPos?(()=>{
   const vw=typeof window==='undefined'?1280:window.innerWidth
   const vh=typeof window==='undefined'?800:window.innerHeight
@@ -528,7 +529,7 @@ export default memo(function DynamicIsland({dockVisible=false,onOpenUpdate}:{doc
     </div>}
     {cloudSync&&<div className={'island-notif-card tone-'+cloudSync.kind} role="status">
      <div className="island-notif-head">
-      {cloudSync.kind==='saved'?<CheckCircle2 size={14} className="island-icon-green" aria-hidden="true"/>:cloudSync.kind==='sync-failed'||cloudSync.kind==='save-failed'?<AlertCircle size={14} className="island-icon-red" aria-hidden="true"/>:cloudSync.kind==='merging'?<GitMerge size={14} className="island-icon-cyan" aria-hidden="true"/>:<Cloud size={14} className="island-icon-cyan" aria-hidden="true"/>}
+      {cloudSync.kind==='sync-pending'?<span className="island-sync-pending-dot" aria-hidden="true"/>:cloudSync.kind==='saved'?<CheckCircle2 size={14} className="island-icon-green" aria-hidden="true"/>:cloudSync.kind==='sync-failed'||cloudSync.kind==='save-failed'?<AlertCircle size={14} className="island-icon-red" aria-hidden="true"/>:cloudSync.kind==='merging'?<GitMerge size={14} className="island-icon-cyan" aria-hidden="true"/>:<Cloud size={14} className="island-icon-cyan" aria-hidden="true"/>}
       <strong>{cloudSync.title}</strong>
       {cloudSync.percent!==null&&<span className="island-notif-pct">{cloudSync.percent}%</span>}
      </div>
@@ -539,7 +540,7 @@ export default memo(function DynamicIsland({dockVisible=false,onOpenUpdate}:{doc
       {cloudSync.paused&&cloudSync.onResume&&<button type="button" onClick={cloudSync.onResume}><Play size={13} aria-hidden="true"/>Resume</button>}
       {!cloudSync.paused&&cloudSync.onPause&&<button type="button" onClick={cloudSync.onPause}><Pause size={13} aria-hidden="true"/>Pause</button>}
       {cloudSync.onCancel&&<button type="button" onClick={cloudSync.onCancel}><X size={13} aria-hidden="true"/>Cancel</button>}
-      {cloudSync.onRetry&&<button type="button" className="primary island-action" onClick={cloudSync.onRetry}><RotateCcw size={13} aria-hidden="true"/>Retry</button>}
+      {cloudSync.onRetry&&<button type="button" className="primary island-action" onClick={cloudSync.onRetry}>{cloudSync.kind==='sync-pending'?<><Upload size={13} aria-hidden="true"/>Sync now</>:<><RotateCcw size={13} aria-hidden="true"/>Retry</>}</button>}
       {cloudSync.onOpenDetails&&<button type="button" onClick={()=>{cloudSync.onOpenDetails?.();setExpanded(false)}}><Info size={13} aria-hidden="true"/>Open Details</button>}
       {(cloudSync.kind==='saved'||cloudSync.kind==='sync-failed'||cloudSync.kind==='save-failed')&&<button type="button" onClick={()=>publishCloudSyncStatus(null)}><X size={13} aria-hidden="true"/>Dismiss</button>}
      </div>

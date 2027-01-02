@@ -1,4 +1,4 @@
-import { pushIslandNotification, dismissIslandNotification, notifySavedSuccess } from '../desktop/island-notifications';
+import { pushIslandNotification, dismissIslandNotification, notifySavedSuccess, publishCloudSyncStatus, getCloudSyncStatus } from '../desktop/island-notifications';
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { CloudDownload, CloudUpload, Globe, Lock, LogOut, Power, RefreshCw, RotateCcw, User, X } from 'lucide-react';
 import { checkOfflineUpdate, offlinePreparation } from '../pwa/pwa';
@@ -11,6 +11,7 @@ export interface AccountMenuApi {
   profileInitial: string;
   busy: boolean;
   isUpToDate: boolean;
+  syncPending: boolean;
   renderMenuBody: () => React.ReactNode;
 }
 
@@ -41,13 +42,16 @@ import {
   getAuthMode,
   getCachedGoogleUser,
   getSavedClientId,
+  isCloudSyncInFlight,
   isCloudUploadActive,
   listCloudDesktops,
   preloadGoogleSignIn,
   pullDesktopFromCloud,
+  readDriveSyncPending,
   restoreFromLocalDcFile,
   saveCurrentDesktopToDrive,
   setAuthMode,
+  setDriveSyncPending,
   signInWithGoogle,
   signOutGoogle,
   silentBackgroundSave,
@@ -228,7 +232,9 @@ function MacLoginGateInner({
   const [progress, setProgress] = useState<SyncProgress | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(
+    () => getAuthMode() === 'google' && readDriveSyncPending()
+  );
   const [pendingCloudChoices, setPendingCloudChoices] = useState<{
     token: string;
     user: GoogleUser;
@@ -298,10 +304,56 @@ function MacLoginGateInner({
     return () => window.clearInterval(t);
   }, [bootReady]);
 
+  const publishSyncPendingAlert = useCallback(() => {
+    const current = getCloudSyncStatus();
+    if (
+      current &&
+      (current.kind === 'syncing' ||
+        current.kind === 'uploading' ||
+        current.kind === 'downloading' ||
+        current.kind === 'merging')
+    ) {
+      return;
+    }
+    publishCloudSyncStatus({
+      kind: 'sync-pending',
+      title: 'Sync pending',
+      detail: 'You have unsynced changes. Tap Sync now or open your profile menu.',
+      percent: null,
+      onRetry: () => {
+        window.dispatchEvent(new CustomEvent('study-trigger-drive-sync'));
+      },
+    });
+  }, []);
+
+  // Recover red pulsing Sync pending alert immediately when reopening Google mode with unsynced changes
+  useEffect(() => {
+    if (!bootReady || mode !== 'google') return;
+    if (hasUnsavedChanges || readDriveSyncPending()) {
+      if (!hasUnsavedChanges) setHasUnsavedChanges(true);
+      publishSyncPendingAlert();
+    }
+  }, [bootReady, mode, hasUnsavedChanges, publishSyncPendingAlert]);
+
   // Mark workspace dirty on ANY IndexedDB store mutation ('study-change') as well as DOM edits
   useEffect(() => {
     if (!bootReady || mode !== 'google') return;
-    const markDirty = () => setHasUnsavedChanges(true);
+    const isIgnoredInputTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof Element)) return false;
+      if (target.closest('.finder-search, [data-search-input], .island-panel, .mac-account-menu')) return true;
+      if (target instanceof HTMLInputElement) {
+        if (target.type === 'search' || target.readOnly || target.disabled) return true;
+      }
+      if (target instanceof HTMLTextAreaElement && (target.readOnly || target.disabled)) return true;
+      return false;
+    };
+    const markDirty = (ev: Event) => {
+      if (isCloudSyncInFlight() || busyRef.current) return;
+      if (ev.type === 'input' && isIgnoredInputTarget(ev.target)) return;
+      setHasUnsavedChanges(true);
+      setDriveSyncPending(true);
+      publishSyncPendingAlert();
+    };
     window.addEventListener('study-change', markDirty);
     window.addEventListener('input', markDirty, true);
     window.addEventListener('drop', markDirty, true);
@@ -310,42 +362,53 @@ function MacLoginGateInner({
       window.removeEventListener('input', markDirty, true);
       window.removeEventListener('drop', markDirty, true);
     };
-  }, [bootReady, mode]);
+  }, [bootReady, mode, publishSyncPendingAlert]);
 
   // Accidental close guard while an active Drive upload is running or unsaved Drive changes exist
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (isCloudUploadActive() || (mode === 'google' && hasUnsavedRef.current)) {
+      if (isCloudUploadActive() || (mode === 'google' && (hasUnsavedRef.current || readDriveSyncPending()))) {
         e.preventDefault();
-        e.returnValue = '';
+        e.returnValue = 'Sync pending: your latest changes have not finished syncing to Google Drive.';
       }
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [mode]);
 
-  // Silent background auto-save to Google Drive when dirty (every 3 min + on tab hide)
+  // Silent background auto-save to Google Drive when dirty (every 3 min + immediate on close/hide/online)
   useEffect(() => {
     if (!bootReady || mode !== 'google' || !clientId.trim()) return;
-    const runBg = async () => {
-      if (!hasUnsavedRef.current) return;
+    const runBg = async (force = false) => {
+      if (!hasUnsavedRef.current && !readDriveSyncPending()) return;
       const ts = Date.now();
-      if (ts - lastAutoRef.current < 60_000) return;
+      if (!force && ts - lastAutoRef.current < 60_000) return;
       lastAutoRef.current = ts;
-      const savedAt = await silentBackgroundSave(clientId);
+      const savedAt = await silentBackgroundSave(clientId, { force });
       if (savedAt) {
         setLastSavedAt(savedAt);
+        setDriveSyncPending(false);
         setHasUnsavedChanges(false);
       }
     };
-    const interval = window.setInterval(() => void runBg(), 180_000);
+    const interval = window.setInterval(() => void runBg(false), 180_000);
     const onVis = () => {
-      if (document.visibilityState === 'hidden') void runBg();
+      if (document.visibilityState === 'hidden') void runBg(true);
+    };
+    const onPageHide = () => {
+      void runBg(true);
+    };
+    const onOnline = () => {
+      void runBg(true);
     };
     document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('online', onOnline);
     return () => {
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('online', onOnline);
     };
   }, [bootReady, mode, clientId]);
 
@@ -413,6 +476,7 @@ function MacLoginGateInner({
     setMenuOpen(false);
     setBusySync(true);
     try {
+      publishCloudSyncStatus(null);
       await exitGuestWorkspace();
       window.location.reload();
     } catch (err) {
@@ -428,7 +492,9 @@ function MacLoginGateInner({
     setMode('google');
     setAuthMode('google');
     setLastSavedAt(desk.lastCloudSyncAt);
-    setHasUnsavedChanges(!desk.lastCloudSyncAt);
+    const pending = !desk.lastCloudSyncAt || readDriveSyncPending();
+    setHasUnsavedChanges(pending);
+    if (pending) setDriveSyncPending(true);
     setPendingCloudChoices(null);
     setBootReady(true);
   };
@@ -468,6 +534,7 @@ function MacLoginGateInner({
         await pullDesktopFromCloud(latestEntry, tok.user.sub, tok.accessToken, setProgress);
         setMode('google');
         setLastSavedAt(latestEntry.manifest.updatedAt);
+        setDriveSyncPending(false);
         setHasUnsavedChanges(false);
         setAutoUnlockHandoff('google');
         window.location.reload();
@@ -485,6 +552,7 @@ function MacLoginGateInner({
         const desk = getActiveDesktop(tok.user.sub);
         const uploaded = await saveDesktopToCloud(desk, tok.accessToken, setProgress);
         setLastSavedAt(uploaded.updatedAt);
+        setDriveSyncPending(false);
         setHasUnsavedChanges(false);
       } catch {
         // Non-blocking: local workspace stays intact and will retry on next sync
@@ -510,6 +578,7 @@ function MacLoginGateInner({
       setUser(pendingCloudChoices.user);
       setMode('google');
       setLastSavedAt(entry.manifest.updatedAt);
+      setDriveSyncPending(false);
       setHasUnsavedChanges(false);
       await saveRememberedProfile({
         lastLoginMethod: 'google',
@@ -540,6 +609,7 @@ function MacLoginGateInner({
       setUser(res.user);
       setMode('google');
       setLastSavedAt(res.manifest.updatedAt);
+      setDriveSyncPending(false);
       setHasUnsavedChanges(false);
       if (res.mergedFromCloud) {
         setStatusNote('Merged Browser + Google Drive — reloading...');
@@ -568,18 +638,21 @@ function MacLoginGateInner({
       const res = await checkAndSyncWithDrive(clientId, setProgress, hasUnsavedRef.current);
       if (res.status === 'up-to-date') {
         setLastSavedAt(res.lastSavedAt);
+        setDriveSyncPending(false);
         setHasUnsavedChanges(false);
         setStatusNote('Already up to date');
         notifySavedSuccess('Up to date', 'Already synced with Google Drive.');
         scheduleTimer(() => setStatusNote(null), 3500);
       } else if (res.status === 'pulled') {
         setLastSavedAt(res.updatedAt);
+        setDriveSyncPending(false);
         setHasUnsavedChanges(false);
         setStatusNote(`Synced from ${res.deviceLabel} — reloading...`);
         setAutoUnlockHandoff('google');
         scheduleTimer(() => location.reload(), 600);
       } else {
         setLastSavedAt(res.updatedAt);
+        setDriveSyncPending(false);
         setHasUnsavedChanges(false);
         setStatusNote('Synced to Google Drive');
         scheduleTimer(() => setStatusNote(null), 3500);
@@ -613,11 +686,12 @@ function MacLoginGateInner({
   }, []);
 
   const saveBeforeLeave = async (): Promise<boolean> => {
-    if (mode !== 'google' || !hasUnsavedRef.current || !clientId.trim()) return true;
+    if (mode !== 'google' || (!hasUnsavedRef.current && !readDriveSyncPending()) || !clientId.trim()) return true;
     setBusySync(true);
     try {
       const res = await saveCurrentDesktopToDrive(clientId, setProgress);
       setLastSavedAt(res.manifest.updatedAt);
+      setDriveSyncPending(false);
       setHasUnsavedChanges(false);
       return true;
     } catch (err) {
@@ -634,6 +708,7 @@ function MacLoginGateInner({
   };
 
   const clearSessionAndLock = () => {
+    publishCloudSyncStatus(null);
     signOutGoogle();
     setUser(null);
     setMode(null);
@@ -722,10 +797,14 @@ function MacLoginGateInner({
         },
       });
     }
+  }, [bootReady]);
+
+  useEffect(() => {
+    if (!bootReady) return;
     const onTriggerSync = () => { void handleSaveToDrive(); };
     window.addEventListener('study-trigger-drive-sync', onTriggerSync);
     return () => { window.removeEventListener('study-trigger-drive-sync', onTriggerSync); };
-  }, [bootReady]);
+  }, [bootReady, handleSaveToDrive]);
 
   if (powerState === 'restarting') {
     return (
@@ -1250,9 +1329,11 @@ whiteSpace: 'nowrap',
         <div style={{ fontSize: '11px', opacity: 0.72, marginTop: '2px' }}>
           {mode === 'guest'
             ? 'Temporary session · Not synced'
-            : isUpToDate
-              ? `Already up to date · ${formatShortTime(lastSavedAt)}`
-              : `Last saved: ${formatShortTime(lastSavedAt)}`}
+            : mode === 'google' && hasUnsavedChanges
+              ? `Sync pending · Last saved: ${formatShortTime(lastSavedAt)}`
+              : isUpToDate
+                ? `Already up to date · ${formatShortTime(lastSavedAt)}`
+                : `Last saved: ${formatShortTime(lastSavedAt)}`}
         </div>
       </div>
 
@@ -1266,12 +1347,33 @@ whiteSpace: 'nowrap',
         </button>
       ) : (
         <>
-          <button type="button" role="menuitem" disabled={busy} onClick={() => void handleSaveToDrive()} style={menuItemStyle}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
-              <CloudUpload size={14} color="#34d399" />
+          <button
+            type="button"
+            role="menuitem"
+            disabled={busy}
+            onClick={() => void handleSaveToDrive()}
+            style={
+              mode === 'google' && hasUnsavedChanges
+                ? {
+                    ...menuItemStyle,
+                    border: '1px solid rgba(248,113,113,0.4)',
+                    background: 'rgba(127,29,29,0.28)',
+                  }
+                : menuItemStyle
+            }
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', whiteSpace: 'nowrap', flexShrink: 0 }}>
+              <CloudUpload size={14} color={mode === 'google' && hasUnsavedChanges ? '#f87171' : '#34d399'} style={{ flexShrink: 0 }} />
               <span>{mode === 'google' ? (isUpToDate ? 'Sync to Drive (Up to date)' : 'Sync to Drive') : 'Sync to Drive'}</span>
             </span>
-            <InfoTip place="bottom" text="Backs up and saves your current desktop data to Google Drive." />
+            {mode === 'google' && hasUnsavedChanges ? (
+              <span className="dock-sync-pending-badge">
+                <span className="dot" aria-hidden="true" />
+                Sync pending
+              </span>
+            ) : (
+              <InfoTip place="bottom" text="Backs up and saves your current desktop data to Google Drive." />
+            )}
           </button>
 
           <button
@@ -1335,6 +1437,7 @@ whiteSpace: 'nowrap',
     profileInitial: displayProfileInitial,
     busy,
     isUpToDate,
+    syncPending: mode === 'google' && hasUnsavedChanges,
     renderMenuBody: renderAccountMenuBody,
   };
 

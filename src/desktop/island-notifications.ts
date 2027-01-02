@@ -7,6 +7,7 @@ export type CloudSyncKind=
  |'uploading'
  |'downloading'
  |'merging'
+ |'sync-pending'
  |'sync-failed'
  |'saved'
  |'save-failed'

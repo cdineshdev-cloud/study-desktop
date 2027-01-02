@@ -4688,7 +4688,7 @@ body{background-size:cover;background-repeat:no-repeat;background-position:cente
 /* Upward macOS Liquid Glass account & power popover anchored to Dock D orb */
 .dock-profile-menu{
  position:fixed;
- width:244px;
+ width:268px;
  max-width:calc(100vw - 24px);
  border-radius:16px;
  padding:7px;
@@ -4960,6 +4960,106 @@ body{background-size:cover;background-repeat:no-repeat;background-position:cente
 .island-notif-card.tone-sync-failed,
 .island-notif-card.tone-save-failed,
 .island-notif-card.tone-error{border-color:rgba(248,113,113,.48)}
+.island-notif-card.tone-sync-pending{
+ border-color:#f87171;
+ background:linear-gradient(180deg,#7f1d1d,#450a0a);
+ color:#fef2f2;
+ box-shadow:0 0 18px rgba(239,68,68,.28);
+}
+.island-notif-card.tone-sync-pending .island-notif-head strong{color:#fef2f2}
+.island-notif-card.tone-sync-pending p{color:#fecaca!important;opacity:1}
+.dynamic-island .island-panel .island-notif-card.tone-sync-pending button.primary{
+ background:#ef4444;
+ color:#ffffff;
+ border:1px solid rgba(255,255,255,.28);
+}
+.dynamic-island .island-panel .island-notif-card.tone-sync-pending button.primary:hover:not(:disabled){
+ background:#dc2626;
+ color:#ffffff;
+}
+.island-sync-pending-dot{
+ display:inline-block;
+ width:8px;
+ height:8px;
+ border-radius:999px;
+ background:#ef4444;
+ box-shadow:0 0 0 0 rgba(239,68,68,.8),0 0 8px rgba(239,68,68,.95);
+ animation:island-sync-pulse 1.5s ease-out infinite;
+ flex-shrink:0;
+}
+.dynamic-island.state-sync-pending .island-pill,
+.dynamic-island.state-sync-pending .island-pill:not(:disabled):hover{
+ background:linear-gradient(180deg,#450a0a,#2c0707)!important;
+ border:1px solid #f87171!important;
+ border-radius:999px!important;
+ color:#fef2f2!important;
+ box-shadow:0 0 0 1px rgba(239,68,68,.55),0 0 18px rgba(239,68,68,.42),0 10px 28px rgba(0,0,0,.38)!important;
+ animation:island-sync-pill-pulse 1.8s ease-in-out infinite;
+}
+.dynamic-island.state-sync-pending .island-pill::before{display:none!important}
+.dynamic-island.state-sync-pending .island-summary{
+ color:#fef2f2!important;
+ font-weight:650;
+}
+.dynamic-island.state-sync-pending .island-tiny-summary{
+ background:rgba(239,68,68,.35)!important;
+ color:#fef2f2!important;
+}
+.dock-profile-btn{position:relative}
+.dock-profile-sync-dot{
+ position:absolute;
+ top:2px;
+ right:2px;
+ width:9px;
+ height:9px;
+ border-radius:999px;
+ background:#ef4444;
+ border:1.5px solid #0f172a;
+ box-shadow:0 0 0 0 rgba(239,68,68,.78),0 0 8px rgba(239,68,68,.9);
+ animation:island-sync-pulse 1.5s ease-out infinite;
+ pointer-events:none;
+}
+.dock-sync-pending-badge{
+ display:inline-flex;
+ align-items:center;
+ gap:5px;
+ padding:2px 7px;
+ border-radius:999px;
+ background:rgba(239,68,68,.24);
+ border:1px solid rgba(248,113,113,.65);
+ color:#fee2e2;
+ font-size:10px;
+ font-weight:700;
+ letter-spacing:.01em;
+ white-space:nowrap;
+ flex-shrink:0;
+}
+.dock-sync-pending-badge .dot{
+ width:6px;
+ height:6px;
+ border-radius:999px;
+ background:#ef4444;
+ animation:island-sync-pulse 1.5s ease-out infinite;
+}
+@keyframes island-sync-pulse{
+ 0%{box-shadow:0 0 0 0 rgba(239,68,68,.75),0 0 8px rgba(239,68,68,.85)}
+ 70%{box-shadow:0 0 0 7px rgba(239,68,68,0),0 0 12px rgba(239,68,68,.45)}
+ 100%{box-shadow:0 0 0 0 rgba(239,68,68,0),0 0 8px rgba(239,68,68,.85)}
+}
+@keyframes island-sync-pill-pulse{
+ 0%,100%{box-shadow:0 0 0 1px rgba(239,68,68,.42),0 0 14px rgba(239,68,68,.3),0 10px 28px rgba(0,0,0,.4)}
+ 50%{box-shadow:0 0 0 2px rgba(248,113,113,.75),0 0 24px rgba(239,68,68,.55),0 10px 28px rgba(0,0,0,.4)}
+}
+@media(prefers-reduced-motion:reduce){
+ .island-sync-pending-dot,
+ .dynamic-island.state-sync-pending .island-pill,
+ .dock-profile-sync-dot,
+ .dock-sync-pending-badge .dot{animation:none}
+}
+.reduce-motion .island-sync-pending-dot,
+.reduce-motion .dynamic-island.state-sync-pending .island-pill,
+.reduce-motion .dock-profile-sync-dot,
+.reduce-motion .dock-sync-pending-badge .dot{animation:none}
 .island-notif-head{display:flex;align-items:center;gap:6px;font-size:.8rem;font-weight:650}
 .island-notif-pct{margin-left:auto;font-variant-numeric:tabular-nums;opacity:.82;font-size:.74rem}
 .island-notif-card p{margin:0;font-size:.74rem;opacity:.84;line-height:1.35}
