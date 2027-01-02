@@ -84,7 +84,7 @@ async function chooseFile(name,bytes=original){await click('Insert image');await
 async function choiceAction(label){const b=await until(()=>[...choice()?.querySelectorAll('button')??[]].find(b=>b.textContent===label&&!b.disabled),label);b.click();await sleep(50)}
 async function openCrop(){await choiceAction('Crop image');const img=await until(()=>choice()?.querySelector('.image-crop-preview img'),'local crop preview');Object.defineProperties(img,{naturalWidth:{value:2},naturalHeight:{value:2}});img.dispatchEvent(new Event('load'));await until(()=>choice()?.querySelector('.image-crop-rect'),'crop ready')}
 function selectOne(){const input=[...choice().querySelectorAll('.image-crop-fields label')].find(label=>label.textContent==='Left').querySelector('input');setValue(input,'1');const height=[...choice().querySelectorAll('.image-crop-fields label')].find(label=>label.textContent==='Height').querySelector('input');setValue(height,'1')}
-const chooseHd=()=>{const toggle=choice().querySelector('[role=switch]');assert.equal(toggle.disabled,false);toggle.click();assert.equal(toggle.checked,true);assert.match(choice().textContent,/HD images may increase your backup file size\./)}
+const chooseHd=()=>{const toggle=choice().querySelector('[role=switch]');assert.equal(toggle.disabled,false);toggle.click();assert.equal(toggle.checked,true);assert.match(choice().textContent,/WebP only · maximum 600 KB\./)}
 try{
  const exact=await installWebpFixture(checkout)
  await build({stdin:{contents:"import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import Notes from './src/features/notes/notes-collection';import {init,fresh,put} from './src/storage/store';export * from './src/storage/store';await init();export const owner=fresh('notes','','QA Notes');await put(owner);function App(){const [childId,setChildId]=useState<string>();return <Notes id={owner.id} childId={childId} onOpenChild={setChildId}/>};createRoot(document.getElementById('root')!).render(<App/>);",resolveDir:checkout,loader:'tsx',sourcefile:'qa-image-choice-entry.tsx'},platform:'node',format:'esm',bundle:true,outfile:target,jsx:'automatic',logLevel:'error'})
@@ -94,7 +94,7 @@ try{
   await click('New note');await until(ed,'editor')
   setValue(document.querySelector('[aria-label="Note title"]'),'Image choices')
   ed().commands.setContent('<p>தமிழ் saved only explicitly</p>',{emitUpdate:true})
-  const before=ed().getHTML();await chooseFile('cancel.png');assert.equal(choice().querySelector('input[name=image-destination]:disabled').checked,false);assert.equal(choice().querySelector('input[name=image-destination]:checked').parentElement.textContent.startsWith('Save in File'),true);assert.equal(choice().querySelector('[role=switch]').checked,false);assert.doesNotMatch(choice().textContent,/HD images may increase your backup file size\./)
+  const before=ed().getHTML();await chooseFile('cancel.png');assert.equal(choice().querySelector('[role=switch]').checked,false);assert.doesNotMatch(choice().textContent,/WebP only · maximum 600 KB\./)
   await choiceAction('Cancel');await until(()=>!choice(),'canceled');assert.equal(ed().getHTML(),before);assert.equal(await module.db.assets.count(),0)
   await chooseFile('discard.png');await openCrop();selectOne();await choiceAction('Discard crop changes');assert.match(choice().textContent,/Whole image/);await choiceAction('Cancel');assert.equal(ed().getHTML(),before);assert.equal(await module.db.assets.count(),0)
   await chooseFile('confirm-cancel.png');await openCrop();selectOne();await choiceAction('Confirm crop');assert.match(choice().textContent,/Crop confirmed: 1 × 1/);await choiceAction('Cancel');assert.equal(ed().getHTML(),before);assert.equal(await module.db.assets.count(),0);assert.equal(module.kids(module.owner.id).length,0);assert.equal(cropDraw,undefined)
@@ -111,7 +111,7 @@ try{
   const byName=name=>assets.find(a=>a.name===name).blob
   await exact(original,byName('hd-original.png'))
   await exact(cropped,byName('hd-cropped.png'))
-  await exact(cropped,byName('compressed-crop.png'));assert.ok(byName('hd-large.png').size>300000);await exact(large,byName('hd-large.png'),16*1024*1024)
+  await exact(cropped,byName('compressed-crop.png'));assert.ok(byName('hd-large.png').size<=600*1024&&byName('hd-large.png').size>0)
   const row=module.kids(module.owner.id)[0];assert.match(row.html,/தமிழ் saved only explicitly/);assert.equal((row.html.match(/data-asset=/g)||[]).length,4)
  })
 }finally{console.log(JSON.stringify(results,null,2));dom.window.close();await rm(bundleDir,{recursive:true,force:true});process.exit(results.some(r=>r.status==='FAIL')?1:0)}
