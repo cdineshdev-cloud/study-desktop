@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Check, ClipboardPaste, Copy, Download, Eye, EyeOff, Plus, Sparkles, Upload, X } from 'lucide-react'
+import { Check, Copy, Download, Eye, EyeOff, Plus, Sparkles, Upload, X } from 'lucide-react'
 import {
  TRACKER_ACCENT_PRESETS,
  TRACKER_CATEGORIES,
@@ -19,7 +19,6 @@ import {
  isWebpIconDataUri,
  parseTrackerDocument,
  parseTrackerLiveDraft,
- parseTrackerSharePayload,
  serializeTrackerDocument,
  slugifyTrackerFilename,
  todayDateKey,
@@ -95,7 +94,6 @@ function TrackerWizardForm({
  const [iconBusy, setIconBusy] = useState(false)
 
  const iconFileRef = useRef<HTMLInputElement>(null)
- const jsonFileRef = useRef<HTMLInputElement>(null)
  const codeBoxRef = useRef<HTMLTextAreaElement>(null)
 
  const effectiveCategory = (customCategory.trim() || habitCategory.trim() || 'Focus').slice(0, 32)
@@ -233,36 +231,6 @@ function TrackerWizardForm({
   populateFromDoc(parsed, 'code', !snapIfValid)
   setCodeStatus('code')
   if (snapIfValid) setCodeDirty(false)
- }
-
- const handleQuickClipboardPaste = async () => {
-  try {
-   const text = await navigator.clipboard.readText()
-   if (!text.trim()) {
-    toast('Clipboard is empty — copy AI JSON code first')
-    return
-   }
-   syncFromCodeInput(text, true)
-   if (!parseTrackerLiveDraft(text)) {
-    setInlineError('Pasted text is not valid .tracker JSON yet.')
-   }
-  } catch {
-   codeBoxRef.current?.focus()
-   toast('Press Ctrl/Cmd+V inside the code box below')
-  }
- }
-
- const handleUploadJson = async (file: File | undefined) => {
-  if (!file) return
-  try {
-   const text = await file.text()
-   const parsed = parseTrackerSharePayload(text)
-   populateFromDoc(parsed, file.name)
-  } catch (err) {
-   setInlineError(err instanceof Error ? err.message : 'Could not read .tracker JSON file.')
-  } finally {
-   if (jsonFileRef.current) jsonFileRef.current.value = ''
-  }
  }
 
  const handleUploadIcon = async (file: File | undefined) => {
@@ -424,84 +392,49 @@ function TrackerWizardForm({
      </div>
      <span className="tracker-wizard-eyebrow">
       <Sparkles size={15} aria-hidden="true" />
-      <span>{isEdit ? 'Edit Tracker' : 'New Daily Tracker'}</span>
+      <span>{isEdit ? 'Edit Tracker' : 'New Tracker'}</span>
      </span>
     </div>
-    <button type="button" className="tracker-icon-btn" aria-label="Close wizard" onClick={onClose}>
-     <X size={18} />
-    </button>
+    <div className="tracker-topbar-right">
+     <button type="button" className="tracker-tool-btn compact" onClick={handleDownloadDraft} title="Download .tracker JSON" aria-label="Download .tracker JSON">
+      <Download size={14} aria-hidden="true" />
+      <span className="tracker-download-label">Download JSON</span>
+     </button>
+     <button type="button" className="tracker-icon-btn" aria-label="Close wizard" onClick={onClose}>
+      <X size={18} />
+     </button>
+    </div>
    </header>
 
    <div className="tracker-wizard-body">
-    <div className="tracker-wizard-hero">
-     <h2>{isEdit ? `Edit ${existingDoc?.meta.title}` : 'Create a .tracker Habit App'}</h2>
-     <p>Saved in your browser, synced to Google Drive, and backed up inside every .dc file.</p>
-    </div>
-    {/* Transfer bar: Upload & Download always available; Paste JSON Code ONLY in Create mode! */}
-    <div className="tracker-transfer-bar" role="group" aria-label="Import and export tracker JSON">
-     <input
-      ref={jsonFileRef}
-      type="file"
-      accept=".tracker,.json,application/json"
-      hidden
-      onChange={e => void handleUploadJson(e.target.files?.[0])}
-     />
-     <button type="button" className="tracker-tool-btn" onClick={() => jsonFileRef.current?.click()}>
-      <Upload size={14} aria-hidden="true" /> Upload .tracker JSON
-     </button>
-     <button type="button" className="tracker-tool-btn" onClick={handleDownloadDraft}>
-      <Download size={14} aria-hidden="true" /> Download .tracker JSON
-     </button>
-     {!isEdit && (
-      <button
-       type="button"
-       className="tracker-tool-btn"
-       onClick={() => void handleQuickClipboardPaste()}
-      >
-       <ClipboardPaste size={14} aria-hidden="true" /> Paste Code
-      </button>
-     )}
-    </div>
+    <div className="tracker-wizard-grid">
+     <label className="tracker-field">
+      <span>Title</span>
+      <input
+       type="text"
+       value={title}
+       maxLength={60}
+       required
+       autoFocus
+       placeholder="e.g. Daily Discipline 2027"
+       onChange={e => { markFormEdit(); setTitle(e.target.value) }}
+      />
+      {title.length > 0 && !titleValid && <small className="tracker-error-text">Enter at least 2 characters.</small>}
+     </label>
 
-    {!isEdit && (
-     <div className="tracker-ai-helper" aria-label="AI Prompt Generator">
-      <div className="tracker-ai-head">
-       <span><Sparkles size={13} aria-hidden="true" /> AI Prompt Helper <em>(works with ChatGPT, Gemini, Claude, Grok, any AI)</em></span>
-       <div className="tracker-ai-head-actions">
-        <button
-         type="button"
-         className="tracker-tool-btn compact"
-         aria-expanded={promptPreviewOpen}
-         onClick={() => setPromptPreviewOpen(v => !v)}
-        >
-         {promptPreviewOpen ? <EyeOff size={13} aria-hidden="true" /> : <Eye size={13} aria-hidden="true" />}
-         <span>{promptPreviewOpen ? 'Hide Prompt' : 'View Prompt'}</span>
-        </button>
-        <button
-         type="button"
-         className="tracker-primary-btn compact"
-         onClick={() => void handleCopyAiPrompt()}
-        >
-         {promptCopied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-         <span>{promptCopied ? 'Prompt Copied!' : 'Copy AI Prompt'}</span>
-        </button>
-       </div>
-      </div>
-      <label className="tracker-field tracker-ai-thoughts">
-       <span className="sr-only">Your thoughts</span>
-       <textarea
-        rows={2}
-        value={aiThoughts}
-        aria-label="Your thoughts"
-        placeholder='Your thoughts — e.g. "Wake up at 5 AM, crack NEET in 6 months, 6 daily habits" (AI returns only Copy Code + Preview)'
-        onChange={e => setAiThoughts(e.target.value)}
-       />
-      </label>
-      {promptPreviewOpen && (
-       <pre className="tracker-ai-preview" aria-label="Generated AI prompt">{aiPrompt}</pre>
-      )}
-     </div>
-    )}
+     <label className="tracker-field">
+      <span>Description</span>
+      <input
+       type="text"
+       value={description}
+       maxLength={180}
+       required
+       placeholder="e.g. Break the pattern today with daily reps"
+       onChange={e => { markFormEdit(); setDescription(e.target.value) }}
+      />
+      {description.length > 0 && !descValid && <small className="tracker-error-text">Enter at least 5 characters.</small>}
+     </label>
+    </div>
 
     {statusMsg && <p className="tracker-status-text" role="status">{statusMsg}</p>}
 
@@ -528,7 +461,7 @@ function TrackerWizardForm({
 
     {/* Visual Mode: Minimal (Nothing OS) vs Color (Energetic motivational palettes) */}
     <div className="tracker-field">
-     <span>Style Mode</span>
+     <span>Style</span>
      <div className="tracker-mode-switch" role="radiogroup" aria-label="Tracker style mode">
       <button
        type="button"
@@ -587,37 +520,8 @@ function TrackerWizardForm({
      )}
     </div>
 
-    <div className="tracker-wizard-grid">
-     <label className="tracker-field">
-      <span>1. Title <em>(2–60 chars)</em></span>
-      <input
-       type="text"
-       value={title}
-       maxLength={60}
-       required
-       autoFocus
-       placeholder="e.g. Daily Discipline 2027"
-       onChange={e => { markFormEdit(); setTitle(e.target.value) }}
-      />
-      {title.length > 0 && !titleValid && <small className="tracker-error-text">Enter at least 2 characters.</small>}
-     </label>
-
-     <label className="tracker-field">
-      <span>2. Description <em>(5–180 chars)</em></span>
-      <input
-       type="text"
-       value={description}
-       maxLength={180}
-       required
-       placeholder="e.g. Break the pattern today with daily reps"
-       onChange={e => { markFormEdit(); setDescription(e.target.value) }}
-      />
-      {description.length > 0 && !descValid && <small className="tracker-error-text">Enter at least 5 characters.</small>}
-     </label>
-    </div>
-
     <div className="tracker-field">
-     <span>3. Icon <em>(emoji or upload compressed lossless WebP stored inside this file)</em></span>
+     <span>Icon</span>
      <div className="tracker-icon-picker">
       <div className="tracker-icon-grid" role="radiogroup" aria-label="Choose tracker icon">
        {TRACKER_ICON_CHOICES.map(symbol => (
@@ -664,7 +568,7 @@ function TrackerWizardForm({
     </div>
 
     <div className="tracker-field">
-     <span>4. Daily Habits Checklist <em>(at least 1 active habit)</em></span>
+     <span>Daily Habits</span>
 
      <div className="tracker-suggestions" role="group" aria-label="One-tap habit suggestions">
       {TRACKER_HABIT_SUGGESTIONS.map(s => {
@@ -690,7 +594,7 @@ function TrackerWizardForm({
        type="text"
        value={habitName}
        maxLength={80}
-       placeholder="Add custom habit and press Enter…"
+       placeholder="Add habit and press Enter…"
        aria-label="New habit name"
        onChange={e => setHabitName(e.target.value)}
        onKeyDown={e => {
@@ -759,52 +663,91 @@ function TrackerWizardForm({
     </label>
 
     {!isEdit && (
-     <div className="tracker-paste-box tracker-live-code-box">
-      <div className="tracker-code-head">
-       <span className="tracker-code-title">
-        Live .tracker JSON Code
-        <span className={'tracker-sync-badge ' + codeStatus} role="status">
-         {codeStatus === 'error' ? 'Waiting for valid JSON…' : codeStatus === 'code' ? 'Synced from code ✓' : 'Synced with form ✓'}
-        </span>
-       </span>
-       <div className="tracker-code-actions">
-        <button type="button" className="tracker-tool-btn compact" onClick={() => { setCodeDirty(false); setCodeStatus('form') }}>Format</button>
-        <button type="button" className="tracker-tool-btn compact" onClick={() => void handleCopyCode()}>
-         {codeCopied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-         <span>{codeCopied ? 'Copied' : 'Copy Code'}</span>
-        </button>
+     <>
+      <div className="tracker-ai-helper" aria-label="AI Prompt Generator">
+       <div className="tracker-ai-head">
+        <span><Sparkles size={13} aria-hidden="true" /> AI Prompt Helper</span>
+        <div className="tracker-ai-head-actions">
+         <button
+          type="button"
+          className="tracker-tool-btn compact"
+          aria-expanded={promptPreviewOpen}
+          onClick={() => setPromptPreviewOpen(v => !v)}
+         >
+          {promptPreviewOpen ? <EyeOff size={13} aria-hidden="true" /> : <Eye size={13} aria-hidden="true" />}
+          <span>{promptPreviewOpen ? 'Hide Prompt' : 'View Prompt'}</span>
+         </button>
+         <button
+          type="button"
+          className="tracker-primary-btn compact"
+          onClick={() => void handleCopyAiPrompt()}
+         >
+          {promptCopied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+          <span>{promptCopied ? 'Prompt Copied!' : 'Copy AI Prompt'}</span>
+         </button>
+        </div>
        </div>
+       <label className="tracker-field tracker-ai-thoughts">
+        <span className="sr-only">Your thoughts</span>
+        <textarea
+         rows={2}
+         value={aiThoughts}
+         aria-label="Your thoughts"
+         placeholder='Describe your goal — e.g. "Wake up at 5 AM, crack NEET in 6 months, 6 daily habits"'
+         onChange={e => setAiThoughts(e.target.value)}
+        />
+       </label>
+       {promptPreviewOpen && (
+        <pre className="tracker-ai-preview" aria-label="Generated AI prompt">{aiPrompt}</pre>
+       )}
       </div>
-      <textarea
-       ref={codeBoxRef}
-       rows={8}
-       aria-label="Live tracker JSON code"
-       className="tracker-code-textarea"
-       value={codeDirty ? codeDraft : liveJson}
-       spellCheck={false}
-       placeholder='Paste AI JSON or full "1. Copy Code" response here — all fields above fill immediately'
-       onChange={e => syncFromCodeInput(e.target.value, false)}
-       onPaste={e => {
-        const pasted = e.clipboardData?.getData('text')
-        if (!pasted) return
-        const el = e.currentTarget
-        if (el.selectionStart === 0 && el.selectionEnd === el.value.length) {
-         e.preventDefault()
-         syncFromCodeInput(pasted, true)
-        } else if (parseTrackerLiveDraft(pasted)) {
-         e.preventDefault()
-         syncFromCodeInput(pasted, true)
-        }
-       }}
-       onBlur={() => {
-        if (codeDirty && codeStatus !== 'error') {
-         setCodeDirty(false)
-         setCodeStatus('form')
-        }
-       }}
-      />
-      <small className="tracker-code-hint">Two-way live sync: edit the form above to generate code here, or paste/edit code here to auto-fill everything above.</small>
-     </div>
+
+      <div className="tracker-paste-box tracker-live-code-box">
+       <div className="tracker-code-head">
+        <span className="tracker-code-title">
+         Live .tracker JSON
+         <span className={'tracker-sync-badge ' + codeStatus} role="status">
+          {codeStatus === 'error' ? 'Waiting for valid JSON…' : codeStatus === 'code' ? 'Synced from code ✓' : 'Synced with form ✓'}
+         </span>
+        </span>
+        <div className="tracker-code-actions">
+         <button type="button" className="tracker-tool-btn compact" onClick={() => { setCodeDirty(false); setCodeStatus('form') }}>Format</button>
+         <button type="button" className="tracker-tool-btn compact" onClick={() => void handleCopyCode()}>
+          {codeCopied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+          <span>{codeCopied ? 'Copied' : 'Copy Code'}</span>
+         </button>
+        </div>
+       </div>
+       <textarea
+        ref={codeBoxRef}
+        rows={8}
+        aria-label="Live tracker JSON code"
+        className="tracker-code-textarea"
+        value={codeDirty ? codeDraft : liveJson}
+        spellCheck={false}
+        placeholder='Paste AI JSON response here — all fields above fill immediately'
+        onChange={e => syncFromCodeInput(e.target.value, false)}
+        onPaste={e => {
+         const pasted = e.clipboardData?.getData('text')
+         if (!pasted) return
+         const el = e.currentTarget
+         if (el.selectionStart === 0 && el.selectionEnd === el.value.length) {
+          e.preventDefault()
+          syncFromCodeInput(pasted, true)
+         } else if (parseTrackerLiveDraft(pasted)) {
+          e.preventDefault()
+          syncFromCodeInput(pasted, true)
+         }
+        }}
+        onBlur={() => {
+         if (codeDirty && codeStatus !== 'error') {
+          setCodeDirty(false)
+          setCodeStatus('form')
+         }
+        }}
+       />
+      </div>
+     </>
     )}
    </div>
 
@@ -816,7 +759,7 @@ function TrackerWizardForm({
      style={themeMode === 'color' ? { background: activeAccent.hex, color: '#05080c' } : undefined}
      disabled={!canSubmit}
     >
-     {busy ? 'Saving…' : isEdit ? 'Save Changes' : 'Create Tracker App'}
+     {busy ? 'Saving…' : isEdit ? 'Save Changes' : 'Create Tracker'}
     </button>
    </footer>
   </form>

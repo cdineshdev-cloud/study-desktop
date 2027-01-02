@@ -6213,15 +6213,18 @@ dialog.tracker-wizard-dialog .tracker-mode-card:hover:not(.selected){
 dialog.tracker-wizard-dialog{
  position:fixed!important;
  inset:0!important;
- width:100vw!important;
- max-width:100vw!important;
+ width:100%!important;
+ max-width:100%!important;
  height:100dvh!important;
  max-height:100dvh!important;
  margin:0!important;
+ padding:0!important;
+ box-sizing:border-box!important;
  border-radius:0!important;
  border:0!important;
  box-shadow:none!important;
  background:#0f111a!important;
+ overflow:hidden!important;
 }
 dialog.tracker-wizard-dialog::backdrop{
  background:#0f111a!important;
@@ -6232,6 +6235,7 @@ dialog.tracker-wizard-dialog::backdrop{
  width:100%!important;
  height:100dvh!important;
  max-height:100dvh!important;
+ box-sizing:border-box!important;
 }
 .tracker-wizard-body>*{
  width:100%;
@@ -6361,10 +6365,24 @@ dialog.tracker-wizard-dialog::backdrop{
 
 /* === Slim Tracker Wizard Header/Footer, Structured Spacing & Clean Inline Habit Add Bar === */
 .tracker-wizard-topbar{
- padding:7px 16px!important;
- min-height:40px!important;
+ width:100%!important;
+ box-sizing:border-box!important;
+ padding:8px 16px!important;
+ min-height:42px!important;
+ display:flex!important;
+ align-items:center!important;
+ justify-content:space-between!important;
+ gap:12px!important;
+}
+.tracker-topbar-right{
+ display:flex!important;
+ align-items:center!important;
+ gap:8px!important;
+ flex:none!important;
 }
 .tracker-wizard-footer{
+ width:100%!important;
+ box-sizing:border-box!important;
  padding:9px 18px!important;
  gap:8px!important;
 }
@@ -6376,20 +6394,23 @@ dialog.tracker-wizard-dialog::backdrop{
  border-radius:9px!important;
 }
 .tracker-wizard-body{
+ width:100%!important;
+ box-sizing:border-box!important;
  padding:20px 24px 28px!important;
- gap:20px!important;
+ gap:18px!important;
 }
 .tracker-wizard-body>*{
  max-width:840px!important;
  width:100%!important;
  margin-left:auto!important;
  margin-right:auto!important;
+ box-sizing:border-box!important;
 }
 .tracker-wizard-grid{
  gap:16px!important;
 }
 .tracker-field{
- gap:8px!important;
+ gap:7px!important;
 }
 .tracker-suggestions{
  display:flex!important;
@@ -6408,6 +6429,8 @@ dialog.tracker-wizard-dialog::backdrop{
  grid-template-columns:minmax(0,1fr) 136px 132px auto!important;
  gap:8px!important;
  align-items:center!important;
+ width:100%!important;
+ box-sizing:border-box!important;
  padding:10px!important;
  border-radius:12px!important;
  border:1px solid rgba(255,255,255,.1)!important;
@@ -6422,6 +6445,7 @@ dialog.tracker-wizard-dialog::backdrop{
  font-size:.84rem!important;
  border-radius:9px!important;
  margin:0!important;
+ box-sizing:border-box!important;
 }
 .tracker-add-row .tracker-add-btn{
  height:38px!important;
@@ -6433,6 +6457,7 @@ dialog.tracker-wizard-dialog::backdrop{
  color:#e0e7ff!important;
  font-weight:600!important;
  white-space:nowrap!important;
+ flex:none!important;
 }
 .tracker-add-row .tracker-add-btn:hover{
  background:rgba(99,102,241,.34)!important;
@@ -6446,7 +6471,10 @@ dialog.tracker-wizard-dialog::backdrop{
 }
 @media(max-width:640px){
  .tracker-wizard-topbar{
-  padding:calc(7px + var(--safe-top,0px)) 14px 7px!important;
+  padding:calc(8px + var(--safe-top,0px)) 12px 8px!important;
+ }
+ .tracker-download-label{
+  display:none!important;
  }
  .tracker-wizard-footer{
   padding:9px 14px calc(9px + var(--safe-bottom,0px))!important;
