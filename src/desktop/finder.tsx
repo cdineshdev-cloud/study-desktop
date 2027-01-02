@@ -7,7 +7,6 @@ import AppGroups,{createAppGroup} from './app-groups'
 import {appGroupEvent,readGroupLayout,moveFilesIntoAppGroup,autoGroupEligible,createAutoDesktopGroup,type GroupShortcut} from './app-groups-state'
 import {APP_GROUP_HOVER_MS,groupHoverReady,type GroupHover,type GroupProjection} from './app-group-membership'
 import {scanFinderChunk} from './finder-scan'
-import {OfflineUpdateCue} from '../pwa/offline-status'
 import {InstallAppButton,requestAppInstall,useInstallAvailability} from '../pwa/install-app'
 import {initialOverlayStyle,placeFixedOverlay,overlayBounds,currentSafeInsets} from './safe-area'
 import {desktopSlotPlan,movedDesktopSlots,desktopGridShape,desktopSlotAt,createTrailingClickGate,sparseDesktopTarget,adjacentDesktopSlot,type DesktopStep} from './desktop-grid'
@@ -810,7 +809,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
   e.preventDefault();e.stopPropagation();if(menuDismissArmed.current){menuDismissArmed.current=false;closeMenu()}
  }}/>{menu.side&&menu.parent?<>{menuPanel(menu.parent.actions,menu.parent.label,menuRef)}{menuPanel(menu.actions,menu.label,submenuRef,true)}</>:menuPanel(menu.actions,menu.label,menuRef,!!menu.parent)}</>,document.body)
  return <div ref={container} data-finder-id={id} data-sort={sort} className={'finder '+(desktop?'finder-desktop'+(stickies.length?' has-stickies':''):'finder-window panel'+(searchOpen?' finder-search-expanded':''))} tabIndex={0} id={folderTabPanel?'finder-tabpanel-'+folderTabPanel:undefined} role={desktop?'region':folderTabPanel?'tabpanel':undefined} aria-labelledby={folderTabPanel?'finder-tab-'+folderTabPanel:undefined} aria-label={desktop?'Desktop':folder?title(folder):'Desktop'} aria-describedby={desktop?'desktop-creation-help':undefined} aria-keyshortcuts={desktop?'Shift+F10 ContextMenu Control+Shift+N Meta+Shift+N Control+K Meta+K Control+Space Meta+Space':undefined} onKeyDown={keydown}>
-  {desktop?<><DesktopCreationHint empty={!entries.length&&!stickies.length&&!visibleGroups.length}/><InstallAppButton availability={installAvailability}/><div className="desktop-actions">{onSoftwareUpdate&&<OfflineUpdateCue onOpen={onSoftwareUpdate}/>}</div></>:<>
+  {desktop?<><DesktopCreationHint empty={!entries.length&&!stickies.length&&!visibleGroups.length}/><InstallAppButton availability={installAvailability}/><div className="desktop-actions"/></>:<>
    <div className="path finder-breadcrumb finder-history-bar" role="group" aria-label="Folder history">
     {onBack&&<B label="Back" on={onBack} disabled={!canBack}><ArrowLeft/></B>}{onForward&&<B label="Forward" on={onForward} disabled={!canForward}><ArrowRight/></B>}
    </div>

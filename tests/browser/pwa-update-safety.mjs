@@ -238,11 +238,12 @@ async function recordDirtyDuringWaiting(page,win,editor,text,before){
  const dirtyTime=await page.evaluate(()=>performance.timeOrigin),name=before.row.name
  const restart=()=>page.getByRole('dialog',{name:'Finish Study Desktop update',exact:true})
  const review=()=>page.getByRole('dialog',{name:'Unsaved files',exact:true})
- await click(page,'Update ready');await restart().waitFor();await restart().getByText('Update ready. Close Study Desktop completely, then reopen online.',{exact:true}).waitFor();await restart().getByText('Close every Study Desktop browser tab and installed app window.',{exact:true}).waitFor();await restart().getByText('Reloading does not activate a waiting update. Do not clear browser data or uninstall the app.',{exact:true}).waitFor();assert.equal(await btn(restart(),'Yes').count(),0,'A waiting update must not promise an immediate restart')
- assert.equal(await page.getByRole('dialog',{name:'Software Update',exact:true}).count(),0,'Top-right Update ready must go directly to closure review')
+ const openUpdateFromIsland=async()=>{const panel=page.locator('.island-panel');if(!await panel.isVisible())await page.locator('.island-pill').click();await click(panel,'Update')}
+ await openUpdateFromIsland();await restart().waitFor();await restart().getByText('Update ready. Close Study Desktop completely, then reopen online.',{exact:true}).waitFor();await restart().getByText('Close every Study Desktop browser tab and installed app window.',{exact:true}).waitFor();await restart().getByText('Reloading does not activate a waiting update. Do not clear browser data or uninstall the app.',{exact:true}).waitFor();assert.equal(await btn(restart(),'Yes').count(),0,'A waiting update must not promise an immediate restart')
+ assert.equal(await page.getByRole('dialog',{name:'Software Update',exact:true}).count(),0,'Dynamic Island Update must go directly to closure review')
  await click(restart(),'Cancel');await restart().waitFor({state:'hidden'})
  assert.equal(await page.evaluate(()=>performance.timeOrigin),dirtyTime);assert.deepEqual(await legacyCommitted(legacyWindow),before);assert.deepEqual(await readDiscard(),exactDiscard)
- await click(page,'Update ready');await click(restart(),'Check if safe to close');await review().waitFor()
+ await openUpdateFromIsland();await click(restart(),'Check if safe to close');await review().waitFor()
  assert.equal(await review().locator('li').count(),2)
  await review().getByText(name,{exact:true}).waitFor();await review().getByText('QA discard.notes',{exact:true}).waitFor();await review().getByText('QA discard child',{exact:true}).waitFor()
  assert.deepEqual(await legacyCommitted(legacyWindow),before,'Review must not auto-save')
@@ -250,7 +251,7 @@ async function recordDirtyDuringWaiting(page,win,editor,text,before){
  const secondName='QA discard.notes · QA discard child'
  // Open takes the user to the actual owning collection editor, retaining draft.
  await click(review(),'Open '+secondName);await review().waitFor({state:'hidden'});await secondEditor.waitFor();assert.equal((await secondEditor.innerText()).trim(),'Unsaved discard candidate தமிழ்')
- await click(page,'Update ready');await click(restart(),'Check if safe to close');await review().waitFor()
+ await openUpdateFromIsland();await click(restart(),'Check if safe to close');await review().waitFor()
  // Negative and affirmative confirmations on the exact selected item.
  let confirmation=page.waitForEvent('dialog'),intent=click(review(),'Discard '+secondName)
  let dialog=await confirmation;assert.match(dialog.message(),/QA discard\.notes · QA discard child/);await dialog.dismiss();await intent
@@ -329,7 +330,7 @@ try{
  await blockedTab.getByText('Don’t worry — none of your saved data was deleted.',{exact:true}).waitFor()
  assert.equal(await blockedTab.locator('#desktop .finder-desktop[role="region"]').count(),0)
  await page.bringToFront();const beforeSecond=await page.evaluate(()=>performance.timeOrigin)
- await click(page,'Update ready');const twoDialog=page.getByRole('dialog',{name:'Finish Study Desktop update',exact:true});await twoDialog.waitFor()
+ if(!await page.locator('.island-panel').isVisible())await page.locator('.island-pill').click();await click(page.locator('.island-panel'),'Update');const twoDialog=page.getByRole('dialog',{name:'Finish Study Desktop update',exact:true});await twoDialog.waitFor()
  await click(twoDialog,'Check if safe to close');await twoDialog.getByText(/Another Study Desktop tab or app window is open/).waitFor()
  assert.equal(await page.evaluate(()=>performance.timeOrigin),beforeSecond)
  await click(twoDialog,'Cancel');await twoDialog.waitFor({state:'hidden'})
@@ -344,21 +345,21 @@ try{
  // remains open so B must not activate during this offline lazy workflow.
  await click(page.locator('#dock-shell'),'Show desktop')
  await page.waitForFunction(()=>!document.querySelector('.window.active:not([hidden])'))
- const updateCue=await wait(btn(page,'Update ready'));assert.match(await updateCue.getAttribute('title'),/Save changes first/)
- assert.ok(await updateCue.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return r.width>0&&r.height>0&&!!hit&&el.contains(hit)}),'Waiting update Home cue is not reachable')
- // The actual waiting-worker cue and compact phone Island must both be
- // hittable on narrow Home, including asymmetric safe areas and landscape.
+ const updatePill=await wait(page.locator('.island-pill').filter({hasText:'Update ready'}));
+ assert.ok(await updatePill.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return r.width>0&&r.height>0&&!!hit&&el.contains(hit)}),'Waiting update Dynamic Island pill is not reachable')
+ assert.equal(await page.locator('.offline-update-cue').count(),0,'Duplicate top-right Update ready button must not render')
  for(const [width,height,L,R,T,B] of [[320,780,0,0,0,0],[390,844,0,0,0,0],[568,320,110,8,12,22]]){
   await page.setViewportSize({width,height});await page.evaluate(({L,R,T,B})=>{for(const [k,v] of Object.entries({left:L,right:R,top:T,bottom:B}))document.documentElement.style.setProperty('--safe-'+k,v+'px')},{L,R,T,B})
   const layout=await page.evaluate(()=>{
-   const read=el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,hit:el.contains(hit)}}
-   return {pill:read(document.querySelector('.island-pill')),cue:read(document.querySelector('.offline-update-cue')),announcement:getComputedStyle(document.querySelector('.offline-update-announcement')).clipPath}
+   const el=document.querySelector('.island-pill'),r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)
+   return {pill:{left:r.left,top:r.top,right:r.right,bottom:r.bottom,hit:el.contains(hit)},announcement:getComputedStyle(document.querySelector('.offline-update-announcement')).clipPath}
   })
-  assert.ok(layout.pill.hit&&layout.cue.hit&&(layout.pill.right<=layout.cue.left||layout.pill.left>=layout.cue.right),JSON.stringify({width,height,layout}))
+  assert.ok(layout.pill.hit,JSON.stringify({width,height,layout}))
   console.log('WAITING_UPDATE_PHONE_NOTCH_CLEAR '+JSON.stringify({width,height,L,R,T,B,layout}))
  }
  await page.setViewportSize({width:1280,height:800});await page.evaluate(()=>{for(const k of ['left','right','top','bottom'])document.documentElement.style.setProperty('--safe-'+k,'0px')})
- await updateCue.click()
+ await updatePill.click()
+ await click(page.locator('.island-panel'),'Update')
  const noPrompt=page.getByRole('dialog',{name:'Finish Study Desktop update',exact:true});await noPrompt.waitFor();await click(noPrompt,'Cancel');await noPrompt.waitFor({state:'hidden'})
  await openDesktopActions(page);await openSettingsTile(page,'Display & Offline')
  const waitingDisplay=page.getByRole('dialog',{name:'Display & Offline',exact:true})

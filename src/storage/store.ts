@@ -125,6 +125,13 @@ export async function lockWorkspace(){
  }).catch(reject)})
  try{await locking}finally{locking=undefined}
 }
+/** Syncs the in-memory store DB handle and activeSelectionRaw with localStorage
+ * before a lock-screen .dc restore or Drive pull invokes preparePortableImport. */
+export function syncSelectionForRestore():void{
+ const raw=selectionRaw(),selection=parseSelection(raw)
+ if(db.name!==selection.active.name){db.close();db=createWorkspaceDb(selection.active.name)}
+ activeSelectionRaw=raw
+}
 export function assertWrite(){
  if(!locked||restoring)throw Error('Workspace is not writable. Reload to open the selected data.')
  if(portableFreeze)throw Error('Backup is running right now. Please wait a moment before saving changes.')

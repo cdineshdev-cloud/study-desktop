@@ -96,6 +96,7 @@ const storageMockPlugin = {
           contents: `
             export async function freezePortableSnapshot() { return { connection: {}, check() {}, release() {} }; }
             export function lockWorkspace() { return () => {}; }
+            export function syncSelectionForRestore() {}
             export async function openRetainedLibrary() {}
             export async function deleteRetainedLibrary(ref, expectedSelectionRaw) {
               globalThis.__QA_MOCK_STATE__.deletedLibraries.push({ ref, expectedSelectionRaw });

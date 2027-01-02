@@ -14,7 +14,7 @@ import {
   selectionRaw,
   switchSelection,
 } from '../storage/library-pointer';
-import { deleteRetainedLibrary, freezePortableSnapshot, lockWorkspace, openRetainedLibrary } from '../storage/store';
+import { deleteRetainedLibrary, freezePortableSnapshot, lockWorkspace, openRetainedLibrary, syncSelectionForRestore } from '../storage/store';
 import { DEFAULT_WORKSPACE_PREFERENCES } from '../storage/workspace-preferences';
 import { flushAll } from '../shared/editor/drafts';
 import { confirmPortableReplace, preparePortableImport } from '../backup/portable-backup';
@@ -1149,6 +1149,7 @@ async function pullDesktopFromCloudInternal(entry: CloudDesktopEntry, ownerId: s
 
   await lockWorkspace();
   await ensureActiveDbPreferencesForImport();
+  syncSelectionForRestore();
 
   const candidate = await preparePortableImport(blob, ac.signal, () => {});
   await confirmPortableReplace(candidate, ac.signal);
@@ -1232,6 +1233,7 @@ export async function restoreFromLocalDcFile(file: File, onProgress?: (p: SyncPr
   const savedLocal = await readLocalSnapshotTables(prevDbName);
   await lockWorkspace();
   await ensureActiveDbPreferencesForImport();
+  syncSelectionForRestore();
   const candidate = await preparePortableImport(file, ac.signal, () => {});
   await confirmPortableReplace(candidate, ac.signal);
   const newDb = activeDbName();

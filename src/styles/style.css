@@ -4733,6 +4733,80 @@ body{background-size:cover;background-repeat:no-repeat;background-position:cente
  max-height:min(70dvh,calc(100dvh - var(--safe-top) - var(--safe-bottom) - 64px));
 }
 
+/* Mobile-style Dynamic Island notification banners (X button on desktop, swipe on mobile) */
+.island-banner-stack{
+ display:flex;
+ flex-direction:column;
+ gap:6px;
+ width:min(320px,calc(100vw - var(--safe-left) - var(--safe-right) - 20px));
+ margin-top:2px;
+}
+.island-banner-toast{
+ display:flex;
+ align-items:center;
+ gap:9px;
+ padding:9px 11px;
+ border-radius:16px;
+ background:rgba(16,20,30,.92);
+ backdrop-filter:blur(24px) saturate(185%);
+ -webkit-backdrop-filter:blur(24px) saturate(185%);
+ border:1px solid rgba(255,255,255,.18);
+ box-shadow:0 12px 30px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.16);
+ color:#f8fafc;
+ font-size:12px;
+ line-height:1.3;
+ touch-action:pan-y;
+ transition:transform .2s cubic-bezier(.22,1,.36,1),opacity .2s ease;
+}
+.island-banner-toast.swiping{transition:none}
+.island-banner-toast.tone-error{border-color:rgba(248,113,113,.48);background:rgba(48,14,18,.94)}
+.island-banner-toast.tone-warning{border-color:rgba(251,191,36,.42)}
+.island-banner-toast.tone-success{border-color:rgba(52,211,153,.42)}
+.island-banner-toast.tone-update{border-color:rgba(56,189,248,.46)}
+.island-banner-icon{flex-shrink:0}
+.island-banner-copy{
+ flex:1 1 auto;
+ min-width:0;
+ display:flex;
+ flex-direction:column;
+ gap:2px;
+ overflow-wrap:anywhere;
+}
+.island-banner-copy strong{font-size:12px;font-weight:600;color:#fff}
+.island-banner-copy small{font-size:11px;color:rgba(226,232,240,.82)}
+.island-banner-action{
+ flex-shrink:0;
+ padding:4px 9px;
+ border-radius:999px;
+ border:1px solid rgba(56,189,248,.45);
+ background:rgba(56,189,248,.22);
+ color:#e0f2fe;
+ font-size:11px;
+ font-weight:600;
+ cursor:pointer;
+}
+.island-banner-close{
+ flex-shrink:0;
+ width:24px;
+ height:24px;
+ min-width:24px;
+ min-height:24px;
+ padding:0;
+ border-radius:999px;
+ border:1px solid rgba(255,255,255,.16);
+ background:rgba(255,255,255,.10);
+ color:rgba(248,250,252,.9);
+ display:inline-flex;
+ align-items:center;
+ justify-content:center;
+ cursor:pointer;
+}
+.island-banner-close:hover{background:rgba(255,255,255,.22)}
+/* On mobile / touch, swipe left or right to dismiss instead of showing X */
+@media(max-width:650px),(pointer:coarse){
+ .island-banner-close{display:none}
+}
+
 /* Desktop & Mobile macOS Floating Window Chrome (Liquid Glass) */
 @media(min-width:651px) and (prefers-contrast:no-preference) and (prefers-reduced-transparency:no-preference) and (forced-colors:none){
  :root:not([data-theme="Bubble Glass" i]):not([data-theme="Sepia" i]):not([data-theme="Sketch" i]):not([data-theme="Retro" i]):not([data-theme="Notebook" i]):not([data-theme="Index Cards" i]) .window:not(.maximized):not([data-system-window="Pod"]):not([data-system-window="Browser"]){

@@ -102,7 +102,7 @@ const cloudMockPlugin = {
         };
       }
       if (args.path === '../storage/store') {
-        return { contents: 'export async function freezePortableSnapshot() { return { connection: {}, check() {}, release() {} }; } export function lockWorkspace() { return () => {}; } export async function openRetainedLibrary() {} export async function deleteRetainedLibrary(ref) { globalThis.__QA_DELETED_REFS__.push(ref.name); }' };
+        return { contents: 'export async function freezePortableSnapshot() { return { connection: {}, check() {}, release() {} }; } export function lockWorkspace() { return () => {}; } export function syncSelectionForRestore() {} export async function openRetainedLibrary() {} export async function deleteRetainedLibrary(ref) { globalThis.__QA_DELETED_REFS__.push(ref.name); }' };
       }
       if (args.path === '../storage/workspace-preferences') return { contents: 'export const DEFAULT_WORKSPACE_PREFERENCES = {};' };
       if (args.path === '../shared/workspace-html-export') return { contents: 'export async function buildWorkspaceHtmlBlob() { return { blob: new Blob(["<!doctype html><html><body>Study Content</body></html>"], { type: "text/html" }), fileName: "study-content.html", items: 1 }; }' };

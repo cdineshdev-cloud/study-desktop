@@ -129,6 +129,67 @@ function IslandLofiCat(){
  </svg>
 }
 
+/** Mobile-style Dynamic Island notification banner:
+ *  - Desktop: displays a crisp X close button to dismiss.
+ *  - Mobile/touch: swipe horizontally (left or right) to dismiss cleanly. */
+function IslandToastBanner({
+ item,
+ onDismiss,
+ onOpenAction,
+}:{
+ item:ReturnType<typeof getIslandNotifications>[number]
+ onDismiss:()=>void
+ onOpenAction:()=>void
+}){
+ const [offsetX,setOffsetX]=useState(0)
+ const [swiping,setSwiping]=useState(false)
+ const drag=useRef<{id:number,startX:number}|null>(null)
+ const onDown=(e:React.PointerEvent<HTMLDivElement>)=>{
+  if(e.pointerType==='mouse'||(e.target instanceof Element&&e.target.closest('button')))return
+  drag.current={id:e.pointerId,startX:e.clientX}
+  setSwiping(true)
+  try{e.currentTarget.setPointerCapture(e.pointerId)}catch{}
+ }
+ const onMove=(e:React.PointerEvent<HTMLDivElement>)=>{
+  if(!drag.current||drag.current.id!==e.pointerId)return
+  setOffsetX(e.clientX-drag.current.startX)
+ }
+ const onEnd=(e:React.PointerEvent<HTMLDivElement>,cancelled=false)=>{
+  if(!drag.current||drag.current.id!==e.pointerId)return
+  const dx=cancelled?0:e.clientX-drag.current.startX
+  drag.current=null
+  setSwiping(false)
+  try{e.currentTarget.releasePointerCapture(e.pointerId)}catch{}
+  if(!cancelled&&Math.abs(dx)>=60&&item.dismissible!==false){
+   setOffsetX(dx>0?260:-260)
+   window.setTimeout(onDismiss,120)
+  }else{
+   setOffsetX(0)
+  }
+ }
+ const opacity=Math.max(0.2,1-Math.abs(offsetX)/220)
+ const Icon=item.kind==='error'?AlertCircle:item.kind==='warning'?AlertTriangle:item.kind==='success'?CheckCircle2:Bell
+ const iconCls=item.kind==='error'?'island-icon-red':item.kind==='warning'?'island-icon-amber':item.kind==='success'?'island-icon-green':'island-icon-cyan'
+ return <div
+  role={item.kind==='error'?'alert':'status'}
+  className={'island-banner-toast tone-'+item.kind+(swiping?' swiping':'')}
+  style={offsetX?{transform:`translateX(${offsetX}px)`,opacity}:undefined}
+  onPointerDown={onDown}
+  onPointerMove={onMove}
+  onPointerUp={e=>onEnd(e,false)}
+  onPointerCancel={e=>onEnd(e,true)}
+  onLostPointerCapture={e=>onEnd(e,true)}
+ >
+  <Icon size={15} className={iconCls+' island-banner-icon'} aria-hidden="true"/>
+  <div className="island-banner-copy">
+   <strong>{item.title}</strong>
+   {item.body&&<small>{item.body}</small>}
+  </div>
+  {item.onAction&&<button type="button" className="island-banner-action" onClick={onOpenAction}>{item.actionLabel||'Open'}</button>}
+  {item.dismissible!==false&&<button type="button" className="island-banner-close" aria-label="Dismiss notification" onClick={onDismiss}><X size={14} aria-hidden="true"/></button>}
+ </div>
+}
+
 export default memo(function DynamicIsland({dockVisible=false,onOpenUpdate}:{dockVisible?:boolean;onOpenUpdate?:()=>void}={}){
  const progress=useSyncExternalStore(subscribeOperationProgress,getOperationProgress,getServerOperationProgress)
  const tasks=useSyncExternalStore(subscribeOperationProgress,getOperationTasks,getServerOperationTasks)
@@ -268,7 +329,7 @@ export default memo(function DynamicIsland({dockVisible=false,onOpenUpdate}:{doc
  const updateWaiting=offlineState==='update-waiting'
  const syncActive=Boolean(cloudSync)
  const hasNotifCenter=syncActive||notifications.length>0||updateWaiting||!online
- const idle=!progress&&!rows.length&&!timerActive&&!podActive&&!swActive&&!syncActive&&notifications.length===0
+ const idle=!progress&&!rows.length&&!timerActive&&!podActive&&!swActive&&!syncActive&&!updateWaiting&&notifications.length===0
  const changeIdleAnimation=()=>{const next=idleAnimation?'off':'on';setIdleChoice(next);try{localStorage.setItem(IDLE_ANIMATION_KEY,next)}catch{/* UI still works without persistent browser storage */}}
  const timerAction=running?'Pause':timerActive&&!complete?'Resume':'Start'
  function toggleTimer(){const current=Date.now();setNow(current);setTimer(t=>t.deadline!==null?pauseTimer(t,current):startTimer(t,current))}
@@ -441,6 +502,9 @@ export default memo(function DynamicIsland({dockVisible=false,onOpenUpdate}:{doc
     {taskCount>1&&<span className="island-task-count" aria-hidden="true">{taskCount}</span>}
    </>}
   </button>
+  {!expanded&&notifications.length>0&&<div className="island-banner-stack" aria-live="polite">
+   {notifications.slice(0,2).map(item=><IslandToastBanner key={item.id} item={item} onDismiss={()=>dismissIslandNotification(item.id)} onOpenAction={()=>{item.onAction?.();dismissIslandNotification(item.id)}}/>)}
+  </div>}
   {expanded&&<section id={panelId} className="island-panel" aria-label="Activity and focus timer">
    <div className="island-live-bar" aria-label="Live status">
     <span className="island-live-clock">{formatClock(now)}</span>

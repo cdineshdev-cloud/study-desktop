@@ -1,6 +1,8 @@
 import { pushIslandNotification, dismissIslandNotification, notifySavedSuccess } from '../desktop/island-notifications';
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { CloudDownload, CloudUpload, HardDrive, Lock, LogIn, LogOut, Power, RefreshCw, RotateCcw, User } from 'lucide-react';
+import { CloudDownload, CloudUpload, HardDrive, Lock, LogIn, LogOut, Power, RefreshCw, RotateCcw, User, X } from 'lucide-react';
+import { checkOfflineUpdate, offlinePreparation } from '../pwa/pwa';
+import { openRestartPrompt } from '../pwa/restart-review';
 
 export interface AccountMenuApi {
   mode: AuthMode | null;
@@ -519,6 +521,26 @@ function MacLoginGateInner({
     }
   }, [clientId, mode, scheduleTimer, setBusySync]);
 
+  const handleCheckForOsUpdate = useCallback(async () => {
+    setMenuOpen(false);
+    dismissIslandNotification('os-update-check');
+    if (offlinePreparation() === 'update-waiting') {
+      openRestartPrompt();
+      return;
+    }
+    const result = await checkOfflineUpdate();
+    if (offlinePreparation() === 'update-waiting') {
+      openRestartPrompt();
+      return;
+    }
+    pushIslandNotification({
+      id: 'os-update-check',
+      kind: /update/i.test(result) && !/unchanged|complete/i.test(result) ? 'update' : 'info',
+      title: result || 'You are on the latest version.',
+      dismissible: true,
+    });
+  }, []);
+
   const saveBeforeLeave = async (): Promise<boolean> => {
     if (mode !== 'google' || !hasUnsavedRef.current || !clientId.trim()) return true;
     setBusySync(true);
@@ -600,6 +622,17 @@ function MacLoginGateInner({
     cursor: 'pointer',
     textAlign: 'left',
   };
+
+  useEffect(() => {
+    if (!bootReady || !error) return;
+    pushIslandNotification({
+      id: 'account-error',
+      kind: 'error',
+      title: error,
+      dismissible: true,
+    });
+    setError(null);
+  }, [bootReady, error]);
 
   useEffect(() => {
     if (!bootReady) return;
@@ -916,13 +949,19 @@ function MacLoginGateInner({
                           fontWeight: 600,
                           fontSize: '12.5px',
                           cursor: 'pointer',
+                          paddingInline: '12px',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
                           boxShadow: '0 6px 18px rgba(0, 0, 0, 0.22)',
                         }}
                       >
-                        <LogIn size={14} />
-                        {rememberedProfile.googleProfile?.name
-                          ? `Continue with Google — ${rememberedProfile.googleProfile.name}`
-                          : 'Continue with Google'}
+                        <LogIn size={14} style={{ flexShrink: 0 }} />
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {rememberedProfile.googleProfile?.name
+                            ? `Continue with Google — ${rememberedProfile.googleProfile.name}`
+                            : 'Continue with Google'}
+                        </span>
                         <InfoTip text="Sign in with your Google account to sync your workspace to Google Drive across laptop and mobile." />
                       </button>
                       <button
@@ -1040,7 +1079,14 @@ function MacLoginGateInner({
           )}
 
           {progress && <div style={{ marginTop: '10px', fontSize: '12px', textShadow: '0 1px 6px rgba(0,0,0,0.5)' }}>{progress.message} ({progress.percent}%)</div>}
-          {error && <p style={{ marginTop: '10px', fontSize: '12px', color: '#fecaca', textAlign: 'center', textShadow: '0 1px 6px rgba(0,0,0,0.6)' }}>{error}</p>}
+          {error && (
+            <div style={{ marginTop: '10px', display: 'inline-flex', alignItems: 'center', gap: '8px', maxWidth: '300px', padding: '6px 10px', borderRadius: '10px', background: 'rgba(127, 29, 29, 0.72)', border: '1px solid rgba(254, 202, 202, 0.35)', fontSize: '12px', color: '#fecaca', textAlign: 'center', textShadow: '0 1px 4px rgba(0,0,0,0.5)' }}>
+              <span>{error}</span>
+              <button type="button" aria-label="Dismiss error" onClick={() => setError(null)} style={{ background: 'none', border: 'none', color: '#fecaca', padding: 0, cursor: 'pointer', display: 'inline-flex', flexShrink: 0 }}>
+                <X size={13} />
+              </button>
+            </div>
+          )}
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '20px', marginTop: '22px', opacity: 0.85 }}>
             <button type="button" disabled={busy} onClick={handleRestart} style={{ background: 'none', border: 'none', color: '#fff', display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer', fontSize: '11.5px', textShadow: '0 1px 4px rgba(0,0,0,0.4)' }}>
@@ -1106,14 +1152,14 @@ function MacLoginGateInner({
             type="button"
             role="menuitem"
             disabled={busy}
-            onClick={() => void (mode === 'google' ? handleCheckSync() : handleSaveToDrive())}
+            onClick={() => void handleCheckForOsUpdate()}
             style={menuItemStyle}
           >
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
               <RefreshCw size={13} />
               <span>Check for OS Update</span>
             </span>
-            <InfoTip place="bottom" text="Checks Google Drive for newer backups saved from another device." />
+            <InfoTip place="bottom" text="Checks for a newer Study Desktop app update without needing Google Drive." />
           </button>
         </>
       )}
@@ -1294,31 +1340,6 @@ function MacLoginGateInner({
         </div>
       </div>
 
-      {error && (
-        <div
-          role="alert"
-          style={{
-            position: 'fixed',
-            top: '46px',
-            right: '10px',
-            zIndex: 9000,
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '6px',
-            padding: '6px 12px',
-            borderRadius: '999px',
-            background: 'rgba(127,29,29,0.92)',
-            backdropFilter: 'blur(16px)',
-            WebkitBackdropFilter: 'blur(16px)',
-            color: '#fff',
-            fontSize: '12px',
-            border: '1px solid rgba(255,255,255,0.16)',
-            boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
-          }}
-        >
-          <span>{error}</span>
-        </div>
-      )}
     </AccountMenuContext.Provider>
   );
 }
