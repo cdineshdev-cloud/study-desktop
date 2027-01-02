@@ -1,74 +1,251 @@
 import React,{useEffect,useRef,useState} from 'react'
-import {Grid2X2,Edit3,Trash2,AlertCircle} from 'lucide-react'
+import {Grid2X2,Pencil,Trash2,AlertCircle,Check,X} from 'lucide-react'
 import {Icon,modal} from '../shared/common'
-import {get,kids,trashed,toast,type Entry} from '../storage/store'
+import {get,trashed,toast,type Entry} from '../storage/store'
 import {displayFileName,displayPath,resolveWindowTarget} from './collection-routing'
 import SystemAppIcon,{type SystemAppKind} from './system-app-icon'
-import {APP_GROUP_LIMIT,APP_GROUP_SHORTCUT_LIMIT,appGroupEvent,appGroupScope,changeAppGroups,readAppGroups,readGroupLayout,reorderAppGroup,validGroupParent,groupFileParent,type AppGroup,type GroupShortcut} from './app-groups-state'
-import {updateGroupMembership} from './app-group-membership'
+import {
+ APP_GROUP_LIMIT,
+ appGroupEvent,
+ appGroupScope,
+ changeAppGroups,
+ clampGroupPos,
+ ensureDefaultSystemGroup,
+ hydrateAppGroupsFromBackup,
+ moveAppGroupPosition,
+ readAppGroups,
+ readGroupLayout,
+ removeItemFromAppGroup,
+ validGroupParent,
+ type AppGroup,
+ type GroupShortcut
+} from './app-groups-state'
 
 type Launchers={onOpen:(id:string)=>void;systems:Partial<Record<SystemAppKind,()=>void>>}
 type Target={key:GroupShortcut;label:string;entry?:Entry;system?:SystemAppKind;open?:()=>void;path?:string}
+
 function resolve(key:GroupShortcut,launchers:Launchers):Target{
- if(key.startsWith('system:')){const system=key.slice(7) as SystemAppKind;return {key,label:system,system,open:launchers.systems[system]}}
+ if(key.startsWith('system:')){const system=key.slice(7) as SystemAppKind;return {key,label:system==='Flowchart Documentation'?'Flowchart Docs':system,system,open:launchers.systems[system]}}
  const id=key.slice(5),entry=get(id),live=entry&&!trashed(id)&&resolveWindowTarget(id)
- return {key,label:entry?displayFileName(entry):'Unavailable shortcut',entry:live?entry:undefined,open:live?()=>launchers.onOpen(id):undefined,path:entry?displayPath(id):undefined}
+ return {key,label:entry?displayFileName(entry):'Unavailable item',entry:live?entry:undefined,open:live?()=>launchers.onOpen(id):undefined,path:entry?displayPath(id):undefined}
 }
-const validParent=validGroupParent
 const systemAvailable=(launchers:Launchers)=>(name:string)=>!!launchers.systems[name as SystemAppKind]
-function choices(parentId:string,launchers:Launchers,selected:GroupShortcut[],query:string){
- const result=new Set<GroupShortcut>(),q=query.trim().normalize().toLowerCase(),matches=(s:string)=>!q||s.normalize().toLowerCase().includes(q)
- for(const k of selected){const target=resolve(k,launchers);if(matches(target.label+' '+(target.path??'')))result.add(k)}
- for(const kind of Object.keys(launchers.systems) as SystemAppKind[])if(launchers.systems[kind]&&matches(kind))result.add(`system:${kind}`)
- const add=(entry:Entry)=>{const parent=entry.parentId?get(entry.parentId):undefined;if(entry.type==='card'||entry.parentId&&parent?.type!=='folder'||!matches(displayFileName(entry))||trashed(entry.id))return;result.add(`file:${entry.id}`)}
- // Only direct files can become exclusive members. Previously saved links
- // from other folders remain in selected, and are never rewritten implicitly.
- for(const entry of kids(parentId))add(entry)
- return [...result]
+function Artwork({target}:{target:Target}){
+ return <span className="app-group-shortcut-art" aria-hidden="true">{target.entry?<Icon x={target.entry}/>:target.system?<SystemAppIcon kind={target.system}/>:<AlertCircle/>}</span>
 }
-function Artwork({target}:{target:Target}){return <span className="app-group-shortcut-art" aria-hidden="true">{target.entry?<Icon x={target.entry}/>:target.system?<SystemAppIcon kind={target.system}/>:<AlertCircle/>}</span>}
-function useGroupRevision(){const [,revision]=useState(0);useEffect(()=>{const refresh=()=>revision(n=>n+1);window.addEventListener(appGroupEvent,refresh);window.addEventListener('study-change',refresh);window.addEventListener('storage',refresh);return()=>{window.removeEventListener(appGroupEvent,refresh);window.removeEventListener('study-change',refresh);window.removeEventListener('storage',refresh)}},[])}
-function GroupEditor({scope,parentId,group,launchers,onDone,onCancel}:{scope:string;parentId:string;group?:AppGroup;launchers:Launchers;onDone:()=>void;onCancel:()=>void}){
- const [name,setName]=useState(group?.name??''),[selected,setSelected]=useState<GroupShortcut[]>(group?.shortcuts??[]),[query,setQuery]=useState(''),[page,setPage]=useState(0),[error,setError]=useState('');useGroupRevision()
- const base=useRef(group);const available=choices(parentId,launchers,selected,query),pageSize=36,last=Math.max(0,Math.ceil(available.length/pageSize)-1),index=Math.min(page,last)
- const toggle=(key:GroupShortcut)=>{setError('');setSelected(old=>old.includes(key)?old.filter(k=>k!==key):old.length<APP_GROUP_SHORTCUT_LIMIT?[...old,key]:old)}
- const save=()=>{try{
-  if(!validParent(parentId))throw Error('This folder is no longer available.');const label=name.trim();if(!label)throw Error('Enter an App Group name.')
-  const id=group?.id??crypto.randomUUID();changeAppGroups(scope,current=>{if(group){const latest=current.find(g=>g.id===id);if(!latest)throw Error('This App Group was removed.');if(JSON.stringify(latest)!==JSON.stringify(base.current))throw Error('This App Group changed in another tab. Close and reopen it before editing.');}if(!group&&current.length>=APP_GROUP_LIMIT)throw Error(`Create up to ${APP_GROUP_LIMIT} App Groups on this device.`)
-   if(current.some(g=>g.id!==id&&g.parentId===parentId&&g.name.normalize().toLocaleLowerCase()===label.normalize().toLocaleLowerCase()))throw Error('An App Group already has this name.')
-   const next={id,name:label,parentId,shortcuts:selected.filter(k=>group?.shortcuts.includes(k)||!!resolve(k,launchers).open)}
-   const isMember=(k:GroupShortcut)=>k.startsWith('system:')?systemAvailable(launchers)(k.slice(7)):groupFileParent(k.slice(5))===parentId
-   const previous=base.current?.shortcuts??[],owners=readGroupLayout(systemAvailable(launchers),scope).owners
-   const affected=new Set([...next.shortcuts.filter(k=>!previous.includes(k)),...previous.filter(k=>!next.shortcuts.includes(k)&&owners.get(k)===id)].filter(isMember))
-   return updateGroupMembership(current,next,affected)
-  });onDone()
- }catch(e){setError(e instanceof Error?e.message:'App Group could not be saved.')}}
- return <section className="app-group-editor" aria-label={group?'Edit App Group':'New App Group'}><label>App Group name<input aria-label="App Group name" value={name} maxLength={64} autoComplete="off" onChange={e=>setName(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();save()}}}/></label><p className="muted">Choose files and apps to move their icons into this group. Uncheck to move an icon out. Saved files stay in their original folders. Local to this device; not included in .dc backups.</p><input type="search" aria-label="Find shortcuts" placeholder="Find shortcuts" value={query} onChange={e=>{setQuery(e.target.value);setPage(0)}}/><div role="group" aria-label="Available shortcuts" className="app-group-choices">{available.slice(index*pageSize,(index+1)*pageSize).map(k=>resolve(k,launchers)).map(t=><label key={t.key} className="app-group-choice"><input type="checkbox" aria-label={t.label+(t.open?'':' (unavailable)')} aria-description={t.path} checked={selected.includes(t.key)} disabled={!selected.includes(t.key)&&(!t.open||selected.length>=APP_GROUP_SHORTCUT_LIMIT)} onChange={()=>toggle(t.key)}/><Artwork target={t}/><span>{t.label}{t.path&&<small>{t.path}</small>}{!t.open&&<small>Unavailable · uncheck to remove</small>}</span></label>)}</div>{!available.length&&<p>No matching shortcuts.</p>}{last>0&&<div className="row"><button type="button" disabled={!index} onClick={()=>setPage(index-1)}>Previous</button><span>{index+1}/{last+1}</span><button type="button" disabled={index===last} onClick={()=>setPage(index+1)}>Next</button></div>}<small className="muted">{selected.length}/{APP_GROUP_SHORTCUT_LIMIT} shortcuts selected</small>{error&&<p role="alert" className="delete">{error}</p>}<div className="actions"><button type="button" onClick={onCancel}>Cancel</button><button type="button" className="primary" onClick={save}>{group?'Save App Group':'Create App Group'}</button></div></section>
+function useGroupRevision(){
+ const [,revision]=useState(0)
+ useEffect(()=>{
+  const refresh=()=>revision(n=>n+1)
+  window.addEventListener(appGroupEvent,refresh)
+  window.addEventListener('study-change',refresh)
+  window.addEventListener('storage',refresh)
+  return()=>{
+   window.removeEventListener(appGroupEvent,refresh)
+   window.removeEventListener('study-change',refresh)
+   window.removeEventListener('storage',refresh)
+  }
+ },[])
 }
-function GroupContent({scope,id,launchers,close,manage}:{scope:string;id:string;launchers:Launchers;close:()=>void;manage:boolean}){
- const [mode,setMode]=useState<'view'|'edit'|'delete'>(manage?'edit':'view'),[error,setError]=useState('');useGroupRevision()
- let group:AppGroup|undefined,allGroups:AppGroup[]=[];try{allGroups=readAppGroups(scope);group=allGroups.find(g=>g.id===id)}catch(e){return <p role="alert">{(e as Error).message}</p>}
- if(!group||!validParent(group.parentId))return <p role="status">This App Group is no longer available.</p>
- if(mode==='edit')return <GroupEditor scope={scope} parentId={group.parentId} group={group} launchers={launchers} onDone={()=>setMode('view')} onCancel={()=>setMode('view')}/>
- const remove=()=>{try{changeAppGroups(scope,groups=>{const layout=readGroupLayout(systemAvailable(launchers),scope),owned=new Set([...layout.owners].filter(([,owner])=>owner===id).map(([key])=>key));return groups.filter(g=>g.id!==id).map(g=>({...g,shortcuts:g.shortcuts.filter(k=>!owned.has(k))}))});close()}catch(e){setError((e as Error).message)}}
+
+/** Minimal empty App Group creator: asks only for a name, then drag & drop items right in. */
+function EmptyGroupCreator({scope,parentId,onDone,onCancel}:{scope:string;parentId:string;onDone:()=>void;onCancel:()=>void}){
+ const [name,setName]=useState(''),[error,setError]=useState('')
+ const create=()=>{
+  try{
+   if(!validGroupParent(parentId))throw Error('This folder is no longer available.')
+   const label=name.trim()
+   if(!label)throw Error('Enter an App Group name.')
+   const id=crypto.randomUUID()
+   changeAppGroups(scope,current=>{
+    if(current.length>=APP_GROUP_LIMIT)throw Error(`Create up to ${APP_GROUP_LIMIT} App Groups.`)
+    if(current.some(g=>g.parentId===parentId&&g.name.normalize().toLocaleLowerCase()===label.normalize().toLocaleLowerCase()))throw Error('An App Group already has this name.')
+    const count=current.filter(g=>g.parentId===parentId).length
+    return [...current,{id,name:label,parentId,shortcuts:[],...(parentId===''?{pos:clampGroupPos({x:14+(count%4)*96,y:14+Math.floor(count/4)*104})}:{})}]
+   })
+   toast(`Created empty group "${label}" — drag apps or files inside`)
+   onDone()
+  }catch(e){setError(e instanceof Error?e.message:'App Group could not be created.')}
+ }
+ return <section className="app-group-editor" aria-label="New App Group">
+  <label>Name<input aria-label="App Group name" value={name} maxLength={64} autoFocus autoComplete="off" placeholder="e.g. Study Apps" onChange={e=>setName(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();create()}}}/></label>
+  <p className="muted">Creates an empty group. Drag any app or file onto it to move inside.</p>
+  {error&&<p role="alert" className="delete">{error}</p>}
+  <div className="actions"><button type="button" onClick={onCancel}>Cancel</button><button type="button" className="primary" onClick={create}>Create</button></div>
+ </section>
+}
+
+/** Streamlined App Group popup: group name + Pencil inline rename + Trash safe delete (restores all items outside FIRST). */
+function GroupContent({scope,id,launchers,close}:{scope:string;id:string;launchers:Launchers;close:()=>void}){
+ const [renaming,setRenaming]=useState(false),[draftName,setDraftName]=useState(''),[confirmDelete,setConfirmDelete]=useState(false),[error,setError]=useState('')
+ useGroupRevision()
+ let group:AppGroup|undefined
+ try{group=readAppGroups(scope).find(g=>g.id===id)}catch(e){return <p role="alert">{(e as Error).message}</p>}
+ if(!group||!validGroupParent(group.parentId))return <p role="status">This App Group is no longer available.</p>
  const projected=readGroupLayout(systemAvailable(launchers),scope).groups.find(g=>g.id===id)??group
- const siblings=allGroups.filter(g=>g.parentId===group!.parentId),position=siblings.findIndex(g=>g.id===id)
- const reorder=(direction:-1|1)=>{try{reorderAppGroup(scope,id,direction,systemAvailable(launchers));setError('')}catch(e){setError((e as Error).message)}}
- return <section className="app-group-content" aria-label="App Group shortcuts"><h3 className="app-group-title">{group.name}</h3>{mode==='delete'?<><p>Delete this App Group? All its icons will return to their original locations. All original files, folders and apps stay untouched.</p><div className="actions"><button type="button" onClick={()=>setMode('view')}>Cancel</button><button type="button" className="danger" onClick={remove}>Delete App Group</button></div></>:<><div className="app-group-launch-grid" role="group" aria-label="Grouped icons">{!projected.shortcuts.length&&<p className="muted">Empty group. Drag any app or file here to move it into this group.</p>}{projected.shortcuts.map(key=>{const t=resolve(key,launchers);return <button type="button" key={key} disabled={!t.open} aria-label={t.open?'Open '+t.label:'Unavailable shortcut: '+t.label} title={t.path??t.label} onClick={()=>{const current=resolve(key,launchers);if(!current.open){toast('This shortcut is unavailable. Restore or remove it.');return}close();current.open()}}><Artwork target={t}/><span>{t.label}</span>{!t.open&&<small>Unavailable</small>}</button>})}</div><div className="app-group-manage row"><button type="button" aria-label="Move App Group earlier" disabled={position<=0} onClick={()=>reorder(-1)}>Move earlier</button><button type="button" aria-label="Move App Group later" disabled={position<0||position>=siblings.length-1} onClick={()=>reorder(1)}>Move later</button><button type="button" onClick={()=>setMode('edit')}><Edit3 aria-hidden="true"/> Rename / edit shortcuts</button><button type="button" onClick={()=>setMode('delete')}><Trash2 aria-hidden="true"/> Delete App Group</button></div><p className="muted app-group-local">App Group · local to this device</p></>}{error&&<p role="alert">{error}</p>}</section>
+
+ const commitRename=()=>{
+  try{
+   const label=draftName.trim()
+   if(!label)throw Error('Enter a name.')
+   changeAppGroups(scope,groups=>{
+    if(groups.some(g=>g.id!==id&&g.parentId===group!.parentId&&g.name.normalize().toLocaleLowerCase()===label.normalize().toLocaleLowerCase()))throw Error('An App Group already has this name.')
+    return groups.map(g=>g.id===id?{...g,name:label}:g)
+   })
+   setRenaming(false);setError('')
+  }catch(e){setError(e instanceof Error?e.message:'Could not rename group.')}
+ }
+
+ const safeDelete=()=>{
+  try{
+   // First release every owned file/app back out to Desktop/parent folder, THEN remove the group record.
+   const count=projected.shortcuts.length
+   changeAppGroups(scope,groups=>{
+    const layout=readGroupLayout(systemAvailable(launchers),scope)
+    const owned=new Set([...layout.owners].filter(([,owner])=>owner===id).map(([key])=>key))
+    const released=groups.map(g=>g.id===id?{...g,shortcuts:[]}:{...g,shortcuts:g.shortcuts.filter(k=>!owned.has(k))})
+    return released.filter(g=>g.id!==id)
+   })
+   toast(count?`Restored ${count} ${count===1?'item':'items'} back outside and deleted "${group!.name}"`:`Deleted "${group!.name}"`)
+   close()
+  }catch(e){setError(e instanceof Error?e.message:'Could not delete group.')}
+ }
+
+ return <section className="app-group-content" aria-label={group.name}>
+  <header className="app-group-inline-header">
+   {renaming?<div className="app-group-rename-form">
+    <input aria-label="App Group name" value={draftName} maxLength={64} autoFocus onChange={e=>setDraftName(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation();commitRename()}else if(e.key==='Escape'){e.stopPropagation();setRenaming(false);setError('')}}}/>
+    <button type="button" className="app-group-icon-btn primary" aria-label="Save name" title="Save name" onClick={commitRename}><Check size={16}/></button>
+    <button type="button" className="app-group-icon-btn" aria-label="Cancel rename" title="Cancel" onClick={()=>{setRenaming(false);setError('')}}><X size={16}/></button>
+   </div>:<>
+    <h3 className="app-group-title">{group.name}</h3>
+    <div className="app-group-head-actions">
+     <button type="button" className="app-group-icon-btn" aria-label="Rename group" title="Rename" onClick={()=>{setDraftName(group!.name);setConfirmDelete(false);setRenaming(true);setError('')}}><Pencil size={15}/></button>
+     <button type="button" className="app-group-icon-btn danger" aria-label="Delete group" title="Delete group" onClick={()=>{setConfirmDelete(v=>!v);setRenaming(false);setError('')}}><Trash2 size={15}/></button>
+     <button type="button" className="app-group-icon-btn" aria-label="Close dialog" title="Close" onClick={close}><X size={16}/></button>
+    </div>
+   </>}
+  </header>
+
+  {confirmDelete?<div className="app-group-delete-confirm">
+   <p>{projected.shortcuts.length?`All ${projected.shortcuts.length} items inside will move back outside first. Zero data will be lost.`:'Delete this empty group?'}</p>
+   <div className="actions"><button type="button" onClick={()=>setConfirmDelete(false)}>Cancel</button><button type="button" className="danger" onClick={safeDelete}>Delete</button></div>
+  </div>:<div className="app-group-launch-grid" role="group" aria-label="Grouped items">
+   {!projected.shortcuts.length&&<p className="muted app-group-empty-msg">Empty — drag any app or file here to move it inside.</p>}
+   {projected.shortcuts.map(key=>{
+    const t=resolve(key,launchers)
+    return <div key={key} className="app-group-item-cell">
+     <button type="button" className="app-group-item-open" disabled={!t.open} aria-label={t.open?'Open '+t.label:'Unavailable: '+t.label} title={t.path??t.label} onClick={()=>{const current=resolve(key,launchers);if(!current.open){toast('This item is unavailable.');return}close();current.open()}}>
+      <Artwork target={t}/><span>{t.label}</span>{!t.open&&<small>Unavailable</small>}
+     </button>
+     <button type="button" className="app-group-item-out" aria-label={`Move ${t.label} outside`} title="Move back outside" onClick={e=>{e.stopPropagation();try{removeItemFromAppGroup(scope,id,key);toast(`Moved ${t.label} outside`)}catch(err){setError(err instanceof Error?err.message:'Could not move item.')}}}><X size={12}/></button>
+    </div>
+   })}
+  </div>}
+  {error&&<p role="alert" className="delete">{error}</p>}
+ </section>
 }
-export function createAppGroup(parentId:string,launchers:Launchers){if(document.querySelector('dialog.app-group-popover'))return;try{if(!validParent(parentId))throw Error('Choose an existing folder.');const scope=appGroupScope();modal('Create App Group',close=><GroupEditor scope={scope} parentId={parentId} launchers={launchers} onDone={close} onCancel={close}/>,undefined,undefined,false,'app-group-popover')}catch(e){toast((e as Error).message)}}
-function openAppGroup(group:AppGroup,launchers:Launchers,manage=false){if(document.querySelector('dialog.app-group-popover'))return;try{const scope=appGroupScope();modal('App Groups',close=><GroupContent scope={scope} id={group.id} launchers={launchers} close={close} manage={manage}/>,undefined,undefined,false,'app-group-popover')}catch(e){toast((e as Error).message)}}
+
+export function createAppGroup(parentId:string,_launchers?:Launchers){
+ if(document.querySelector('dialog.app-group-popover'))return
+ try{
+  if(!validGroupParent(parentId))throw Error('Choose an existing folder.')
+  const scope=appGroupScope()
+  modal('New App Group',close=><EmptyGroupCreator scope={scope} parentId={parentId} onDone={close} onCancel={close}/>,undefined,undefined,false,'app-group-popover')
+ }catch(e){toast((e as Error).message)}
+}
+
+function openAppGroup(group:AppGroup,launchers:Launchers){
+ if(document.querySelector('dialog.app-group-popover'))return
+ try{
+  const scope=appGroupScope()
+  modal(group.name,close=><GroupContent scope={scope} id={group.id} launchers={launchers} close={close}/>,undefined,undefined,false,'app-group-popover app-group-clean-modal')
+ }catch(e){toast((e as Error).message)}
+}
+
 type GroupDropProps={dropTarget:string|null;onDragOver:(e:React.DragEvent,id:string)=>void;onDragLeave:(e:React.DragEvent,id:string)=>void;onDrop:(e:React.DragEvent,id:string)=>void}
-function GroupTile({group,launchers,suppressTouchClick,dropTarget,onDragOver,onDragLeave,onDrop}:{group:AppGroup;launchers:Launchers;suppressTouchClick:(e:React.PointerEvent<HTMLButtonElement>)=>void}&GroupDropProps){
- const pointer=useRef<{id:number;x:number;y:number;t:number;moved:boolean}|null>(null),lastTouch=useRef(-Infinity)
- const open=(manage=false)=>openAppGroup(group,launchers,manage)
- return <button type="button" className={'app-group-tile'+(dropTarget===group.id?' finder-drop-target':'')} data-app-group-id={group.id} onDragOver={e=>onDragOver(e,group.id)} onDragLeave={e=>onDragLeave(e,group.id)} onDrop={e=>onDrop(e,group.id)} aria-label={'Open App Group '+group.name} title={group.name} onClick={e=>{e.stopPropagation();if(e.detail===0||performance.now()-lastTouch.current>800)open()}} onContextMenu={e=>{e.preventDefault();e.stopPropagation();if(!pointer.current&&performance.now()-lastTouch.current>800)open(true)}} onKeyDown={e=>{if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'){e.preventDefault();e.stopPropagation();open(true)}}} onPointerDown={e=>{e.stopPropagation();if(e.pointerType==='touch'&&e.isPrimary){pointer.current={id:e.pointerId,x:e.clientX,y:e.clientY,t:performance.now(),moved:false};try{e.currentTarget.setPointerCapture(e.pointerId)}catch{}}}} onPointerMove={e=>{const p=pointer.current;if(p&&p.id===e.pointerId&&Math.hypot(e.clientX-p.x,e.clientY-p.y)>10)p.moved=true}} onPointerCancel={()=>{pointer.current=null}} onLostPointerCapture={()=>{pointer.current=null}} onPointerUp={e=>{const p=pointer.current;if(!p||p.id!==e.pointerId)return;pointer.current=null;lastTouch.current=performance.now();if(!p.moved&&Math.hypot(e.clientX-p.x,e.clientY-p.y)<=10){suppressTouchClick(e);open(performance.now()-p.t>=480)}}}><span className="app-group-preview" aria-hidden="true">{group.shortcuts.slice(0,9).map(key=><Artwork key={key} target={resolve(key,launchers)}/>)}{!group.shortcuts.length&&<Grid2X2/>}</span><span className="app-group-tile-name">{group.name}</span></button>
+
+function GroupTile({group,desktop,index,launchers,suppressTouchClick,dropTarget,onDragOver,onDragLeave,onDrop}:{group:AppGroup;desktop:boolean;index:number;launchers:Launchers;suppressTouchClick:(e:React.PointerEvent<HTMLButtonElement>)=>void}&GroupDropProps){
+ const drag=useRef<{id:number;x:number;y:number;ox:number;oy:number;t:number;moved:boolean}|null>(null)
+ const lastTouch=useRef(-Infinity)
+ const suppressClick=useRef(0)
+ const defaultPos=group.pos??{x:14+(index%4)*96,y:14+Math.floor(index/4)*104}
+ const [pos,setPos]=useState(()=>clampGroupPos(defaultPos))
+
+ useEffect(()=>{if(!drag.current&&group.pos)setPos(clampGroupPos(group.pos))},[group.pos?.x,group.pos?.y])
+
+ const open=()=>openAppGroup(group,launchers)
+ const style=desktop?{position:'fixed' as const,left:`${pos.x}px`,top:`${pos.y}px`,zIndex:3}:undefined
+
+ return <button
+  type="button"
+  style={style}
+  className={'app-group-tile'+(desktop?' is-movable':'')+(dropTarget===group.id?' finder-drop-target':'')}
+  data-app-group-id={group.id}
+  onDragOver={e=>onDragOver(e,group.id)}
+  onDragLeave={e=>onDragLeave(e,group.id)}
+  onDrop={e=>onDrop(e,group.id)}
+  aria-label={'Open '+group.name}
+  title={group.name+' (drag to move)'}
+  onClick={e=>{
+   e.stopPropagation()
+   if(performance.now()<suppressClick.current)return
+   if(e.detail===0||performance.now()-lastTouch.current>800)open()
+  }}
+  onContextMenu={e=>{e.preventDefault();e.stopPropagation();if(!drag.current&&performance.now()-lastTouch.current>800)open()}}
+  onPointerDown={e=>{
+   if(!e.isPrimary||e.button!==0&&e.pointerType==='mouse')return
+   e.stopPropagation()
+   const r=e.currentTarget.getBoundingClientRect()
+   drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,ox:r.left,oy:r.top,t:performance.now(),moved:false}
+   try{e.currentTarget.setPointerCapture(e.pointerId)}catch{/* ignore */}
+  }}
+  onPointerMove={e=>{
+   const p=drag.current;if(!p||p.id!==e.pointerId)return
+   const dx=e.clientX-p.x,dy=e.clientY-p.y
+   if(!p.moved&&Math.hypot(dx,dy)<6)return
+   if(!desktop){p.moved=true;return}
+   p.moved=true
+   setPos(clampGroupPos({x:p.ox+dx,y:p.oy+dy}))
+  }}
+  onPointerCancel={()=>{drag.current=null}}
+  onLostPointerCapture={()=>{drag.current=null}}
+  onPointerUp={e=>{
+   const p=drag.current;if(!p||p.id!==e.pointerId)return
+   drag.current=null
+   try{if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId)}catch{/* ignore */}
+   if(e.pointerType==='touch')lastTouch.current=performance.now()
+   if(p.moved&&desktop){
+    suppressClick.current=performance.now()+400
+    const next=clampGroupPos({x:p.ox+(e.clientX-p.x),y:p.oy+(e.clientY-p.y)})
+    setPos(next)
+    try{moveAppGroupPosition(appGroupScope(),group.id,next)}catch{/* ignore */}
+    return
+   }
+   if(!p.moved&&e.pointerType==='touch'){suppressTouchClick(e);open()}
+  }}
+ >
+  <span className="app-group-preview" aria-hidden="true">
+   {group.shortcuts.slice(0,9).map(key=><Artwork key={key} target={resolve(key,launchers)}/>)}
+   {!group.shortcuts.length&&<Grid2X2/>}
+  </span>
+  <span className="app-group-tile-name">{group.name}</span>
+ </button>
 }
+
 export default function AppGroups({groups,desktop,launchers,suppressTouchClick,...drop}:{groups:AppGroup[];desktop:boolean;launchers:Launchers;suppressTouchClick:(e:React.PointerEvent<HTMLButtonElement>)=>void}&GroupDropProps){
- // Finder owns shared membership projection and filtering for both tiles and
- // counts. This listener retains the pre-existing local-library reset behavior.
  const scope=useRef<string|null>(null);try{scope.current=appGroupScope()}catch{scope.current=null}
- useEffect(()=>{const prior=scope.current;const replaced=()=>{try{if(prior&&appGroupScope()===prior){localStorage.removeItem(prior);window.dispatchEvent(new Event(appGroupEvent))}}catch{}};window.addEventListener('study-library-replaced',replaced);return()=>window.removeEventListener('study-library-replaced',replaced)},[])
+ useEffect(()=>{
+  const prior=scope.current
+  if(prior){
+   void hydrateAppGroupsFromBackup(prior).then(()=>{
+    if(localStorage.getItem(prior)===null){ensureDefaultSystemGroup(prior);window.dispatchEvent(new Event(appGroupEvent))}
+   })
+  }
+  const replaced=()=>{try{if(prior&&appGroupScope()===prior){void hydrateAppGroupsFromBackup(prior,true)}}catch{}}
+  window.addEventListener('study-library-replaced',replaced)
+  return()=>window.removeEventListener('study-library-replaced',replaced)
+ },[])
  if(!groups.length)return null
- return <section className={'desktop-app-groups'+(desktop?'':' finder-app-groups')} aria-label="App Groups"><div className="app-groups-grid">{groups.map(group=><GroupTile key={group.id} group={group} launchers={launchers} suppressTouchClick={suppressTouchClick} {...drop}/>)}</div></section>
+ return <section className={'desktop-app-groups'+(desktop?' is-floating-layer':' finder-app-groups')} aria-label="App Groups"><div className="app-groups-grid">{groups.map((group,index)=><GroupTile key={group.id} group={group} desktop={desktop} index={index} launchers={launchers} suppressTouchClick={suppressTouchClick} {...drop}/>)}</div></section>
 }

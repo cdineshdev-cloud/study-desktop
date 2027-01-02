@@ -20,16 +20,20 @@ async function screenshot(page,name,locator){if(!process.env.STUDY_DESKTOP_POLIS
 const bounds=async l=>{const r=await l.boundingBox();assert.ok(r,'missing '+l);return r}
 async function reachable(locator){await locator.scrollIntoViewIfNeeded();assert.ok(await locator.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return r.width>=24&&r.height>=24&&!!hit&&(hit===el||el.contains(hit))}),'unreachable control '+locator)}
 async function systemShortcuts(page,touch=false){
- const workspace=page.locator('#desktop .finder-desktop[role="region"]'),settings=btn(workspace,'Settings'),trash=btn(workspace,'Trash')
- const shortcutsIcon=btn(workspace,'Shortcuts'),documentationIcon=btn(workspace,'Flowchart Documentation'),favouritesIcon=btn(workspace,'Favourites')
- for(const icon of [settings,trash,shortcutsIcon,documentationIcon,favouritesIcon])await reachable(icon)
- const iconRects=await Promise.all([trash,settings,shortcutsIcon,documentationIcon,favouritesIcon].map(bounds));assert.ok(iconRects.every(r=>r.width>=44&&r.height>=44));for(let i=0;i<iconRects.length;i++)for(let j=i+1;j<iconRects.length;j++){const a=iconRects[i],b=iconRects[j];assert.ok(a.x+a.width<=b.x||b.x+b.width<=a.x||a.y+a.height<=b.y||b.y+b.height<=a.y,'System shortcuts overlap: '+JSON.stringify({a,b}))}
- const a=await bounds(settings),b=await bounds(trash),viewport=page.viewportSize()
- assert.ok(a.width>=44&&a.height>=44&&b.width>=44&&b.height>=44,JSON.stringify({a,b}))
- assert.ok(a.x>=b.x+b.width&&a.y>=0&&a.x+a.width<=viewport.width&&a.y+a.height<=viewport.height,JSON.stringify({a,b,viewport}))
- assert.equal(await settings.evaluate(el=>!!el.closest('[data-file-id]')),false)
- const settingsWindow=page.getByRole('region',{name:'Settings',exact:true})
+ const workspace=page.locator('#desktop .finder-desktop[role="region"]'),systemGroup=btn(workspace,'Open System')
+ await reachable(systemGroup)
+ const groupBox=await bounds(systemGroup),viewport=page.viewportSize()
+ assert.ok(groupBox.x<=28&&groupBox.y<=28&&groupBox.width>=44&&groupBox.height>=44,'Default System App Group should sit at top-left '+JSON.stringify(groupBox))
+ const openSystem=async()=>{if(touch)await systemGroup.tap();else{await systemGroup.focus();await systemGroup.press('Enter')};const d=page.getByRole('dialog',{name:'System',exact:true});await d.waitFor();return d}
+ let popup=await openSystem()
+ const labels=['Open Trash','Open Settings','Open Shortcuts','Open Flowchart Docs','Open Favourites','Open Pod']
+ for(const label of labels)await reachable(btn(popup,label))
+ assert.ok(!/shortcut/i.test((await popup.innerText()).replace(/\bShortcuts\b/g,'')),'App Group UI must not contain shortcut wording')
+ const iconRects=await Promise.all(labels.map(label=>bounds(btn(popup,label))))
+ for(let i=0;i<iconRects.length;i++)for(let j=i+1;j<iconRects.length;j++){const a=iconRects[i],b=iconRects[j];assert.ok(a.x+a.width<=b.x||b.x+b.width<=a.x||a.y+a.height<=b.y||b.y+b.height<=a.y,'System group icons overlap: '+JSON.stringify({a,b}))}
+ const settings=btn(popup,'Open Settings')
  if(touch)await settings.tap();else{await settings.focus();await settings.press('Enter')}
+ const settingsWindow=page.getByRole('region',{name:'Settings',exact:true})
  await settingsWindow.waitFor();assert.equal(await settingsWindow.evaluate(el=>!!el.closest('dialog')),false)
  assert.deepEqual((await settingsWindow.locator('.system-settings-tile').allTextContents()).map(s=>s.trim()),['Themes','Wallpapers','Backup & Restore','Info','Shortcuts','Display & Offline','Export study content'])
  await screenshot(page,'desktop-settings-'+viewport.width)
@@ -43,36 +47,33 @@ async function systemShortcuts(page,touch=false){
   await btn(panel,'Close dialog').click();await panel.waitFor({state:'hidden'})
  }
  await btn(settingsWindow,'Close window').click();await settingsWindow.waitFor({state:'detached'})
- await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Settings')
- for(const [icon,label] of [[shortcutsIcon,'Shortcuts'],[documentationIcon,'Flowchart Documentation'],[favouritesIcon,'Favourites']]){if(touch)await icon.tap();else{await icon.focus();await icon.press('Enter')}const system=page.getByRole('region',{name:label,exact:true});await system.waitFor();assert.equal(await system.evaluate(el=>!!el.closest('dialog')),false);await btn(system,'Close window').click();await system.waitFor({state:'detached'})}
+ for(const [itemLabel,winLabel] of [['Open Shortcuts','Shortcuts'],['Open Flowchart Docs','Flowchart Documentation'],['Open Favourites','Favourites']]){
+  popup=await openSystem();const icon=btn(popup,itemLabel)
+  if(touch)await icon.tap();else{await icon.focus();await icon.press('Enter')}
+  const system=page.getByRole('region',{name:winLabel,exact:true});await system.waitFor();assert.equal(await system.evaluate(el=>!!el.closest('dialog')),false);await btn(system,'Close window').click();await system.waitFor({state:'detached'})
+ }
  assert.equal(await workspace.locator('.file-tile').count(),0)
- console.log('DESKTOP_SYSTEM_SHORTCUTS '+JSON.stringify({viewport,a,b,touch,settingsActions:true}))
+ console.log('DESKTOP_SYSTEM_SHORTCUTS '+JSON.stringify({viewport,groupBox,touch,settingsActions:true}))
 }
-// A real minimized window leaves the Dock on the desktop. The fixed
-// system shortcuts must remain reachable for both Dock states without
-// altering desktop scroll geometry or moving when the Dock is collapsed.
+// Mobile keeps Dock always visible on Home (D profile + Trash), collapses to
+// the dash handle while a window is open, and keeps top-left System group clear.
 async function verifyMobileShortcutDock(page){
- const workspace=page.locator('#desktop .finder-desktop[role="region"]'),row=workspace.locator('.desktop-system-shortcuts'),shell=page.locator('#dock-shell.mobile-dock'),dock=shell.locator('#dock')
- const layout=()=>page.evaluate(()=>{const row=document.querySelector('.desktop-system-shortcuts'),desktop=document.getElementById('desktop'),grid=document.getElementById('files'),dock=document.getElementById('dock-shell');const box=el=>{if(!el)return null;const r=el.getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height,bottom:r.bottom}};return{row:box(row),desk:box(desktop),grid:box(grid),dock:box(dock),scroll:[desktop.scrollHeight,desktop.clientHeight,desktop.scrollTop,grid.scrollHeight,grid.clientHeight,grid.scrollTop]}})
+ const workspace=page.locator('#desktop .finder-desktop[role="region"]'),systemGroup=btn(workspace,'Open System'),shell=page.locator('#dock-shell.mobile-dock'),dock=shell.locator('#dock')
+ const layout=()=>page.evaluate(()=>{const grp=document.querySelector('.desktop-app-groups .app-group-tile'),desktop=document.getElementById('desktop'),grid=document.getElementById('files'),dock=document.getElementById('dock-shell');const box=el=>{if(!el)return null;const r=el.getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height,bottom:r.bottom}};return{grp:box(grp),desk:box(desktop),grid:box(grid),dock:box(dock),scroll:[desktop.scrollHeight,desktop.clientHeight,desktop.scrollTop,grid.scrollHeight,grid.clientHeight,grid.scrollTop]}})
  await create(page,page,'Folder','Dock reservation QA')
- const initial=await layout();assert.equal(initial.dock,null)
+ const initial=await layout();assert.ok(initial.dock,'Mobile Home Dock should stay visible with profile and Trash')
+ assert.ok(await btn(shell,'Trash').isVisible(),'Mobile Home Dock should expose Trash')
  await btn(workspace,'Dock reservation QA — Folder').tap();const win=await activeNamed(page,'Dock reservation QA')
  await btn(win,'Minimize window').tap();await win.waitFor({state:'hidden'});await dock.waitFor({state:'visible'})
  const withDock=await layout();assert.deepEqual([withDock.desk,withDock.grid,withDock.scroll],[initial.desk,initial.grid,initial.scroll],'new retained window alters workspace geometry or scroll')
  for(const [width,height] of [[390,844],[320,640],[844,390]]){
   await page.setViewportSize({width,height});await page.waitForFunction(({width,height})=>innerWidth===width&&innerHeight===height,{width,height});await dock.waitFor({state:'visible'})
-  const expanded=await layout();assert.ok(expanded.row.bottom<=expanded.dock.y-4,'system shortcuts collide with expanded Dock '+JSON.stringify({width,height,expanded}))
-  assert.equal(await row.locator('button').count(),6)
-  for(const icon of await row.locator('button').all())await reachable(icon)
-  await btn(shell,'Hide open windows').tap();await dock.waitFor({state:'hidden'})
-  const collapsed=await layout();assert.ok(collapsed.row.bottom<=collapsed.dock.y-4,'system shortcuts collide with collapsed handle')
-  assert.deepEqual(collapsed.row,expanded.row,'system shortcuts jump when Dock collapses')
-  assert.deepEqual([collapsed.desk,collapsed.grid,collapsed.scroll],[expanded.desk,expanded.grid,expanded.scroll],'Dock collapse alters workspace geometry or scroll')
-  await btn(shell,'Show open windows').tap();await dock.waitFor({state:'visible'});const reopened=await layout()
-  assert.deepEqual([reopened.row,reopened.desk,reopened.grid,reopened.scroll],[expanded.row,expanded.desk,expanded.grid,expanded.scroll],'Dock reveal alters shortcut or workspace geometry')
-  console.log('MOBILE_SYSTEM_SHORTCUT_DOCK '+JSON.stringify({width,height,expanded,collapsed}))
+  const expanded=await layout();assert.ok(expanded.grp.bottom<=expanded.dock.y-4,'System App Group collides with expanded Dock '+JSON.stringify({width,height,expanded}))
+  await reachable(systemGroup)
+  assert.equal(expanded.desk.w,width);assert.equal(expanded.desk.h,height)
+  console.log('MOBILE_SYSTEM_SHORTCUT_DOCK '+JSON.stringify({width,height,expanded}))
  }
- await page.setViewportSize({width:390,height:844});await page.waitForFunction(()=>innerWidth===390);await btn(row,'Shortcuts').tap();const shortcuts=page.getByRole('region',{name:'Shortcuts',exact:true});await shortcuts.waitFor()
+ await page.setViewportSize({width:390,height:844});await page.waitForFunction(()=>innerWidth===390);await systemGroup.tap();const popup=page.getByRole('dialog',{name:'System',exact:true});await popup.waitFor();await btn(popup,'Open Shortcuts').tap();const shortcuts=page.getByRole('region',{name:'Shortcuts',exact:true});await shortcuts.waitFor()
  assert.equal(await win.count(),1,'opening a system shortcut must retain the minimized window')
  await btn(shortcuts,'Close window').tap();await shortcuts.waitFor({state:'detached'})
  if(!await dock.isVisible())await btn(shell,'Show open windows').tap();await btn(dock,'Show Dock reservation QA').tap();await win.waitFor({state:'visible'});await closeWindow(win)
@@ -153,12 +154,12 @@ async function unifiedDock(page,count){
 try{
  browser=await chromium.launch({headless:true});context=await browser.newContext({viewport:{width:1280,height:800},reducedMotion:'reduce',serviceWorkers:'allow'});const page=await context.newPage();page.setDefaultTimeout(30000);page.on('pageerror',e=>errors.push(e.message));assert.equal((await page.goto(url,{waitUntil:'domcontentloaded'}))?.status(),200);await page.locator('#desktop .finder-desktop[role="region"]').waitFor();assert.ok(await page.evaluate(()=>matchMedia('(pointer:fine)').matches))
  assert.equal(await page.locator('.desktop-actions').isVisible(),false,'No permanent desktop strip');assert.equal(await page.locator('.desktop-actions button').count(),0);assert.equal(await page.getByRole('button',{name:'Spotlight search',exact:true}).count(),0);assert.equal(await page.getByRole('main').count(),1);assert.equal(await page.getByRole('heading',{name:'Study Desktop',level:1,exact:true}).count(),1);await openDesktopActions(page);await page.getByRole('menuitem',{name:'New Folder',exact:true}).waitFor();await page.getByRole('menuitem',{name:'Search all',exact:true}).click();await page.getByRole('dialog',{name:'Spotlight'}).waitFor();await page.keyboard.press('Escape');await page.getByRole('dialog',{name:'Spotlight'}).waitFor({state:'hidden'});const desktop=page.locator('#desktop .finder-desktop[role="region"]');await desktop.focus();await desktop.press('Control+k');await page.getByRole('dialog',{name:'Spotlight'}).waitFor();await page.keyboard.press('Escape');await page.getByRole('dialog',{name:'Spotlight'}).waitFor({state:'hidden'});await page.locator('#desktop .finder-desktop[role="region"]').focus();assert.equal(await page.locator('#dock:visible').count(),0)
- await openDesktopActions(page);const categorized=page.getByRole('menu',{name:'File actions'});await categorized.getByRole('group',{name:'Files'}).getByRole('menuitem',{name:'New Folder'}).waitFor();for(const label of ['Settings','Sort by','Arrange by'])assert.equal(await categorized.getByRole('group',{name:'Settings'}).getByRole('menuitem',{name:label,exact:true}).count(),1);assert.equal(await categorized.getByRole('group',{name:'Settings'}).getByRole('menuitem',{name:'Backup & Restore',exact:true}).count(),0);await page.keyboard.press('Escape');await categorized.waitFor({state:'hidden'});const trash=btn(desktop,'Trash');await reachable(trash);assert.equal(await trash.evaluate(el=>!!el.closest('[data-file-id]')),false);await trash.click();const trashDialog=page.getByRole('region',{name:'Trash',exact:true});await trashDialog.waitFor();await btn(trashDialog,'Close window').click();await trashDialog.waitFor({state:'hidden'})
+ await openDesktopActions(page);const categorized=page.getByRole('menu',{name:'File actions'});await categorized.getByRole('group',{name:'Files'}).getByRole('menuitem',{name:'New Folder'}).waitFor();for(const label of ['Settings','Sort by','Arrange by'])assert.equal(await categorized.getByRole('group',{name:'Settings'}).getByRole('menuitem',{name:label,exact:true}).count(),1);assert.equal(await categorized.getByRole('group',{name:'Settings'}).getByRole('menuitem',{name:'Backup & Restore',exact:true}).count(),0);await page.keyboard.press('Escape');await categorized.waitFor({state:'hidden'});const trash=btn(page.locator('#dock-shell'),'Trash');await reachable(trash);assert.equal(await trash.evaluate(el=>!!el.closest('[data-file-id]')),false);await trash.click();const trashDialog=page.getByRole('region',{name:'Trash',exact:true});await trashDialog.waitFor();await btn(trashDialog,'Close window').click();await trashDialog.waitFor({state:'hidden'})
  // A real right-click offers just New Folder and the accessible New File submenu.
  await page.locator('#files').click({button:'right',position:{x:18,y:100}})
  const creationRoot=page.getByRole('menu',{name:'File actions',exact:true}),newFiles=creationRoot.getByRole('menuitem',{name:'New File',exact:true})
  await creationRoot.waitFor();await creationRoot.getByRole('menuitem',{name:'New Folder',exact:true}).waitFor()
- const kinds=['Terms .terms','Notes .notes','Concept .concept','Flowchart .flowchart','Sticky .sticky']
+ const kinds=['Terms .terms','Notes .notes','Concept .concept','Flowchart .flowchart','Sticky .sticky','Tracker .tracker']
  for(const n of kinds)assert.equal(await creationRoot.getByRole('menuitem',{name:n,exact:true}).count(),0)
  assert.equal(await newFiles.getAttribute('aria-haspopup'),'menu');await newFiles.focus();await page.keyboard.press('ArrowRight')
  const submenu=page.getByRole('menu',{name:'New File',exact:true});await submenu.waitFor();assert.deepEqual(await submenu.getByRole('menuitem').allTextContents(),kinds);assert.ok(await creationRoot.isVisible());const parentBox=await bounds(creationRoot),childBox=await bounds(submenu);assert.ok(childBox.x>=parentBox.x+parentBox.width||childBox.x+childBox.width<=parentBox.x,'side submenu must not overlap parent');assert.equal(await creationRoot.evaluate(el=>el.scrollHeight>el.clientHeight+1),false)

@@ -1,10 +1,10 @@
 import React,{useEffect,useState} from 'react'
-import {HardDrive,Database,Image,Folder,BookOpen,FileText,Network,GitBranch,StickyNote,Layers3,RefreshCw,Clock3,type LucideIcon} from 'lucide-react'
+import {HardDrive,Database,Image,Folder,BookOpen,FileText,Network,GitBranch,StickyNote,Layers3,RefreshCw,Clock3,Flame,type LucideIcon} from 'lucide-react'
 import {db,types,type Kind} from '../storage/store'
 
 type StorageEstimate={usage?:number;quota?:number}
 type LibraryStats={records:number;counts:Record<Kind,number>;assets:number;assetBytes:number;estimate:StorageEstimate|null}
-const labels:Record<Kind,string>={folder:'Folders',deck:'Terms files',notes:'Notes files',concepts:'Concept files',flowcharts:'Flowchart files',stickies:'Sticky files',note:'Note and sticky entries',card:'Terms entries',concept:'Concept entries',flowchart:'Flowchart entries'}
+const labels:Record<Kind,string>={folder:'Folders',deck:'Terms files',notes:'Notes files',concepts:'Concept files',flowcharts:'Flowchart files',stickies:'Sticky files',tracker:'Tracker files',note:'Note and sticky entries',card:'Terms entries',concept:'Concept entries',flowchart:'Flowchart entries'}
 const validSize=(n:unknown):n is number=>typeof n==='number'&&Number.isFinite(n)&&n>=0
 
 /** Active library only; no collection payload body scans or Blob byte reads.
@@ -37,10 +37,10 @@ function bytes(n:number){const units=['B','KB','MB','GB','TB'];let value=n,i=0;w
 
 const kindIcons:Record<Kind,{icon:LucideIcon,tone:string}>={
  folder:{icon:Folder,tone:'blue'},deck:{icon:BookOpen,tone:'violet'},notes:{icon:FileText,tone:'gold'},
- concepts:{icon:Network,tone:'green'},flowcharts:{icon:GitBranch,tone:'teal'},stickies:{icon:StickyNote,tone:'gold'},
+ concepts:{icon:Network,tone:'green'},flowcharts:{icon:GitBranch,tone:'teal'},stickies:{icon:StickyNote,tone:'gold'},tracker:{icon:Flame,tone:'green'},
  note:{icon:FileText,tone:'gold'},card:{icon:Layers3,tone:'violet'},concept:{icon:Network,tone:'green'},flowchart:{icon:GitBranch,tone:'teal'}
 }
-const fileKinds:readonly Kind[]=['folder','deck','notes','concepts','flowcharts','stickies']
+const fileKinds:readonly Kind[]=['folder','deck','notes','concepts','flowcharts','stickies','tracker']
 const entryKinds:readonly Kind[]=['note','card','concept','flowchart']
 function InfoIcon({icon:Icon,tone}:{icon:LucideIcon;tone:string}){
  return <span aria-hidden="true" className={'system-info-art info-tone-'+tone}><Icon focusable="false"/></span>

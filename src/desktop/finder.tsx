@@ -4,13 +4,16 @@ import {createPortal} from 'react-dom'
 import SystemAppIcon from './system-app-icon'
 import {clampSystemIconPos,loadSystemIconPositions,saveSystemIconPositions,type SystemIconPosMap} from './system-icon-positions'
 import AppGroups,{createAppGroup} from './app-groups'
-import {appGroupEvent,readGroupLayout,moveFilesIntoAppGroup,moveSystemIntoAppGroup,autoGroupEligible,createAutoDesktopGroup,type GroupShortcut} from './app-groups-state'
+import {appGroupEvent,readGroupLayout,moveFilesIntoAppGroup,moveSystemIntoAppGroup,autoGroupEligible,createAutoDesktopGroup,ensureDefaultSystemGroup,hydrateAppGroupsFromBackup,appGroupScope,type GroupShortcut} from './app-groups-state'
 import {APP_GROUP_HOVER_MS,groupHoverReady,type GroupHover,type GroupProjection} from './app-group-membership'
+import {openTrackerWizard,openTrackerEditor} from '../features/tracker/tracker-wizard'
+import {TrackerDesktopWidgets} from '../features/tracker/tracker-widget'
+import {parseTrackerDocument,downloadTrackerJsonFile} from '../features/tracker/tracker-model'
 import {scanFinderChunk} from './finder-scan'
 import {InstallAppButton,requestAppInstall,useInstallAvailability} from '../pwa/install-app'
 import {initialOverlayStyle,placeFixedOverlay,overlayBounds,currentSafeInsets} from './safe-area'
 import {desktopSlotPlan,movedDesktopSlots,desktopGridShape,desktopSlotAt,createTrailingClickGate,sparseDesktopTarget,adjacentDesktopSlot,type DesktopStep} from './desktop-grid'
-import {Image as ImageIcon,ArrowLeft,ArrowRight,ChevronRight,Grid2X2,List,Search,Plus,MoreHorizontal,FolderPlus,FileText,Layers3,Check,Star,Trash2,Palette,Download,Copy,Clipboard,Scissors,Info,Folder,Edit3,Move,Settings,ArrowUpDown,X,StickyNote,Lightbulb,GitBranch,Keyboard} from 'lucide-react'
+import {Image as ImageIcon,ArrowLeft,ArrowRight,ChevronRight,Grid2X2,List,Search,Plus,MoreHorizontal,FolderPlus,FileText,Layers3,Check,Star,Trash2,Palette,Download,Copy,Clipboard,Scissors,Info,Folder,Edit3,Move,Settings,ArrowUpDown,X,StickyNote,Lightbulb,GitBranch,Keyboard,Flame} from 'lucide-react'
 import {Icon,B,modal,field} from '../shared/common'
 import {clipboard as sessionClipboard,copyFiles,pasteFiles} from './clipboard'
 import {flushAll} from '../shared/editor/drafts'
@@ -139,6 +142,16 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
  const installAvailability=useInstallAvailability()
  const groupLaunchers={onOpen,systems:{Settings:onSettings,Trash:onTrash,Shortcuts:onShortcuts,'Flowchart Documentation':onFlowDocumentation,Favourites:onFavourites,Pod:onPod}}
  const [rev,setRev]=useState(0),[,setClipboardRev]=useState(0),[groupRev,setGroupRev]=useState(0)
+ useEffect(()=>{
+  if(!desktop)return
+  try{
+   const scope=appGroupScope()
+   void hydrateAppGroupsFromBackup(scope).then(()=>{
+    if(localStorage.getItem(scope)===null)ensureDefaultSystemGroup(scope)
+    setGroupRev(n=>n+1)
+   })
+  }catch{/* ignore */}
+ },[desktop])
  useEffect(()=>{const refresh=()=>setGroupRev(n=>n+1);for(const event of [appGroupEvent,'study-change','storage'])window.addEventListener(event,refresh);return()=>{for(const event of [appGroupEvent,'study-change','storage'])window.removeEventListener(event,refresh)}},[])
  const groupLayout=useMemo<GroupProjection>(()=>{try{return readGroupLayout(name=>!!groupLaunchers.systems[name as keyof typeof groupLaunchers.systems])}catch{return {groups:[],owners:new Map()}}},[groupRev,onSettings,onTrash,onShortcuts,onFlowDocumentation,onFavourites,onPod])
  const systemIconVisible=(name:string)=>!groupLayout.owners.has(`system:${name}` as GroupShortcut)
@@ -375,7 +388,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
   const single=ids.length===1,anyUnstarred=ids.some(k=>!get(k)?.star)
   return [
    ...(!selecting?[{label:'Select',icon:<Check/>,run:()=>{setSelecting(true);setSelection(new Set([...ids,entry.id]));anchor.current=entry.id;setFocusedId(entry.id);requestAnimationFrame(()=>Array.from(container.current?.querySelectorAll<HTMLButtonElement>('.file-tile')??[]).find(b=>b.closest<HTMLElement>('[data-file-id]')?.dataset.fileId===entry.id)?.focus({preventScroll:true}))}}]:[]),
-   ...(single?[{label:'Open',icon:<Folder/>,run:()=>open(entry)},{label:'Open in New Window',icon:<Grid2X2/>,run:()=>open(entry,true)},...(entry.type==='folder'&&onOpenTab?[{label:'Open in New Tab',icon:<Plus/>,run:()=>onOpenTab(entry.id)}]:[]),{label:'Rename',icon:<Edit3/>,run:()=>rename(entry)}]:[]),
+   ...(single?[{label:'Open',icon:<Folder/>,run:()=>open(entry)},{label:'Open in New Window',icon:<Grid2X2/>,run:()=>open(entry,true)},...(entry.type==='folder'&&onOpenTab?[{label:'Open in New Tab',icon:<Plus/>,run:()=>onOpenTab(entry.id)}]:[]),...(entry.type==='tracker'?[{label:'Edit Tracker',icon:<Edit3/>,run:()=>openTrackerEditor(entry)},{label:'Download .tracker',icon:<Download/>,run:()=>{const doc=parseTrackerDocument(entry.answer,{id:entry.id,title:entry.name});if(doc){const name=downloadTrackerJsonFile(doc);toast(`Downloaded ${name}`)}}}]:[{label:'Rename',icon:<Edit3/>,run:()=>rename(entry)}])]:[]),
    {label:'Copy',icon:<Copy/>,run:()=>copy(ids)},
    {label:'Cut',icon:<Scissors/>,run:()=>copy(ids,true)},
    ...(single&&entry.type==='folder'?[{label:'Paste into folder',icon:<Clipboard/>,run:()=>paste(entry.id),disabled:!clipboard?.ids.length}]:[]),
@@ -384,7 +397,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
    {label:anyUnstarred?'Add to favourites':'Remove from favourites',icon:<Star/>,run:()=>mark(ids,anyUnstarred)},
    ...(single&&entry.type==='folder'?[{label:'Folder appearance',icon:<Palette/>,run:()=>folderAppearance(entry)}]:[]),
    ...(single?[{label:'Properties',icon:<Info/>,run:()=>properties(entry)}]:[]),
-   {label:'Move to Trash',icon:<Trash2/>,run:()=>trash(ids),danger:true}
+   {label:single&&entry.type==='tracker'?'Delete Tracker':'Move to Trash',icon:<Trash2/>,run:()=>trash(ids),danger:true}
   ]
  }
  function newFileActions():Action[]{
@@ -393,7 +406,8 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
    {label:'Notes .notes',icon:<FileText/>,run:()=>newItem('notes')},
    {label:'Concept .concept',icon:<Lightbulb/>,run:()=>newItem('concepts')},
    {label:'Flowchart .flowchart',icon:<GitBranch/>,run:()=>newItem('flowcharts')},
-   {label:'Sticky .sticky',icon:<StickyNote/>,run:()=>newItem('stickies')}
+   {label:'Sticky .sticky',icon:<StickyNote/>,run:()=>newItem('stickies')},
+   {label:'Tracker .tracker',icon:<Flame/>,run:()=>openTrackerWizard(id,created=>{onOpen(created.id)})}
   ]
  }
  // Both the Finder + and background menus use the same compact creation
@@ -849,6 +863,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
   </form>}
   {favorites&&<div className="finder-selection finder-favourites row"><span>Favourites</span><B label="Show all items" on={()=>setFavorites(false)}><X/></B></div>}
   {desktop&&<StickyBoard entries={stickies} onOpen={onOpen} focusId=""/>}
+  {desktop&&<TrackerDesktopWidgets onOpen={onOpen}/>}
   <div ref={scrollRef} id={desktop?'files':undefined} aria-busy={searching} className={(desktop?'':'scroll ')+(view==='list'?'finder-list list':'finder-grid grid')+(slotMode?' desktop-slot-grid':'')+(desktopTouchMode?' desktop-touch-grid':'')+(!desktop&&dropTarget==='$background'?' finder-drop-background':'')} onClick={e=>{if(e.target===e.currentTarget){if(trailingClick.consume(e.detail,performance.now()))return;setSelection(new Set())}}} onContextMenu={e=>{e.preventDefault();e.stopPropagation();if(touchDrag.current||performance.now()<contextSuppressUntil.current)return;showMenu(e.clientX,e.clientY,backgroundActions())}} onPointerDown={e=>{if(!(e.target as HTMLElement).closest('.finder-item'))startHold(e)}} onPointerMove={moveHold} onPointerUp={clearHold} onPointerCancel={clearHold} onDragOver={e=>dragOver(e,'$background')} onDragLeave={e=>{if(!(e.relatedTarget instanceof Node)||!e.currentTarget.contains(e.relatedTarget))setDropTarget(null)}} onDrop={e=>asyncAction(()=>drop(e))}>
    {visible.map(entry=><div key={entry.id} data-file-id={entry.id} data-auto-group-ready={dropTarget==='$auto:'+entry.id?'true':undefined} style={slotMode&&slots.has(entry.id)?{gridColumnStart:slots.get(entry.id)!%columns+1,gridRowStart:Math.floor(slots.get(entry.id)!/columns)+1}:undefined} className={'item finder-item'+(visibleSelection.has(entry.id)?' selected':'')+(cutIds.has(entry.id)?' finder-cut':'')+(dropTarget===entry.id||dropTarget==='$auto:'+entry.id?' finder-drop-target':'')} onContextMenu={e=>{if(touchDrag.current||performance.now()<contextSuppressUntil.current){e.preventDefault();e.stopPropagation()}else itemMenu(e,entry)}} onDragOver={e=>dragOver(e,entry.id)} onDrop={e=>asyncAction(()=>drop(e,entry))}>
     <button type="button" className="tile file-tile" tabIndex={entry.id===focusId?0:-1} onFocus={()=>setFocusedId(entry.id)} aria-keyshortcuts={desktop&&!selecting?'Control+Shift+ArrowLeft Control+Shift+ArrowRight Control+Shift+ArrowUp Control+Shift+ArrowDown Meta+Shift+ArrowLeft Meta+Shift+ArrowRight Meta+Shift+ArrowUp Meta+Shift+ArrowDown':undefined} aria-label={displayFileName(entry)+' — '+(isSticky(entry)?'Sticky Note':displayKindName(entry.type))} title={dropTarget==='$auto:'+entry.id?'Release to create App Group':displayFileName(entry)} role={selecting?'checkbox':undefined} aria-checked={selecting?visibleSelection.has(entry.id):undefined} aria-pressed={selecting?undefined:visibleSelection.has(entry.id)} draggable={!selecting} onDragStart={e=>dragStart(e,entry)} onDragEnd={()=>{dragged=[];dragCancelled=true;setDropTarget(null)}} onPointerDown={e=>touchStart(e,entry)} onPointerMove={touchMove} onPointerUp={e=>touchEnd(e)} onPointerCancel={e=>touchEnd(e,true)} onLostPointerCapture={e=>{if(touchDrag.current?.pointer===e.pointerId)touchEnd(e,true)}} onClick={e=>{

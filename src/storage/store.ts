@@ -657,7 +657,7 @@ function mergeFullRetry(snapshot:Entry,base:Entry|undefined):Entry{
 export function createFinderEntry(entry:Entry){
  assertWrite()
  const row=sanitizeEntry(entry)
- if(row.type!=='folder'&&!isCollection(row.type)||row.trash||row.html)throw Error('Choose a new folder or collection.')
+ if(row.type!=='folder'&&row.type!=='tracker'&&!isCollection(row.type)||row.trash||row.html)throw Error('Choose a new folder or collection.')
  return enqueue(async()=>{
   assertWrite()
   if(get(row.id)||trashed(row.parentId))throw durableConflict()

@@ -5,7 +5,7 @@ import React,{useEffect,useState} from 'react'
 import {type Entry,type Asset,uid,db,toast,link,clean,assertWrite,saveUploadedAsset,beginAttachmentIngestion} from '../storage/store'
 import {copyImageRef} from '../desktop/clipboard'
 import {optimizeUploadedRaster} from '../features/media/image-optimizer-client'
-import {MAX_NEW_WEBP_BYTES} from '../features/media/raster-inspect'
+import {MAX_NEW_WEBP_BYTES,MAX_HD_WEBP_BYTES} from '../features/media/raster-inspect'
 import {Star,X} from 'lucide-react'
 import {createRoot} from 'react-dom/client'
 /** Small, original vector artwork, shared by Finder, search results, Trash and Dock. */
@@ -65,7 +65,28 @@ export function Icon({x}:{x:Entry}){
    <rect x="35" y="17" width="26" height="12" rx="3" fill="#75b7f6" stroke="#458ed3"/>
    <rect x="19" y="48" width="26" height="14" rx="3" fill="#e0efff" stroke="#78a8dc"/>
    <rect x="51" y="48" width="26" height="14" rx="3" fill="#ded3fa" stroke="#ad98da"/>
-  </svg>:
+  </svg>:visual==='tracker'?
+  (()=>{
+   let iconVal=x.symbol||''
+   if(x.answer&&(!iconVal||iconVal==='webp')){
+    try{const parsed=JSON.parse(x.answer);if(parsed?.meta?.icon)iconVal=String(parsed.meta.icon)}catch{/* ignore */}
+   }
+   if(/^data:image\/webp;base64,/.test(iconVal)){
+    return <img className="fileicon-art tracker-fileicon-img" src={iconVal} alt="" draggable={false}/>
+   }
+   return <span className="fileicon-art tracker-fileicon-tile">
+    <svg viewBox="0 0 96 82" focusable="false">
+     <rect x="11" y="6" width="74" height="70" rx="18" fill="#0d1117" stroke="#30363d" strokeWidth="2"/>
+     <g opacity=".65">
+      <circle cx="29" cy="22" r="3" fill="#ffffff"/>
+      <circle cx="42" cy="22" r="3" fill="#39d353"/>
+      <circle cx="55" cy="22" r="3" fill="#ef233c"/>
+      <circle cx="68" cy="22" r="3" fill="#39d353"/>
+     </g>
+    </svg>
+    <span className="tracker-fileicon-glyph">{iconVal||'🔥'}</span>
+   </span>
+  })():
   <svg className="fileicon-art" viewBox="0 0 96 82" focusable="false">
    <defs><linearGradient id={gradientId('card')} x1="0" y1="0" x2="0" y2="1"><stop stopColor="#fff"/><stop offset="1" stopColor="#e1f6f1"/></linearGradient></defs>
    <rect x="12" y="14" width="72" height="54" rx="8" fill={grad('card')} stroke="#9dc9c0"/>
@@ -160,9 +181,12 @@ export async function rasterMime(blob:Blob):Promise<string>{
  }
  return ''
 }
-export {MAX_NEW_WEBP_BYTES}
+export {MAX_NEW_WEBP_BYTES,MAX_HD_WEBP_BYTES}
 export function assertNewWebpSize(bytes:number){
  if(bytes>MAX_NEW_WEBP_BYTES)throw Error('This image cannot be converted to WebP within 300 KB without risking readability. Crop or split the image and try again. Nothing was saved.')
+}
+export function assertHdWebpSize(bytes:number){
+ if(bytes>MAX_HD_WEBP_BYTES)throw Error('This HD image cannot be converted to WebP within 600 KB without risking readability. Crop or split the image and try again. Nothing was saved.')
 }
 async function prepareAttachmentBytes(f:File,_image=false,quality:'compressed'|'hd'='compressed'){
  if(!f.size)throw Error('This file is empty.')
@@ -170,7 +194,7 @@ async function prepareAttachmentBytes(f:File,_image=false,quality:'compressed'|'
  const mime=await rasterMime(f)
  if(!mime)throw Error('Choose a supported raster image: PNG, JPEG, WebP, GIF or BMP. Nothing was saved.')
  const source=f.slice(0,f.size,mime)
- toast(quality==='hd'?'Converting HD image to lossless WebP locally…':'Converting image to WebP locally…')
+ toast(quality==='hd'?'Converting HD image to WebP (max 600 KB)…':'Converting image to WebP (max 300 KB)…')
  const island=beginOperationProgress('compress',quality==='hd'?'Converting / checking HD WebP':'Converting / checking WebP',f.name)
  try{
   const result=await optimizeUploadedRaster(source,mime,quality)
@@ -180,7 +204,8 @@ async function prepareAttachmentBytes(f:File,_image=false,quality:'compressed'|'
   }
   const blob=new Blob([result.bytes],{type:'image/webp'})
   if(await rasterMime(blob)!=='image/webp')throw Error('WebP conversion did not produce a valid image. Nothing was saved.')
-  if(quality==='compressed')assertNewWebpSize(blob.size)
+  if(quality==='hd')assertHdWebpSize(blob.size)
+  else assertNewWebpSize(blob.size)
   const saving=100*(1-blob.size/source.size)
   const message=(mime==='image/webp'?'Verified existing WebP':result.mode==='photo'?'Compact WebP photo':result.mode==='paper'?'Compact WebP scan · paper texture adjusted':'Pixel-exact WebP')+(saving>0?' · '+saving.toFixed(1)+'% smaller':saving<0?' · '+(-saving).toFixed(1)+'% larger to preserve image':' · same size')
   return {blob,mime:'image/webp',message}

@@ -333,28 +333,58 @@ function renderDetail(detail?:RobotDetail){
  * Mount only in the collapsed, genuinely idle Island. Background/explicit app
  * Reduce motion always pause. An explicit opt-in may change discrete expressions
  * under OS reduced motion; CSS transitions and repeating movement remain disabled. */
+// Curated sequential cute story arc (never jumps randomly to unrelated moods).
+const CUTE_COHESIVE_ARC:readonly RobotFaceSpec[]=BASE_ROBOT_REACTIONS.filter(item=>
+ !['angry','cross','spiral','sad'].includes(item.eyes[0].shape)&&
+ !['angry','cross','spiral','sad'].includes(item.eyes[1].shape)&&
+ !['zigzag','sad'].includes(item.mouth)&&
+ !['anger','sweat'].includes(item.detail??'none')
+)
+
 export const IslandIdleFace=memo(function IslandIdleFace({explicitMotion=false}:{explicitMotion?:boolean}={}){
- const [expression,setExpression]=useState<Expression>('calm'),[animated,setAnimated]=useState(false)
+ const [expression,setExpression]=useState<Expression>(CUTE_COHESIVE_ARC[0].expression)
+ const [animated,setAnimated]=useState(false)
+ const [blinkingSwap,setBlinkingSwap]=useState(false)
  useEffect(()=>{
-  let timeout:number|undefined,index=0,stopped=false
+  let timeout:number|undefined,swapTimeout:number|undefined,index=0,stopped=false
   const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)')
   const allowed=()=>!stopped&&document.visibilityState==='visible'&&(!reduced?.matches||explicitMotion)&&!document.documentElement.classList.contains('reduce-motion')&&!hasActiveOperations()
-  const clear=()=>{if(timeout!==undefined)window.clearTimeout(timeout);timeout=undefined}
+  const clear=()=>{
+   if(timeout!==undefined)window.clearTimeout(timeout)
+   if(swapTimeout!==undefined)window.clearTimeout(swapTimeout)
+   timeout=undefined;swapTimeout=undefined
+  }
   const schedule=(duration:number)=>{
    clear()
    if(!allowed())return
    timeout=window.setTimeout(()=>{
     timeout=undefined
     if(!allowed())return
-    index=index<7?index+1:((index-7+17)%(ROBOT_REACTIONS.length-8))+8
-    setExpression(ROBOT_REACTIONS[index].expression)
-    schedule(ROBOT_REACTIONS[index].duration)
+    const nextIndex=(index+1)%CUTE_COHESIVE_ARC.length
+    const nextFace=CUTE_COHESIVE_ARC[nextIndex]
+    const useBlink=!reduced?.matches&&!document.documentElement.classList.contains('reduce-motion')
+    if(useBlink){
+     // Close eyes smoothly, swap face while closed, then open into the related mood
+     setBlinkingSwap(true)
+     swapTimeout=window.setTimeout(()=>{
+      swapTimeout=undefined
+      if(!allowed()){setBlinkingSwap(false);return}
+      index=nextIndex
+      setExpression(nextFace.expression)
+      setBlinkingSwap(false)
+      schedule(nextFace.duration)
+     },140)
+    }else{
+     index=nextIndex
+     setExpression(nextFace.expression)
+     schedule(nextFace.duration)
+    }
    },duration)
   }
   const sync=()=>{
-   if(!allowed()){clear();index=0;setAnimated(false);setExpression('calm');return}
+   if(!allowed()){clear();index=0;setBlinkingSwap(false);setAnimated(false);setExpression(CUTE_COHESIVE_ARC[0].expression);return}
    setAnimated(true)
-   if(timeout===undefined)schedule(ROBOT_REACTIONS[index].duration)
+   if(timeout===undefined&&swapTimeout===undefined)schedule(CUTE_COHESIVE_ARC[index].duration)
   }
   const unsubscribeActivity=subscribeOperationActivity(sync)
   document.addEventListener('visibilitychange',sync)
@@ -365,7 +395,7 @@ export const IslandIdleFace=memo(function IslandIdleFace({explicitMotion=false}:
   return()=>{stopped=true;clear();observer.disconnect();unsubscribeActivity();document.removeEventListener('visibilitychange',sync);if(reduced?.removeEventListener)reduced.removeEventListener('change',sync);else reduced?.removeListener?.(sync)}
  },[explicitMotion])
 
- const face:RobotFaceSpec=ROBOT_REACTIONS.find(item=>item.expression===expression)??ROBOT_REACTIONS[0]
+ const face:RobotFaceSpec=CUTE_COHESIVE_ARC.find(item=>item.expression===expression)??CUTE_COHESIVE_ARC[0]
  const renderEye=(side:'left'|'right',cx:number,spec:RobotEyeSpec)=>{
   const blinkable=filledLed(spec.shape)||spec.shape==='ring'||spec.shape==='pixel'
   const inner=<g className="island-cat-pupil" style={{transform:'translate('+spec.x+'px, '+spec.y+'px)'+(spec.scale&&spec.scale!==1?' scale('+spec.scale+')':'')}}>
@@ -374,12 +404,14 @@ export const IslandIdleFace=memo(function IslandIdleFace({explicitMotion=false}:
    </g>
   </g>
   return <g key={side} transform={'translate('+cx+' 10.5)'}>
-   {blinkable?<g className="island-cat-blink-eye">{inner}</g>:inner}
+   <g className={'island-cat-swap-eye'+(blinkingSwap?' swapping':'')}>
+    {blinkable?<g className="island-cat-blink-eye">{inner}</g>:inner}
+   </g>
   </g>
  }
 
  return <svg
-  className="island-idle-cat"
+  className={'island-idle-cat'+(blinkingSwap?' is-swapping':'')}
   viewBox="0 0 68 24"
   aria-hidden="true"
   focusable="false"

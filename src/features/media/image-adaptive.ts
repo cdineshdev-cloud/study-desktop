@@ -45,7 +45,7 @@ export function photoQuality(a:Pixels,b:Pixels){
  const mae=absolute/count,psnr=square===0?99:10*Math.log10(255*255/(square/count))
  return {mae,psnr,p95,ok:psnr>=32&&mae<=6&&p95<=16}
 }
-export async function optimizeAdaptiveRaster(blob:Blob,mime:string,codecs:AdaptiveCodecs,native?:NativeDecoder,resize?:Resize,webpOnly=false):Promise<OptimizedImage>{
+export async function optimizeAdaptiveRaster(blob:Blob,mime:string,codecs:AdaptiveCodecs,native?:NativeDecoder,resize?:Resize,webpOnly=false,maxBytes=MAX_NEW_WEBP_BYTES):Promise<OptimizedImage>{
  // Baseline exact lossless policy remains available for all uncertain inputs.
  if(webpOnly&&mime==='image/webp'||blob.size>OPTIMIZE_MAX_BYTES||!codecs.encodePhoto||!native)return optimizeRasterBlob(blob,mime,codecs,native,webpOnly)
  try{
@@ -60,38 +60,31 @@ export async function optimizeAdaptiveRaster(blob:Blob,mime:string,codecs:Adapti
   // Already decoded: preserve exact path without a second full source decode.
   if(!photoEvidence(p).photoLike){
    const verified=await exact()
-   // Only new PNG scans and only after a proven exact candidate exceeds
-   // the hard cap. Other types (especially JPEG and entropy) remain exact
-   // or rejected. No adjustment for already acceptable study images.
-   if(!webpOnly||header.kind!=='png'||verified.kind!=='optimized'||verified.bytes.byteLength<=MAX_NEW_WEBP_BYTES)return verified
+   if(!webpOnly||header.kind!=='png'||verified.kind!=='optimized'||verified.bytes.byteLength<=maxBytes)return verified
    const paper=compactScanPaper(p)
    if(!paper)return verified
    const encoded=await codecs.encode(paper)
-   if(encoded.byteLength>MAX_NEW_WEBP_BYTES)return verified
+   if(encoded.byteLength>maxBytes)return verified
    const output=inspectRaster(new Uint8Array(encoded),'image/webp'),candidate=new Blob([encoded],{type:'image/webp'})
    if(!output.eligible||!output.lossless||output.width!==p.width||output.height!==p.height)return verified
-   // Codec and native renderer must both reproduce the entire bounded
-   // transformed raster exactly; the exact original was verified above.
    if(!pixelsEqual(paper,await codecs.webp(encoded))||!pixelsEqual(paper,await native(candidate,p.width,p.height)))return verified
    return {kind:'optimized',mode:'paper',bytes:encoded,width:p.width,height:p.height,originalBytes:blob.size,needsRenderCheck:false}
   }
-  // Verify native decode corresponds to the original raw decode before
-  // compressing a PNG/WebP. JPEG pixels already came from native.
   if(header.kind!=='jpeg'&&!photoQuality(p,await native(blob,p.width,p.height)).ok)return await exact()
-  // Compare both encodings of this same source. Do not irreversibly
-  // discard original pixels if the exact candidate is smaller or close.
-  // Both encoders share one worker/heap, one source decode, and the 15s
-  // job deadline. A timeout safely returns the original instead.
   const exactEncoded=await codecs.encode(p)
   const exactBytes=Math.min(blob.size,exactEncoded.byteLength)
   const keepExact=()=>verifyLosslessCandidate(blob,p.width,p.height,p,exactEncoded,codecs,header.kind!=='jpeg',native,webpOnly)
+  if(maxBytes>MAX_NEW_WEBP_BYTES&&exactEncoded.byteLength<=maxBytes){
+   const exactFit=await keepExact()
+   if(exactFit.kind==='optimized'&&exactFit.bytes.byteLength<=maxBytes)return exactFit
+  }
   const ratio=resize?Math.min(1,PHOTO_LONG_SIDE/Math.max(p.width,p.height)):1
   const target=ratio<1?await resize!(p,Math.round(p.width*ratio),Math.round(p.height*ratio)):p
-  // Try the smaller photo-only encoding first. Retry the previous validated
-  // quality only when the actual decoded output fails its quality gate.
-  for(const quality of webpOnly?[PHOTO_QUALITY,84]:[84]){
+  const qualities=maxBytes>MAX_NEW_WEBP_BYTES?[88,82,PHOTO_QUALITY]:(webpOnly?[PHOTO_QUALITY,84]:[84])
+  for(const quality of qualities){
    const encoded=await codecs.encodePhoto(target,quality)
-   if(encoded.byteLength>=exactBytes*.9||exactBytes-encoded.byteLength<1024)return await keepExact()
+   if(maxBytes<=MAX_NEW_WEBP_BYTES&&(encoded.byteLength>=exactBytes*.9||exactBytes-encoded.byteLength<1024))return await keepExact()
+   if(encoded.byteLength>maxBytes)continue
    const output=inspectRaster(new Uint8Array(encoded),'image/webp')
    if(!output.eligible||output.lossless!==false||output.width!==target.width||output.height!==target.height)return await keepExact()
    const decoded=await codecs.webp(encoded),measured=photoQuality(target,decoded)

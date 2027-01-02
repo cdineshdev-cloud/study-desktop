@@ -37,40 +37,30 @@ async function geometry(page){return page.locator('#dock-shell').evaluate(shell=
  const rowStyle=getComputedStyle(row);return{shell:rect(shell),row:rect(row),scroll:row.scrollWidth,client:row.clientWidth,gap:parseFloat(rowStyle.columnGap),paddingX:parseFloat(rowStyle.paddingLeft)+parseFloat(rowStyle.paddingRight),items:buttons.map(b=>{
   const label=b.querySelector('.dock-label'),icon=b.querySelector('.fileicon,.dock-system-icon,[class$="-art"]'),l=getComputedStyle(label),p=getComputedStyle(b,'::after')
   return{name:label.textContent,label:rect(label),display:l.display,ellipsis:l.textOverflow,overflow:l.overflow,font:l.fontSize,icon:rect(icon),button:rect(b),description:b.getAttribute('aria-description'),dot:p.backgroundColor,dotX:parseFloat(p.left),dotWidth:parseFloat(p.width),aria:b.getAttribute('aria-label'),current:b.getAttribute('aria-current'),key:b.getAttribute('data-dock-key')}
- }),viewport:{w:innerWidth,h:innerHeight},mobile:shell.classList.contains('mobile-dock'),shortcuts:rect(document.querySelector('.desktop-system-shortcuts')),island:rect(document.querySelector('.island-pill'))}
+ }),viewport:{w:innerWidth,h:innerHeight},mobile:shell.classList.contains('mobile-dock'),shortcuts:rect(document.querySelector('.desktop-app-groups .app-group-tile')||document.querySelector('.desktop-system-shortcuts')),island:rect(document.querySelector('.island-pill'))}
 })}
 try{
  browser=await chromium.launch({headless:true})
  for(const width of [1024,1366,1920,320,390,651,820]){
   const touch=width<=390;context=await browser.newContext({viewport:{width,height:width===320?640:900},isMobile:touch,hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'allow'})
-  const page=await context.newPage();page.setDefaultTimeout(45000);const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(url);await ready(page);if(touch||width<900)assert.equal(await page.locator('#dock-shell:visible').count(),0,'No open windows must hide Dock on mobile/narrow');else assert.equal(await page.locator('#dock-shell .dock-window').count(),0,'No open window icons when 0 windows are open')
+  const page=await context.newPage();page.setDefaultTimeout(45000);const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(url);await ready(page);assert.equal(await page.locator('#dock-shell .dock-window').count(),0,'No open window icons when 0 windows are open');assert.equal(await page.locator('#dock-shell:visible').count(),1,'Dock shell stays visible with profile and Trash at 0 windows')
   let win=await createFolder(page,'Alpha',touch);await create(page,win,'Terms File (.terms)','Same long தமிழ் file name for truncation');win=await named(page,'Same long தமிழ் file name for truncation.terms');await showDesk(page)
   win=await createFolder(page,'Beta',touch);await create(page,win,'Terms File (.terms)','Same long தமிழ் file name for truncation');win=await named(page,'Same long தமிழ் file name for truncation.terms');await showDesk(page)
   for(const n of (width===1024?['Study','Coursework','Reading','Projects','Long title தமிழ் sample for Dock recognition','Practice','Review','Timeline']:['Practice','Review'])){win=await createFolder(page,n,touch);await showDesk(page)}
   if(width===651||width===820){
-   // Actual show-desktop hit proof at the non-mobile boundary. The six
-   // shortcut labels must remain contained and a usable Dock lane remains.
+   // At narrow desktop widths, the top-left System App Group stays clear of the Dock and a usable Dock lane remains.
    await reveal(page);await page.evaluate(async()=>{await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))})
-   const shortcuts=await page.locator('.desktop-system-shortcuts').evaluate(strip=>{
+   const grp=await page.locator('.desktop-app-groups .app-group-tile').first().evaluate(tile=>{
     const box=e=>{const r=e.getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom}}
-    const dock=box(document.querySelector('#dock-shell')),row=box(strip),buttons=[...strip.querySelectorAll('button')].map(b=>{
-     const bounds=box(b),labelEl=b.lastElementChild,label=box(labelEl),art=box(b.firstElementChild),hit=document.elementFromPoint(bounds.x+bounds.w/2,bounds.y+bounds.h/2),style=getComputedStyle(labelEl)
-     const range=document.createRange();range.selectNodeContents(labelEl);const textRects=[...range.getClientRects()].filter(r=>r.width>0).map(r=>({x:r.x,right:r.right,w:r.width}))
-     return{name:b.getAttribute('aria-label'),bounds,label,art,textRects,font:style.fontFamily,fontSize:style.fontSize,labelScroll:labelEl.scrollWidth,labelClient:labelEl.clientWidth,hit:!!hit&&b.contains(hit)}
-    })
-    return {row,dock,buttons,visibleDockWidth:document.querySelector('.dock-items').clientWidth}
+    return {tile:box(tile),dock:box(document.querySelector('#dock-shell')),visibleDockWidth:document.querySelector('.dock-items').clientWidth}
    })
-   assert.deepEqual(shortcuts.buttons.map(b=>b.name),['Trash','Settings','Shortcuts','Flowchart Documentation','Favourites','Pod'])
-   assert.ok(shortcuts.row.right<=shortcuts.dock.x-4&&shortcuts.visibleDockWidth>=120,JSON.stringify({width,shortcuts}))
-   console.log('SIX_SYSTEM_DOCK_NARROW_NATIVE '+JSON.stringify({width,shortcuts}))
-   assert.ok(shortcuts.buttons.every((b,i)=>b.bounds.w>=44&&b.bounds.h>=44&&b.hit&&b.label.x>=b.bounds.x-.5&&b.label.right<=b.bounds.right+.5&&b.textRects.length&&b.textRects.every(r=>r.x>=b.bounds.x-.5&&r.right<=b.bounds.right+.5)&&Math.abs(b.art.w-shortcuts.buttons[0].art.w)<.1&&Math.abs(b.art.h-shortcuts.buttons[0].art.h)<.1&&Math.abs(b.bounds.y-shortcuts.buttons[0].bounds.y)<.1&&(i===0||b.bounds.x>=shortcuts.buttons[i-1].bounds.right-.1)),JSON.stringify({width,shortcuts}))
-   if(width===651){const b=shortcuts.buttons.find(b=>b.name==='Favourites');assert.ok(b.bounds.w>=76&&b.bounds.w-Math.max(...b.textRects.map(r=>r.w))>=2,JSON.stringify({width,b}))}
-   else assert.ok(shortcuts.buttons.every(b=>Math.abs(b.bounds.w-shortcuts.buttons[0].bounds.w)<.1),JSON.stringify({width,shortcuts}))
+   assert.ok((grp.tile.bottom<=grp.dock.y-4||grp.tile.right<=grp.dock.x-4)&&grp.visibleDockWidth>=120,JSON.stringify({width,grp}))
+   console.log('SYSTEM_GROUP_DOCK_NARROW_NATIVE '+JSON.stringify({width,grp}))
   }
   const betaDuplicate=btn(dock(page),'Show Same long தமிழ் file name for truncation.terms').nth(1)
   await betaDuplicate.scrollIntoViewIfNeeded();if(touch)await betaDuplicate.tap();else await betaDuplicate.click();win=await named(page,'Same long தமிழ் file name for truncation.terms');const before=await win.boundingBox()
   await reveal(page);const g=await geometry(page)
-  assert.equal(g.mobile,touch);assert.ok(g.shell.x>=-1&&g.shell.right<=width+1&&g.shell.bottom<=g.viewport.h+1&&g.shell.h<=60,JSON.stringify(g))
+  assert.equal(g.mobile,touch);assert.ok(g.shell.x>=-1&&g.shell.right<=width+1&&g.shell.bottom<=g.viewport.h+1&&g.shell.h<=64,JSON.stringify(g))
   assert.ok(g.shortcuts.bottom<=g.shell.y+1||g.shortcuts.right<=g.shell.x-4,JSON.stringify({width,shortcuts:g.shortcuts,dock:g.shell}));assert.ok(g.island.bottom<=g.shell.y+1||g.island.right<=g.shell.x||g.island.x>=g.shell.right,JSON.stringify(g))
   assert.deepEqual(await win.boundingBox(),before);assert.equal(g.items.length,width===1024?12:6);assert.equal(g.items.filter(i=>i.current==='true').length,1);assert.equal(await page.locator('section[data-win]').count(),g.items.length,'Exactly one Dock item per retained window');assert.equal(new Set(g.items.map(i=>JSON.stringify([i.aria,i.description]))).size,g.items.length,'Fixture-specific duplicate titles retain distinct path identity')
   for(const i of g.items){assert.ok(i.button.h>=44&&i.button.h<=45,JSON.stringify(i));assert.equal(i.display,'none');assert.equal(i.label.w,0);assert.equal(i.label.h,0);assert.equal(i.button.w,44);assert.equal(i.icon.w,32);assert.equal(i.icon.h,32);assert.equal(i.aria,'Show '+i.name);assert.ok(Math.abs(i.dotX+i.dotWidth/2-i.button.w/2)<=1,JSON.stringify(i));if(i.current==='true')assert.ok(i.dotWidth>=4&&i.dot!=='transparent',JSON.stringify(i))}

@@ -16,11 +16,12 @@ export function canLeaveCollection(ownerId:string):Promise<boolean>{
  leaving.set(ownerId,result);return result
 }
 export async function handleCollectionBack(ownerId:string){return await guards.get(ownerId)?.handleBack()??false}
-export function displayKindName(kind:Entry['type']){return kind==='deck'?'Terms File':kind==='stickies'?'Sticky File':names[kind]}
+export function displayKindName(kind:Entry['type']){return kind==='deck'?'Terms File':kind==='stickies'?'Sticky File':kind==='tracker'?'Tracker File':names[kind]}
 export function displayFileName(entry:Entry){
  return collectionFilename(title(entry),entry.type)
 }
 export function collectionInputName(name:string,kind:Entry['type']){
+ if(kind==='tracker')return name.toLowerCase().endsWith('.tracker')?name.slice(0,-8).trim():name
  if(!isCollection(kind))return name
  const extension=collectionExtensions[kind]
  return name.toLowerCase().endsWith(extension.toLowerCase())?name.slice(0,-extension.length).trim():name
