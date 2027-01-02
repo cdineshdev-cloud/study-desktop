@@ -5857,3 +5857,203 @@ dialog.tracker-wizard-dialog .tracker-primary-btn.compact{
  font-size:.74rem;
  min-height:30px;
 }
+
+/* === Tracker Full-Scroll Readable Manifesto Backdrop, Today-Only Lock & M3 Edit Dialog === */
+.tracker-scroll-wrap{position:relative;min-height:100%;width:100%}
+.tracker-bg-pattern{
+ position:absolute;inset:0;
+ background-size:1080px 92px;background-repeat:repeat;background-position:top left;
+ pointer-events:none;z-index:0;filter:none!important;
+}
+.tracker-bg-pattern.readable{opacity:.24}
+.tracker-bg-pattern.subtle{opacity:.14}
+.tracker-backdrop-scrim{
+ position:absolute;inset:0;
+ background:radial-gradient(circle at 50% 0%,rgba(10,12,18,.28),rgba(4,5,9,.52));
+ pointer-events:none;z-index:0;
+}
+.tracker-app .tracker-habit-row:disabled{opacity:.62;cursor:not-allowed}
+
+dialog.tracker-wizard-dialog{
+ --m3-surface:#0f111a;--m3-surface-container:#161925;--m3-surface-high:#1d2130;
+ --m3-outline:rgba(255,255,255,.12);--m3-primary:#6366f1;--m3-primary-container:rgba(99,102,241,.16);
+ --m3-primary-border:#7c83ff;--m3-on-surface:#f3f4f6;--m3-on-surface-muted:#9ca3af;
+ width:min(1020px,calc(100vw - 48px));max-width:calc(100vw - 24px);max-height:min(92dvh,920px);
+ padding:0;border-radius:20px;border:1px solid var(--m3-outline);
+ background:var(--m3-surface);color:var(--m3-on-surface);
+ box-shadow:0 28px 80px rgba(0,0,0,.72),0 0 0 1px rgba(255,255,255,.04);overflow:hidden;
+}
+dialog.tracker-wizard-dialog::backdrop{background:rgba(4,6,12,.72);backdrop-filter:blur(8px)}
+.tracker-wizard{display:flex;flex-direction:column;height:100%;max-height:min(92dvh,920px);background:var(--m3-surface)}
+.tracker-wizard-topbar{
+ display:flex;align-items:center;justify-content:space-between;gap:12px;
+ padding:12px 22px;border-bottom:1px solid var(--m3-outline);background:rgba(255,255,255,.015);flex:none;
+}
+.tracker-mobile-close-btn,.tracker-mobile-export-btn{display:none!important}
+.tracker-topbar-right{display:flex;align-items:center;gap:6px}
+.tracker-wizard-eyebrow{
+ display:inline-flex;align-items:center;gap:8px;font-size:.92rem;font-weight:600;
+ text-transform:none;letter-spacing:-.01em;color:#f3f4f6;
+}
+.tracker-wizard-eyebrow svg{color:#34d399;flex:none}
+.tracker-wizard-body{flex:1;min-height:0;overflow:auto;padding:20px 26px 22px;display:flex;flex-direction:column;gap:16px}
+.tracker-wizard-hero{display:flex;flex-direction:column;gap:4px}
+.tracker-wizard-hero h2{margin:0;font-size:1.34rem;font-weight:650;letter-spacing:-.02em;color:#f9fafb;line-height:1.25}
+.tracker-wizard-hero p{margin:0;font-size:.82rem;color:var(--m3-on-surface-muted);line-height:1.4}
+.tracker-transfer-bar{display:flex;flex-wrap:wrap;gap:10px}
+dialog.tracker-wizard-dialog .tracker-tool-btn{
+ display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;padding:7px 14px;
+ border-radius:10px;border:1px solid var(--m3-outline);background:var(--m3-surface-container);
+ color:#e5e7eb;font-size:.8rem;font-weight:500;cursor:pointer;
+}
+dialog.tracker-wizard-dialog .tracker-icon-btn{
+ width:34px;height:34px;min-width:34px;min-height:34px;border-radius:10px;border:1px solid transparent;
+ background:transparent;color:#9ca3af;display:grid;place-items:center;cursor:pointer;
+}
+.tracker-wizard-preview{
+ display:flex;align-items:center;gap:14px;padding:12px 16px;border-radius:14px;
+ border:1px solid var(--m3-outline);background:var(--m3-surface-container);box-shadow:0 2px 10px rgba(0,0,0,.18);
+}
+.tracker-wizard-preview-icon{width:42px;height:42px;border-radius:11px;background:#0b0d14;border:1px solid rgba(255,255,255,.08)}
+.tracker-wizard-preview-copy strong{font-size:.96rem;font-weight:600;color:#f9fafb}
+.tracker-wizard-preview-copy small{margin-top:2px;font-size:.78rem;color:var(--m3-on-surface-muted)}
+.tracker-wizard-preview-pill{padding:4px 11px;border-radius:999px;background:#ef4444;color:#fff;font-size:.74rem;font-weight:700;flex:none}
+.tracker-mode-switch{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.tracker-mode-card{
+ display:flex;align-items:center;gap:12px;padding:12px 15px;border-radius:12px;
+ border:1px solid var(--m3-outline);background:var(--m3-surface-container);color:#f3f4f6;text-align:left;cursor:pointer;
+}
+.tracker-mode-copy{flex:1;min-width:0}
+.tracker-mode-check{color:#93a5ff;flex:none}
+.tracker-mode-card.selected,dialog.tracker-wizard-dialog .tracker-mode-card.minimal.selected{
+ border-color:var(--m3-primary-border)!important;background:var(--m3-primary-container)!important;
+ box-shadow:0 0 0 1px rgba(124,131,255,.35);color:#fff!important;
+}
+.tracker-wizard-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
+.tracker-field{gap:7px;font-size:.82rem;font-weight:500;color:#e5e7eb}
+.tracker-field em{font-weight:400;color:var(--m3-on-surface-muted);font-size:.74rem}
+.tracker-field textarea{resize:vertical;min-height:46px}
+dialog.tracker-wizard-dialog input:not([type="checkbox"]):not([type="file"]),
+dialog.tracker-wizard-dialog select,
+dialog.tracker-wizard-dialog textarea{
+ background:#161925!important;color:#f3f4f6!important;border:1px solid rgba(255,255,255,.14)!important;
+ border-radius:10px;padding:10px 12px;
+}
+dialog.tracker-wizard-dialog input:focus-visible,
+dialog.tracker-wizard-dialog select:focus-visible,
+dialog.tracker-wizard-dialog textarea:focus-visible{
+ outline:2px solid #7c83ff!important;border-color:#7c83ff!important;
+}
+.tracker-icon-picker{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between}
+.tracker-icon-grid{display:flex;flex-wrap:wrap;gap:7px;flex:1;min-width:240px}
+.tracker-emoji-btn{width:38px;height:38px;border-radius:10px;border:1px solid var(--m3-outline);background:var(--m3-surface-container);font-size:1.1rem}
+dialog.tracker-wizard-dialog .tracker-emoji-btn.selected{border-color:#7c83ff!important;background:rgba(99,102,241,.22)!important;color:#fff!important}
+.tracker-emoji-custom{width:56px;height:38px;padding:6px!important;text-align:center}
+.tracker-suggestions{gap:8px}
+.tracker-suggestion-chip{min-height:34px;padding:6px 12px;border-radius:999px;border:1px solid var(--m3-outline);background:var(--m3-surface-container);color:#e5e7eb;font-size:.78rem;font-weight:500}
+dialog.tracker-wizard-dialog .tracker-suggestion-chip.active,
+dialog.tracker-wizard-dialog .tracker-suggestion-chip.active:hover{border-color:#7c83ff!important;background:rgba(99,102,241,.22)!important;color:#fff!important}
+dialog.tracker-wizard-dialog .tracker-tool-btn:hover,
+dialog.tracker-wizard-dialog .tracker-icon-btn:hover,
+dialog.tracker-wizard-dialog .tracker-secondary-btn:hover,
+dialog.tracker-wizard-dialog .tracker-add-btn:hover,
+dialog.tracker-wizard-dialog .tracker-emoji-btn:hover:not(.selected),
+dialog.tracker-wizard-dialog .tracker-suggestion-chip:hover:not(.active),
+dialog.tracker-wizard-dialog .tracker-mode-card:hover:not(.selected){
+ background:#22273a!important;border-color:rgba(255,255,255,.22)!important;color:#fff!important;
+}
+.tracker-wizard-footer{display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:14px 26px;border-top:1px solid var(--m3-outline);background:rgba(255,255,255,.015);flex:none}
+.tracker-primary-btn{min-height:40px;padding:9px 20px;border-radius:10px;border:0;background:#6366f1;color:#fff;font-size:.85rem;font-weight:650;box-shadow:0 2px 10px rgba(99,102,241,.32)}
+.tracker-secondary-btn{min-height:40px;padding:9px 18px;border-radius:10px;border:1px solid var(--m3-outline);background:var(--m3-surface-container);color:#e5e7eb;font-size:.85rem;font-weight:600}
+@media(max-width:1023px) and (min-width:641px){
+ dialog.tracker-wizard-dialog{width:min(740px,calc(100vw - 32px));max-height:min(94dvh,960px)}
+ .tracker-wizard{max-height:min(94dvh,960px)}
+ .tracker-wizard-body{padding:18px 20px}
+ .tracker-wizard-footer{padding:12px 20px}
+}
+@media(max-width:640px){
+ dialog.tracker-wizard-dialog{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;margin:0;border-radius:0;border:0}
+ .tracker-wizard{max-height:100dvh;height:100dvh}
+ .tracker-wizard-topbar{padding:calc(10px + var(--safe-top,0px)) 14px 10px}
+ .tracker-mobile-close-btn,.tracker-mobile-export-btn{display:grid!important}
+ .tracker-desktop-close-btn,.tracker-wizard-eyebrow svg{display:none!important}
+ .tracker-wizard-body{padding:14px 16px 18px;gap:14px}
+ .tracker-wizard-hero h2{font-size:1.18rem}
+ .tracker-transfer-bar{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+ .tracker-transfer-bar .tracker-tool-btn{padding:7px 10px;font-size:.76rem}
+ .tracker-wizard-grid{grid-template-columns:1fr;gap:12px}
+ .tracker-mode-switch{grid-template-columns:1fr 1fr!important;gap:8px}
+ .tracker-mode-card{padding:10px 11px;gap:8px}
+ .tracker-mode-card small{display:none}
+ .tracker-icon-picker{flex-direction:column;align-items:stretch;gap:10px}
+ .tracker-icon-grid{min-width:0}
+ .tracker-icon-custom-col{width:100%}
+ .tracker-icon-custom-col .tracker-tool-btn{flex:1}
+ .tracker-wizard-footer{padding:12px 16px calc(12px + var(--safe-bottom,0px));justify-content:stretch}
+ .tracker-wizard-footer .tracker-secondary-btn{flex:none}
+ .tracker-wizard-footer .tracker-primary-btn{flex:1}
+}
+
+/* === Tracker Window Titlebar Manifesto Backdrop + Blurred App Name Pill === */
+.window:has(>.panel>.tracker-app)>header{
+ position:relative!important;
+ background-color:#05060a!important;
+ background-image:linear-gradient(rgba(5,6,10,.76),rgba(5,6,10,.76)),url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%221280%22%20height%3D%22108%22%20viewBox%3D%220%200%201280%20108%22%3E%3Crect%20width%3D%221280%22%20height%3D%22108%22%20fill%3D%22%2305060a%22/%3E%3Ctext%20x%3D%2250%22%20y%3D%2240%22%20fill%3D%22%23ffffff%22%20font-family%3D%22ui-sans-serif%2Csystem-ui%2C-apple-system%2Csans-serif%22%20font-size%3D%2224%22%20font-weight%3D%22700%22%20letter-spacing%3D%222.4%22%20textLength%3D%221180%22%20lengthAdjust%3D%22spacing%22%3EBREAK%20THE%20PATTERN%20TODAY%20OR%20THE%20LOOP%20WILL%20REPEAT%20NEXT%20YEAR%20%20%C2%B7%3C/text%3E%3Ctext%20x%3D%22-590%22%20y%3D%2294%22%20fill%3D%22%23ffffff%22%20font-family%3D%22ui-sans-serif%2Csystem-ui%2C-apple-system%2Csans-serif%22%20font-size%3D%2224%22%20font-weight%3D%22700%22%20letter-spacing%3D%222.4%22%20textLength%3D%221180%22%20lengthAdjust%3D%22spacing%22%3EBREAK%20THE%20PATTERN%20TODAY%20OR%20THE%20LOOP%20WILL%20REPEAT%20NEXT%20YEAR%20%20%C2%B7%3C/text%3E%3Ctext%20x%3D%22690%22%20y%3D%2294%22%20fill%3D%22%23ffffff%22%20font-family%3D%22ui-sans-serif%2Csystem-ui%2C-apple-system%2Csans-serif%22%20font-size%3D%2224%22%20font-weight%3D%22700%22%20letter-spacing%3D%222.4%22%20textLength%3D%221180%22%20lengthAdjust%3D%22spacing%22%3EBREAK%20THE%20PATTERN%20TODAY%20OR%20THE%20LOOP%20WILL%20REPEAT%20NEXT%20YEAR%20%20%C2%B7%3C/text%3E%3C/svg%3E")!important;
+ background-size:auto,1080px 92px!important;
+ background-repeat:no-repeat,repeat!important;
+ background-position:0 0,top left!important;
+ border-bottom:1px solid rgba(255,255,255,.1)!important;
+}
+.window:has(>.panel>.tracker-app)>header>strong{
+ display:inline-flex!important;
+ align-items:center;
+ justify-content:center;
+ padding:3px 14px!important;
+ border-radius:999px!important;
+ background:rgba(10,12,18,.68)!important;
+ backdrop-filter:blur(14px) saturate(160%)!important;
+ -webkit-backdrop-filter:blur(14px) saturate(160%)!important;
+ border:1px solid rgba(255,255,255,.14)!important;
+ box-shadow:0 2px 10px rgba(0,0,0,.35)!important;
+ color:#f8fafc!important;
+ max-width:min(70%,420px);
+ margin:0 auto;
+}
+
+/* === Full Bezelless Tracker Sticky Widget + Crisp Left Alignment === */
+.tracker-desktop-widget{
+ width:272px!important;
+ border:0!important;
+ border-radius:16px!important;
+ background:rgba(12,15,22,.82)!important;
+ backdrop-filter:blur(26px) saturate(175%)!important;
+ -webkit-backdrop-filter:blur(26px) saturate(175%)!important;
+ box-shadow:0 18px 44px rgba(0,0,0,.48)!important;
+}
+.tracker-desktop-widget .tracker-widget-head{
+ padding:10px 12px!important;
+ gap:8px!important;
+ border-bottom:0!important;
+}
+.tracker-desktop-widget .tracker-widget-list{
+ padding:6px 8px 8px!important;
+ gap:5px!important;
+}
+.tracker-desktop-widget .tracker-widget-row{
+ justify-content:flex-start!important;
+ align-items:center!important;
+ text-align:left!important;
+ padding:7px 10px!important;
+ gap:9px!important;
+ border-radius:10px!important;
+}
+.tracker-desktop-widget .tracker-widget-row .truncate{
+ flex:1;
+ min-width:0;
+ text-align:left!important;
+}
+.tracker-desktop-widget .tracker-widget-foot{
+ padding:8px 12px!important;
+ border-top:1px solid rgba(255,255,255,.07)!important;
+ justify-content:flex-start!important;
+}
