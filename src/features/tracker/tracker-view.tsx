@@ -457,12 +457,12 @@ export default function TrackerView({ entry }: { entry: Entry }) {
        />
       </label>
      </div>
-
+<div className="tracker-right-col">
      {/* 53-week Calendar (Nothing Phone dot-matrix in Minimal mode; Accent Heatmap in Color mode) */}
      <div className="tracker-glass-card tracker-heatmap-card">
       <div className="tracker-panel-head">
        <div>
-        <h3>{isMinimal ? `${selectedYear} · Dot Matrix` : `Contribution Calendar (${selectedYear})`}</h3>
+        <h3>{isMinimal ? `${selectedYear} · Calendar` : `Calendar (${selectedYear})`}</h3>
         <small className="tracker-tabular">
          {calendar.totalCheckmarks} checkmarks · {calendar.activeDays} active {calendar.activeDays === 1 ? 'day' : 'days'}
          {calendar.graceCount > 0 ? ` · ${calendar.graceCount} grace` : ''}
@@ -544,23 +544,7 @@ export default function TrackerView({ entry }: { entry: Entry }) {
        </aside>
       </div>
      </div>
-    </section>
 
-    {/* Evidence-Based Milestones Strip */}
-    <section className="tracker-glass-card tracker-milestones" aria-label="Evidence-based milestones">
-     <div className="tracker-panel-head">
-      <h3><Award size={16} aria-hidden="true" /> Milestones</h3>
-      <small className="tracker-tabular">Best streak: {streak.bestStreak} {streak.bestStreak === 1 ? 'day' : 'days'}</small>
-     </div>
-     <div className="tracker-milestone-strip">
-      {milestones.map(m => (
-       <div key={m.day} className={'tracker-milestone-badge' + (m.unlocked ? ' unlocked' : '') + (m.day === 66 ? ' flagship' : '')}>
-        <strong>{m.label}</strong>
-        <small>{m.note}</small>
-       </div>
-      ))}
-     </div>
-    </section>
 
     {/* Monthly Contribution Activity Timeline */}
     <section className="tracker-glass-card tracker-timeline" aria-label="Contribution activity timeline">
@@ -583,6 +567,21 @@ export default function TrackerView({ entry }: { entry: Entry }) {
      )}
     </section>
 
+    {/* Evidence-Based Milestones Strip */}
+    <section className="tracker-glass-card tracker-milestones" aria-label="Evidence-based milestones">
+     <div className="tracker-panel-head">
+      <h3><Award size={16} aria-hidden="true" /> Milestones</h3>
+      <small className="tracker-tabular">Best streak: {streak.bestStreak} {streak.bestStreak === 1 ? 'day' : 'days'}</small>
+     </div>
+     <div className="tracker-milestone-strip">
+      {milestones.map(m => (
+       <div key={m.day} className={'tracker-milestone-badge' + (m.unlocked ? ' unlocked' : '') + (m.day === 66 ? ' flagship' : '')}>
+        <strong>{m.label}</strong>
+        <small>{m.note}</small>
+       </div>
+      ))}
+     </div>
+    </section> </div></section>
     <footer className="tracker-manifesto-caption" aria-hidden="true">
      {isMinimal ? 'RIGHT-CLICK OR LONG-PRESS TRACKER ICON TO EDIT OR DELETE · ' + TRACKER_MANIFESTO_LINE : TRACKER_MANIFESTO_LINE}
     </footer>
