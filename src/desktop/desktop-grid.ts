@@ -36,7 +36,7 @@ export function desktopGridShape(el:HTMLElement){
  if(!widths.length||!Number.isFinite(row)||row<=0)return null
  const padL=length(css.paddingLeft),padR=length(css.paddingRight),innerW=Math.max(0,rect.width-padL-padR)
  const justify=(css.justifyContent||'').trim()
- const left=justify.includes('center')?rect.left+padL+Math.max(0,(innerW-total)/2):justify.includes('start')?rect.left+padL:rect.right-padR-total
+ const left=justify.includes('center')?rect.left+padL+Math.max(0,(innerW-total)/2):(justify.includes('end')||justify.includes('right'))?rect.right-padR-total:rect.left+padL
  const top=rect.top+length(css.paddingTop)
  return {widths,row,gapX,gapY,left,right:rect.right-padR,top,rect}
 }
