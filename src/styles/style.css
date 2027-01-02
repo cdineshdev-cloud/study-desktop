@@ -6057,3 +6057,121 @@ dialog.tracker-wizard-dialog .tracker-mode-card:hover:not(.selected){
  border-top:1px solid rgba(255,255,255,.07)!important;
  justify-content:flex-start!important;
 }
+
+/* === Remove Mobile Window Header Back Icon & Eliminate Tracker Horizontal Overflow === */
+.window>header>button.phone[aria-label="Back"]{
+ display:none!important;
+}
+.tracker-app{
+ overflow-x:hidden!important;
+ max-width:100%!important;
+}
+.tracker-scroll-wrap{
+ overflow-x:hidden!important;
+ max-width:100%!important;
+}
+.tracker-content,
+.tracker-kpi-grid,
+.tracker-kpi-grid>*,
+.tracker-main-grid,
+.tracker-main-grid>*,
+.tracker-glass-card,
+.tracker-checklist-card,
+.tracker-heatmap-card,
+.tracker-heatmap-layout,
+.tracker-header,
+.tracker-quote-banner,
+.tracker-quote-main,
+.tracker-checklist,
+.tracker-checklist li,
+.tracker-habit-row,
+.tracker-reflection,
+.tracker-reflection textarea{
+ min-width:0!important;
+ max-width:100%!important;
+ box-sizing:border-box!important;
+}
+.tracker-habit-name{
+ overflow-wrap:anywhere;
+ word-break:break-word;
+}
+.tracker-heatmap-scroll{
+ min-width:0!important;
+ max-width:100%!important;
+ overflow-x:auto!important;
+}
+.tracker-filter-chips{
+ max-width:100%!important;
+ flex-wrap:wrap!important;
+}
+
+/* === Tracker Wizard macOS Traffic Lights Topbar & Full-Screen Responsive Layout === */
+.tracker-wizard-topbar{
+ display:flex!important;
+ flex-direction:row!important;
+ align-items:center!important;
+ justify-content:space-between!important;
+ gap:12px!important;
+ padding:12px 20px!important;
+ border-bottom:1px solid rgba(255,255,255,.1)!important;
+ background:#121520!important;
+ flex:none!important;
+}
+.tracker-topbar-left{
+ display:flex!important;
+ align-items:center!important;
+ gap:12px!important;
+ min-width:0;
+}
+.tracker-wizard-lights{
+ display:inline-flex!important;
+ align-items:center!important;
+ gap:7px!important;
+ flex:none!important;
+}
+.tracker-wizard-lights .trk-light{
+ width:12px!important;
+ height:12px!important;
+ min-width:12px!important;
+ min-height:12px!important;
+ padding:0!important;
+ border:0!important;
+ border-radius:999px!important;
+ display:inline-block!important;
+}
+.tracker-wizard-lights .trk-light.red{background:#ff5f57!important;cursor:pointer}
+.tracker-wizard-lights .trk-light.yellow{background:#febc2e!important}
+.tracker-wizard-lights .trk-light.green{background:#28c840!important}
+.tracker-wizard-eyebrow{
+ display:inline-flex!important;
+ align-items:center!important;
+ gap:7px!important;
+ font-size:.92rem!important;
+ font-weight:600!important;
+ text-transform:none!important;
+ letter-spacing:-.01em!important;
+ color:#f3f4f6!important;
+ white-space:nowrap;
+}
+.tracker-wizard-eyebrow svg{display:inline-block!important;color:#34d399!important;flex:none}
+@media(max-width:640px){
+ dialog.tracker-wizard-dialog{
+  position:fixed!important;
+  inset:0!important;
+  width:100vw!important;
+  max-width:100vw!important;
+  height:100dvh!important;
+  max-height:100dvh!important;
+  margin:0!important;
+  border-radius:0!important;
+  border:0!important;
+ }
+ .tracker-wizard{
+  width:100%!important;
+  height:100dvh!important;
+  max-height:100dvh!important;
+ }
+ .tracker-wizard-topbar{
+  padding:calc(12px + var(--safe-top,0px)) 16px 12px!important;
+ }
+}
