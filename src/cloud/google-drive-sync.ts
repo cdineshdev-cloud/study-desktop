@@ -564,9 +564,11 @@ async function findInFolder(token: string, folderId: string, name: string): Prom
 async function fetchRemoteManifest(token: string, folderId: string): Promise<CloudDesktopManifest | null> {
   const existing = await findInFolder(token, folderId, MANIFEST_FILE);
   if (!existing) return null;
-  const res = await fetchWithRetry(`${DRIVE_API}/files/${existing.id}?alt=media`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const res = await fetchWithRetry(
+    `${DRIVE_API}/files/${existing.id}?alt=media`,
+    { headers: { Authorization: `Bearer ${token}` } },
+    tryRefreshGoogleToken
+  );
   if (!res.ok) return null;
   return (await res.json()) as CloudDesktopManifest;
 }
@@ -576,11 +578,21 @@ async function uploadBlob(token: string, folderId: string, name: string, mime: s
     throw new Error(`Refusing to upload empty 0-byte file (${name}) to Google Drive.`);
   }
   const url = existingId ? `${DRIVE_UPLOAD}/files/${existingId}?uploadType=resumable` : `${DRIVE_UPLOAD}/files?uploadType=resumable`;
-  const init = await fetchWithRetry(url, {
-    method: existingId ? 'PATCH' : 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': mime, 'X-Upload-Content-Length': String(blob.size) },
-    body: JSON.stringify(existingId ? { name } : { name, parents: [folderId] }),
-  });
+  const init = await fetchWithRetry(
+    url,
+    {
+      method: existingId ? 'PATCH' : 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': mime, 'X-Upload-Content-Length': String(blob.size) },
+      body: JSON.stringify(existingId ? { name } : { name, parents: [folderId] }),
+    },
+    tryRefreshGoogleToken
+  );
+  if (init.status === 401) {
+    void updateWorkspaceSyncMeta(activeDbName(), {
+      syncStatus: 'reauth-required',
+      lastSyncError: 'Google authentication expired (401). Re-authenticate to sync.',
+    }).catch(() => {});
+  }
   if (!init.ok) throw new Error(`Drive upload init failed (${init.status}).`);
   const uploadUrl = init.headers.get('Location');
   if (!uploadUrl) throw new Error('Missing resumable upload URL.');
@@ -861,7 +873,11 @@ export async function listCloudDesktops(token: string): Promise<CloudDesktopEntr
   for (const f of res.files ?? []) {
     const [m, b] = await Promise.all([findInFolder(token, f.id, MANIFEST_FILE), findInFolder(token, f.id, BACKUP_FILE)]);
     if (!m) continue;
-    const mr = await fetchWithRetry(`${DRIVE_API}/files/${m.id}?alt=media`, { headers: { Authorization: `Bearer ${token}` } });
+    const mr = await fetchWithRetry(
+      `${DRIVE_API}/files/${m.id}?alt=media`,
+      { headers: { Authorization: `Bearer ${token}` } },
+      tryRefreshGoogleToken
+    );
     if (!mr.ok) continue;
     const manifest = (await mr.json()) as CloudDesktopManifest;
     const backupFileId = manifest.backupFileId || b?.id;
@@ -1098,9 +1114,25 @@ async function pullDesktopFromCloudInternal(entry: CloudDesktopEntry, ownerId: s
   }
   const ac = new AbortController();
   onProgress?.({ stage: 'downloading', percent: 25, message: 'Downloading backup from Google Drive...' });
-  const r = await fetchWithRetry(`${DRIVE_API}/files/${entry.backupFileId}?alt=media`, { headers: { Authorization: `Bearer ${token}` } });
+  const r = await fetchWithRetry(
+    `${DRIVE_API}/files/${entry.backupFileId}?alt=media`,
+    { headers: { Authorization: `Bearer ${token}` } },
+    tryRefreshGoogleToken
+  );
+  if (r.status === 401) {
+    void updateWorkspaceSyncMeta(activeDbName(), {
+      syncStatus: 'reauth-required',
+      lastSyncError: 'Google authentication expired (401). Re-authenticate to sync.',
+    }).catch(() => {});
+  }
   if (!r.ok) throw new Error(`Download failed (${r.status}).`);
   const blob = await r.blob();
+  if (entry.manifest.backupSha256) {
+    const actualSha256 = await sha256BytesHex(await blob.arrayBuffer());
+    if (actualSha256 !== entry.manifest.backupSha256) {
+      throw new Error('Downloaded Google Drive backup failed SHA-256 integrity check. Local data was preserved.');
+    }
+  }
   onProgress?.({ stage: 'importing', percent: 65, message: 'Verifying and activating desktop...' });
 
   const prevDbName = activeDbName();

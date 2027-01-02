@@ -522,6 +522,45 @@ try {
     assert.equal(syncSrc.includes('Saved (.dc) to Google Drive (HTML export skipped).'), true, 'honest message when HTML export skipped');
     assert.equal(/Unga |pannalam|aagum|irukkum/.test(gateSrc + panelSrc), false, 'tooltips must use plain English');
   });
+
+  await test('pullDesktopFromCloud rejects SHA-256 mismatch and all Drive fetches wire 401 refresh', async () => {
+    const syncSrc = readFileSync(join(ROOT, 'src/cloud/google-drive-sync.ts'), 'utf8');
+    const authFetchCalls = syncSrc.split('\n').filter((line) => line.includes('fetchWithRetry(') && !line.includes('async function fetchWithRetry'));
+    assert.ok(authFetchCalls.length >= 5, `expected >= 5 fetchWithRetry call sites, got ${authFetchCalls.length}`);
+    for (const marker of ['fetchRemoteManifest', 'uploadBlob', 'listCloudDesktops', 'pullDesktopFromCloudInternal']) {
+      assert.ok(syncSrc.includes(marker), `missing ${marker}`);
+    }
+    const refreshCount = (syncSrc.match(/tryRefreshGoogleToken/g) ?? []).length;
+    assert.ok(refreshCount >= 6, `expected >= 6 tryRefreshGoogleToken references (1 def + 5 call sites), got ${refreshCount}`);
+
+    sessionStorage.clear();
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('bad-file-1?alt=media')) {
+        return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    };
+    await assert.rejects(
+      () =>
+        cloud.pullDesktopFromCloud(
+          {
+            folderId: 'f-bad',
+            backupFileId: 'bad-file-1',
+            manifest: {
+              desktopId: 'desk-bad',
+              desktopName: 'Bad Backup',
+              updatedAt: '2027-01-01T00:00:00.000Z',
+              deviceLabel: 'Mac',
+              byteSize: 4,
+              backupSha256: '0'.repeat(64),
+            },
+          },
+          'sub-alice',
+          'tok-1'
+        ),
+      /SHA-256 integrity check/i
+    );
+  });
 } finally {
   try { unlinkSync(outFile); } catch {}
 }
