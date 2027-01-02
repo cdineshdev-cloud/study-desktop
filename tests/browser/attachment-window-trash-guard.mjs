@@ -77,7 +77,7 @@ try{
   await btn(page.locator('#dock-shell'),'Show desktop').click();await win.waitFor({state:'hidden'})
   await tile.click({button:'right'});await page.getByRole('menu',{name:'File actions'}).getByRole('menuitem',{name:'Move to Trash',exact:true}).click()
   const cleanConfirm=page.getByRole('dialog',{name:'Move to Trash?',exact:true});await btn(cleanConfirm,'Move to Trash').click();await cleanConfirm.waitFor({state:'detached'});assert.ok((await stored())[0].find(x=>x.id===c.owner).trash,'No stale pending marker after rejected attachment')
-  await btn(page,'Trash').click();const trash=page.getByRole('region',{name:'Trash'}),restore=btn(trash,'Restore '+(c.owner==='notes'?'Attachment Notes':'Attachment Stickies'));await restore.click();await restore.waitFor({state:'hidden'})
+  await btn(page.locator('#desktop'),'Trash').click();const trash=page.getByRole('region',{name:'Trash'}),restore=btn(trash,'Restore '+(c.owner==='notes'?'Attachment Notes':'Attachment Stickies'));await restore.click();await restore.waitFor({state:'hidden'})
   const restored=await stored();const strip=x=>{const {trash,...rest}=x;return rest}
   assert.deepEqual(restored[0].map(strip),committed[0].map(strip));assert.deepEqual(restored[1],committed[1]);await btn(trash,'Close window').click();console.log('ATTACHMENT_FAILED_QUEUE_RELEASE_NATIVE',c.owner)
  }
