@@ -91,7 +91,6 @@ export function ensureDefaultSystemGroup(scope:string):AppGroup[]{
   if(localStorage.getItem(scope)!==null)return readAppGroups(scope)
   const seeded=[defaultSystemGroup()]
   localStorage.setItem(scope,JSON.stringify({version:1,groups:seeded}))
-  mirrorToDbBackup(seeded)
   return seeded
  }catch{
   return []
