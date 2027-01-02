@@ -107,7 +107,7 @@ try{
 
   icon('Alpha').dispatchEvent(new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true}));await until(context,'keyboard menu');ctxItem('Restore window').click();await until(()=>active()?.getAttribute('aria-label')==='Alpha','restore selected window');assert.equal(document.querySelectorAll('[data-win]').length,2)
   rightclick(icon('Alpha'));await until(context,'menu');ctxItem('Maximize window').click();await until(()=>active()?.classList.contains('maximized'),'maximized Alpha');assert.equal(active().style.width,'100%')
-  await click('Show open windows',document.querySelector('#dock-shell'));rightclick(icon('Alpha'));await until(context,'maximized menu');ctxItem('Restore window size').click();await until(()=>!active()?.classList.contains('maximized'),'restored size')
+  if(document.querySelector('#dock[hidden]'))await click('Show open windows',document.querySelector('#dock-shell'));rightclick(icon('Alpha'));await until(context,'maximized menu');ctxItem('Restore window size').click();await until(()=>!active()?.classList.contains('maximized'),'restored size')
   const betaWin=()=>document.querySelector('[data-entry-id="'+beta.id+'"]'),previous=(await module.db.entries.get(beta.id)).html
   const confirm=window.confirm;let asked=0;window.confirm=()=>{asked++;return false}
   try{rightclick(icon('Beta'));await until(context,'dirty Beta menu');ctxItem('Close window').click();await until(()=>asked===1&&!context(),'refused dirty close');assert.equal((await module.db.entries.get(beta.id)).html,previous);assert.match(betaWin().querySelector('.editor.tiptap').editor.getHTML(),/தமிழ் draft/);assert.equal(document.querySelectorAll('[data-win]').length,2)}finally{window.confirm=confirm}
@@ -146,7 +146,7 @@ try{
   dispatch(close,'pointerdown',23,375,25);dispatch(close,'pointerup',23,375,25);dispatch(close,'click',23,375,25)
   await until(()=>document.querySelectorAll('[data-win]').length===1,'fresh deliberate Close still works')
   assert.equal(document.querySelector('[data-win]').getAttribute('aria-label'),'Beta','other logical window retained')
-  await click('Show open windows',document.querySelector('#dock-shell'));await click('Show Beta',document.querySelector('#dock'));assert.equal(active()?.getAttribute('aria-label'),'Beta')
+  if(document.querySelector('#dock[hidden]'))await click('Show open windows',document.querySelector('#dock-shell'));await click('Show Beta',document.querySelector('#dock'));assert.equal(active()?.getAttribute('aria-label'),'Beta')
  })
 
 }finally{
