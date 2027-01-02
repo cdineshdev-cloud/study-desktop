@@ -11,7 +11,7 @@ const deps=process.argv[2]
 if(!deps)throw Error('Pass absolute QA node_modules')
 const require=createRequire(join(resolve(deps),'..','package.json'))
 const {JSDOM}=require('jsdom')
-const parent='https://project-8bwkj.vercel.app',pod='https://dc-podcast-streaming-app-hygu.vercel.app'
+const parent='https://study-desktop-dc.vercel.app',pod='https://dc-podcast-streaming-app-hygu.vercel.app'
 const dom=new JSDOM('<main id="root"></main>',{url:parent+'/',pretendToBeVisual:true})
 const set=(key,value)=>Object.defineProperty(globalThis,key,{configurable:true,writable:true,value})
 for(const key of ['window','document','navigator','HTMLElement','Element','HTMLIFrameElement','Node','Event','MessageEvent','DOMRect'])set(key,key==='window'?dom.window:dom.window[key])
