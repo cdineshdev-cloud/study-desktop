@@ -476,8 +476,14 @@ function MacLoginGateInner({
       setMode('google');
       setLastSavedAt(res.manifest.updatedAt);
       setHasUnsavedChanges(false);
-      setStatusNote('Saved to Google Drive');
-      scheduleTimer(() => setStatusNote(null), 3500);
+      if (res.mergedFromCloud) {
+        setStatusNote('Merged Browser + Google Drive — reloading...');
+        try { sessionStorage.setItem(AUTO_UNLOCK_KEY, '1'); } catch { /* ignore */ }
+        scheduleTimer(() => location.reload(), 600);
+      } else {
+        setStatusNote('Saved to Google Drive');
+        scheduleTimer(() => setStatusNote(null), 3500);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Save to Drive failed.');
     } finally {
@@ -1216,19 +1222,19 @@ function MacLoginGateInner({
     <AccountMenuContext.Provider value={accountMenuApi}>
       {children}
 
-      <div
-        className="mac-top-account-bar"
-        style={{
-          position: 'fixed',
-          top: 'max(8px, env(safe-area-inset-top))',
-          right: 'max(60px, calc(env(safe-area-inset-right) + 52px))',
-          zIndex: 9000,
-          display: 'flex',
-          alignItems: 'center',
-          gap: '6px',
-        }}
-      >
-        {mode === 'guest' && (
+      {mode === 'guest' && (
+        <div
+          className="mac-top-account-bar"
+          style={{
+            position: 'fixed',
+            top: 'max(8px, env(safe-area-inset-top))',
+            right: 'max(14px, env(safe-area-inset-right))',
+            zIndex: 9000,
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+          }}
+        >
           <button
             type="button"
             disabled={busy}
@@ -1253,93 +1259,10 @@ function MacLoginGateInner({
             <User size={13} />
             Guest Mode · Exit
           </button>
-        )}
-        {mode === 'local' && (
-          <button
-            type="button"
-            className="mac-top-save-drive-pill"
-            disabled={busy}
-            onClick={() => void handleSaveToDrive()}
-            title="Sign in with Google and save to your Drive"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '5px',
-              padding: '5px 11px',
-              borderRadius: '999px',
-              border: '1px solid rgba(255,255,255,0.2)',
-              background: 'rgba(20, 24, 34, 0.72)',
-              backdropFilter: 'blur(16px)',
-              WebkitBackdropFilter: 'blur(16px)',
-              color: '#ffffff',
-              fontWeight: 500,
-              fontSize: '11.5px',
-              cursor: 'pointer',
-              boxShadow: '0 4px 12px rgba(0,0,0,0.2)',
-            }}
-          >
-            <CloudUpload size={13} color="#34d399" />
-            Save to Drive <InfoTip place="bottom" text="Save your study data to Google Drive to sync across laptop and mobile." />
-          </button>
-        )}
-
-        <div style={{ position: 'relative' }}>
-          <button
-            type="button"
-            onClick={() => setMenuOpen((v) => !v)}
-            title={user ? `${user.name} · Account & System` : 'Account & System'}
-            style={{
-              width: '30px',
-              height: '30px',
-              borderRadius: '999px',
-              border: '1px solid rgba(255,255,255,0.26)',
-              background: mode === 'google' ? 'linear-gradient(180deg, #1d74d8, #0d4fa6)' : 'rgba(20, 24, 34, 0.78)',
-              backdropFilter: 'blur(16px)',
-              WebkitBackdropFilter: 'blur(16px)',
-              color: '#ffffff',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              overflow: 'hidden',
-              padding: 0,
-              cursor: 'pointer',
-              boxShadow: '0 4px 12px rgba(0,0,0,0.24)',
-            }}
-          >
-            {mode === 'google' && user?.picture ? (
-              <img src={user.picture} alt={user.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-            ) : mode === 'google' && user?.name ? (
-              <span style={{ fontWeight: 700, fontSize: '13px', letterSpacing: '-0.02em' }}>{user.name.trim().charAt(0).toUpperCase()}</span>
-            ) : (
-              <User size={14} />
-            )}
-          </button>
-
-          {menuOpen && (
-            <div
-              role="menu"
-              aria-label="Account and system menu"
-              style={{
-                position: 'absolute',
-                top: '36px',
-                right: 0,
-                width: '232px',
-                borderRadius: '14px',
-                padding: '6px',
-                background: 'rgba(24, 28, 40, 0.92)',
-                backdropFilter: 'blur(24px)',
-                WebkitBackdropFilter: 'blur(24px)',
-                border: '1px solid rgba(255,255,255,0.16)',
-                boxShadow: '0 16px 40px rgba(0,0,0,0.48)',
-                color: '#ffffff',
-              }}
-            >
-              {renderAccountMenuBody()}
-            </div>
-          )}
         </div>
-      </div>
+      )}
 
     </AccountMenuContext.Provider>
   );
 }
+     
