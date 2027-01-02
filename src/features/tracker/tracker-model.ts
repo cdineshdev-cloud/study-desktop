@@ -119,20 +119,25 @@ export const TRACKER_ICON_CHOICES: readonly string[] = [
  '🚀', '🛡️', '⏱️', '✨', '🏆', '🧭', '🌙', '☀️'
 ]
 
-export const TRACKER_MANIFESTO_LINE = 'BREAK  THE  PATTERN  TODAY  OR  THE  LOOP  WILL  REPEAT  NEXT  YEAR'
+export const TRACKER_MANIFESTO_LINE = 'BREAK THE PATTERN TODAY OR THE LOOP WILL REPEAT NEXT YEAR'
 
-/** Crisp offline repeating SVG data URI matching the user's manifesto backdrop. */
+/** Crisp, readable, seamlessly tiling offline SVG manifesto backdrop (zero mid-word clipping). */
 export const TRACKER_MANIFESTO_SVG_URI = (() => {
- const rows: string[] = []
- const stepY = 58
- for (let r = 0; r < 6; r++) {
-  const y = 38 + r * stepY
-  const offset = r % 2 === 0 ? 0 : -46
-  rows.push(
-   `<text x="${offset}" y="${y}" fill="#f5f5f5" font-family="ui-sans-serif,system-ui,-apple-system,'SF Pro Display',Inter,sans-serif" font-size="31" font-weight="600" letter-spacing="4.2" xml:space="preserve">${TRACKER_MANIFESTO_LINE}    ${TRACKER_MANIFESTO_LINE}</text>`
-  )
- }
- const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1680" height="348" viewBox="0 0 1680 348"><rect width="1680" height="348" fill="#000000"/>${rows.join('')}</svg>`
+ const W = 1280
+ const H = 108
+ const textW = 1180
+ const pad = (W - textW) / 2
+ const half = W / 2
+ const font = "ui-sans-serif,system-ui,-apple-system,'SF Pro Display',Inter,sans-serif"
+ const attrs = `fill="#ffffff" font-family="${font}" font-size="24" font-weight="700" letter-spacing="2.4" textLength="${textW}" lengthAdjust="spacing"`
+ const phrase = `${TRACKER_MANIFESTO_LINE}  ·`
+ const svg =
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">` +
+  `<rect width="${W}" height="${H}" fill="#05060a"/>` +
+  `<text x="${pad}" y="40" ${attrs}>${phrase}</text>` +
+  `<text x="${pad - half}" y="94" ${attrs}>${phrase}</text>` +
+  `<text x="${pad + half}" y="94" ${attrs}>${phrase}</text>` +
+  `</svg>`
  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`
 })()
 
@@ -568,8 +573,19 @@ function touch(doc: TrackerDocument, nowIso = new Date().toISOString()): Tracker
  return { ...doc, meta: { ...doc.meta, updatedAt: nowIso } }
 }
 
-export function toggleHabitForDate(doc: TrackerDocument, dateKey: string, habitId: string, nowIso = new Date().toISOString()): TrackerDocument {
+export function canMarkDate(dateKey: string, todayKey = todayDateKey()): boolean {
+ return isValidDateKey(dateKey) && dateKey === todayKey
+}
+
+export function toggleHabitForDate(
+ doc: TrackerDocument,
+ dateKey: string,
+ habitId: string,
+ nowIso = new Date().toISOString(),
+ allowedDateKey?: string
+): TrackerDocument {
  if (!isValidDateKey(dateKey)) return doc
+ if (allowedDateKey !== undefined && dateKey !== allowedDateKey) return doc
  const active = activeHabits(doc)
  const existing = doc.logs[dateKey]
  const prevIds = existing ? existing.completedIds : []
