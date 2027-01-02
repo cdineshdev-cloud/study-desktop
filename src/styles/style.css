@@ -6239,3 +6239,231 @@ dialog.tracker-wizard-dialog::backdrop{
  margin-left:auto;
  margin-right:auto;
 }
+
+/* === Exact Minimal Tracker Desktop Widget (No Header, Pill Rows, Bottom Progress + Count + Icon) === */
+.tracker-desktop-widget.tracker-widget-clean{
+ width:284px!important;
+ max-height:360px!important;
+ padding:12px!important;
+ border-radius:22px!important;
+ border:1px solid rgba(255,255,255,.12)!important;
+ background:rgba(16,20,32,.86)!important;
+ backdrop-filter:blur(26px) saturate(165%)!important;
+ -webkit-backdrop-filter:blur(26px) saturate(165%)!important;
+ box-shadow:0 20px 48px rgba(0,0,0,.5)!important;
+ cursor:grab;
+ touch-action:none;
+}
+.tracker-desktop-widget.tracker-widget-clean:active{cursor:grabbing}
+.tracker-desktop-widget.tracker-widget-clean .tracker-widget-list{
+ padding:0!important;
+ gap:8px!important;
+ max-height:268px!important;
+ scrollbar-width:none;
+}
+.tracker-desktop-widget.tracker-widget-clean .tracker-widget-list::-webkit-scrollbar{display:none}
+.tracker-desktop-widget.tracker-widget-clean .tracker-widget-row{
+ justify-content:flex-start!important;
+ align-items:center!important;
+ text-align:left!important;
+ padding:10px 12px!important;
+ gap:11px!important;
+ border-radius:12px!important;
+ background:rgba(255,255,255,.055)!important;
+ color:#f3f4f6!important;
+ font-size:.86rem!important;
+ font-weight:600!important;
+ transition:background 130ms ease,opacity 130ms ease;
+}
+.tracker-desktop-widget.tracker-widget-clean .tracker-widget-row:hover{
+ background:rgba(255,255,255,.095)!important;
+}
+.tracker-desktop-widget.tracker-widget-clean .tracker-widget-check{
+ width:19px!important;
+ height:19px!important;
+ border-radius:999px!important;
+ border:1.6px solid rgba(255,255,255,.32)!important;
+ flex:none!important;
+}
+.tracker-desktop-widget.tracker-widget-clean .tracker-widget-row.checked .tracker-widget-check{
+ border-color:var(--trk-accent)!important;
+ background:var(--trk-accent)!important;
+ color:#fff!important;
+}
+.tracker-desktop-widget.tracker-widget-clean .tracker-widget-clean-foot{
+ display:flex!important;
+ align-items:center!important;
+ gap:10px!important;
+ padding:12px 2px 2px!important;
+ margin-top:2px!important;
+ border-top:0!important;
+}
+.tracker-widget-bar-track{
+ flex:1;
+ height:6px;
+ border-radius:999px;
+ background:color-mix(in srgb,var(--trk-accent) 22%,rgba(255,255,255,.08));
+ overflow:hidden;
+}
+.tracker-widget-bar-fill{
+ display:block;
+ height:100%;
+ border-radius:999px;
+ box-shadow:0 0 10px var(--trk-accent);
+ transition:width 180ms ease-out;
+}
+.tracker-desktop-widget.tracker-widget-clean .tracker-widget-count{
+ font-size:.82rem!important;
+ font-weight:500!important;
+ color:rgba(243,244,246,.65)!important;
+ flex:none;
+}
+.tracker-widget-app-icon-btn{
+ width:24px;
+ height:24px;
+ min-width:24px;
+ min-height:24px;
+ padding:0;
+ border:0;
+ border-radius:6px;
+ background:transparent;
+ display:grid;
+ place-items:center;
+ overflow:hidden;
+ cursor:pointer;
+ flex:none;
+}
+
+/* === Dark Mode Highlight (<mark>) Crisp Legibility in Notes Editor & Reader === */
+.tiptap mark,
+.ProseMirror mark,
+.notes-editor-fields mark,
+.notes-full-editor mark,
+.notes-reader-body mark,
+.notes-draft-preview mark,
+.rich mark{
+ color:#111827!important;
+ border-radius:3px;
+ padding:0 2px;
+}
+.tiptap mark a[href],
+.ProseMirror mark a[href],
+.notes-reader-body mark a[href],
+.notes-draft-preview mark a[href],
+.rich mark a[href]{
+ color:#0754b8!important;
+}
+
+/* === Hide Redundant Title Text in Tracker Window Header (Title Already Shown Below) === */
+.window:has(>.panel>.tracker-app)>header>strong{
+ display:none!important;
+}
+
+/* === Slim Tracker Wizard Header/Footer, Structured Spacing & Clean Inline Habit Add Bar === */
+.tracker-wizard-topbar{
+ padding:7px 16px!important;
+ min-height:40px!important;
+}
+.tracker-wizard-footer{
+ padding:9px 18px!important;
+ gap:8px!important;
+}
+.tracker-wizard-footer .tracker-primary-btn,
+.tracker-wizard-footer .tracker-secondary-btn{
+ min-height:34px!important;
+ padding:6px 16px!important;
+ font-size:.82rem!important;
+ border-radius:9px!important;
+}
+.tracker-wizard-body{
+ padding:20px 24px 28px!important;
+ gap:20px!important;
+}
+.tracker-wizard-body>*{
+ max-width:840px!important;
+ width:100%!important;
+ margin-left:auto!important;
+ margin-right:auto!important;
+}
+.tracker-wizard-grid{
+ gap:16px!important;
+}
+.tracker-field{
+ gap:8px!important;
+}
+.tracker-suggestions{
+ display:flex!important;
+ flex-wrap:wrap!important;
+ gap:7px!important;
+ margin:2px 0 10px!important;
+}
+.tracker-suggestion-chip{
+ padding:5px 11px!important;
+ font-size:.78rem!important;
+ min-height:31px!important;
+ border-radius:999px!important;
+}
+.tracker-add-row{
+ display:grid!important;
+ grid-template-columns:minmax(0,1fr) 136px 132px auto!important;
+ gap:8px!important;
+ align-items:center!important;
+ padding:10px!important;
+ border-radius:12px!important;
+ border:1px solid rgba(255,255,255,.1)!important;
+ background:rgba(255,255,255,.03)!important;
+}
+.tracker-add-row input,
+.tracker-add-row select{
+ width:100%!important;
+ min-width:0!important;
+ height:38px!important;
+ padding:0 11px!important;
+ font-size:.84rem!important;
+ border-radius:9px!important;
+ margin:0!important;
+}
+.tracker-add-row .tracker-add-btn{
+ height:38px!important;
+ min-height:38px!important;
+ padding:0 15px!important;
+ border-radius:9px!important;
+ background:rgba(99,102,241,.22)!important;
+ border:1px solid rgba(99,102,241,.48)!important;
+ color:#e0e7ff!important;
+ font-weight:600!important;
+ white-space:nowrap!important;
+}
+.tracker-add-row .tracker-add-btn:hover{
+ background:rgba(99,102,241,.34)!important;
+ color:#fff!important;
+}
+.tracker-draft-list{
+ display:flex!important;
+ flex-direction:column!important;
+ gap:7px!important;
+ margin-top:10px!important;
+}
+@media(max-width:640px){
+ .tracker-wizard-topbar{
+  padding:calc(7px + var(--safe-top,0px)) 14px 7px!important;
+ }
+ .tracker-wizard-footer{
+  padding:9px 14px calc(9px + var(--safe-bottom,0px))!important;
+ }
+ .tracker-wizard-body{
+  padding:16px 14px 22px!important;
+  gap:16px!important;
+ }
+ .tracker-add-row{
+  grid-template-columns:1fr 1fr!important;
+  gap:8px!important;
+ }
+ .tracker-add-row>input:first-child{
+  grid-column:1 / -1!important;
+ }
+ .tracker-add-row .tracker-add-btn{
+  grid-column:1 / -1!important;
+  width:100%!important;
+ }
+}
