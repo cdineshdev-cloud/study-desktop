@@ -949,7 +949,7 @@ function MacLoginGateInner({
           )}
 
           {!pendingCloudChoices && (
-            <div style={{ width: '220px', marginTop: '9px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '9px', width: '250px', marginTop: '9px' }}>
               <button
                 type="button"
                 disabled={busy}
