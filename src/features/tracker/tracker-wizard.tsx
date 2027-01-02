@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Check, ClipboardPaste, Copy, Download, Eye, EyeOff, FileDown, Plus, Sparkles, Upload, X } from 'lucide-react'
+import { Check, ClipboardPaste, Copy, Download, Eye, EyeOff, Plus, Sparkles, Upload, X } from 'lucide-react'
 import {
  TRACKER_ACCENT_PRESETS,
  TRACKER_CATEGORIES,
@@ -411,27 +411,20 @@ function TrackerWizardForm({
  return (
   <form className="tracker-wizard" data-theme-mode={themeMode} onSubmit={e => void handleSubmit(e)}>
    <header className="tracker-wizard-topbar">
-    <button type="button" className="tracker-icon-btn tracker-mobile-close-btn" aria-label="Close wizard" onClick={onClose}>
+    <div className="tracker-topbar-left">
+     <div className="tracker-wizard-lights" aria-hidden="true">
+      <button type="button" className="trk-light red" tabIndex={-1} aria-label="Close wizard" onClick={onClose} />
+      <span className="trk-light yellow" />
+      <span className="trk-light green" />
+     </div>
+     <span className="tracker-wizard-eyebrow">
+      <Sparkles size={15} aria-hidden="true" />
+      <span>{isEdit ? 'Edit Tracker' : 'New Daily Tracker'}</span>
+     </span>
+    </div>
+    <button type="button" className="tracker-icon-btn" aria-label="Close wizard" onClick={onClose}>
      <X size={18} />
     </button>
-    <span className="tracker-wizard-eyebrow">
-     <Sparkles size={15} aria-hidden="true" />
-     <span>{isEdit ? 'Edit Tracker' : 'New Daily Tracker'}</span>
-    </span>
-    <div className="tracker-topbar-right">
-     <button
-      type="button"
-      className="tracker-icon-btn tracker-mobile-export-btn"
-      aria-label="Download tracker JSON"
-      title="Download .tracker JSON"
-      onClick={handleDownloadDraft}
-     >
-      <FileDown size={17} />
-     </button>
-     <button type="button" className="tracker-icon-btn tracker-desktop-close-btn" aria-label="Close wizard" onClick={onClose}>
-      <X size={18} />
-     </button>
-    </div>
    </header>
 
    <div className="tracker-wizard-body">
