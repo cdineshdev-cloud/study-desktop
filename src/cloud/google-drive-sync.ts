@@ -1114,7 +1114,13 @@ async function applyTransactionalMerge(targetDbName: string, savedLocal: Record<
   }
 }
 
-async function pullDesktopFromCloudInternal(entry: CloudDesktopEntry, ownerId: string, token: string, onProgress?: (p: SyncProgress) => void): Promise<void> {
+async function pullDesktopFromCloudInternal(
+  entry: CloudDesktopEntry,
+  ownerId: string,
+  token: string,
+  onProgress?: (p: SyncProgress) => void,
+  options?: { alwaysUploadMerged?: boolean }
+): Promise<CloudDesktopManifest> {
   if (getAuthMode() === 'guest') {
     throw new Error('Cloud sync is disabled in Guest Mode. Exit Guest Mode to sync from Google Drive.');
   }
@@ -1160,7 +1166,12 @@ async function pullDesktopFromCloudInternal(entry: CloudDesktopEntry, ownerId: s
     onProgress?.({ stage: 'importing', percent: 85, message: 'Merging local browser changes safely...' });
     const mergeResult = await applyTransactionalMerge(newDb, savedLocal);
     if (mergeResult) {
-      mergedNewItems = mergeResult.insertedEntries + mergeResult.conflictCopies + mergeResult.insertedAssets;
+      mergedNewItems =
+        mergeResult.insertedEntries +
+        mergeResult.conflictCopies +
+        mergeResult.insertedAssets +
+        mergeResult.insertedProgress +
+        mergeResult.insertedHistory;
     }
     if (prevDbName && prevDbName !== newDb) {
       recordMergedWorkspaces([prevDbName], newDb, ownerId, entry.manifest.desktopId);
@@ -1188,12 +1199,14 @@ async function pullDesktopFromCloudInternal(entry: CloudDesktopEntry, ownerId: s
   );
   writeRegistry([...others, updatedRecord]);
 
-  if (mergedNewItems > 0) {
+  let finalManifest: CloudDesktopManifest = entry.manifest;
+  if (mergedNewItems > 0 || options?.alwaysUploadMerged) {
     onProgress?.({ stage: 'uploading', percent: 92, message: 'Uploading merged workspace to Google Drive...' });
     try {
-      await saveDesktopToCloudInternal(updatedRecord, token, onProgress);
+      finalManifest = await saveDesktopToCloudInternal(updatedRecord, token, onProgress);
       clearPendingDriveUpdatePrompt();
-    } catch {
+    } catch (uploadErr) {
+      if (options?.alwaysUploadMerged) throw uploadErr;
       try { sessionStorage.setItem(PENDING_DRIVE_UPDATE_KEY, '1'); } catch {}
       pushIslandNotification({
         id: 'drive-merge-update',
@@ -1206,6 +1219,7 @@ async function pullDesktopFromCloudInternal(entry: CloudDesktopEntry, ownerId: s
     }
   }
   onProgress?.({ stage: 'done', percent: 100, message: 'Desktop synced from Google Drive.' });
+  return finalManifest;
 }
 
 export async function pullDesktopFromCloud(entry: CloudDesktopEntry, ownerId: string, token: string, onProgress?: (p: SyncProgress) => void): Promise<void> {
@@ -1283,7 +1297,10 @@ export async function restoreFromLocalDcFile(file: File, onProgress?: (p: SyncPr
   onProgress?.({ stage: 'done', percent: 100, message: 'Desktop restored from .dc file.' });
 }
 
-export async function saveCurrentDesktopToDrive(clientId: string, onProgress?: (p: SyncProgress) => void): Promise<{ user: GoogleUser; manifest: CloudDesktopManifest }> {
+export async function saveCurrentDesktopToDrive(
+  clientId: string,
+  onProgress?: (p: SyncProgress) => void
+): Promise<{ user: GoogleUser; manifest: CloudDesktopManifest; mergedFromCloud?: boolean }> {
   const mode = getAuthMode();
   if (mode === 'guest') {
     throw new Error('Cloud sync is disabled in Guest Mode. Exit Guest Mode to save your workspace to Google Drive.');
@@ -1305,8 +1322,20 @@ export async function saveCurrentDesktopToDrive(clientId: string, onProgress?: (
   if (!all.some((d) => d.id === targetDesktop.id && d.ownerId === tok.user.sub)) {
     writeRegistry([...all, targetDesktop]);
   }
+  const wrapped = (p: SyncProgress) => { emitIslandSyncProgress(p); onProgress?.(p); };
+  const cloudList = await listCloudDesktops(tok.accessToken);
+  const remoteMatch = cloudList.find((c) => c.manifest.desktopId === targetDesktop.id) ?? cloudList[0];
+  if (remoteMatch && (!targetDesktop.lastCloudSyncAt || remoteMatch.manifest.updatedAt > targetDesktop.lastCloudSyncAt)) {
+    const mergedManifest = await runWithSyncMutex(async () => {
+      wrapped({ stage: 'downloading', percent: 15, message: 'Merging browser data with Google Drive backup...' });
+      return pullDesktopFromCloudInternal(remoteMatch, tok.user.sub, tok.accessToken, wrapped, { alwaysUploadMerged: true });
+    });
+    notifySavedSuccess('Merged & Synced', 'Merged Browser + Google Drive data and uploaded to Drive.');
+    return { user: tok.user, manifest: mergedManifest, mergedFromCloud: true };
+  }
+
   const manifest = await saveDesktopToCloud(targetDesktop, tok.accessToken, onProgress);
-  return { user: tok.user, manifest };
+  return { user: tok.user, manifest, mergedFromCloud: false };
 }
 
 export async function checkAndSyncWithDrive(
