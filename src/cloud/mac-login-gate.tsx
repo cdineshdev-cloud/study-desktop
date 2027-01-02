@@ -903,13 +903,15 @@ function MacLoginGateInner({
                           justifyContent: 'center',
                           gap: '8px',
                           width: '100%',
-                          height: '36px',
+                          height: '44px',
                           borderRadius: '999px',
                           border: '1px solid rgba(255, 255, 255, 0.5)',
                           background: 'rgba(255, 255, 255, 0.92)',
                           color: '#0f172a',
                           fontWeight: 600,
-                          fontSize: '12.5px',
+                          fontSize: '14px',
+paddingInline: '16px',
+whiteSpace: 'nowrap',
                           cursor: 'pointer',
                           boxShadow: '0 8px 22px rgba(0, 0, 0, 0.24)',
                         }}
@@ -927,7 +929,7 @@ function MacLoginGateInner({
                           justifyContent: 'center',
                           gap: '8px',
                           width: '100%',
-                          height: '34px',
+                          height: '42px',
                           borderRadius: '999px',
                           border: '1px solid rgba(255, 255, 255, 0.28)',
                           background: 'rgba(255, 255, 255, 0.16)',
@@ -935,7 +937,9 @@ function MacLoginGateInner({
                           WebkitBackdropFilter: 'blur(20px)',
                           color: '#ffffff',
                           fontWeight: 500,
-                          fontSize: '12.5px',
+                          fontSize: '13.5px',
+                          paddingInline: '16px',
+                          whiteSpace: 'nowrap',
                           cursor: 'pointer',
                         }}
                       >
@@ -958,15 +962,15 @@ function MacLoginGateInner({
                           justifyContent: 'center',
                           gap: '8px',
                           width: '100%',
-                          height: '36px',
+                          height: '44px',
                           borderRadius: '999px',
                           border: '1px solid rgba(255, 255, 255, 0.5)',
                           background: 'rgba(255, 255, 255, 0.92)',
                           color: '#0f172a',
                           fontWeight: 600,
-                          fontSize: '12.5px',
+                          fontSize: '14px',
                           cursor: 'pointer',
-                          paddingInline: '12px',
+                          paddingInline: '16px',
                           whiteSpace: 'nowrap',
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
@@ -991,7 +995,7 @@ function MacLoginGateInner({
                           justifyContent: 'center',
                           gap: '8px',
                           width: '100%',
-                          height: '34px',
+                          height: '42px',
                           borderRadius: '999px',
                           border: '1px solid rgba(255, 255, 255, 0.28)',
                           background: 'rgba(255, 255, 255, 0.16)',
@@ -999,7 +1003,9 @@ function MacLoginGateInner({
                           WebkitBackdropFilter: 'blur(20px)',
                           color: '#ffffff',
                           fontWeight: 500,
-                          fontSize: '12.5px',
+                          fontSize: '13.5px',
+                          paddingInline: '16px',
+                          whiteSpace: 'nowrap',
                           cursor: 'pointer',
                         }}
                       >
@@ -1016,84 +1022,7 @@ function MacLoginGateInner({
             </div>
           )}
 
-          {!pendingCloudChoices && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', width: 'min(308px, 86vw)', marginTop: '9px' }}>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handleStartGuest}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '8px',
-                  width: '100%',
-                  height: '34px',
-                  borderRadius: '999px',
-                  border: '1px solid rgba(255, 255, 255, 0.24)',
-                  background: 'rgba(255, 255, 255, 0.10)',
-                  backdropFilter: 'blur(20px)',
-                  WebkitBackdropFilter: 'blur(20px)',
-                  color: '#ffffff',
-                  fontWeight: 500,
-                  fontSize: '12.5px',
-                  cursor: 'pointer',
-                }}
-              >
-                <User size={13} />
-                Guest Mode (Temporary) <InfoTip text="Opens a fresh temporary workspace like Guest mode. Temporary data is deleted when you exit without touching your saved browser or Drive data." />
-              </button>
-
-              <input
-                id="study-desktop-dc-restore-input"
-                type="file"
-                accept=".dc"
-                style={{ display: 'none' }}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = '';
-                  if (!file) return;
-                  setError(null);
-                  setBusy(true);
-                  void restoreFromLocalDcFile(file, setProgress)
-                    .then(() => {
-                      try { sessionStorage.setItem(AUTO_UNLOCK_KEY, '1'); } catch {}
-                      window.location.reload();
-                    })
-                    .catch((err) => {
-                      setError(err instanceof Error ? err.message : 'Failed to restore .dc file.');
-                      setBusy(false);
-                      setProgress(null);
-                    });
-                }}
-              />
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => document.getElementById('study-desktop-dc-restore-input')?.click()}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '8px',
-                  width: '100%',
-                  height: '34px',
-                  borderRadius: '999px',
-                  border: '1px solid rgba(255, 255, 255, 0.28)',
-                  background: 'rgba(255, 255, 255, 0.14)',
-                  backdropFilter: 'blur(20px)',
-                  WebkitBackdropFilter: 'blur(20px)',
-                  color: '#ffffff',
-                  fontWeight: 500,
-                  fontSize: '12.5px',
-                  cursor: 'pointer',
-                }}
-              >
-                <CloudDownload size={13} />
-                Restore from .dc File <InfoTip text="Select a saved .dc backup file from your device to restore your workspace directly." />
-              </button>
-            </div>
-          )}
+          
 
           {progress && <div style={{ marginTop: '10px', fontSize: '12px', textShadow: '0 1px 6px rgba(0,0,0,0.5)' }}>{progress.message} ({progress.percent}%)</div>}
           {error && (
@@ -1105,15 +1034,125 @@ function MacLoginGateInner({
             </div>
           )}
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '20px', marginTop: '22px', opacity: 0.85 }}>
-            <button type="button" disabled={busy} onClick={handleRestart} style={{ background: 'none', border: 'none', color: '#fff', display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer', fontSize: '11.5px', textShadow: '0 1px 4px rgba(0,0,0,0.4)' }}>
-              <RotateCcw size={13} /> Restart <InfoTip text="Restarts Study Desktop cleanly without deleting any of your saved data." />
-            </button>
-            <button type="button" disabled={busy} onClick={handleShutdown} style={{ background: 'none', border: 'none', color: '#fff', display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer', fontSize: '11.5px', textShadow: '0 1px 4px rgba(0,0,0,0.4)' }}>
-              <Power size={13} /> Shut Down <InfoTip text="Closes the desktop to a standby screen. Click the Power button to turn it back on." />
-            </button>
-          </div>
+          
         </div>
+
+        <button
+          type="button"
+          disabled={busy}
+          aria-label="Refresh window"
+          title="Refresh"
+          onClick={() => window.location.reload()}
+          style={{
+            position: 'fixed',
+            top: 'max(16px, env(safe-area-inset-top))',
+            right: 'max(16px, env(safe-area-inset-right))',
+            zIndex: 2,
+            width: '38px',
+            height: '38px',
+            borderRadius: '999px',
+            border: '1px solid rgba(255, 255, 255, 0.22)',
+            background: 'rgba(15, 23, 42, 0.36)',
+            backdropFilter: 'blur(20px)',
+            WebkitBackdropFilter: 'blur(20px)',
+            color: 'rgba(255, 255, 255, 0.92)',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'pointer',
+          }}
+        >
+          <RefreshCw size={16} />
+        </button>
+
+        {!pendingCloudChoices && (
+          <>
+            <button
+              type="button"
+              disabled={busy}
+              title="Opens a temporary guest workspace without touching your saved data."
+              onClick={handleStartGuest}
+              style={{
+                position: 'fixed',
+                left: 'max(18px, env(safe-area-inset-left))',
+                bottom: 'max(18px, env(safe-area-inset-bottom))',
+                zIndex: 2,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '7px',
+                height: '38px',
+                padding: '0 14px',
+                borderRadius: '999px',
+                border: '1px solid rgba(255, 255, 255, 0.22)',
+                background: 'rgba(15, 23, 42, 0.36)',
+                backdropFilter: 'blur(20px)',
+                WebkitBackdropFilter: 'blur(20px)',
+                color: 'rgba(255, 255, 255, 0.92)',
+                fontWeight: 500,
+                fontSize: '12.5px',
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <User size={14} style={{ flexShrink: 0 }} />
+              <span>Guest Mode</span>
+            </button>
+
+            <input
+              id="study-desktop-dc-restore-input"
+              type="file"
+              accept=".dc"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file) return;
+                setError(null);
+                setBusy(true);
+                void restoreFromLocalDcFile(file, setProgress)
+                  .then(() => {
+                    try { sessionStorage.setItem(AUTO_UNLOCK_KEY, '1'); } catch {}
+                    window.location.reload();
+                  })
+                  .catch((err) => {
+                    setError(err instanceof Error ? err.message : 'Failed to restore .dc file.');
+                    setBusy(false);
+                    setProgress(null);
+                  });
+              }}
+            />
+            <button
+              type="button"
+              disabled={busy}
+              title="Select a saved .dc backup file from your device to restore your workspace."
+              onClick={() => document.getElementById('study-desktop-dc-restore-input')?.click()}
+              style={{
+                position: 'fixed',
+                right: 'max(18px, env(safe-area-inset-right))',
+                bottom: 'max(18px, env(safe-area-inset-bottom))',
+                zIndex: 2,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '7px',
+                height: '38px',
+                padding: '0 14px',
+                borderRadius: '999px',
+                border: '1px solid rgba(255, 255, 255, 0.22)',
+                background: 'rgba(15, 23, 42, 0.36)',
+                backdropFilter: 'blur(20px)',
+                WebkitBackdropFilter: 'blur(20px)',
+                color: 'rgba(255, 255, 255, 0.92)',
+                fontWeight: 500,
+                fontSize: '12.5px',
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <CloudDownload size={14} style={{ flexShrink: 0 }} />
+              <span>Restore .dc</span>
+            </button>
+          </>
+        )}
       </div>
     );
   }
