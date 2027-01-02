@@ -4529,20 +4529,45 @@ body{background-size:cover;background-repeat:no-repeat;background-position:cente
  .mac-top-account-bar{display:none!important}
 }
 
-/* macOS Liquid Glass Dock (frosted translucent pill + specular border + squircles) */
+/* macOS Liquid Glass Dock (sleek rounded rectangle + specular border + squircles) */
 #dock-shell:has(>#dock:not([hidden])),
-#dock-shell:not(.mobile-dock){
- border-radius:999px;
- padding:4px 8px;
+#dock-shell:not(.mobile-dock):has(>.dock-shell-actions){
+ border-radius:18px;
+ padding:5px 10px;
  flex-direction:row;
  flex-wrap:nowrap;
  align-items:center;
- gap:5px;
- backdrop-filter:blur(28px) saturate(185%);
- -webkit-backdrop-filter:blur(28px) saturate(185%);
- background:linear-gradient(180deg,color-mix(in srgb,var(--glass) 62%,rgba(255,255,255,.22)),color-mix(in srgb,var(--glass) 48%,rgba(15,23,42,.16)));
- border:1px solid color-mix(in srgb,#ffffff 46%,var(--line));
- box-shadow:0 16px 38px rgba(4,12,32,.34),inset 0 1px 0 rgba(255,255,255,.62),inset 0 -1px 0 rgba(255,255,255,.16);
+ gap:6px;
+ backdrop-filter:blur(30px) saturate(185%);
+ -webkit-backdrop-filter:blur(30px) saturate(185%);
+ background:linear-gradient(180deg,color-mix(in srgb,var(--glass) 66%,rgba(255,255,255,.32)),color-mix(in srgb,var(--glass) 50%,rgba(220,232,250,.18)));
+ border:1px solid color-mix(in srgb,#ffffff 62%,var(--line));
+ box-shadow:0 16px 38px rgba(4,12,32,.28),inset 0 1px 0 rgba(255,255,255,.78),inset 0 -1px 0 rgba(255,255,255,.18);
+}
+/* Maximized desktop Dock reveal button: single sleek rounded rectangle, never double-ringed */
+#dock-shell:not(.mobile-dock):has(>#dock-trigger){
+ background:transparent;
+ border:0;
+ box-shadow:none;
+ padding:0;
+ backdrop-filter:none;
+ -webkit-backdrop-filter:none;
+}
+#dock-shell:not(.mobile-dock)>#dock-trigger{
+ display:flex;
+ align-items:center;
+ justify-content:center;
+ gap:6px;
+ min-width:54px;
+ min-height:42px;
+ padding:6px 14px;
+ border-radius:14px;
+ border:1px solid color-mix(in srgb,#ffffff 52%,var(--line));
+ background:linear-gradient(180deg,color-mix(in srgb,var(--glass) 72%,rgba(255,255,255,.28)),color-mix(in srgb,var(--glass) 56%,rgba(15,23,42,.18)));
+ backdrop-filter:blur(26px) saturate(180%);
+ -webkit-backdrop-filter:blur(26px) saturate(180%);
+ box-shadow:0 12px 30px rgba(4,12,32,.32),inset 0 1px 0 rgba(255,255,255,.62);
+ color:var(--ink);
 }
 #dock-shell:not(.mobile-dock)>.dock-shell-actions{
  border:0;
@@ -4554,20 +4579,26 @@ body{background-size:cover;background-repeat:no-repeat;background-position:cente
  padding:0;
 }
 #dock-shell:not(.mobile-dock):has(>#dock:not([hidden]))>.dock-shell-actions{
- padding-right:6px;
- border-right:1px solid rgba(255,255,255,.34);
+ padding-right:7px;
+ border-right:1px solid color-mix(in srgb,var(--ink) 22%,rgba(255,255,255,.26));
 }
 #dock-shell:not(.mobile-dock):has(>#dock[hidden])>.dock-shell-actions{
  border-right:0;
  padding-right:0;
 }
 [data-theme="Dark"] #dock-shell:has(>#dock:not([hidden])),
-[data-theme="Dark"] #dock-shell:not(.mobile-dock),
+[data-theme="Dark"] #dock-shell:not(.mobile-dock):has(>.dock-shell-actions),
 [data-theme="Glassmorphism Dark"] #dock-shell:has(>#dock:not([hidden])),
-[data-theme="Glassmorphism Dark"] #dock-shell:not(.mobile-dock){
- background:linear-gradient(180deg,rgba(46,56,78,.58),rgba(20,26,42,.44));
- border-color:rgba(255,255,255,.32);
- box-shadow:0 18px 42px rgba(0,0,0,.46),inset 0 1px 0 rgba(255,255,255,.42),inset 0 -1px 0 rgba(255,255,255,.12);
+[data-theme="Glassmorphism Dark"] #dock-shell:not(.mobile-dock):has(>.dock-shell-actions){
+ background:linear-gradient(180deg,rgba(40,48,68,.64),rgba(18,22,34,.52));
+ border-color:rgba(255,255,255,.26);
+ box-shadow:0 18px 42px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.32),inset 0 -1px 0 rgba(255,255,255,.10);
+}
+[data-theme="Dark"] #dock-shell:not(.mobile-dock)>#dock-trigger,
+[data-theme="Glassmorphism Dark"] #dock-shell:not(.mobile-dock)>#dock-trigger{
+ background:linear-gradient(180deg,rgba(40,48,68,.72),rgba(18,22,34,.60));
+ border-color:rgba(255,255,255,.26);
+ box-shadow:0 12px 30px rgba(0,0,0,.46),inset 0 1px 0 rgba(255,255,255,.28);
 }
 #dock-shell>.dock-shell-actions>.dock-profile-wrap{
  position:relative;
@@ -4681,8 +4712,25 @@ body{background-size:cover;background-repeat:no-repeat;background-position:cente
 }
 @media(prefers-reduced-transparency:reduce){
  #dock-shell:has(>#dock:not([hidden])),
- #dock-shell:not(.mobile-dock){backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--glass)}
+ #dock-shell:not(.mobile-dock):has(>.dock-shell-actions),
+ #dock-shell:not(.mobile-dock)>#dock-trigger{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--glass)}
  .dock-profile-menu{backdrop-filter:none;-webkit-backdrop-filter:none;background:rgba(24,28,40,.98)}
+}
+
+/* Draggable Dynamic Island: once moved by the user, keep it pinned at that exact spot */
+.dynamic-island .island-pill{cursor:grab;touch-action:none}
+.dynamic-island[data-island-dragging="true"] .island-pill{cursor:grabbing;user-select:none}
+#root .dynamic-island[data-island-custom-pos="true"],
+#root:has(.window.active:not([hidden])) .dynamic-island[data-island-custom-pos="true"],
+#root:has(.window.active:not([hidden])):has(#dock:not([hidden])) .dynamic-island[data-island-custom-pos="true"],
+#root:has(.window.active:not([hidden]) :is(.collection-editor-actions,.sticky-collection-actions)) .dynamic-island[data-island-custom-pos="true"],
+.dynamic-island[data-island-custom-pos="true"].has-lofi-cat{
+ right:auto!important;
+ bottom:auto!important;
+ transform:none!important;
+}
+.dynamic-island[data-island-custom-pos="true"] .island-panel{
+ max-height:min(70dvh,calc(100dvh - var(--safe-top) - var(--safe-bottom) - 64px));
 }
 
 /* Desktop & Mobile macOS Floating Window Chrome (Liquid Glass) */

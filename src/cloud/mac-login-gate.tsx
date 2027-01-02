@@ -1,6 +1,6 @@
-import { pushIslandNotification, dismissIslandNotification } from '../desktop/island-notifications';
+import { pushIslandNotification, dismissIslandNotification, notifySavedSuccess } from '../desktop/island-notifications';
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { Check, CloudDownload, CloudUpload, HardDrive, Lock, LogIn, LogOut, Power, RefreshCw, RotateCcw, User } from 'lucide-react';
+import { CloudDownload, CloudUpload, HardDrive, Lock, LogIn, LogOut, Power, RefreshCw, RotateCcw, User } from 'lucide-react';
 
 export interface AccountMenuApi {
   mode: AuthMode | null;
@@ -497,6 +497,7 @@ function MacLoginGateInner({
         setLastSavedAt(res.lastSavedAt);
         setHasUnsavedChanges(false);
         setStatusNote('Already up to date');
+        notifySavedSuccess('Up to date', 'Already synced with Google Drive.');
         scheduleTimer(() => setStatusNote(null), 3500);
       } else if (res.status === 'pulled') {
         setLastSavedAt(res.updatedAt);
@@ -1293,9 +1294,9 @@ function MacLoginGateInner({
         </div>
       </div>
 
-      {(progress || statusNote || error) && (
+      {error && (
         <div
-          role="status"
+          role="alert"
           style={{
             position: 'fixed',
             top: '46px',
@@ -1306,7 +1307,7 @@ function MacLoginGateInner({
             gap: '6px',
             padding: '6px 12px',
             borderRadius: '999px',
-            background: error ? 'rgba(127,29,29,0.92)' : 'rgba(20,24,34,0.88)',
+            background: 'rgba(127,29,29,0.92)',
             backdropFilter: 'blur(16px)',
             WebkitBackdropFilter: 'blur(16px)',
             color: '#fff',
@@ -1315,8 +1316,7 @@ function MacLoginGateInner({
             boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
           }}
         >
-          {!error && !progress && <Check size={14} color="#34d399" />}
-          <span>{error ?? (progress ? `${progress.message} (${progress.percent}%)` : statusNote)}</span>
+          <span>{error}</span>
         </div>
       )}
     </AccountMenuContext.Provider>

@@ -41,6 +41,31 @@ function subscribeLegacy(notify:()=>void){window.addEventListener('study-draft-c
 // Avoid invalidating measured dimensions again when the pixel value has not changed.
 const measuredPx=(el:HTMLElement,name:string,value:number)=>{const css=value+'px';if(el.style.getPropertyValue(name)!==css)el.style.setProperty(name,css)}
 const IDLE_ANIMATION_KEY='study-desktop.island-idle-animation.v1'
+const ISLAND_POS_KEY='study-desktop.island-position.v1'
+type IslandPos={x:number,y:number}
+function loadIslandPos():IslandPos|null{
+ try{
+  const raw=JSON.parse(localStorage.getItem(ISLAND_POS_KEY)||'null')
+  if(raw&&Number.isFinite(raw.x)&&Number.isFinite(raw.y))return {x:raw.x,y:raw.y}
+ }catch{}
+ return null
+}
+function saveIslandPos(pos:IslandPos|null){
+ try{
+  if(pos)localStorage.setItem(ISLAND_POS_KEY,JSON.stringify({x:Math.round(pos.x),y:Math.round(pos.y)}))
+  else localStorage.removeItem(ISLAND_POS_KEY)
+ }catch{}
+}
+function clampIslandPos(x:number,y:number,w:number,h:number,withCat:boolean):IslandPos{
+ const insets=currentSafeInsets()
+ const vw=typeof window==='undefined'?1280:window.innerWidth
+ const vh=typeof window==='undefined'?800:window.innerHeight
+ const minX=insets.left+4
+ const maxX=Math.max(minX,vw-insets.right-Math.max(44,w)-4)
+ const minY=insets.top+(withCat?30:4)
+ const maxY=Math.max(minY,vh-insets.bottom-Math.max(34,h)-4)
+ return {x:Math.max(minX,Math.min(maxX,x)),y:Math.max(minY,Math.min(maxY,y))}
+}
 type IdleAnimationChoice='auto'|'on'|'off'
 function loadIdleAnimation():IdleAnimationChoice{try{const value=localStorage.getItem(IDLE_ANIMATION_KEY);return value==='on'||value==='off'?value:'auto'}catch{return 'auto'}}
 function loadTimer():FocusTimer{try{return normalizeTimer(JSON.parse(localStorage.getItem(FOCUS_TIMER_KEY)||'null'))}catch{return resetTimer()}}
@@ -115,6 +140,12 @@ export default memo(function DynamicIsland({dockVisible=false,onOpenUpdate}:{doc
  const offlineState=useOfflinePreparation()
  useSyncExternalStore(subscribePaths,getPathSnapshot,()=> '[]')
  const [timer,setTimer]=useState(loadTimer),[now,setNow]=useState(Date.now),[expanded,setExpanded]=useState(false),[savingKey,setSavingKey]=useState(''),[discardingKey,setDiscardingKey]=useState(''),[feedback,setFeedback]=useState(''),[idleChoice,setIdleChoice]=useState(loadIdleAnimation)
+ const [customPos,setCustomPos]=useState<IslandPos|null>(loadIslandPos)
+ const [dragging,setDragging]=useState(false)
+ const dragRef=useRef<{id:number,startX:number,startY:number,originX:number,originY:number,w:number,h:number,moved:boolean}|null>(null)
+ const suppressClickRef=useRef(false)
+ const customPosRef=useRef<IslandPos|null>(customPos)
+ customPosRef.current=customPos
  const [online,setOnline]=useState(()=>typeof navigator==='undefined'?true:navigator.onLine)
  const [battery,setBattery]=useState<BatterySnapshot|null>(null)
  const [stopwatchOpen,setStopwatchOpen]=useState(false)
@@ -295,6 +326,66 @@ export default memo(function DynamicIsland({dockVisible=false,onOpenUpdate}:{doc
  const timerRatio=timerActive?left/Math.max(1,duration(timer.mode)):1
  const showLofiCat=Boolean(pod?.playing&&!progress&&!cloudSync&&!rows.length&&!expanded)
 
+ useEffect(()=>{
+  if(!customPos)return
+  const clampNow=()=>{
+   const el=host.current
+   if(!el)return
+   const r=el.getBoundingClientRect()
+   const next=clampIslandPos(customPos.x,customPos.y,r.width,r.height,showLofiCat)
+   if(Math.abs(next.x-customPos.x)>1||Math.abs(next.y-customPos.y)>1){
+    setCustomPos(next)
+    saveIslandPos(next)
+   }
+  }
+  clampNow()
+  window.addEventListener('resize',clampNow)
+  return()=>window.removeEventListener('resize',clampNow)
+ },[customPos?.x,customPos?.y,showLofiCat])
+
+ const onPillPointerDown=(e:React.PointerEvent<HTMLButtonElement>)=>{
+  if(e.button!==0&&e.pointerType==='mouse')return
+  const el=host.current
+  if(!el)return
+  const r=el.getBoundingClientRect()
+  dragRef.current={
+   id:e.pointerId,
+   startX:e.clientX,
+   startY:e.clientY,
+   originX:r.left,
+   originY:r.top,
+   w:r.width,
+   h:r.height,
+   moved:false,
+  }
+  suppressClickRef.current=false
+  try{e.currentTarget.setPointerCapture(e.pointerId)}catch{}
+ }
+ const onPillPointerMove=(e:React.PointerEvent<HTMLButtonElement>)=>{
+  const d=dragRef.current
+  if(!d||d.id!==e.pointerId)return
+  const dx=e.clientX-d.startX,dy=e.clientY-d.startY
+  if(!d.moved&&Math.hypot(dx,dy)<6)return
+  if(!d.moved){d.moved=true;setDragging(true)}
+  const clamped=clampIslandPos(d.originX+dx,d.originY+dy,d.w,d.h,showLofiCat)
+  setCustomPos(clamped)
+ }
+ const finishPillDrag=(e:React.PointerEvent<HTMLButtonElement>,cancelled=false)=>{
+  const d=dragRef.current
+  if(!d||d.id!==e.pointerId)return
+  dragRef.current=null
+  try{e.currentTarget.releasePointerCapture(e.pointerId)}catch{}
+  if(d.moved){
+   setDragging(false)
+   suppressClickRef.current=true
+   if(!cancelled&&customPosRef.current)saveIslandPos(customPosRef.current)
+  }
+ }
+ const resetIslandPos=()=>{
+  setCustomPos(null)
+  saveIslandPos(null)
+ }
+
  const renderCompactIcon=()=>{
   if(progress){
    const Icon=progress.kind==='import'?Upload:progress.kind==='export'?Download:progress.kind==='save'?Save:progress.kind==='prepare'?Clock:Image
@@ -319,11 +410,28 @@ export default memo(function DynamicIsland({dockVisible=false,onOpenUpdate}:{doc
  }
 
  const pillToneClass=cloudSync?.kind==='sync-failed'||cloudSync?.kind==='save-failed'?' state-failed':cloudSync?.kind==='saved'?' state-success':rows.length||!online?' state-warning':cloudSync||progress?' state-progress':''
+ const customStyle:React.CSSProperties|undefined=customPos?(()=>{
+  const vw=typeof window==='undefined'?1280:window.innerWidth
+  const vh=typeof window==='undefined'?800:window.innerHeight
+  const insets=currentSafeInsets()
+  const renderX=expanded?Math.max(insets.left+4,Math.min(vw-insets.right-Math.min(330,vw-insets.left-insets.right-16)-4,customPos.x)):customPos.x
+  const inLowerHalf=customPos.y>vh/2
+  const renderY=inLowerHalf&&expanded?Math.max(insets.top+4,customPos.y):customPos.y
+  return {
+   left:renderX+'px',
+   top:inLowerHalf&&expanded?'auto':renderY+'px',
+   bottom:inLowerHalf&&expanded?Math.max(insets.bottom+4,vh-customPos.y-44)+'px':'auto',
+   right:'auto',
+   transform:'none',
+   flexDirection:inLowerHalf?'column-reverse':'column',
+   alignItems:customPos.x>vw*0.6?'flex-end':customPos.x<vw*0.25?'flex-start':'center',
+  }
+ })():undefined
 
- return <div ref={host} className={'dynamic-island'+(expanded?' expanded':'')+(idle?' idle':'')+(showLofiCat?' has-lofi-cat':'')+pillToneClass}>
+ return <div ref={host} className={'dynamic-island'+(expanded?' expanded':'')+(idle?' idle':'')+(showLofiCat?' has-lofi-cat':'')+pillToneClass} data-island-custom-pos={customPos?'true':undefined} data-island-dragging={dragging?'true':undefined} style={customStyle}>
   <span className="sr-only" role="status" aria-live="polite">{activityAnnouncement}</span>
   {showLofiCat&&<IslandLofiCat/>}
-  <button ref={trigger} type="button" className="island-pill" aria-label={'Dynamic Island: '+compactText+(taskCount>1?' · '+taskCount+' active tasks':'')} aria-expanded={expanded} aria-controls={panelId} title={activityAnnouncement||'Focus timer and activity'} onClick={()=>setExpanded(v=>!v)}>
+  <button ref={trigger} type="button" className="island-pill" aria-label={'Dynamic Island: '+compactText+(taskCount>1?' · '+taskCount+' active tasks':'')} aria-expanded={expanded} aria-controls={panelId} title={(activityAnnouncement||'Focus timer and activity')+' (Drag to move)'} onPointerDown={onPillPointerDown} onPointerMove={onPillPointerMove} onPointerUp={e=>finishPillDrag(e,false)} onPointerCancel={e=>finishPillDrag(e,true)} onLostPointerCapture={e=>finishPillDrag(e,true)} onClick={()=>{if(suppressClickRef.current){suppressClickRef.current=false;return}setExpanded(v=>!v)}}>
    {idle&&!expanded&&idleAnimation?<IslandIdleFace explicitMotion={idleChoice==='on'}/>:<>
     {renderCompactIcon()}
     <span className="island-summary">{compactText}</span>
@@ -418,6 +526,7 @@ export default memo(function DynamicIsland({dockVisible=false,onOpenUpdate}:{doc
    <div className="island-quick-settings" role="group" aria-label="Island quick settings">
     <IslandFullscreenControl/>
     <button type="button" role="switch" aria-label="Idle animation" aria-checked={idleAnimation} className="island-idle-toggle" title="On enables cute robot reactions; app Reduce motion always pauses them." onClick={changeIdleAnimation}><span className="island-toggle-disc" aria-hidden="true"><Sparkles/></span><span className="island-toggle-label">Idle animation</span><span className="island-idle-toggle-state" aria-hidden="true">{idleAnimation?'On':'Off'}</span></button>
+    {customPos&&<button type="button" className="island-reset-pos" onClick={resetIslandPos}><RotateCcw size={13} aria-hidden="true"/>Reset position</button>}
    </div>
   </section>}
   {running&&timer.mode==='break'&&<FocusBreakOverlay left={left} onStop={stopBreak}/>}
