@@ -482,17 +482,18 @@ export default function TrackerView({ entry }: { entry: Entry }) {
       )}
 
       <div className="tracker-heatmap-layout">
-       <div className="tracker-heatmap-scroll">
-        <div className="tracker-heatmap-months" style={{ gridTemplateColumns: `repeat(${calendar.weeks.length}, 13px)` }}>
-         {calendar.monthLabels.map(m => (
-          <span key={m.month} style={{ gridColumnStart: m.weekIndex + 1 }}>{m.label}</span>
-         ))}
-        </div>
-        <div className="tracker-heatmap-body">
-         <div className="tracker-heatmap-days" aria-hidden="true">
-          {WEEKDAYS.map((d, i) => <span key={i}>{d}</span>)}
+       <div className="tracker-heatmap-scroll" style={{ '--trk-weeks': calendar.weeks.length } as React.CSSProperties}>
+        <div className="tracker-heatmap-inner">
+         <div className="tracker-heatmap-months">
+          {calendar.monthLabels.map(m => (
+           <span key={m.month} style={{ gridColumnStart: m.weekIndex + 1 }}>{m.label}</span>
+          ))}
          </div>
-         <div className="tracker-heatmap-grid" role="grid" aria-label={`Habit calendar for ${selectedYear}`}>
+         <div className="tracker-heatmap-body">
+          <div className="tracker-heatmap-days" aria-hidden="true">
+           {WEEKDAYS.map((d, i) => <span key={i}>{d}</span>)}
+          </div>
+          <div className="tracker-heatmap-grid" role="grid" aria-label={`Habit calendar for ${selectedYear}`}>
           {calendar.weeks.map((week, wi) => (
            <div className="tracker-heatmap-week" key={wi}>
             {week.map(cell => {
@@ -523,6 +524,7 @@ export default function TrackerView({ entry }: { entry: Entry }) {
             })}
            </div>
           ))}
+          </div>
          </div>
         </div>
        </div>
