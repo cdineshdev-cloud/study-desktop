@@ -12,8 +12,8 @@ const MAX_PAGES=150,MAX_COMMANDS=100_000,MAX_TEXT=1_000_000,MAX_MEDIA=48*1024*10
 const PDF_CSS=`
 article{width:100%;overflow-wrap:anywhere}
 article.note-export-themed.term-export,article.sticky-export{padding:24px 28px}
-article figure img:not([src^="data:image/svg+xml"]){max-height:520px;height:auto;object-fit:contain}
-article figure img[src^="data:image/svg+xml"]{max-height:540px;object-fit:contain}
+article img:not([src^="data:image/svg+xml"]){max-height:520px;height:auto;object-fit:contain}
+article img[src^="data:image/svg+xml"]{max-height:540px;height:auto;object-fit:contain}
 article figure{break-inside:avoid}
 `
 type C=SemanticPdfCommand
@@ -39,13 +39,13 @@ function textFont(style:CSSStyleDeclaration,parent:HTMLElement):Extract<C,{kind:
  const bold=Number.parseInt(style.fontWeight,10)>=600||style.fontWeight==='bold',italic=/italic|oblique/.test(style.fontStyle)
  return bold?(italic?'boldItalic':'bold'):(italic?'italic':'regular')
 }
-function intervalUnion(intervals:Interval[]){
- const sorted=intervals.filter(x=>x.to>x.from+.2).sort((a,b)=>a.from-b.from||a.to-b.to),out:Interval[]=[]
- for(const x of sorted){const last=out.at(-1);if(last&&x.from<last.to-.2)last.to=Math.max(last.to,x.to);else out.push({...x})}
+function intervalUnion(intervals:Interval[],tolerance=.2){
+ const sorted=intervals.filter(x=>x.to>x.from+tolerance).sort((a,b)=>a.from-b.from||a.to-b.to),out:Interval[]=[]
+ for(const x of sorted){const last=out.at(-1);if(last&&x.from<last.to-tolerance)last.to=Math.max(last.to,x.to);else out.push({...x})}
  return out
 }
-function pageCuts(height:number,intervals:Interval[],pageHeight=HEIGHT){
- const out:Interval[]=[],protectedRuns=intervalUnion(intervals),epsilon=.25
+function pageCuts(height:number,hard:Interval[],soft:Interval[]=[],pageHeight=HEIGHT){
+ const out:Interval[]=[],allRuns=intervalUnion([...hard,...soft]),hardRuns=intervalUnion(hard),tightHardRuns=intervalUnion(hard,.5),epsilon=.25
  // Keep natural article top padding for page one. Every later page gets
  // the same page margins instead of repeated title/topic or a blank page.
  let start=0
@@ -53,8 +53,18 @@ function pageCuts(height:number,intervals:Interval[],pageHeight=HEIGHT){
   const capacity=out.length?pageHeight-TOP-BOTTOM:pageHeight-BOTTOM,end=Math.min(height,start+capacity)
   if(end>=height-epsilon){out.push({from:start,to:height});break}
   let cut=end
-  const hit=protectedRuns.find(x=>x.from<cut-epsilon&&x.to>cut+epsilon)
-  if(hit)cut=hit.from
+  const hitAll=allRuns.find(x=>x.from<cut-epsilon&&x.to>cut+epsilon)
+  if(hitAll)cut=hitAll.from
+  if(cut<=start+1){
+   cut=end
+   const hitHard=hardRuns.find(x=>x.from<cut-epsilon&&x.to>cut+epsilon)
+   if(hitHard)cut=hitHard.from
+  }
+  if(cut<=start+1){
+   cut=end
+   const hitTight=tightHardRuns.find(x=>x.from<cut-epsilon&&x.to>cut+epsilon)
+   if(hitTight)cut=hitTight.from
+  }
   if(cut<=start+1)throw Error('An indivisible image or line is taller than a safe PDF page. Split it; nothing was exported.')
   out.push({from:start,to:cut});start=cut
   if(out.length>=MAX_PAGES)throw Error('Too many PDF pages. Split this collection; nothing was exported.')
@@ -137,23 +147,32 @@ export async function compilePreparedPdfArticle(article:HTMLElement,title:string
   // (regardless of original raster resolution) unless the aspect-preserving
   // height cap would make it too tall for one page. Only an image without a
   // saved width uses intrinsic size rather than artificially enlarging it.
-  for(const img of Array.from(root.querySelectorAll('img')))if(!img.src.startsWith('data:image/svg+xml')){
+  const maxRasterH=Math.min(520,Math.floor(capacity-24)),maxSvgH=Math.min(540,Math.floor(capacity-24))
+  for(const img of Array.from(root.querySelectorAll('img'))){
+   if(img.src.startsWith('data:image/svg+xml')){
+    const r=img.getBoundingClientRect()
+    if(r.height>maxSvgH&&r.width>0&&r.height>0){
+     const scaledW=Math.max(1,Math.floor(maxSvgH*r.width/r.height))
+     img.style.width=scaledW+'px';img.style.height=maxSvgH+'px';img.style.maxHeight=maxSvgH+'px';img.style.objectFit='contain'
+    }
+    continue
+   }
    const displayed=img.getBoundingClientRect().width,chosen=img.dataset.exportWidth==='authored'?displayed:Math.min(displayed,img.naturalWidth)
-   const target=Math.min(chosen,674,img.naturalWidth*520/img.naturalHeight)
-   if(target>0){img.style.width=target+'px';img.style.height='auto';img.style.maxHeight='520px';img.style.objectFit='contain'}
+   const target=img.naturalHeight>0?Math.min(chosen,674,img.naturalWidth*maxRasterH/img.naturalHeight):Math.min(chosen,674)
+   if(target>0){img.style.width=target+'px';img.style.height='auto';img.style.maxHeight=maxRasterH+'px';img.style.objectFit='contain'}
   }
   if((root.textContent?.length??0)>MAX_TEXT)throw Error('Too much text for a safe PDF. Split the collection.')
   const origin=root.getBoundingClientRect(),height=Math.ceil(origin.height)
   if(!finite(height)||height<=0||height>pageHeight*MAX_PAGES)throw Error('Prepared article is too large for a safe PDF.')
   const box=(r:DOMRect|DOMRectReadOnly):Box=>({x:r.left-origin.left,y:r.top-origin.top,width:r.width,height:r.height})
-  const initial=color(view.getComputedStyle(root).backgroundColor)??'#ffffff',items:Item[]=[],intervals:Interval[]=[]
+  const initial=color(view.getComputedStyle(root).backgroundColor)??'#ffffff',items:Item[]=[],hardIntervals:Interval[]=[],softIntervals:Interval[]=[]
   let mediaBytes=0,decodedRasterPixels=0,textCount=0,steps=0,lastYield=performance.now()
   const normalizedImages=new Map<string,Awaited<ReturnType<typeof actualImage>>>()
   const checkpoint=async(force=false)=>{ensure(signal,stillCurrent);if(force||performance.now()-lastYield>=8){await new Promise<void>(ok=>setTimeout(ok,0));lastYield=performance.now();ensure(signal,stillCurrent)}}
   const styles=new WeakMap<Element,CSSStyleDeclaration>(),style=(el:Element)=>{let s=styles.get(el);if(!s){s=view.getComputedStyle(el);styles.set(el,s)}return s}
   const canvas=doc.createElement('canvas'),metrics=canvas.getContext('2d')
   const push=(item:Item)=>{if(!okay(item.box))throw Error('Invalid PDF layout geometry.');items.push(item);if(items.length>MAX_COMMANDS)throw Error('Too much PDF layout content. Split the collection.')}
-  const addProtection=(b:Box)=>{if(b.height>0)intervals.push({from:b.y,to:bottom(b)})}
+  const addHard=(b:Box)=>{if(b.height>0)hardIntervals.push({from:b.y,to:bottom(b)})};const addSoft=(b:Box)=>{if(b.height>0)softIntervals.push({from:b.y,to:bottom(b)})}
   const nearestPaint=(el:Element):string=>{for(let e:Element|null=el;e&&e!==root;e=e.parentElement){const fill=color(style(e).backgroundColor,initial);if(fill)return fill}return initial}
   function emitText(value:string,b:Box,el:HTMLElement,scope:Node=blockScope(el),fontOverride?:Extract<C,{kind:'text'}>['font']){
    if(!value||!b.height)return
@@ -169,7 +188,7 @@ export async function compilePreparedPdfArticle(article:HTMLElement,title:string
    const cmd:Extract<C,{kind:'text'}>={kind:'text',x:b.x,y:baseline,text:value,font:fontOverride??textFont(s,el),size,color:color(s.color,nearestPaint(el))??'#20232a',underline:decor.includes('underline')||!!el.closest('u,a[href]'),strike:decor.includes('line-through')||!!el.closest('s,strike'),lineBreak:false,...(link?{link}:{})}
    // Measured browser shaping rather than guessed character advance.
    if(b.width>0)cmd.width=b.width
-   push({command:cmd,box:b,group:scope,cell:el.closest<HTMLElement>('td,th')??undefined});addProtection(b)
+   push({command:cmd,box:b,group:scope,cell:el.closest<HTMLElement>('td,th')??undefined});addHard(b)
   }
   const segmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter(undefined,{granularity:'grapheme'}):null
   async function boundaries(value:string){
@@ -261,7 +280,7 @@ export async function compilePreparedPdfArticle(article:HTMLElement,title:string
       if(image.bytes.length>12*1024*1024||mediaBytes>MAX_MEDIA)throw Error('Too many image bytes for a safe PDF.');normalizedImages.set(img.src,image)}
      push({command:{kind:'image',...b,...image},box:b,whole:true})
     }
-    addProtection(b);return
+    addHard(b);return
    }
    if(el.tagName==='INPUT'&&(el as HTMLInputElement).type==='checkbox'){
     if(b.width&&b.height){const ink=color(s.color,nearestPaint(el))??'#20232a';push({command:{kind:'rect',...b,stroke:ink,strokeWidth:1,radius:2},box:b,paint:true})
@@ -277,13 +296,13 @@ export async function compilePreparedPdfArticle(article:HTMLElement,title:string
     else drawBox(el,b)
    }else drawBox(el,b)
    if(el.tagName==='LI')marker(el,b)
-   if(el.tagName==='FIGURE'&&b.height<=capacity)addProtection(b)
-   if(el.tagName==='TR'&&b.height<=capacity)addProtection(b)
-   if((el.hasAttribute('data-pdf-keep-together')||el.matches('.term-export-card,.collection-export-row,.sticky-export-card,.linked-paper,.note-export-card,.note-export-toc'))&&b.height<=capacity)addProtection(b)
+   if(el.tagName==='FIGURE'&&b.height<=capacity)addSoft(b)
+   if(el.tagName==='TR'&&b.height<=capacity)addSoft(b)
+   if((el.hasAttribute('data-pdf-keep-together')||el.matches('.term-export-card,.collection-export-row,.sticky-export-card,.linked-paper,.note-export-card,.note-export-toc'))&&b.height<=capacity)addSoft(b)
    if(el.hasAttribute('data-pdf-keep-next')||el.matches('h1,h2,h3,h4,h5,h6,.term-export-label,.note-export-topic')){
     let next=el.nextElementSibling
     if(!next)next=el.parentElement?.nextElementSibling??null
-    if(next){const n=box(next.getBoundingClientRect()),to=Math.min(bottom(n),n.y+Math.max(30,parseFloat(style(next).lineHeight)||30));if(to>b.y&&to-b.y<=capacity)intervals.push({from:b.y,to})}
+    if(next){const n=box(next.getBoundingClientRect()),to=Math.min(bottom(n),n.y+Math.max(30,parseFloat(style(next).lineHeight)||30));if(to>b.y&&to-b.y<=capacity)softIntervals.push({from:b.y,to})}
    }
    for(const child of Array.from(el.childNodes))await walk(child)
   }
@@ -305,7 +324,7 @@ export async function compilePreparedPdfArticle(article:HTMLElement,title:string
     item.command.lineBreak=!next||(!cellBoundary&&item.group!==next.group)||next.box.y>bottom(item.box)-2||next.box.y<item.box.y-3
    }
   }
-  const cuts=pageCuts(height,intervals,pageHeight),buckets=cuts.map(()=>[] as C[]);let emitted=0
+  const cuts=pageCuts(height,hardIntervals,softIntervals,pageHeight),buckets=cuts.map(()=>[] as C[]);let emitted=0
   const pushPage=(index:number,c:C)=>{buckets[index].push(c);if(++emitted>MAX_COMMANDS)throw Error('Too much paginated PDF content. Split the collection.')}
   // Assign in original paint/DOM order. Binary-search the first intersecting
   // page and visit only spanned pages, not all 150 × all 100k commands.
