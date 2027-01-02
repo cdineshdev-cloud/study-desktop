@@ -188,26 +188,89 @@ export function assertNewWebpSize(bytes:number){
 export function assertHdWebpSize(bytes:number){
  if(bytes>MAX_HD_WEBP_BYTES)throw Error('This HD image cannot be converted to WebP within 600 KB without risking readability. Crop or split the image and try again. Nothing was saved.')
 }
+async function decodeRasterForCanvas(source:Blob):Promise<{width:number;height:number;draw:(ctx:CanvasRenderingContext2D,w:number,h:number)=>void;close:()=>void}>{
+ if(typeof createImageBitmap==='function'){
+  try{
+   const bmp=await createImageBitmap(source)
+   return {width:bmp.width,height:bmp.height,draw:(ctx,w,h)=>ctx.drawImage(bmp,0,0,w,h),close:()=>bmp.close()}
+  }catch{}
+ }
+ const url=URL.createObjectURL(source)
+ try{
+  const img=await new Promise<HTMLImageElement>((resolve,reject)=>{
+   const el=new Image()
+   el.decoding='async'
+   el.onload=()=>resolve(el)
+   el.onerror=()=>reject(Error('Invalid or damaged image.'))
+   el.src=url
+  })
+  return {width:img.naturalWidth||img.width,height:img.naturalHeight||img.height,draw:(ctx,w,h)=>ctx.drawImage(img,0,0,w,h),close:()=>{}}
+ }finally{URL.revokeObjectURL(url)}
+}
+async function canvasToWebpBlob(canvas:HTMLCanvasElement,q:number):Promise<Blob|null>{
+ return new Promise(resolve=>{
+  if(typeof canvas.toBlob!=='function'){resolve(null);return}
+  canvas.toBlob(b=>resolve(b&&b.type==='image/webp'?b:null),'image/webp',q)
+ })
+}
+async function convertAnyImageToWebpViaCanvas(source:Blob,quality:'compressed'|'hd'):Promise<Blob|null>{
+ if(typeof document==='undefined')return null
+ const maxBytes=quality==='hd'?MAX_HD_WEBP_BYTES:MAX_NEW_WEBP_BYTES
+ const maxSide=quality==='hd'?2400:1600
+ const decoded=await decodeRasterForCanvas(source)
+ try{
+  if(!decoded.width||!decoded.height)return null
+  let scale=Math.min(1,maxSide/Math.max(decoded.width,decoded.height))
+  let best:Blob|null=null
+  const qualities=[0.9,0.82,0.74,0.64,0.54,0.44,0.34]
+  for(let pass=0;pass<6;pass++){
+   const w=Math.max(1,Math.round(decoded.width*scale)),h=Math.max(1,Math.round(decoded.height*scale))
+   const canvas=document.createElement('canvas')
+   canvas.width=w;canvas.height=h
+   const ctx=canvas.getContext('2d')
+   if(!ctx)return null
+   ctx.imageSmoothingEnabled=true
+   ctx.imageSmoothingQuality='high'
+   decoded.draw(ctx,w,h)
+   for(const q of qualities){
+    const out=await canvasToWebpBlob(canvas,q)
+    if(!out)return null
+    if(!best||out.size<best.size)best=out
+    if(out.size<=maxBytes)return out
+   }
+   scale*=0.8
+  }
+  return best
+ }finally{decoded.close()}
+}
 async function prepareAttachmentBytes(f:File,_image=false,quality:'compressed'|'hd'='compressed'){
  if(!f.size)throw Error('This file is empty.')
- if(f.size>16*1024*1024)throw Error('Choose an image smaller than 16 MB for safe WebP conversion.')
+ if(f.size>25*1024*1024)throw Error('Choose an image smaller than 25 MB for safe WebP conversion.')
  const mime=await rasterMime(f)
- if(!mime)throw Error('Choose a supported raster image: PNG, JPEG, WebP, GIF or BMP. Nothing was saved.')
+ if(!mime)throw Error('Choose a supported raster image: PNG, JPEG, WebP, GIF, BMP or AVIF. Nothing was saved.')
  const source=f.slice(0,f.size,mime)
  toast(quality==='hd'?'Converting HD image to WebP (max 600 KB)…':'Converting image to WebP (max 300 KB)…')
  const island=beginOperationProgress('compress',quality==='hd'?'Converting / checking HD WebP':'Converting / checking WebP',f.name)
  try{
   const result=await optimizeUploadedRaster(source,mime,quality)
+  let blob:Blob
+  let modeLabel:string
   if(result.kind==='keep'){
-   const reason=result.reason==='animated'?'Animated images are not supported. Choose a still image.':result.reason==='metadata'?'Image contains metadata or high-precision pixels that cannot be converted safely. Export a plain image first.':result.reason==='resource-limit'?'Image is too large for safe conversion. Split long screenshots or reduce dimensions first.':result.reason==='invalid'?'Invalid or damaged image. Choose an intact image.':'Safe WebP conversion was unavailable. Try another supported image or browser.'
-   throw Error(reason+' Nothing was saved.')
+   if(result.reason==='animated')throw Error('Animated images are not supported. Choose a still image. Nothing was saved.')
+   if(result.reason==='invalid')throw Error('Invalid or damaged image. Choose an intact image. Nothing was saved.')
+   const fallback=await convertAnyImageToWebpViaCanvas(source,quality)
+   if(!fallback)throw Error('Safe WebP conversion was unavailable. Try another supported image or browser. Nothing was saved.')
+   blob=fallback
+   modeLabel='Clean WebP (metadata stripped)'
+  }else{
+   blob=new Blob([result.bytes],{type:'image/webp'})
+   modeLabel=mime==='image/webp'?'Verified existing WebP':result.mode==='photo'?'Compact WebP photo':result.mode==='paper'?'Compact WebP scan · paper texture adjusted':'Pixel-exact WebP'
   }
-  const blob=new Blob([result.bytes],{type:'image/webp'})
   if(await rasterMime(blob)!=='image/webp')throw Error('WebP conversion did not produce a valid image. Nothing was saved.')
   if(quality==='hd')assertHdWebpSize(blob.size)
   else assertNewWebpSize(blob.size)
   const saving=100*(1-blob.size/source.size)
-  const message=(mime==='image/webp'?'Verified existing WebP':result.mode==='photo'?'Compact WebP photo':result.mode==='paper'?'Compact WebP scan · paper texture adjusted':'Pixel-exact WebP')+(saving>0?' · '+saving.toFixed(1)+'% smaller':saving<0?' · '+(-saving).toFixed(1)+'% larger to preserve image':' · same size')
+  const message=modeLabel+(saving>0?' · '+saving.toFixed(1)+'% smaller':saving<0?' · '+(-saving).toFixed(1)+'% larger to preserve image':' · same size')
   return {blob,mime:'image/webp',message}
  }finally{island.end()}
 }
