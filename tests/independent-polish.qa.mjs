@@ -14,6 +14,7 @@ const qaDeps=process.argv[2];if(!qaDeps)throw Error('Pass absolute test-only nod
 const req=createRequire(join(resolve(qaDeps),'..','package.json'))
 const {JSDOM,VirtualConsole}=req('jsdom')
 const fake=req('fake-indexeddb')
+globalThis.BroadcastChannel=class{constructor(){}postMessage(){}close(){}addEventListener(){}removeEventListener(){}}
 const dom=new JSDOM('<!doctype html><html><body><main id="root"></main><div id="warning" hidden></div><div id="toast" hidden></div></body></html>',{url:'https://qa-study-desktop.invalid/',pretendToBeVisual:true,virtualConsole:new VirtualConsole()})
 const set=(k,v)=>Object.defineProperty(globalThis,k,{value:v,writable:true,configurable:true})
 set('window',dom.window);set('document',dom.window.document);set('navigator',dom.window.navigator);set('localStorage',dom.window.localStorage);set('location',dom.window.location)
@@ -237,7 +238,8 @@ try{
  })
 }finally{
  console.log(JSON.stringify({results,passed:results.filter(r=>r.status==='PASS').length,failed:results.filter(r=>r.status==='FAIL').length},null,2))
- dom.window.close()
+ try{module?.db?.close?.()}catch{}
+  dom.window.close()
  await rm(bundleDir,{recursive:true,force:true})
  process.exit(results.some(r=>r.status==='FAIL')?1:0)
 }
