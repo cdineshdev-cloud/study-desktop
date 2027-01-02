@@ -37,11 +37,29 @@ try{
   },true)
  })
  const trace=()=>page.evaluate(()=>window.__touchEvents)
+ const clearTrace=()=>page.evaluate(()=>{window.__touchEvents=[]})
  async function open(){
   await tile.tap()
   await page.waitForFunction(n=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')===n,name)
  }
  async function closed(){await active(page).waitFor({state:'hidden'});await tile.waitFor()}
+ // Align the window's Close button directly over the desktop tile center using normal
+ // window drag (persisted by Study Desktop) so WebKit's compatibility mouse click
+ // lands on Close window regardless of the top-left System App Group padding.
+ const tileBox=await tile.boundingBox();assert.ok(tileBox,'Expected folder tile bounding box')
+ await open()
+ const header=active(page).locator('> header')
+ const headerBox=await header.boundingBox();assert.ok(headerBox)
+ const closeBox=await btn(active(page),'Close window').boundingBox();assert.ok(closeBox)
+ const dx=(tileBox.x+tileBox.width/2)-(closeBox.x+closeBox.width/2)
+ const dy=(tileBox.y+tileBox.height/2)-(closeBox.y+closeBox.height/2)
+ if(Math.abs(dx)>2||Math.abs(dy)>2){
+  const startX=headerBox.x+headerBox.width/2,startY=headerBox.y+headerBox.height/2
+  await page.mouse.move(startX,startY);await page.mouse.down();await page.mouse.move(startX+dx,startY+dy,{steps:8});await page.mouse.up()
+  await page.waitForTimeout(120)
+ }
+ await btn(active(page),'Close window').click();await closed()
+ await clearTrace()
  await open();await page.waitForTimeout(450)
  const openingEvents=await trace()
  console.log('TOUCH_OPEN_NATIVE '+JSON.stringify({engine,width:820,events:openingEvents,active:await active(page).getAttribute('aria-label')}))

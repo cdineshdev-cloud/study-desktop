@@ -7,8 +7,11 @@ import {
  TRACKER_ENTRY_LABEL,
  TRACKER_HABIT_SUGGESTIONS,
  TRACKER_ICON_CHOICES,
+ activeHabits,
  buildTrackerAiPrompt,
  compressIconToLosslessWebp,
+ computeStreakAndResilience,
+ computeXpAndRank,
  createTrackerDocument,
  downloadTrackerJsonFile,
  formatTrackerLiveJson,
@@ -19,11 +22,13 @@ import {
  parseTrackerSharePayload,
  serializeTrackerDocument,
  slugifyTrackerFilename,
+ todayDateKey,
  type TrackerDocument,
  type TrackerHabit,
  type TrackerThemeMode
 } from './tracker-model'
 import { createFinderEntry, fresh, kids, patch, toast, uniqueName, type Entry } from '../../storage/store'
+import { modal } from '../../shared/common'
 
 type DraftHabit = { id?: string; name: string; category: string; archived?: boolean }
 
@@ -846,9 +851,9 @@ function mountDialog(label: string, render: (close: () => void) => React.ReactNo
  el.showModal()
 }
 
-export function openTrackerWizard(parent: string, onCreated: (entry: Entry) => void): void {
+export function openTrackerWizard(_parent: string, onCreated: (entry: Entry) => void): void {
  mountDialog('New Tracker', close => (
-  <TrackerWizardForm mode="create" parent={parent} onClose={close} onSaved={onCreated} />
+  <TrackerWizardForm mode="create" parent="" onClose={close} onSaved={onCreated} />
  ))
 }
 
@@ -867,5 +872,68 @@ export function openTrackerEditor(entry: Entry, onUpdated?: (entry: Entry) => vo
    onClose={close}
    onSaved={updated => onUpdated?.(updated)}
   />
+ ))
+}
+
+export async function copyTrackerCode(entry: Entry): Promise<void> {
+ const parsed = parseTrackerDocument(entry.answer, { id: entry.id, title: entry.name })
+ if (!parsed) {
+  toast('Could not read this tracker file.')
+  return
+ }
+ const code = formatTrackerLiveJson(parsed)
+ try {
+  if (navigator.clipboard?.writeText) {
+   await navigator.clipboard.writeText(code)
+   toast('Tracker code copied')
+   return
+  }
+ } catch { /* fallback below */ }
+ try {
+  const ta = document.createElement('textarea')
+  ta.value = code
+  ta.style.position = 'fixed'
+  ta.style.opacity = '0'
+  document.body.append(ta)
+  ta.select()
+  const ok = document.execCommand('copy')
+  ta.remove()
+  if (ok) { toast('Tracker code copied'); return }
+ } catch { /* modal fallback below */ }
+ modal('Copy code', <textarea readOnly rows={10} defaultValue={code} style={{ width: '100%', fontFamily: 'ui-monospace, monospace', fontSize: '.78rem' }} onFocus={e => e.currentTarget.select()} />)
+}
+
+export function openTrackerAbout(entry: Entry): void {
+ const parsed = parseTrackerDocument(entry.answer, { id: entry.id, title: entry.name })
+ if (!parsed) {
+  toast('Could not read this tracker file.')
+  return
+ }
+ const habits = activeHabits(parsed)
+ const today = todayDateKey()
+ const streak = computeStreakAndResilience(parsed, today)
+ const xpInfo = computeXpAndRank(parsed)
+ const accent = parsed.meta.themeMode === 'color' ? getTrackerAccent(parsed.meta.accentColor).name : 'Minimal (Nothing OS)'
+ const created = Number.isFinite(Date.parse(parsed.meta.createdAt)) ? new Date(parsed.meta.createdAt).toLocaleDateString() : '—'
+ const updated = Number.isFinite(Date.parse(parsed.meta.updatedAt)) ? new Date(parsed.meta.updatedAt).toLocaleString() : '—'
+ modal(`About ${parsed.meta.title}`, (
+  <div className="tracker-about-body">
+   <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+    <TrackerIconDisplay icon={parsed.meta.icon} size={36} />
+    <div style={{ minWidth: 0 }}>
+     <strong style={{ display: 'block', fontSize: '1rem' }}>{parsed.meta.title}</strong>
+     <small className="muted">{parsed.meta.description || 'Daily habit tracker'}</small>
+    </div>
+   </div>
+   <dl className="finder-properties">
+    <dt>Style</dt><dd>{accent}</dd>
+    <dt>Habits</dt><dd>{habits.length} active</dd>
+    <dt>Streak</dt><dd>{streak.activeStreak} days (best: {streak.bestStreak})</dd>
+    <dt>Rank</dt><dd>{xpInfo.rank.badge} {xpInfo.rank.name} · {xpInfo.xp.toLocaleString()} XP</dd>
+    <dt>Storage</dt><dd>Browser · Google Drive · .dc backup</dd>
+    <dt>Created</dt><dd>{created}</dd>
+    <dt>Updated</dt><dd>{updated}</dd>
+   </dl>
+  </div>
  ))
 }

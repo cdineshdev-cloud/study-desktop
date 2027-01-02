@@ -1,9 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Download, Edit3, ExternalLink, PinOff, Trash2 } from 'lucide-react'
+import { Check, Copy, Edit3, ExternalLink, Info, PinOff, Trash2 } from 'lucide-react'
 import {
  activeHabits,
  computeDayStats,
- downloadTrackerJsonFile,
  getTrackerAccent,
  parseTrackerDocument,
  serializeTrackerDocument,
@@ -11,7 +10,7 @@ import {
  toggleHabitForDate,
  type TrackerDocument
 } from './tracker-model'
-import { TrackerIconDisplay, openTrackerEditor } from './tracker-wizard'
+import { TrackerIconDisplay, copyTrackerCode, openTrackerAbout, openTrackerEditor } from './tracker-wizard'
 import { items, patch, toast, trashed, type Entry, type StudyChange } from '../../storage/store'
 import { modal } from '../../shared/common'
 
@@ -184,16 +183,19 @@ const onPointer = (e: PointerEvent) => {
       <ExternalLink size={14} aria-hidden="true" /><span>Open Tracker</span>
      </button>
      <button type="button" role="menuitem" onClick={() => { setCtx(null); openTrackerEditor(entry) }}>
-      <Edit3 size={14} aria-hidden="true" /><span>Edit Tracker</span>
-     </button>
-     <button type="button" role="menuitem" onClick={() => { setCtx(null); const n = downloadTrackerJsonFile(doc); toast(`Downloaded ${n}`) }}>
-      <Download size={14} aria-hidden="true" /><span>Download .tracker</span>
+      <Edit3 size={14} aria-hidden="true" /><span>Edit</span>
      </button>
      <button type="button" role="menuitem" onClick={() => { setCtx(null); saveDoc({ ...doc, preferences: { ...doc.preferences, pinnedAsStickyWidget: false } }) }}>
       <PinOff size={14} aria-hidden="true" /><span>Unpin Widget</span>
      </button>
      <button type="button" role="menuitem" className="delete" onClick={handleDelete}>
-      <Trash2 size={14} aria-hidden="true" /><span>Delete Tracker</span>
+      <Trash2 size={14} aria-hidden="true" /><span>Delete</span>
+     </button>
+     <button type="button" role="menuitem" onClick={() => { setCtx(null); void copyTrackerCode(entry) }}>
+      <Copy size={14} aria-hidden="true" /><span>Copy code</span>
+     </button>
+     <button type="button" role="menuitem" onClick={() => { setCtx(null); openTrackerAbout(entry) }}>
+      <Info size={14} aria-hidden="true" /><span>About</span>
      </button>
     </div>
    )}

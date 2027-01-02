@@ -67,7 +67,7 @@ try{
  const grid=page.locator('#files');const point=await grid.evaluate(el=>{const r=el.getBoundingClientRect(),x=r.left+20,y=Math.min(r.bottom-20,r.top+120),hit=document.elementFromPoint(x,y);return{x,y,ok:!!hit&&el.contains(hit)&&!hit.closest('[data-file-id]')}});assert.ok(point.ok,JSON.stringify(point))
  const cdp=await page.context().newCDPSession(page);try{await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:point.x,y:point.y}]});await menu(page,'New Folder').waitFor();await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})}finally{await cdp.detach()}
  const grouped=page.getByRole('menu',{name:'File actions'});await grouped.getByRole('group',{name:'Files'}).getByRole('menuitem',{name:'New Folder'}).waitFor();for(const label of ['Settings','Sort by','Arrange by'])assert.equal(await grouped.getByRole('group',{name:'Settings'}).getByRole('menuitem',{name:label,exact:true}).count(),1);for(const name of ['Themes','Wallpapers','Display & Offline','Shortcuts','Backup & Restore','Info'])assert.equal(await grouped.getByRole('group',{name:'Settings'}).getByRole('menuitem',{name,exact:true}).count(),0);assert.equal(await grouped.getByRole('menuitem',{name:'Trash',exact:true}).count(),0)
- const kinds=['Terms .terms','Notes .notes','Concept .concept','Flowchart .flowchart','Sticky .sticky']
+ const kinds=['Terms .terms','Notes .notes','Concept .concept','Flowchart .flowchart','Sticky .sticky','Tracker .tracker']
  for(const n of kinds)assert.equal(await grouped.getByRole('menuitem',{name:n,exact:true}).count(),0)
  const newFiles=grouped.getByRole('menuitem',{name:'New File',exact:true});assert.equal(await newFiles.getAttribute('aria-haspopup'),'menu');await newFiles.tap()
  const submenu=page.getByRole('menu',{name:'New File',exact:true});await submenu.waitFor();assert.deepEqual(await submenu.getByRole('menuitem').allTextContents(),['Back',...kinds])
@@ -108,7 +108,7 @@ try{
  const finder=active(page);await finder.waitFor();await create(page,'Folder','Nested',true)
  const selectedNested=btn(finder,'Nested — Folder');await selectedHit(selectedNested);await selectedNested.tap()
  await page.waitForFunction(()=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')==='Nested')
- await finder.locator('header button[aria-label="Back"]:visible').click();await page.waitForFunction(()=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')==='Folder')
+ await finder.locator('.finder-breadcrumb button[aria-label="Back"]:visible').click();await page.waitForFunction(()=>document.querySelector('.window.active:not([hidden])')?.getAttribute('aria-label')==='Folder')
  
  for(const [type,name] of fixtures)await create(page,type,name,true)
  const longName='தமிழ் Networking and very long recovery filename'

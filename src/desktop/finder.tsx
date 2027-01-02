@@ -6,9 +6,8 @@ import {clampSystemIconPos,loadSystemIconPositions,saveSystemIconPositions,type 
 import AppGroups,{createAppGroup} from './app-groups'
 import {appGroupEvent,readGroupLayout,moveFilesIntoAppGroup,moveSystemIntoAppGroup,autoGroupEligible,createAutoDesktopGroup,ensureDefaultSystemGroup,hydrateAppGroupsFromBackup,appGroupScope,type GroupShortcut} from './app-groups-state'
 import {APP_GROUP_HOVER_MS,groupHoverReady,type GroupHover,type GroupProjection} from './app-group-membership'
-import {openTrackerWizard,openTrackerEditor} from '../features/tracker/tracker-wizard'
+import {openTrackerWizard,openTrackerEditor,copyTrackerCode,openTrackerAbout} from '../features/tracker/tracker-wizard'
 import {TrackerDesktopWidgets} from '../features/tracker/tracker-widget'
-import {parseTrackerDocument,downloadTrackerJsonFile} from '../features/tracker/tracker-model'
 import {scanFinderChunk} from './finder-scan'
 import {InstallAppButton,requestAppInstall,useInstallAvailability} from '../pwa/install-app'
 import {initialOverlayStyle,placeFixedOverlay,overlayBounds,currentSafeInsets} from './safe-area'
@@ -334,6 +333,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
   finally{renameLock.current=false}
  }
  function properties(entry:Entry){
+  if(entry.type==='tracker'){openTrackerEditor(entry);return}
   const isFolder=entry.type==='folder'
   modal('Properties',<><label>Name<input name="name" required maxLength={160} defaultValue={title(entry)}/>{isCollection(entry.type)&&<small>File extension: {fileNameParts(displayFileName(entry),entry.type).suffix}</small>}</label><dl className="finder-properties"><dt>Type</dt><dd>{isSticky(entry)?'Sticky Note':displayKindName(entry.type)}</dd><dt>Location</dt><dd>{displayPath(entry.parentId)}</dd><dt>Modified</dt><dd>{Number.isFinite(new Date(entry.updated).getTime())?new Date(entry.updated).toLocaleString():'—'}</dd>{(isFolder||isCollection(entry.type))&&<><dt>Contains</dt><dd>{kids(entry.id).length} items</dd>{isFolder&&<><dt>Descendants</dt><dd>{tree([entry.id]).length-1}</dd></>}</>}</dl><label className="row"><input type="checkbox" name="favorite" defaultChecked={entry.star}/>Favourite</label></>,'Apply',async f=>{
    await flush();const x=get(entry.id);if(!x||trashed(x.id))throw Error('This item no longer exists.')
@@ -352,6 +352,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
   asyncAction(async()=>{await flush();const entries=ids.map(get).filter((x):x is Entry=>!!x&&!trashed(x.id));await put(...entries.map(x=>({...x,star:value})))})
  }
  function copy(ids:string[],cut=false){
+  if(ids.some(k=>get(k)?.type==='tracker')){toast('Tracker apps live only on the Desktop.');return}
   if(!copyFiles(ids,cut)){toast('Select up to 128 available files.');return}toast((cut?'Cut ':'Copied ')+sessionClipboard.currentFile()!.ids.length+' item(s)')
  }
  async function paste(to=id){
@@ -363,6 +364,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
   toast(c.cut?'Moved':'Pasted')
  }
  function move(ids:string[]){
+  if(ids.some(k=>get(k)?.type==='tracker')){toast('Tracker apps live only on the Desktop.');return}
   const roots=topIds(ids),excluded=new Set(tree(roots)), choices=['',...Array.from(items.values()).filter(x=>x.type==='folder'&&!excluded.has(x.id)&&!trashed(x.id)).map(x=>x.id)]
   if(!roots.length||!choices.length){toast('No valid destination.');return}
   modal('Move '+roots.length+' item(s)',<DestinationPicker choices={choices}/>,'Move',async f=>{
@@ -372,6 +374,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
   })
  }
  function duplicate(ids:string[]){
+  if(ids.some(k=>get(k)?.type==='tracker')){toast('Tracker apps live only on the Desktop.');return}
   asyncAction(async()=>{await flush();const copied=await transfer(ids,id,true);setSelection(new Set(copied.filter(e=>e.parentId===id).map(e=>e.id)));toast('Duplicated')})
  }
  function trash(ids:string[]){
@@ -386,18 +389,25 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
  }
  function itemActions(entry:Entry,ids:string[]):Action[]{
   const single=ids.length===1,anyUnstarred=ids.some(k=>!get(k)?.star)
+  if(single&&entry.type==='tracker'){
+   return [
+    {label:'Edit',icon:<Edit3/>,run:()=>openTrackerEditor(entry)},
+    {label:'Delete',icon:<Trash2/>,run:()=>trash(ids),danger:true},
+    {label:'Copy code',icon:<Copy/>,run:()=>void copyTrackerCode(entry)},
+    {label:'About',icon:<Info/>,run:()=>openTrackerAbout(entry)}
+   ]
+  }
+  const hasTracker=ids.some(k=>get(k)?.type==='tracker')
   return [
    ...(!selecting?[{label:'Select',icon:<Check/>,run:()=>{setSelecting(true);setSelection(new Set([...ids,entry.id]));anchor.current=entry.id;setFocusedId(entry.id);requestAnimationFrame(()=>Array.from(container.current?.querySelectorAll<HTMLButtonElement>('.file-tile')??[]).find(b=>b.closest<HTMLElement>('[data-file-id]')?.dataset.fileId===entry.id)?.focus({preventScroll:true}))}}]:[]),
-   ...(single?[{label:'Open',icon:<Folder/>,run:()=>open(entry)},{label:'Open in New Window',icon:<Grid2X2/>,run:()=>open(entry,true)},...(entry.type==='folder'&&onOpenTab?[{label:'Open in New Tab',icon:<Plus/>,run:()=>onOpenTab(entry.id)}]:[]),...(entry.type==='tracker'?[{label:'Edit Tracker',icon:<Edit3/>,run:()=>openTrackerEditor(entry)},{label:'Download .tracker',icon:<Download/>,run:()=>{const doc=parseTrackerDocument(entry.answer,{id:entry.id,title:entry.name});if(doc){const name=downloadTrackerJsonFile(doc);toast(`Downloaded ${name}`)}}}]:[{label:'Rename',icon:<Edit3/>,run:()=>rename(entry)}])]:[]),
-   {label:'Copy',icon:<Copy/>,run:()=>copy(ids)},
-   {label:'Cut',icon:<Scissors/>,run:()=>copy(ids,true)},
+   ...(single?[{label:'Open',icon:<Folder/>,run:()=>open(entry)},{label:'Open in New Window',icon:<Grid2X2/>,run:()=>open(entry,true)},...(entry.type==='folder'&&onOpenTab?[{label:'Open in New Tab',icon:<Plus/>,run:()=>onOpenTab(entry.id)}]:[]),{label:'Rename',icon:<Edit3/>,run:()=>rename(entry)}]:[]),
+   ...(!hasTracker?[{label:'Copy',icon:<Copy/>,run:()=>copy(ids)},{label:'Cut',icon:<Scissors/>,run:()=>copy(ids,true)}]:[]),
    ...(single&&entry.type==='folder'?[{label:'Paste into folder',icon:<Clipboard/>,run:()=>paste(entry.id),disabled:!clipboard?.ids.length}]:[]),
-   {label:'Duplicate',icon:<Copy/>,run:()=>duplicate(ids)},
-   {label:'Move to…',icon:<Move/>,run:()=>move(ids)},
+   ...(!hasTracker?[{label:'Duplicate',icon:<Copy/>,run:()=>duplicate(ids)},{label:'Move to…',icon:<Move/>,run:()=>move(ids)}]:[]),
    {label:anyUnstarred?'Add to favourites':'Remove from favourites',icon:<Star/>,run:()=>mark(ids,anyUnstarred)},
    ...(single&&entry.type==='folder'?[{label:'Folder appearance',icon:<Palette/>,run:()=>folderAppearance(entry)}]:[]),
    ...(single?[{label:'Properties',icon:<Info/>,run:()=>properties(entry)}]:[]),
-   {label:single&&entry.type==='tracker'?'Delete Tracker':'Move to Trash',icon:<Trash2/>,run:()=>trash(ids),danger:true}
+   {label:'Move to Trash',icon:<Trash2/>,run:()=>trash(ids),danger:true}
   ]
  }
  function newFileActions():Action[]{
@@ -407,7 +417,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
    {label:'Concept .concept',icon:<Lightbulb/>,run:()=>newItem('concepts')},
    {label:'Flowchart .flowchart',icon:<GitBranch/>,run:()=>newItem('flowcharts')},
    {label:'Sticky .sticky',icon:<StickyNote/>,run:()=>newItem('stickies')},
-   {label:'Tracker .tracker',icon:<Flame/>,run:()=>openTrackerWizard(id,created=>{onOpen(created.id)})}
+   ...(desktop?[{label:'Tracker .tracker',icon:<Flame/>,run:()=>openTrackerWizard('',created=>{onOpen(created.id)})}]:[])
   ]
  }
  // Both the Finder + and background menus use the same compact creation
@@ -611,7 +621,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
    if(autoCreate&&candidate){asyncAction(()=>{createAutoDesktopGroup(g.entry,candidate);setSelection(new Set());toast('App Group created')});return}
    const destination=desktopDropAt(e.clientX,e.clientY,g.entry);if(!destination){const hit=document.elementFromPoint(e.clientX,e.clientY);if(hit&&scrollRef.current?.contains(hit))toast(sort!=='Manual'?'Choose Sort by → Manual on Desktop to move icons.':'No available desktop cell here. Move to a visible empty cell.');return}
    if('group' in destination)asyncAction(()=>moveIntoGroup(destination.group,[g.entry]))
-   else if('folder' in destination)asyncAction(async()=>{await flush();const x=get(g.entry);if(!x||x.parentId!==''||trashed(x.id)||!validParent(x,destination.folder))throw Error('Choose another destination.');await transfer([g.entry],destination.folder);setSelection(new Set());toast('Moved')})
+   else if('folder' in destination)asyncAction(async()=>{await flush();const x=get(g.entry);if(x?.type==='tracker'){toast('Tracker apps live only on the Desktop.');return}if(!x||x.parentId!==''||trashed(x.id)||!validParent(x,destination.folder))throw Error('Choose another destination.');await transfer([g.entry],destination.folder);setSelection(new Set());toast('Moved')})
    else asyncAction(()=>positionDesktopIcon(g.entry,destination.slot))
    return
   }
@@ -696,6 +706,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
    toast('Already here');return
   }
   if(!copy&&target?.type==='folder'&&ids.includes(target.id))return
+  if(ids.some(k=>get(k)?.type==='tracker')&&(copy||destination!=='')){toast('Tracker apps live only on the Desktop.');return}
   const moved=await transfer(ids,destination,copy)
   if(destination===id)setSelection(new Set(moved.filter(x=>x.parentId===id).map(x=>x.id)))
   toast(copy?'Copied':'Moved')

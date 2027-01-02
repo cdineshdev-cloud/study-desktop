@@ -917,7 +917,12 @@ whiteSpace: 'nowrap',
                         }}
                       >
                         <Globe size={16} style={{ flexShrink: 0 }} />
-                        <span>Continue with Browser</span>
+                        <span
+                          title={`Continue with Browser — ${rememberedProfile.browserProfile.name}`}
+                          style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                        >
+                          {`Continue with Browser — ${rememberedProfile.browserProfile.name}`}
+                        </span>
                       </button>
                       <button
                         type="button"
@@ -940,14 +945,19 @@ whiteSpace: 'nowrap',
                           fontSize: '13.5px',
                           paddingInline: '16px',
                           whiteSpace: 'nowrap',
+                          overflow: 'hidden',
                           cursor: 'pointer',
                         }}
                       >
                         <GoogleLogoIcon size={16} />
-                        {rememberedProfile.googleProfile?.name
-                          ? 'Continue with Google'
-                          : 'Continue with Google'}
-                        
+                        <span
+                          title={rememberedProfile.googleProfile?.name ? `Continue with Google — ${rememberedProfile.googleProfile.name}` : 'Continue with Google'}
+                          style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                        >
+                          {rememberedProfile.googleProfile?.name
+                            ? `Continue with Google — ${rememberedProfile.googleProfile.name}`
+                            : 'Continue with Google'}
+                        </span>
                       </button>
                     </>
                   ) : (
@@ -978,12 +988,14 @@ whiteSpace: 'nowrap',
                         }}
                       >
                         <GoogleLogoIcon size={16} />
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <span
+                          title={rememberedProfile.googleProfile?.name ? `Continue with Google — ${rememberedProfile.googleProfile.name}` : 'Continue with Google'}
+                          style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                        >
                           {rememberedProfile.googleProfile?.name
-                            ? 'Continue with Google'
+                            ? `Continue with Google — ${rememberedProfile.googleProfile.name}`
                             : 'Continue with Google'}
                         </span>
-                        
                       </button>
                       <button
                         type="button"
@@ -1006,13 +1018,19 @@ whiteSpace: 'nowrap',
                           fontSize: '13.5px',
                           paddingInline: '16px',
                           whiteSpace: 'nowrap',
+                          overflow: 'hidden',
                           cursor: 'pointer',
                         }}
                       >
                         <Globe size={16} style={{ flexShrink: 0 }} />
-                        {rememberedProfile.browserProfile?.name
-                          ? `Continue with Browser — ${rememberedProfile.browserProfile.name}`
-                          : 'Use in Browser'}
+                        <span
+                          title={rememberedProfile.browserProfile?.name ? `Continue with Browser — ${rememberedProfile.browserProfile.name}` : 'Use in Browser'}
+                          style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                        >
+                          {rememberedProfile.browserProfile?.name
+                            ? `Continue with Browser — ${rememberedProfile.browserProfile.name}`
+                            : 'Use in Browser'}
+                        </span>
                         <InfoTip text="Use Study Desktop offline in this browser without signing in. Your existing browser data opens safely." />
                       </button>
                     </>
