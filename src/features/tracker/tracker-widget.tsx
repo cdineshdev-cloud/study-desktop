@@ -1,9 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Download, Edit3, ExternalLink, Flame, PinOff, Trash2 } from 'lucide-react'
+import { Check, Download, Edit3, ExternalLink, PinOff, Trash2 } from 'lucide-react'
 import {
  activeHabits,
  computeDayStats,
- computeStreakAndResilience,
  downloadTrackerJsonFile,
  getTrackerAccent,
  parseTrackerDocument,
@@ -12,7 +11,6 @@ import {
  toggleHabitForDate,
  type TrackerDocument
 } from './tracker-model'
-import { getDailyTrackerQuote, localDayNumber } from './tracker-quotes'
 import { TrackerIconDisplay, openTrackerEditor } from './tracker-wizard'
 import { items, patch, toast, trashed, type Entry, type StudyChange } from '../../storage/store'
 import { modal } from '../../shared/common'
@@ -62,8 +60,6 @@ const onPointer = (e: PointerEvent) => {
  const habits = useMemo(() => activeHabits(doc), [doc])
  const completedSet = useMemo(() => new Set(doc.logs[todayKey]?.completedIds ?? []), [doc, todayKey])
  const dayStats = useMemo(() => computeDayStats(doc, todayKey), [doc, todayKey])
- const streak = useMemo(() => computeStreakAndResilience(doc, todayKey), [doc, todayKey])
- const quote = useMemo(() => getDailyTrackerQuote(localDayNumber(todayKey), doc.preferences.quoteSeedOffset), [todayKey, doc.preferences.quoteSeedOffset])
  const isMinimal = doc.meta.themeMode !== 'color'
  const accent = isMinimal ? '#ef233c' : getTrackerAccent(doc.meta.accentColor).hex
 
@@ -120,31 +116,16 @@ const onPointer = (e: PointerEvent) => {
  return (
   <>
    <aside
-    className={`tracker-desktop-widget ${isMinimal ? 'mode-minimal' : 'mode-color'}`}
+    className={`tracker-desktop-widget tracker-widget-clean ${isMinimal ? 'mode-minimal' : 'mode-color'}`}
     data-tracker-widget={entry.id}
     style={{ left: `${pos.x}px`, top: `${pos.y}px`, '--trk-accent': accent } as React.CSSProperties}
     aria-label={`${doc.meta.title} sticky widget`}
+    onPointerDown={startDrag}
+    onPointerMove={moveDrag}
+    onPointerUp={endDrag}
+    onPointerCancel={endDrag}
     onContextMenu={e => { e.preventDefault(); e.stopPropagation(); openContext(e.clientX, e.clientY) }}
    >
-    <header
-     className="tracker-widget-head"
-     onPointerDown={startDrag}
-     onPointerMove={moveDrag}
-     onPointerUp={endDrag}
-     onPointerCancel={endDrag}
-     onDoubleClick={() => onOpen(entry.id)}
-     title="Drag to move · Double-click to open · Right-click for options"
-    >
-     <span className="tracker-widget-icon" aria-hidden="true">
-      <TrackerIconDisplay icon={doc.meta.icon} size={20} />
-     </span>
-     <strong className="truncate">{doc.meta.title}</strong>
-     <span className="tracker-widget-count tracker-tabular">{dayStats.completed}/{dayStats.total}</span>
-   </header>
-
-    <div className="tracker-widget-progress" aria-hidden="true">
-     <span style={{ width: `${dayStats.pct}%`, background: accent }} />
-    </div>
 
     <ul className="tracker-widget-list" aria-label="Today's habits">
      {habits.map(h => {
@@ -168,11 +149,27 @@ const onPointer = (e: PointerEvent) => {
      })}
     </ul>
 
-    <footer className="tracker-widget-foot">
-     <span className="tracker-widget-streak tracker-tabular" style={{ color: accent }}>
-      <Flame size={12} aria-hidden="true" /> {streak.activeStreak}d
-     </span>
-     <span className="truncate" title={quote.text}>{quote.opener}</span>
+    <footer
+     className="tracker-widget-foot tracker-widget-clean-foot"
+     onDoubleClick={() => onOpen(entry.id)}
+     title={`${doc.meta.title} · Drag to move · Right-click for options`}
+    >
+     <div className="tracker-widget-bar-track" aria-hidden="true">
+      <span
+       className="tracker-widget-bar-fill"
+       style={{ width: `${dayStats.pct > 0 ? Math.max(10, dayStats.pct) : 8}%`, background: accent }}
+      />
+     </div>
+     <span className="tracker-widget-count tracker-tabular">{dayStats.completed}/{dayStats.total}</span>
+     <button
+      type="button"
+      className="tracker-widget-app-icon-btn"
+      aria-label={`Open ${doc.meta.title}`}
+      title={`Open ${doc.meta.title}`}
+      onClick={() => onOpen(entry.id)}
+     >
+      <TrackerIconDisplay icon={doc.meta.icon} size={22} />
+     </button>
     </footer>
    </aside>
 

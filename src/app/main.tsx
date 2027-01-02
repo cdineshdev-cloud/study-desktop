@@ -2,7 +2,7 @@ import { MacLoginGate, useAccountMenu } from '../cloud/mac-login-gate'
  import CollectionSearch from '../shared/collection-search'
 import React,{useEffect,useLayoutEffect,useState,useRef,useMemo,useCallback,useSyncExternalStore,lazy,Suspense} from 'react'
 import {createRoot} from 'react-dom/client'
-import {ArrowLeft,ChevronLeft,ChevronRight,Settings,Trash2,FileText,Layers3,Folder,Plus,X,Maximize2,Minus,Copy,Monitor,Keyboard,GitBranch,Play,Pause} from 'lucide-react'
+import {ArrowLeft,ChevronRight,Settings,Trash2,FileText,Layers3,Folder,Plus,X,Maximize2,Minus,Copy,Monitor,Keyboard,GitBranch,Play,Pause} from 'lucide-react'
 import {type Entry,type Position,type StudyChange,isCollection,items,groups,positions,prefs,db,init,get,kids,title,path,chain,searchTitlePreview,searchSelectiveCommittedPage,norm,type SearchCursor,put,fresh,pos,unsaved,toast,warning,changed,trashed,patch,setPrefs,beginAttachmentIngestion,purge,purgeTrash,topIds,tree,link,restoreLocation,restoreNameTaken,restoreTrash,restoreSuggestedName} from '../storage/store'
 import {readRememberedProfileSync} from '../storage/version-history'
 import {B,Icon,modal,field,pick,storeFile,wallpaper} from '../shared/common'
@@ -17,7 +17,7 @@ import SystemInfo from '../desktop/system-info'
 import SystemAppIcon from '../desktop/system-app-icon'
 import {isInlineStickyDraftOwner} from '../features/sticky/sticky'
 import {useEntrySnapshot} from '../storage/entry-subscription'
-import {COLLECTION_NEW_ITEM,displayFileName,displayPath,resolveWindowTarget,availableCollectionRoute,canLeaveCollection,handleCollectionBack,type CollectionViewProps} from '../desktop/collection-routing'
+import {COLLECTION_NEW_ITEM,displayFileName,displayPath,resolveWindowTarget,availableCollectionRoute,canLeaveCollection,type CollectionViewProps} from '../desktop/collection-routing'
 import Deck from '../features/terms/deck'
 import ClipboardTray from '../desktop/clipboard-tray'
 import DynamicIsland from '../desktop/dynamic-island'
@@ -671,13 +671,6 @@ function App(){
   routeLocks.current.add(key)
   void flushWindow(w).then(allowed=>{if(allowed&&sameWindow(w))setWins(a=>a.filter(x=>x.key!==key))}).catch(()=>toast('Save failed. Keep the window open and retry.')).finally(()=>routeLocks.current.delete(key))
  }
- const backFromWindow=(w:Win,back:string|undefined)=>{
-  if(isCollection(get(w.id)?.type)){
-   void handleCollectionBack(w.id).then(handled=>{if(handled||!sameWindow(w))return;if(w.childId!==undefined)onChild(w.key,undefined);else if(back!==undefined)nav(w.key,back,'back');else showDesktop()}).catch(e=>toast(e instanceof Error?e.message:'Keep the draft open and retry.'))
-   return
-  }
-  if(back!==undefined)nav(w.key,back,'back');else showDesktop()
- }
  const toggleMax=(key:string)=>{setDockOpen(false);setWins(a=>a.map(w=>{if(w.key!==key)return w;const p=w.p.max||w.p.snap?floatingPosition(w.p):snappedPosition(w.p,'max');if(w.system)systemPositions.current.set(w.system,p);else pos({...p,id:w.id||'desktop'});return {...w,p}}))}
  const minimize=useCallback((key:string)=>{void flushAll().catch(()=>{});if(phone)setDockOpen(true);setWins(a=>a.map(w=>w.key===key?{...w,min:true}:w))},[phone])
  const pointerGesture=useRef<(()=>void)|null>(null),splitGesture=useRef<(()=>void)|null>(null)
@@ -916,7 +909,6 @@ function App(){
  <div id="windows">{wins.map(w=>{const x=get(w.id),active=top?.key===w.key,fitted=displayPosition(w.p,viewport.width,viewport.height,splitBoundary),back=historyTarget(w.back),forward=historyTarget(w.forward),tabs=folderTabs(w),tabKey=w.activeTab??tabs[0]?.key,podMini=Boolean(floatPod&&w.key===podWindow?.key),pipBox=podMini?(podPip??defaultPodPip()):null
   return <section key={w.key} id={'window-'+w.key} data-win={w.key} data-entry-id={w.system?undefined:w.id} data-system-window={w.system} data-child-id={w.childId} data-standalone-note={w.standaloneNote?'true':undefined} className={'window '+(active?'active':'')+(w.p.max?' maximized':'')+(w.p.snap?' snapped snapped-'+w.p.snap:'')+(podMini?' pod-floating-window':'')} aria-label={podMini?'Floating Pod video':w.system??(x?displayFileName(x):'Desktop folder')} hidden={(w.min||(phone&&!active))&&!podMini} style={{zIndex:w.z,left:pipBox?pipBox.x:(w.p.max?0:fitted.x),top:pipBox?pipBox.y:(w.p.max?0:fitted.y),width:pipBox?pipBox.w:(w.p.max?'100%':fitted.w),height:pipBox?pipBox.h:(w.p.max?'100%':fitted.h),...(pipBox ? { '--pip-x': pipBox.x + 'px', '--pip-y': pipBox.y + 'px', '--pip-w': pipBox.w + 'px', '--pip-h': pipBox.h + 'px' } as React.CSSProperties : {})}} onPointerDown={()=>{if(!active&&!podMini)raise(w.key)}} onFocusCapture={()=>{if(!active&&!phone&&!w.min&&!podMini)raise(w.key)}}>
  {podMini?<header className="pod-floating-header" onPointerDown={e=>startPodPip(e,'move')}><strong>Pod</strong><B label={podPlayback?.playing?'Pause Pod':'Play Pod'} on={()=>sendPodCommand({action:podPlayback?.playing?'pause':'play'})}>{podPlayback?.playing?<Pause size={15}/>:<Play size={15}/>}</B><B label="Restore Pod window" on={()=>{raise(w.key);focusActiveWindow()}}><Maximize2 size={15}/></B><B label="Close Pod window" on={()=>close(w.key)}><X size={15}/></B></header>:<header tabIndex={-1} onPointerDown={e=>drag(e,w)} onDoubleClick={e=>titlebarDoubleClick(e,w)}><div className="lights"><B label="Close window" on={()=>close(w.key)}><b>×</b></B><B label="Minimize window" on={phone?showDesktop:()=>minimize(w.key)}><b>−</b></B><B label="Maximize / restore window" on={()=>toggleMax(w.key)}><b>+</b></B></div>
- <B cls="phone" label="Back" on={()=>backFromWindow(w,back)}><ChevronLeft/></B>
  <strong className="truncate">{w.system??(x?displayFileName(x):'Desktop')}</strong><B cls="phone phone-minimize" label="Minimize window" on={showDesktop}><Minus/></B><B cls="phone" label="Close window" on={()=>close(w.key)}><X/></B></header>}
  <div className="panel">
  {tabs.length>1&&tabKey&&<FinderTabs tabs={tabs} active={tabKey} onSwitch={(key,keyboard)=>switchFolderTab(w.key,key,keyboard)} onClose={key=>closeFolderTab(w.key,key)}/>}
