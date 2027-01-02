@@ -1,6 +1,23 @@
 import { pushIslandNotification, dismissIslandNotification } from '../desktop/island-notifications';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Check, CloudDownload, CloudUpload, HardDrive, Lock, LogIn, LogOut, Power, RefreshCw, RotateCcw, User } from 'lucide-react';
+
+export interface AccountMenuApi {
+  mode: AuthMode | null;
+  user: GoogleUser | null;
+  profileName: string;
+  profileInitial: string;
+  busy: boolean;
+  isUpToDate: boolean;
+  renderMenuBody: () => React.ReactNode;
+}
+
+const AccountMenuContext = createContext<AccountMenuApi | null>(null);
+
+export function useAccountMenu(): AccountMenuApi | null {
+  return useContext(AccountMenuContext);
+}
+
 import {
   type AuthMode,
   type CloudDesktopEntry,
@@ -1043,11 +1060,123 @@ function MacLoginGateInner({
     );
   }
 
-  return (
+  const displayProfileName =
+    mode === 'guest'
+      ? 'Guest Mode (Temporary)'
+      : mode === 'google' && user
+        ? user.name
+        : (rememberedProfile.browserProfile?.name || rememberedProfile.googleProfile?.name || 'D').trim();
+  const displayProfileInitial = (mode === 'guest' ? 'G' : (displayProfileName[0] || 'D')).toUpperCase();
+
+  const renderAccountMenuBody = () => (
     <>
+      <div style={{ padding: '6px 10px 8px', borderBottom: '1px solid rgba(255,255,255,0.1)', marginBottom: '4px' }}>
+        <div style={{ fontSize: '12.5px', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {mode === 'guest'
+            ? 'Guest Mode (Temporary)'
+            : mode === 'google' && user
+              ? user.name
+              : rememberedProfile.browserProfile?.name
+                ? `${rememberedProfile.browserProfile.name} (Browser)`
+                : 'Browser Workspace'}
+        </div>
+        <div style={{ fontSize: '11px', opacity: 0.72, marginTop: '2px' }}>
+          {mode === 'guest'
+            ? 'Temporary session · Not synced'
+            : isUpToDate
+              ? `Already up to date · ${formatShortTime(lastSavedAt)}`
+              : `Last saved: ${formatShortTime(lastSavedAt)}`}
+        </div>
+      </div>
+
+      {mode === 'guest' ? (
+        <button type="button" role="menuitem" disabled={busy} onClick={handleExitGuest} style={{ ...menuItemStyle, color: '#fde68a' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
+            <LogOut size={14} />
+            <span>Exit Guest Mode</span>
+          </span>
+          <InfoTip place="bottom" text="Closes Guest Mode, deletes temporary guest data, and returns to your saved workspace." />
+        </button>
+      ) : (
+        <>
+          <button type="button" role="menuitem" disabled={busy} onClick={() => void handleSaveToDrive()} style={menuItemStyle}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
+              <CloudUpload size={14} color="#34d399" />
+              <span>{mode === 'google' ? (isUpToDate ? 'Sync to Drive (Up to date)' : 'Sync to Drive') : 'Sync to Drive'}</span>
+            </span>
+            <InfoTip place="bottom" text="Backs up and saves your current desktop data to Google Drive." />
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            disabled={busy}
+            onClick={() => void (mode === 'google' ? handleCheckSync() : handleSaveToDrive())}
+            style={menuItemStyle}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
+              <RefreshCw size={13} />
+              <span>Check for OS Update</span>
+            </span>
+            <InfoTip place="bottom" text="Checks Google Drive for newer backups saved from another device." />
+          </button>
+        </>
+      )}
+
+      <div style={{ height: '1px', background: 'rgba(255,255,255,0.1)', margin: '4px 0' }} />
+
+      <button type="button" role="menuitem" disabled={busy} onClick={handleLockScreen} style={menuItemStyle}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
+          <Lock size={13} />
+          <span>Lock Screen</span>
+        </span>
+        <InfoTip place="bottom" text="Locks the desktop and returns to the login screen. Your data stays safe." />
+      </button>
+
+      {mode !== 'guest' && (
+        <button type="button" role="menuitem" disabled={busy} onClick={handleSignOut} style={{ ...menuItemStyle, color: '#fca5a5' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
+            <LogOut size={13} />
+            <span>Sign Out</span>
+          </span>
+          <InfoTip place="bottom" text="Logs out of this session and returns to the login screen. Your saved data stays safe." />
+        </button>
+      )}
+
+      <button type="button" role="menuitem" disabled={busy} onClick={handleRestart} style={menuItemStyle}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
+          <RotateCcw size={13} />
+          <span>Restart</span>
+        </span>
+        <InfoTip text="Restarts Study Desktop cleanly without deleting any of your saved data." />
+      </button>
+
+      <button type="button" role="menuitem" disabled={busy} onClick={handleShutdown} style={menuItemStyle}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
+          <Power size={13} />
+          <span>Shut Down</span>
+        </span>
+        <InfoTip text="Closes the desktop to a standby screen. Click the Power button to turn it back on." />
+      </button>
+    </>
+  );
+
+  const accountMenuApi: AccountMenuApi = {
+    mode,
+    user,
+    profileName: displayProfileName,
+    profileInitial: displayProfileInitial,
+    busy,
+    isUpToDate,
+    renderMenuBody: renderAccountMenuBody,
+  };
+
+  return (
+    <AccountMenuContext.Provider value={accountMenuApi}>
       {children}
 
       <div
+        className="mac-top-account-bar"
         style={{
           position: 'fixed',
           top: 'max(8px, env(safe-area-inset-top))',
@@ -1147,11 +1276,13 @@ function MacLoginGateInner({
 
           {menuOpen && (
             <div
+              role="menu"
+              aria-label="Account and system menu"
               style={{
                 position: 'absolute',
                 top: '36px',
                 right: 0,
-                width: '220px',
+                width: '232px',
                 borderRadius: '14px',
                 padding: '6px',
                 background: 'rgba(24, 28, 40, 0.92)',
@@ -1162,90 +1293,7 @@ function MacLoginGateInner({
                 color: '#ffffff',
               }}
             >
-              <div style={{ padding: '6px 10px 8px', borderBottom: '1px solid rgba(255,255,255,0.1)', marginBottom: '4px' }}>
-                <div style={{ fontSize: '12.5px', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {mode === 'guest' ? 'Guest Mode (Temporary)' : mode === 'google' && user ? user.name : (rememberedProfile.browserProfile?.name ? `${rememberedProfile.browserProfile.name} (Browser)` : 'Browser Offline')}
-                </div>
-                <div style={{ fontSize: '11px', opacity: 0.72, marginTop: '2px' }}>
-                  {mode === 'guest'
-                    ? 'Temporary session · Not synced'
-                    : isUpToDate
-                      ? `Up to date · ${formatShortTime(lastSavedAt)}`
-                      : `Last saved: ${formatShortTime(lastSavedAt)}`}
-                </div>
-              </div>
-
-              {mode === 'guest' ? (
-                <button type="button" disabled={busy} onClick={handleExitGuest} style={{ ...menuItemStyle, color: '#fde68a' }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
-                    <LogOut size={14} />
-                    <span>Exit Guest Mode</span>
-                  </span>
-                  <InfoTip place="bottom" text="Closes Guest Mode, deletes temporary guest data, and returns to your saved workspace." />
-                </button>
-              ) : isUpToDate ? (
-                <div style={{ ...menuItemStyle, color: '#6ee7b7', cursor: 'default' }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
-                    <Check size={14} />
-                    <span>Already up to date</span>
-                  </span>
-                  <InfoTip place="bottom" text="Your latest workspace data is already saved to Google Drive." />
-                </div>
-              ) : (
-                <button type="button" disabled={busy} onClick={() => void handleSaveToDrive()} style={menuItemStyle}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
-                    <CloudUpload size={14} color="#34d399" />
-                    <span>{mode === 'google' ? 'Save to Drive' : 'Sign in & Save to Drive'}</span>
-                  </span>
-                  <InfoTip place="bottom" text="Backs up and saves your current desktop data to Google Drive." />
-                </button>
-              )}
-
-              {mode === 'google' && (
-                <button type="button" disabled={busy} onClick={() => void handleCheckSync()} style={menuItemStyle}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
-                    <RefreshCw size={13} />
-                    <span>OS Update</span>
-                  </span>
-                  <InfoTip place="bottom" text="Checks Google Drive for newer backups saved from another device." />
-                </button>
-              )}
-
-              <div style={{ height: '1px', background: 'rgba(255,255,255,0.1)', margin: '4px 0' }} />
-
-              <button type="button" disabled={busy} onClick={handleLockScreen} style={menuItemStyle}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
-                  <Lock size={13} />
-                  <span>Lock Screen</span>
-                </span>
-                <InfoTip place="bottom" text="Locks the desktop and returns to the login screen. Your data stays safe." />
-              </button>
-
-              {mode === 'google' && (
-                <button type="button" disabled={busy} onClick={handleSignOut} style={{ ...menuItemStyle, color: '#fca5a5' }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
-                    <LogOut size={13} />
-                    <span>Sign Out</span>
-                  </span>
-                  <InfoTip place="bottom" text="Signs out of your Google account and returns to the login screen. Your saved data stays safe." />
-                </button>
-              )}
-
-              <button type="button" disabled={busy} onClick={handleRestart} style={menuItemStyle}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
-                  <RotateCcw size={13} />
-                  <span>Restart</span>
-                </span>
-                <InfoTip text="Restarts Study Desktop cleanly without deleting any of your saved data." />
-              </button>
-
-              <button type="button" disabled={busy} onClick={handleShutdown} style={menuItemStyle}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
-                  <Power size={13} />
-                  <span>Shut Down</span>
-                </span>
-                <InfoTip text="Closes the desktop to a standby screen. Click the Power button to turn it back on." />
-              </button>
+              {renderAccountMenuBody()}
             </div>
           )}
         </div>
@@ -1277,6 +1325,6 @@ function MacLoginGateInner({
           <span>{error ?? (progress ? `${progress.message} (${progress.percent}%)` : statusNote)}</span>
         </div>
       )}
-    </>
+    </AccountMenuContext.Provider>
   );
 }

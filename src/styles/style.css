@@ -4524,29 +4524,80 @@ body{background-size:cover;background-repeat:no-repeat;background-position:cente
  .mac-top-save-drive-pill{display:none!important}
 }
 
+/* On desktop (>= 900px), account & power options live inside the Dock D profile orb */
+@media(min-width:900px){
+ .mac-top-account-bar{display:none!important}
+}
+
 /* macOS Liquid Glass Dock (frosted translucent pill + specular border + squircles) */
-#dock-shell:has(>#dock:not([hidden])){
+#dock-shell:has(>#dock:not([hidden])),
+#dock-shell:not(.mobile-dock){
  border-radius:999px;
- padding-inline:8px;
+ padding:4px 8px;
+ flex-direction:row;
+ flex-wrap:nowrap;
+ align-items:center;
+ gap:5px;
  backdrop-filter:blur(28px) saturate(185%);
  -webkit-backdrop-filter:blur(28px) saturate(185%);
  background:linear-gradient(180deg,color-mix(in srgb,var(--glass) 62%,rgba(255,255,255,.22)),color-mix(in srgb,var(--glass) 48%,rgba(15,23,42,.16)));
  border:1px solid color-mix(in srgb,#ffffff 46%,var(--line));
  box-shadow:0 16px 38px rgba(4,12,32,.34),inset 0 1px 0 rgba(255,255,255,.62),inset 0 -1px 0 rgba(255,255,255,.16);
 }
+#dock-shell:not(.mobile-dock)>.dock-shell-actions{
+ border:0;
+ border-radius:0;
+ box-shadow:none;
+ background:transparent;
+ backdrop-filter:none;
+ -webkit-backdrop-filter:none;
+ padding:0;
+}
+#dock-shell:not(.mobile-dock):has(>#dock:not([hidden]))>.dock-shell-actions{
+ padding-right:6px;
+ border-right:1px solid rgba(255,255,255,.34);
+}
+#dock-shell:not(.mobile-dock):has(>#dock[hidden])>.dock-shell-actions{
+ border-right:0;
+ padding-right:0;
+}
 [data-theme="Dark"] #dock-shell:has(>#dock:not([hidden])),
-[data-theme="Glassmorphism Dark"] #dock-shell:has(>#dock:not([hidden])){
+[data-theme="Dark"] #dock-shell:not(.mobile-dock),
+[data-theme="Glassmorphism Dark"] #dock-shell:has(>#dock:not([hidden])),
+[data-theme="Glassmorphism Dark"] #dock-shell:not(.mobile-dock){
  background:linear-gradient(180deg,rgba(46,56,78,.58),rgba(20,26,42,.44));
  border-color:rgba(255,255,255,.32);
  box-shadow:0 18px 42px rgba(0,0,0,.46),inset 0 1px 0 rgba(255,255,255,.42),inset 0 -1px 0 rgba(255,255,255,.12);
 }
-#dock-shell:has(>#dock:not([hidden]))>.dock-shell-actions{
- border-right:1px solid rgba(255,255,255,.34);
+#dock-shell>.dock-shell-actions>.dock-profile-wrap{
+ position:relative;
+ display:flex;
+ align-items:center;
+ flex:0 0 auto;
 }
+#dock-shell>.dock-shell-actions>.dock-profile-wrap>.dock-profile-btn,
 #dock-shell>.dock-shell-actions>.dock-profile-btn,
 #dock-shell>.dock-shell-actions>.dock-trash-btn{
+ display:grid;
+ place-items:center;
+ flex:0 0 44px;
+ width:44px;
+ min-width:44px;
+ height:44px;
+ min-height:44px;
+ padding:5px;
  border-radius:10px;
+ color:var(--ink);
+ background:transparent;
  transition:transform 180ms cubic-bezier(.22,1,.36,1),background-color 180ms ease;
+}
+#dock-shell>.dock-shell-actions>.dock-profile-wrap>.dock-profile-btn:is(:hover,:focus-visible),
+#dock-shell>.dock-shell-actions>.dock-trash-btn:is(:hover,:focus-visible){
+ background:var(--active);
+}
+#dock-shell>.dock-shell-actions>.dock-profile-wrap>.dock-profile-btn:focus-visible{
+ outline:2px solid var(--blue);
+ outline-offset:1px;
 }
 #dock-shell>.dock-shell-actions .dock-profile-avatar{
  width:32px;
@@ -4554,6 +4605,7 @@ body{background-size:cover;background-repeat:no-repeat;background-position:cente
  border-radius:999px;
  display:grid;
  place-items:center;
+ overflow:hidden;
  font-size:15px;
  font-weight:700;
  line-height:1;
@@ -4562,6 +4614,12 @@ body{background-size:cover;background-repeat:no-repeat;background-position:cente
  background:radial-gradient(circle at 32% 24%,#7dd3fc 0%,#38bdf8 28%,#2563eb 72%,#1d4ed8 100%);
  box-shadow:0 3px 10px rgba(37,99,235,.44),inset 0 1.5px 1px rgba(255,255,255,.68),inset 0 -1.5px 2px rgba(15,23,42,.28);
  border:1px solid rgba(255,255,255,.42);
+}
+#dock-shell>.dock-shell-actions .dock-profile-avatar img{
+ width:100%;
+ height:100%;
+ object-fit:cover;
+ display:block;
 }
 #dock-shell>.dock-shell-actions>.dock-trash-btn .desktop-trash-art{
  width:32px;
@@ -4572,10 +4630,47 @@ body{background-size:cover;background-repeat:no-repeat;background-position:cente
  width:100%;
  height:100%;
 }
+/* Match macOS glossy Display squircle for Show Desktop icon inside Dock */
+#dock-shell>.dock-shell-actions .dock-system-icon{
+ display:grid;
+ place-items:center;
+ width:32px;
+ height:32px;
+ border-radius:9px;
+ color:#fff;
+ background:linear-gradient(160deg,#7dd3fc 0%,#38bdf8 26%,#2563eb 72%,#1e3a8a 100%);
+ box-shadow:0 2px 7px rgba(15,35,88,.34),inset 0 1px 0 rgba(255,255,255,.62),inset 0 -1px 1px rgba(0,0,0,.22);
+ border:1px solid rgba(255,255,255,.32);
+}
+#dock-shell>.dock-shell-actions .dock-system-icon svg{
+ width:18px;
+ height:18px;
+ filter:drop-shadow(0 1px 1px rgba(0,0,0,.24));
+}
+/* Upward macOS Liquid Glass account & power popover anchored to Dock D orb */
+.dock-profile-menu{
+ position:fixed;
+ width:244px;
+ max-width:calc(100vw - 24px);
+ border-radius:16px;
+ padding:7px;
+ background:rgba(20,24,34,.96);
+ backdrop-filter:blur(28px) saturate(190%);
+ -webkit-backdrop-filter:blur(28px) saturate(190%);
+ border:1px solid rgba(255,255,255,.22);
+ box-shadow:0 20px 50px rgba(0,0,0,.56),inset 0 1px 0 rgba(255,255,255,.26);
+ color:#fff;
+ z-index:10050;
+}
+.dock-profile-menu button:hover:not(:disabled){
+ background:rgba(255,255,255,.12)!important;
+}
 @media(max-width:899px){
+ #dock-shell>.dock-shell-actions>.dock-profile-wrap,
  #dock-shell>.dock-shell-actions>.dock-profile-btn,
  #dock-shell>.dock-shell-actions>.dock-trash-btn,
- #dock-shell>.dock-shell-actions:not(:has(.dock-desktop)){
+ #dock-shell>.dock-shell-actions:not(:has(.dock-desktop)),
+ #dock-shell:not(.mobile-dock):not(:has(.dock-window)){
   display:none;
  }
 }
@@ -4585,7 +4680,9 @@ body{background-size:cover;background-repeat:no-repeat;background-position:cente
  box-shadow:0 2px 6px rgba(4,14,32,.24),inset 0 1px 0 rgba(255,255,255,.56);
 }
 @media(prefers-reduced-transparency:reduce){
- #dock-shell:has(>#dock:not([hidden])){backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--glass)}
+ #dock-shell:has(>#dock:not([hidden])),
+ #dock-shell:not(.mobile-dock){backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--glass)}
+ .dock-profile-menu{backdrop-filter:none;-webkit-backdrop-filter:none;background:rgba(24,28,40,.98)}
 }
 
 /* Desktop & Mobile macOS Floating Window Chrome (Liquid Glass) */

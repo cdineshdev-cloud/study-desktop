@@ -43,7 +43,7 @@ try{
  browser=await chromium.launch({headless:true})
  for(const width of [1024,1366,1920,320,390,651,820]){
   const touch=width<=390;context=await browser.newContext({viewport:{width,height:width===320?640:900},isMobile:touch,hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'allow'})
-  const page=await context.newPage();page.setDefaultTimeout(45000);const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(url);await ready(page);assert.equal(await page.locator('#dock-shell').count(),0,'No open windows must mean no Dock')
+  const page=await context.newPage();page.setDefaultTimeout(45000);const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(url);await ready(page);if(touch||width<900)assert.equal(await page.locator('#dock-shell:visible').count(),0,'No open windows must hide Dock on mobile/narrow');else assert.equal(await page.locator('#dock-shell .dock-window').count(),0,'No open window icons when 0 windows are open')
   let win=await createFolder(page,'Alpha',touch);await create(page,win,'Terms File (.terms)','Same long தமிழ் file name for truncation');win=await named(page,'Same long தமிழ் file name for truncation.terms');await showDesk(page)
   win=await createFolder(page,'Beta',touch);await create(page,win,'Terms File (.terms)','Same long தமிழ் file name for truncation');win=await named(page,'Same long தமிழ் file name for truncation.terms');await showDesk(page)
   for(const n of (width===1024?['Study','Coursework','Reading','Projects','Long title தமிழ் sample for Dock recognition','Practice','Review','Timeline']:['Practice','Review'])){win=await createFolder(page,n,touch);await showDesk(page)}
