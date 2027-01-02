@@ -59,7 +59,7 @@ try{
  await m.saveAsset({id:exclusive,name:'exclusive.webp',blob:new Blob([bytes],{type:'image/webp'})});await m.saveAsset({id:unrelatedAsset,name:'unrelated.png',blob:new Blob([unrelatedBytes],{type:'image/png'})});await m.put(rowA,survivor)
  const original=await m.db.entries.get(rowA.id),unrelatedBefore=await m.db.entries.get(survivor.id),exclusiveBefore=await m.db.assets.get(exclusive),unrelatedAssetBefore=await m.db.assets.get(unrelatedAsset)
  assert.deepEqual(Buffer.from(await exclusiveBefore.blob.arrayBuffer()),bytes);assert.deepEqual(Buffer.from(await unrelatedAssetBefore.blob.arrayBuffer()),unrelatedBytes)
- focusClick(btn(desktop,'Trash'));const trash=await until(()=>document.querySelector('.window[data-system-window="Trash"]'),'Trash open')
+ focusClick(btn(document.querySelector('#dock-shell'),'Trash'));const trash=await until(()=>document.querySelector('.window[data-system-window="Trash"]'),'Trash open')
  const opener=await until(()=>btn(trash,'Permanently delete '+rowA.name),'actual Trash delete control');focusClick(opener)
  const dialog=await until(()=>document.querySelector('dialog[open][aria-label="Permanently delete?"]'),'actual permanent-delete confirmation')
  assert.ok(dialog.contains(document.activeElement));assert.ok(dialog.textContent.includes(rowA.name));assert.ok(m.get(rowA.id).trash)
