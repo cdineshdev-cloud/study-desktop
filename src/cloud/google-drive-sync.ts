@@ -147,6 +147,28 @@ export function setAuthMode(mode: AuthMode | null): void {
   }
 }
 
+const DRIVE_SYNC_PENDING_KEY = 'study.desktop.drive-sync-pending.v1';
+
+export function readDriveSyncPending(): boolean {
+  if (getAuthMode() === 'guest') return false;
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(DRIVE_SYNC_PENDING_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setDriveSyncPending(pending: boolean): void {
+  if (pending && getAuthMode() === 'guest') return;
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (pending) localStorage.setItem(DRIVE_SYNC_PENDING_KEY, '1');
+    else localStorage.removeItem(DRIVE_SYNC_PENDING_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function getSavedClientId(fallback = ''): string {
   try { return localStorage.getItem(CLIENT_ID_KEY)?.trim() || fallback.trim(); } catch { return fallback.trim(); }
 }
@@ -863,6 +885,7 @@ export async function saveDesktopToCloud(
   return runWithSyncMutex(async () => {
     try {
       const manifest = await saveDesktopToCloudInternal(desktop, token, wrapped, options);
+      setDriveSyncPending(false);
       clearPendingDriveUpdatePrompt();
       void cleanupEmptyRetainedWorkspaces(activeDbName());
       return manifest;
@@ -1340,6 +1363,7 @@ export async function saveCurrentDesktopToDrive(
       wrapped({ stage: 'downloading', percent: 15, message: 'Merging browser data with Google Drive backup...' });
       return pullDesktopFromCloudInternal(remoteMatch, tok.user.sub, tok.accessToken, wrapped, { alwaysUploadMerged: true });
     });
+    setDriveSyncPending(false);
     notifySavedSuccess('Merged & Synced', 'Merged Browser + Google Drive data and uploaded to Drive.');
     return { user: tok.user, manifest: mergedManifest, mergedFromCloud: true };
   }
@@ -1363,20 +1387,24 @@ export async function checkAndSyncWithDrive(
     const match = cloudList.find((c) => c.manifest.desktopId === active.id) ?? cloudList[0];
     if (match && (!active.lastCloudSyncAt || match.manifest.updatedAt > active.lastCloudSyncAt)) {
       await pullDesktopFromCloudInternal(match, tok.user.sub, tok.accessToken, onProgress);
+      setDriveSyncPending(false);
       return { status: 'pulled', updatedAt: match.manifest.updatedAt, deviceLabel: match.manifest.deviceLabel };
     }
     if (match && active.lastCloudSyncAt && match.manifest.updatedAt <= active.lastCloudSyncAt && !hasLocalUnsavedChanges) {
+      setDriveSyncPending(false);
       return { status: 'up-to-date', lastSavedAt: active.lastCloudSyncAt };
     }
     const manifest = await saveDesktopToCloudInternal(active, tok.accessToken, onProgress);
+    setDriveSyncPending(false);
     return { status: 'uploaded', updatedAt: manifest.updatedAt };
   });
 }
 
-export async function silentBackgroundSave(clientId: string): Promise<string | null> {
+export async function silentBackgroundSave(clientId: string, options?: { force?: boolean }): Promise<string | null> {
   if (getAuthMode() !== 'google' || !hasActiveGoogleToken() || isCloudSyncInFlight()) return null;
   const user = getCachedGoogleUser();
   if (!user || !clientId.trim()) return null;
+  if (!options?.force && !readDriveSyncPending()) return null;
   try {
     const desktop = getActiveDesktop(user.sub);
     const tok = await ensureAccessToken(clientId);
