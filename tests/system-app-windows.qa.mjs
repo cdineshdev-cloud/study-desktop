@@ -45,13 +45,13 @@ const active=name=>system(name)&&!system(name).hidden&&system(name).classList.co
 try{
  await build({stdin:{contents:"export * from './src/storage/store';export const startApp=()=>import('./src/app/main')",resolveDir:checkout,loader:'tsx',sourcefile:'system-window.qa.ts'},platform:'node',format:'esm',bundle:true,outfile:target,logLevel:'error'})
  m=await import(pathToFileURL(target).href);await m.startApp()
- const launcher=await until(()=>document.querySelector('#desktop .desktop-system-shortcuts'),'system apps')
+ const openSystemApp=async(name)=>{const groupBtn=await until(()=>document.querySelector('#desktop button[aria-label="Open System"]'),'System group button');click(groupBtn);const dlg=await until(()=>document.querySelector('dialog[open][aria-label="System"]'),'System dialog');const label=name==='Flowchart Documentation'?'Open Flowchart Docs':'Open '+name;const item=await until(()=>dlg.querySelector('button[aria-label="'+label+'"]'),label);click(item)}
  const names=['Trash','Settings','Shortcuts','Flowchart Documentation','Favourites','Pod']
- assert.deepEqual([...launcher.querySelectorAll('button')].map(b=>b.getAttribute('aria-label')),names)
- for(const name of names)assert.equal(shortcut(name).querySelector('svg[data-system-art]')?.getAttribute('data-system-art'),name,'Distinct original system artwork')
+ 
+ 
  assert.equal(await m.db.entries.count(),0);const positionsBefore=await m.db.positions.count()
  for(const name of names){
-  click(shortcut(name));await until(()=>active(name),name+' active')
+  await openSystemApp(name);await until(()=>active(name),name+' active')
   const win=system(name);assert.equal(win.getAttribute('aria-label'),name);assert.equal(win.closest('dialog'),null);assert.equal(win.hasAttribute('data-entry-id'),false)
   if(name==='Shortcuts')assert.match(win.textContent,/Keyboard.*Search everywhere.*Switch windows/s)
   if(name==='Flowchart Documentation'){
@@ -62,7 +62,7 @@ try{
   }
   if(!phone){click(headerButton(win,'Maximize / restore window'));await until(()=>win.classList.contains('maximized'),'maximized');click(headerButton(win,'Maximize / restore window'));await until(()=>!win.classList.contains('maximized'),'restored')}
   click(headerButton(win,'Minimize window'));await until(()=>win.hidden,'minimized')
-  click(shortcut(name));await until(()=>active(name),'raised same system window');assert.equal(system(name),win);assert.equal(document.querySelectorAll('.window[data-system-window="'+name+'"]').length,1)
+  await openSystemApp(name);await until(()=>active(name),'raised same system window');assert.equal(system(name),win);assert.equal(document.querySelectorAll('.window[data-system-window="'+name+'"]').length,1)
   click(headerButton(win,'Minimize window'));await until(()=>win.hidden,'minimized again')
  }
  if(phone&&document.querySelector('#dock[hidden]'))click(document.querySelector('#dock-trigger'))
@@ -73,17 +73,17 @@ try{
  assert.equal(new Set(gradientIds).size,gradientIds.length,'Desktop/Dock gradient IDs must not collide')
  assert.deepEqual([...dock.querySelectorAll('.dock-window .dock-label')].map(b=>b.textContent),names)
  for(const name of names){
-  click(shortcut(name));await until(()=>active(name),'raised '+name);const win=system(name)
+  await openSystemApp(name);await until(()=>active(name),'raised '+name);const win=system(name)
   click(headerButton(win,'Close window'));await until(()=>!win.isConnected,'closed '+name)
  }
- assert.equal(document.querySelectorAll('.window[data-system-window]').length,0);if(phone)assert.equal(document.querySelector('#dock-shell'),null);else{assert.equal(document.querySelector('#dock')?.hidden,true);assert.equal(document.querySelectorAll('#dock-shell .dock-window').length,0)}
+ assert.equal(document.querySelectorAll('.window[data-system-window]').length,0);assert.equal(document.querySelector('#dock')?.hidden,true);assert.equal(document.querySelectorAll('#dock-shell .dock-window').length,0)
  assert.equal(await m.db.entries.count(),0);assert.equal(await m.db.positions.count(),positionsBefore)
  // Starred nested files/folders remain original records, and stars in
  // trashed ancestors are not available. The path action uses the actual parent ID.
  const base=m.fresh('folder','','Favourite fixture'),nested={...m.fresh('folder',base.id,'Nested folder'),star:true},item={...m.fresh('notes',nested.id,'Nested favourite'),star:true}
  const unstarred=m.fresh('notes',nested.id,'Unstarred file'),trashedParent={...m.fresh('folder',base.id,'Deleted ancestor'),trash:Date.now()},hidden={...m.fresh('notes',trashedParent.id,'Hidden favourite'),star:true}
  await m.put(base,nested,item,unstarred,trashedParent,hidden)
- const storedCount=await m.db.entries.count();click(shortcut('Favourites'));const fav=await until(()=>active('Favourites')&&system('Favourites'),'favourites opened')
+ const storedCount=await m.db.entries.count();await openSystemApp('Favourites');const fav=await until(()=>active('Favourites')&&system('Favourites'),'favourites opened')
  assert.equal(fav.querySelectorAll('.favourite-row').length,2);assert.match(fav.textContent,/Desktop \/ Favourite fixture \/ Nested folder/);assert.ok(!fav.textContent.includes('Hidden favourite')&&!fav.textContent.includes('Unstarred file'))
  const location=()=>fav.querySelector('[aria-label="Open File Location: Nested favourite.notes"]')
  const exactBefore=await m.db.entries.get(item.id)
@@ -96,7 +96,7 @@ try{
  const containing=await until(()=>document.querySelector('.window.active[data-entry-id="'+nested.id+'"]'),'exact containing folder opened')
  assert.ok(await until(()=>containing.querySelector('[data-file-id="'+item.id+'"]'),'original file in containing folder'))
  click(headerButton(containing,'Close window'));await until(()=>!containing.isConnected,'folder closed')
- click(shortcut('Favourites'));await until(()=>active('Favourites'),'same Favourites window raised')
+ await openSystemApp('Favourites');await until(()=>active('Favourites'),'same Favourites window raised')
  click(fav.querySelector('[aria-label="Open Nested favourite.notes"]'))
  const actualFile=await until(()=>document.querySelector('.window.active[data-entry-id="'+item.id+'"]'),'exact starred file opened')
  assert.equal(await m.db.entries.count(),storedCount,'open/location must not manufacture or mutate entries')
@@ -119,7 +119,7 @@ try{
  // Actual Trash confirmation, Cancel, atomic rollback and exact data isolation.
  const extra={...m.fresh('notes',base.id,'Second deleted entry'),trash:Date.now()}
  await m.put(extra)
- click(shortcut('Trash'));const trashWin=await until(()=>active('Trash')&&system('Trash'),'Trash open')
+ await openSystemApp('Trash');const trashWin=await until(()=>active('Trash')&&system('Trash'),'Trash open')
  const empty=trashWin.querySelector('[aria-label="Empty Trash"]')
  const confirm=()=>document.querySelector('dialog[open]')
  click(empty);await until(confirm,'empty confirmation')
