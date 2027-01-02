@@ -14,7 +14,7 @@ import { TrackerIconDisplay, copyTrackerCode, openTrackerAbout, openTrackerEdito
 import { items, patch, toast, trashed, type Entry, type StudyChange } from '../../storage/store'
 import { modal } from '../../shared/common'
 
-function clampPos(x: number, y: number, w = 260, h = 320) {
+function clampPos(x: number, y: number, w = 220, h = 280) {
  const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
  const vh = typeof window !== 'undefined' ? window.innerHeight : 800
  return {
@@ -139,9 +139,9 @@ const onPointer = (e: PointerEvent) => {
          onClick={() => saveDoc(toggleHabitForDate(doc, todayKey, h.id, undefined, todayKey))}
         >
          <span className="tracker-widget-check" aria-hidden="true">
-          {checked && <Check size={12} strokeWidth={3} />}
+          {checked && <Check size={11} strokeWidth={3} />}
          </span>
-         <span className="truncate">{h.name}</span>
+         <span className="tracker-widget-label">{h.name}</span>
         </button>
        </li>
       )
@@ -167,7 +167,7 @@ const onPointer = (e: PointerEvent) => {
       title={`Open ${doc.meta.title}`}
       onClick={() => onOpen(entry.id)}
      >
-      <TrackerIconDisplay icon={doc.meta.icon} size={22} />
+      <TrackerIconDisplay icon={doc.meta.icon} size={18} />
      </button>
     </footer>
    </aside>
