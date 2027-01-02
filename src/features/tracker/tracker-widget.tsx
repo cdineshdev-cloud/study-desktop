@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Download, Edit3, Flame, Maximize2, Trash2, X } from 'lucide-react'
+import { Check, Download, Edit3, ExternalLink, Flame, PinOff, Trash2 } from 'lucide-react'
 import {
  activeHabits,
  computeDayStats,
@@ -126,31 +126,15 @@ function TrackerStickyWidget({
      onPointerMove={moveDrag}
      onPointerUp={endDrag}
      onPointerCancel={endDrag}
+     onDoubleClick={() => onOpen(entry.id)}
+     title="Drag to move · Double-click to open · Right-click for options"
     >
      <span className="tracker-widget-icon" aria-hidden="true">
       <TrackerIconDisplay icon={doc.meta.icon} size={20} />
      </span>
      <strong className="truncate">{doc.meta.title}</strong>
      <span className="tracker-widget-count tracker-tabular">{dayStats.completed}/{dayStats.total}</span>
-     <button
-      type="button"
-      className="tracker-widget-btn"
-      aria-label={`Open full ${doc.meta.title}`}
-      title="Open full tracker"
-      onClick={() => onOpen(entry.id)}
-     >
-      <Maximize2 size={13} />
-     </button>
-     <button
-      type="button"
-      className="tracker-widget-btn"
-      aria-label={`Unpin ${doc.meta.title} widget`}
-      title="Unpin widget"
-      onClick={() => saveDoc({ ...doc, preferences: { ...doc.preferences, pinnedAsStickyWidget: false } })}
-     >
-      <X size={13} />
-     </button>
-    </header>
+   </header>
 
     <div className="tracker-widget-progress" aria-hidden="true">
      <span style={{ width: `${dayStats.pct}%`, background: accent }} />
@@ -166,7 +150,7 @@ function TrackerStickyWidget({
          role="checkbox"
          aria-checked={checked}
          className={'tracker-widget-row' + (checked ? ' checked' : '')}
-         onClick={() => saveDoc(toggleHabitForDate(doc, todayKey, h.id))}
+         onClick={() => saveDoc(toggleHabitForDate(doc, todayKey, h.id, undefined, todayKey))}
         >
          <span className="tracker-widget-check" aria-hidden="true">
           {checked && <Check size={12} strokeWidth={3} />}
@@ -193,11 +177,17 @@ function TrackerStickyWidget({
      style={{ position: 'fixed', left: ctx.x, top: ctx.y, zIndex: 20050 }}
      onPointerDown={e => e.stopPropagation()}
     >
+     <button type="button" role="menuitem" onClick={() => { setCtx(null); onOpen(entry.id) }}>
+      <ExternalLink size={14} aria-hidden="true" /><span>Open Tracker</span>
+     </button>
      <button type="button" role="menuitem" onClick={() => { setCtx(null); openTrackerEditor(entry) }}>
       <Edit3 size={14} aria-hidden="true" /><span>Edit Tracker</span>
      </button>
      <button type="button" role="menuitem" onClick={() => { setCtx(null); const n = downloadTrackerJsonFile(doc); toast(`Downloaded ${n}`) }}>
       <Download size={14} aria-hidden="true" /><span>Download .tracker</span>
+     </button>
+     <button type="button" role="menuitem" onClick={() => { setCtx(null); saveDoc({ ...doc, preferences: { ...doc.preferences, pinnedAsStickyWidget: false } }) }}>
+      <PinOff size={14} aria-hidden="true" /><span>Unpin Widget</span>
      </button>
      <button type="button" role="menuitem" className="delete" onClick={handleDelete}>
       <Trash2 size={14} aria-hidden="true" /><span>Delete Tracker</span>
