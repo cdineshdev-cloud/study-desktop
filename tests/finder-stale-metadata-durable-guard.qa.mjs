@@ -132,7 +132,7 @@ try{
  })
  const restoreRow=await createRow('qa-stale-restore',{trash:11})
  await test('Trash Restore exact stale refusal followed by legitimate restore',async()=>{
-  await click('Trash',desktop());const w=await until(()=>document.querySelector('.window[data-system-window="Trash"]'),'Trash window');try{const expected=await inject(restoreRow);let t=readyToast();await click('Restore '+restoreRow.name,w);await refuse('Restore Trash',restoreRow,expected,await toastOutcome(t,'Restored'));await reset(expected)
+  await click('Trash',document.querySelector('#dock-shell'));const w=await until(()=>document.querySelector('.window[data-system-window="Trash"]'),'Trash window');try{const expected=await inject(restoreRow);let t=readyToast();await click('Restore '+restoreRow.name,w);await refuse('Restore Trash',restoreRow,expected,await toastOutcome(t,'Restored'));await reset(expected)
    t=readyToast();await click('Restore '+restoreRow.name,w);assert.equal((await toastOutcome(t,'Restored')).status,'completed');await positive('Restore Trash',expected.old,{trash:undefined},true)
   }finally{if(w.isConnected){await click('Close window',w);await until(()=>!w.isConnected,'Trash closed')}}
  })
@@ -144,7 +144,7 @@ try{
  })
  const removeRow=await createRow('qa-stale-remove-favorite',{star:true})
  await test('System Favourites Remove exact stale refusal followed by legitimate unfavourite',async()=>{
-  await click('Favourites',desktop());const w=await until(()=>document.querySelector('.window[data-system-window="Favourites"]'),'Favourites window')
+  await click('Open System',desktop());const sysDlg=await until(()=>document.querySelector('dialog[open][aria-label="System"]'),'System group');await click('Open Favourites',sysDlg);const w=await until(()=>document.querySelector('.window[data-system-window="Favourites"]'),'Favourites window')
   try{const expected=await inject(removeRow),t=readyToast();await click('Remove from Favourites: '+removeRow.name,w);const result=await until(()=>!t.hidden&&t.textContent.trim()?{status:'refused',error:t.textContent}:module.get(removeRow.id)?.star===false?{status:'completed'}:null,'unfavourite commit or visible refusal',15000);await refuse('Remove from Favourites',removeRow,expected,result);await reset(expected)
    await click('Remove from Favourites: '+removeRow.name,w);await until(()=>module.get(removeRow.id)?.star===false,'legitimate unfavourite');await positive('Remove from Favourites',expected.old,{star:false},true)
   }finally{if(w.isConnected){await click('Close window',w);await until(()=>!w.isConnected,'Favourites closed')}}
