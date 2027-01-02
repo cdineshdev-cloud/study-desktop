@@ -5,6 +5,7 @@ import {
   DEFAULT_LIBRARY,
   LIBRARY_PREFIX,
   PORTABLE_SCHEMA,
+  SELECTION_KEY,
   currentSelection,
   describeLibrary,
   discoverRetainedLibraries,
@@ -1509,6 +1510,24 @@ export function getGuestSessionInfo(): { dbName: string; previousDbName: string 
   }
 }
 
+async function deleteTemporaryGuestDb(guestDbName: string): Promise<boolean> {
+  if (!guestDbName || guestDbName === DEFAULT_LIBRARY || !isPortableName(guestDbName)) return false;
+  if (typeof indexedDB === 'undefined') return false;
+  if (activeDbName() === guestDbName) return false;
+  // Never touch a DB registered to a Google account
+  if (readRegistry().some((d) => d.dbName === guestDbName && d.ownerId !== 'local')) return false;
+  try {
+    return await new Promise<boolean>((resolve) => {
+      const req = indexedDB.deleteDatabase(guestDbName);
+      req.onsuccess = () => resolve(true);
+      req.onerror = () => resolve(false);
+      req.onblocked = () => resolve(false);
+    });
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Cleans up an orphaned Guest Mode workspace (e.g., if the user closed the tab
  * without clicking Exit Guest Mode), restoring the previous workspace pointer
@@ -1521,11 +1540,18 @@ export async function cleanupOrphanedGuestWorkspace(): Promise<boolean> {
   try {
     if (activeDbName() === info.dbName) {
       const restoreTarget = info.previousDbName && info.previousDbName !== info.dbName ? info.previousDbName : DEFAULT_LIBRARY;
-      try {
-        await openRetainedLibrary(restoreTarget);
-      } catch {
-        const ref = await inspectExistingLibrary(restoreTarget).catch(() => ({ name: DEFAULT_LIBRARY, transcript: null }));
-        switchSelection(selectionRaw(), ref);
+      const restoreExists = await Dexie.exists(restoreTarget).catch(() => false);
+      if (restoreExists) {
+        try {
+          await openRetainedLibrary(restoreTarget);
+        } catch {
+          const ref = await inspectExistingLibrary(restoreTarget);
+          switchSelection(selectionRaw(), ref);
+        }
+      } else {
+        try {
+          if (typeof localStorage !== 'undefined') localStorage.removeItem(SELECTION_KEY);
+        } catch { /* ignore */ }
       }
     }
     let deletedOrAbsent = false;
@@ -1534,10 +1560,12 @@ export async function cleanupOrphanedGuestWorkspace(): Promise<boolean> {
       await deleteRetainedLibrary(guestRef, selectionRaw());
       deletedOrAbsent = true;
     } catch (err) {
-      // Only treat as absent if DB does not exist; keep markers if deletion was blocked so next boot retries
       const msg = err instanceof Error ? err.message : '';
       if (/not found|missing|does not exist|unavailable/i.test(msg)) {
         deletedOrAbsent = true;
+      } else {
+        // Fallback when selection pointer was cleared or tab hadn't booted store yet
+        deletedOrAbsent = await deleteTemporaryGuestDb(info.dbName);
       }
     }
     if (deletedOrAbsent) {
@@ -1642,11 +1670,18 @@ export async function exitGuestWorkspace(): Promise<void> {
   try {
     await flushAll();
     const restoreTarget = info.previousDbName && info.previousDbName !== info.dbName ? info.previousDbName : DEFAULT_LIBRARY;
-    try {
-      await openRetainedLibrary(restoreTarget);
-    } catch {
-      const ref = await inspectExistingLibrary(restoreTarget).catch(() => ({ name: DEFAULT_LIBRARY, transcript: null }));
-      switchSelection(selectionRaw(), ref);
+    const restoreExists = await Dexie.exists(restoreTarget).catch(() => false);
+    if (restoreExists) {
+      try {
+        await openRetainedLibrary(restoreTarget);
+      } catch {
+        const ref = await inspectExistingLibrary(restoreTarget);
+        switchSelection(selectionRaw(), ref);
+      }
+    } else {
+      try {
+        if (typeof localStorage !== 'undefined') localStorage.removeItem(SELECTION_KEY);
+      } catch { /* ignore */ }
     }
     let deletedOrAbsent = false;
     try {

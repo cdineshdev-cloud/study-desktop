@@ -81,6 +81,7 @@ const cloudMockPlugin = {
             export const CONTENT_SCHEMA = { entries: 'id', assets: 'id', progress: 'id', history: 'id', positions: 'id' };
             export const PORTABLE_SCHEMA = { ...CONTENT_SCHEMA, workspaceMeta: 'id' };
             export const DEFAULT_LIBRARY = 'study-desktop-v1';
+            export const SELECTION_KEY = 'study.desktop.active-library.v1';
             export const LIBRARY_PREFIX = 'study-desktop-library-';
             export function selectionRaw() { return null; }
             export function currentSelection() { return { active: { name: DEFAULT_LIBRARY, transcript: null }, retained: [] }; }

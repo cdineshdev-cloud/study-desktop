@@ -74,6 +74,7 @@ const storageMockPlugin = {
             export const CONTENT_SCHEMA = {};
             export const PORTABLE_SCHEMA = {};
             export const DEFAULT_LIBRARY = 'study-desktop-v1';
+            export const SELECTION_KEY = 'study.desktop.active-library.v1';
             export const LIBRARY_PREFIX = 'study-desktop-portable-';
             export function selectionRaw() { return null; }
             export function currentSelection() { return { active: { name: DEFAULT_LIBRARY, transcript: null }, retained: [] }; }
