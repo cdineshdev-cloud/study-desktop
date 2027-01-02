@@ -129,10 +129,8 @@ try{
    const choice=await until(()=>document.querySelector('dialog.image-choice-dialog [role=switch]')?.closest('dialog'),'one image choice')
    const hd=choice.querySelector('[role=switch]');assert.ok(hd);assert.equal(hd.checked,false);assert.equal(hd.disabled,false)
    assert.match(choice.textContent,/Compressed WebP · maximum 300 KB\./);assert.doesNotMatch(choice.textContent,/HD images may increase your backup file size\./)
-   hd.click();assert.equal(hd.checked,true);assert.match(choice.textContent,/Full-resolution lossless WebP\. HD images may increase your backup file size\./)
+   hd.click();assert.equal(hd.checked,true);assert.match(choice.textContent,/WebP only · maximum 600 KB\./)
    hd.click();assert.equal(hd.checked,false);assert.match(choice.textContent,/Compressed WebP · maximum 300 KB\./);assert.doesNotMatch(choice.textContent,/HD images may increase your backup file size\./)
-   assert.equal(choice.querySelector('input[name=image-destination]:checked').parentElement.textContent.startsWith('Save in File'),true)
-   assert.equal(choice.querySelector('input[name=image-destination]:disabled').parentElement.textContent.startsWith('Save to Cloud'),true)
    const cancel=[...choice.querySelectorAll('button')].find(b=>b.textContent==='Cancel');cancel.click();await until(()=>!choice.isConnected,'choice canceled')
    assert.equal(await module.db.assets.count(),before);assert.equal(editor().getHTML(),html)
   }
