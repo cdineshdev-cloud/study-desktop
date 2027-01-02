@@ -4,7 +4,7 @@ import {createPortal} from 'react-dom'
 import SystemAppIcon from './system-app-icon'
 import {clampSystemIconPos,loadSystemIconPositions,saveSystemIconPositions,type SystemIconPosMap} from './system-icon-positions'
 import AppGroups,{createAppGroup} from './app-groups'
-import {appGroupEvent,readGroupLayout,moveFilesIntoAppGroup,autoGroupEligible,createAutoDesktopGroup,type GroupShortcut} from './app-groups-state'
+import {appGroupEvent,readGroupLayout,moveFilesIntoAppGroup,moveSystemIntoAppGroup,autoGroupEligible,createAutoDesktopGroup,type GroupShortcut} from './app-groups-state'
 import {APP_GROUP_HOVER_MS,groupHoverReady,type GroupHover,type GroupProjection} from './app-group-membership'
 import {scanFinderChunk} from './finder-scan'
 import {InstallAppButton,requestAppInstall,useInstallAvailability} from '../pwa/install-app'
@@ -767,6 +767,14 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
   sysDrag.current={name,pointerId:e.pointerId,startX:e.clientX,startY:e.clientY,origX:rect.left,origY:rect.top,w:rect.width||72,h:rect.height||74,moved:false}
   try{e.currentTarget.setPointerCapture(e.pointerId)}catch{/* ignore */}
  }
+ const findDropGroupId=(clientX:number,clientY:number)=>{
+  if(typeof document.elementsFromPoint!=='function')return null
+  for(const el of document.elementsFromPoint(clientX,clientY)){
+   const tile=el.closest?.('.app-group-tile[data-app-group-id]') as HTMLElement|null
+   if(tile?.dataset.appGroupId)return tile.dataset.appGroupId
+  }
+  return null
+ }
  const moveSysDrag=(e:React.PointerEvent<HTMLButtonElement>)=>{
   const d=sysDrag.current;if(!d||d.pointerId!==e.pointerId)return
   const dx=e.clientX-d.startX,dy=e.clientY-d.startY
@@ -774,13 +782,25 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
   d.moved=true
   const next=clampSystemIconPos({x:d.origX+dx,y:d.origY+dy},d.w,d.h)
   setSysIconPos(old=>({...old,[d.name]:next}))
+  const targetGroup=findDropGroupId(e.clientX,e.clientY)
+  setDropTarget(targetGroup?'$group:'+targetGroup:null)
  }
  const endSysDrag=(e:React.PointerEvent<HTMLButtonElement>,cancelled=false)=>{
   const d=sysDrag.current;if(!d||d.pointerId!==e.pointerId)return
   sysDrag.current=null
+  setDropTarget(null)
   try{if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId)}catch{/* ignore */}
   if(d.moved&&!cancelled){
    sysSuppressClick.current=performance.now()+400
+   const targetGroup=findDropGroupId(e.clientX,e.clientY)
+   if(targetGroup){
+    asyncAction(()=>{
+     moveSystemIntoAppGroup(id,targetGroup,d.name)
+     setSysIconPos(old=>{const updated={...old};delete updated[d.name];saveSystemIconPositions(updated);return updated})
+     toast(`Moved ${d.name} into App Group`)
+    })
+    return
+   }
    const next=clampSystemIconPos({x:d.origX+(e.clientX-d.startX),y:d.origY+(e.clientY-d.startY)},d.w,d.h)
    setSysIconPos(old=>{const updated={...old,[d.name]:next};saveSystemIconPositions(updated);return updated})
   }

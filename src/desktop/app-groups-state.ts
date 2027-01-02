@@ -1,6 +1,6 @@
 import {currentSelection} from '../storage/library-pointer'
 import {db,get,trashed,isCollection} from '../storage/store'
-import {dropFilesIntoGroup,projectGroupMembership,createDesktopIconGroup,reorderGroupWithinParent} from './app-group-membership'
+import {dropFilesIntoGroup,dropSystemIntoGroup,projectGroupMembership,createDesktopIconGroup,reorderGroupWithinParent} from './app-group-membership'
 
 /** Deliberately local-only appearance metadata. Portable .dc preferences
  * use an exact-field contract; do not overload them or create fake entries. */
@@ -55,6 +55,12 @@ export function moveFilesIntoAppGroup(parentId:string,groupId:string,ids:readonl
  if(!validGroupParent(parentId))throw Error('The folder is no longer available.')
  const scope=appGroupScope()
  return changeAppGroups(scope,groups=>dropFilesIntoGroup(groups,groupId,parentId,ids,groupFileParent,APP_GROUP_SHORTCUT_LIMIT))
+}
+
+export function moveSystemIntoAppGroup(parentId:string,groupId:string,systemName:string){
+ if(!validGroupParent(parentId))throw Error('The folder is no longer available.')
+ const scope=appGroupScope()
+ return changeAppGroups(scope,groups=>dropSystemIntoGroup(groups,groupId,parentId,systemName,APP_GROUP_SHORTCUT_LIMIT))
 }
 
 export function autoGroupEligible(id:string){const row=get(id);return !!row&&row.parentId===''&&isCollection(row.type)&&!trashed(id)}

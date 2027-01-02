@@ -170,8 +170,11 @@ hr{border:0;border-top:1px solid var(--line);margin:8px 0}
  container-type:inline-size;
 }
 .window.active{box-shadow:var(--shadow)}
-.window>header,.window-titlebar{display:flex;align-items:center;min-width:0;flex:none;gap:8px;padding:8px 13px;min-height:46px;cursor:grab;touch-action:none;border-bottom:1px solid var(--line)}
+.window>header,.window-titlebar{position:relative;display:flex;align-items:center;min-width:0;flex:none;gap:8px;padding:8px 13px;min-height:46px;cursor:grab;touch-action:none;border-bottom:1px solid var(--line)}
 .window header strong,.window-title{font-size:.95rem;font-weight:650;flex:1;min-width:0;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(min-width:651px){
+ .window>header:has(>.lights)>strong{position:absolute;left:50%;transform:translateX(-50%);max-width:calc(100% - 176px)}
+}
 .window header button{flex:none}
 .window header:active,.window-titlebar:active{cursor:grabbing}
 .lights{gap:0;flex:none}
@@ -3585,8 +3588,8 @@ dialog:has(.portable-backup-settings) .operation-dialog-header{
  --shadow:0 16px 38px #ad592332,0 3px 8px #a74d201b;--ui-floating-shadow:0 7px 21px #bd672c30,0 1px 5px #ab552820;
  --bubble-surface:radial-gradient(ellipse at 87% 88%,#ffb36b46 0%,transparent 54%),radial-gradient(ellipse at 6% 8%,#fffefaee 0%,transparent 56%),linear-gradient(145deg,#fff9f0db,#ffe7d0d9);
  --bubble-card:radial-gradient(ellipse at 94% 96%,#ffbf803b 0%,transparent 58%),linear-gradient(145deg,#fffdf6,#fff1e0);
- --bubble-icon:radial-gradient(ellipse at 75% 76%,#ff9f424f 0%,#ffad6373 19%,transparent 59%),radial-gradient(ellipse at 20% 16%,#fffdf7 0%,#fff2d9a3 38%,transparent 73%),linear-gradient(145deg,#ffe7b7,#ffce91);
- --bubble-ink:#6b3517;--bubble-icon-shadow:inset 0 0 0 1px #fff9efc9,inset 0 2px 4px #fff9efb0,0 3px 9px #d6783660;
+ --bubble-icon:radial-gradient(ellipse at 26% 18%,rgba(255,255,255,.97) 0%,rgba(240,249,255,.84) 36%,transparent 70%),radial-gradient(ellipse at 78% 82%,rgba(56,189,248,.48) 0%,rgba(37,99,235,.26) 42%,transparent 74%),linear-gradient(155deg,#f8fbff 0%,#e0f0ff 50%,#bddcff 100%);
+ --bubble-ink:#1d5ed8;--bubble-icon-shadow:inset 0 0 0 1px rgba(255,255,255,.94),inset 0 2px 5px rgba(255,255,255,.96),inset 0 -2px 5px rgba(37,99,235,.18),0 5px 14px rgba(37,99,235,.24);
  --island-surface:#fff0df;--island-panel-surface:#fff8ed;--island-ink:#35251e;--island-muted:#604637;--island-edge:#997254;
  --island-hover:#fce2c8;--island-field:#fbe5d1;--island-accent:#8a4219;--island-on-accent:#fff;--island-accent-hover:#703414;--island-focus:#8a4219;
 }
@@ -3620,7 +3623,11 @@ dialog:has(.portable-backup-settings) .operation-dialog-header{
 :root[data-theme="Bubble Glass" i] :is(.dock-system-icon,.system-settings-art){
  position:relative;isolation:isolate;border-radius:28%;background:var(--bubble-icon);box-shadow:var(--bubble-icon-shadow);color:var(--bubble-ink)
 }
-:root[data-theme="Bubble Glass" i] svg[data-system-art]{opacity:0}
+:root[data-theme="Bubble Glass" i] :is(.desktop-settings-art,.desktop-trash-art,.desktop-shortcuts-art,.desktop-flowchart-documentation-art,.desktop-favourites-art,.desktop-pod-art)>svg[data-system-art]{opacity:0}
+:root[data-theme="Bubble Glass" i] .app-group-shortcut-art:has(>svg[data-system-art]){
+ position:relative;isolation:isolate;border-radius:28%;background:var(--bubble-icon);box-shadow:var(--bubble-icon-shadow);color:var(--bubble-ink);padding:10%
+}
+:root[data-theme="Bubble Glass" i] .app-group-shortcut-art>svg[data-system-art]{opacity:1;filter:saturate(.85) hue-rotate(0deg)}
 :root[data-theme="Bubble Glass" i] .system-settings-art .system-settings-accent{display:none}
 :root[data-theme="Bubble Glass" i] :is(.finder-toolbar,.finder-history-bar,.basic-editor-tools,.term-card-actions,.collection-card-top) button:has(>svg):not(.primary),
 :root[data-theme="Bubble Glass" i] .term-flash-footer>button:not(.term-flip-button):has(>svg),
@@ -4211,7 +4218,7 @@ dialog.focus-break-overlay .focus-break-stop:focus-visible{outline:3px solid #ff
   --island-bottom:calc(132px + var(--safe-bottom))
  }
 }
-:root[data-theme="Bubble Glass" i] .desktop-pod-art{--bubble-glyph:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M4 14v-3a8 8 0 0 1 16 0v3'/%3E%3Crect x='3' y='13' width='5' height='7' rx='2' fill='black'/%3E%3Crect x='16' y='13' width='5' height='7' rx='2' fill='black'/%3E%3C/svg%3E")}
+:root[data-theme="Bubble Glass" i] .desktop-pod-art{--bubble-glyph:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 18V5l12-2v13'/%3E%3Ccircle cx='6' cy='18' r='3' fill='black'/%3E%3Ccircle cx='18' cy='16' r='3' fill='black'/%3E%3C/svg%3E")}
 @media(max-width:420px){#desktop .desktop-system-shortcuts>button{font-size:.60rem}}
 /* Six full labels share one row even with different platform font metrics.
    Give intrinsically wider labels a little extra room only in narrow strips;

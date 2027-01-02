@@ -44,6 +44,17 @@ export function dropFilesIntoGroup(groups:AppGroup[],groupId:string,parentId:str
  return updateGroupMembership(groups,{...group,shortcuts},new Set(keys))
 }
 
+/** Dropping a system app icon onto an App Group moves it into that group
+ *  (removing it from any prior group) without duplicating shortcuts. */
+export function dropSystemIntoGroup(groups:AppGroup[],groupId:string,parentId:string,systemName:string,limit:number){
+ const group=groups.find(g=>g.id===groupId&&g.parentId===parentId)
+ if(!group||!systemName)throw Error('Drop an app icon into an available App Group.')
+ const key=`system:${systemName}` as GroupShortcut
+ const shortcuts=[...new Set([...group.shortcuts,key])]
+ if(shortcuts.length>limit)throw Error(`An App Group can hold up to ${limit} icons.`)
+ return updateGroupMembership(groups,{...group,shortcuts},new Set([key]))
+}
+
 export const APP_GROUP_HOVER_MS=450
 export type GroupHover={target:string;since:number;ready:boolean}
 export function groupHoverReady(hover:GroupHover|undefined,target:string|undefined,now:number){

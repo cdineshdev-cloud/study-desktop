@@ -42,11 +42,21 @@ export default function SystemAppIcon({kind}:{kind:SystemAppKind}){
    <path d="M11 34 28 21q4-3 8 0l17 13q4 3 0 7L36 54q-4 3-8 0L11 41q-4-4 0-7" fill={url('purple')} stroke="#afa7ff"/>
    <path d="M11 21 28 8q4-3 8 0l17 13q4 3 0 7L36 41q-4 3-8 0L11 28q-4-4 0-7" fill={url('coral')} stroke="#ffd4f4"/>
   </>:kind==='Pod'?<>
-   <rect x="4" y="5" width="56" height="57" rx="14" fill="#572337" opacity=".25"/>
-   <rect x="3" y="2" width="58" height="58" rx="14" fill="#be1848" stroke="#ffe5ed" strokeWidth="1"/>
-   <path d="M15 34v-4a17 17 0 0 1 34 0v4" fill="none" stroke="#fff3f5" strokeWidth="5" strokeLinecap="round"/>
-   <rect x="12" y="31" width="12" height="17" rx="5" fill="#fff3f5"/><rect x="40" y="31" width="12" height="17" rx="5" fill="#fff3f5"/>
-   <path d="M11 16Q16 7 27 6" fill="none" stroke="#ffc3d4" strokeWidth="1.5" strokeLinecap="round"/>
+   <defs>
+    <linearGradient id={id+'music'} x1="0" y1="0" x2=".3" y2="1">
+     <stop stopColor="#ff6b81"/>
+     <stop offset=".48" stopColor="#fa2d48"/>
+     <stop offset="1" stopColor="#d61538"/>
+    </linearGradient>
+    <linearGradient id={id+'note'} x1="0" y1="0" x2="0" y2="1">
+     <stop stopColor="#ffffff"/>
+     <stop offset="1" stopColor="#ffe4ea"/>
+    </linearGradient>
+   </defs>
+   <rect x="4" y="5" width="56" height="57" rx="14" fill="#6d0e22" opacity=".28"/>
+   <rect x="3" y="2" width="58" height="58" rx="14" fill={url('music')} stroke="#ffd1dc" strokeOpacity=".85" strokeWidth="1"/>
+   <path d="M11 16Q16 6.5 29 5.8h12" fill="none" stroke="#fff" strokeOpacity=".52" strokeWidth="1.5" strokeLinecap="round"/>
+   <path d="M25.5 41.2V19.6c0-1.2.8-2.2 2-2.5l16.2-3.4c1.5-.3 2.8.8 2.8 2.3v20.6c0 3.3-2.6 5.9-5.8 5.9s-5.7-2.2-5.7-5.1 2.4-5.1 5.4-5.1c.9 0 1.8.2 2.5.6V22.2l-13.8 2.9v16.1c0 3.3-2.6 5.9-5.8 5.9s-5.7-2.2-5.7-5.1 2.4-5.1 5.4-5.1c.9 0 1.8.2 2.5.6Z" fill={url('note')}/>
   </>:kind==='Favourites'?<>
    <rect x="4" y="5" width="56" height="57" rx="14" fill="#1e3c65" opacity=".25"/>
    <rect x="3" y="2" width="58" height="58" rx="14" fill={url('book')} stroke="#b9eeff"/>
