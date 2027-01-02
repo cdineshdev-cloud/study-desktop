@@ -247,15 +247,25 @@ export function getCachedGoogleUser(): GoogleUser | null {
   } catch { return null; }
 }
 
+export function preloadGoogleSignIn(): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  void loadGis().catch(() => {});
+}
+
 export async function signInWithGoogle(clientId: string): Promise<TokenState> {
   if (!clientId.trim()) throw new Error('Enter your Google OAuth Client ID first.');
-  await loadGis();
+  const g = typeof window !== 'undefined'
+    ? (window as unknown as { google?: { accounts?: { oauth2?: unknown } } }).google
+    : undefined;
+  // Keep requestAccessToken inside the synchronous tap gesture on mobile browsers when GIS is already loaded.
+  if (!g?.accounts?.oauth2) await loadGis();
   const tok = await requestToken(clientId, 'select_account');
   const user = await fetchProfile(tok.accessToken);
   session = { ...tok, user };
   try { if (typeof localStorage !== 'undefined') localStorage.setItem(PROFILE_KEY, JSON.stringify(user)); } catch {}
   setAuthMode('google');
-  void saveRememberedProfile({ lastLoginMethod: 'google', googleProfile: session.user }).catch(() => {});
+  await saveRememberedProfile({ lastLoginMethod: 'google', googleProfile: session.user }).catch(() => {});
   return session;
 }
 

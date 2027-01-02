@@ -480,10 +480,12 @@ await test('Scenario 30: Google Drive sync includes 401 refresh callback, SHA-25
   assert.ok(syncSrc.includes("syncStatus: 'reauth-required'"), 'must mark reauth-required without losing local data');
 });
 
-await test('Scenario 31: Lock screen supports Continue with Google/Browser — [Saved Name] and first-use browser name prompt', async () => {
+await test('Scenario 31: Lock screen supports remembered Google/Browser profiles and first-use browser name prompt', async () => {
   const gateSrc = fs.readFileSync(path.join(root, 'src/cloud/mac-login-gate.tsx'), 'utf8');
-  assert.ok(gateSrc.includes('Continue with Browser —'), 'Lock screen must show saved Browser name');
-  assert.ok(gateSrc.includes('Continue with Google —'), 'Lock screen must show saved Google name');
+  assert.ok(gateSrc.includes('rememberedProfile.browserProfile'), 'Lock screen must use remembered Browser profile');
+  assert.ok(gateSrc.includes('rememberedProfile.googleProfile'), 'Lock screen must use remembered Google profile');
+  assert.ok(gateSrc.includes('Continue with Browser'), 'Lock screen must show Continue with Browser button');
+  assert.ok(gateSrc.includes('Continue with Google'), 'Lock screen must show Continue with Google button');
   assert.ok(gateSrc.includes('promptingBrowserName'), 'Lock screen must prompt for browser name on first use only');
   assert.ok(gateSrc.includes('ensurePersistentStorage'), 'Must request persistent storage automatically');
 });

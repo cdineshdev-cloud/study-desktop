@@ -43,6 +43,7 @@ import {
   getSavedClientId,
   isCloudUploadActive,
   listCloudDesktops,
+  preloadGoogleSignIn,
   pullDesktopFromCloud,
   restoreFromLocalDcFile,
   saveCurrentDesktopToDrive,
@@ -71,6 +72,49 @@ function GoogleLogoIcon({ size = 16 }: { size?: number }) {
 }
 
 const AUTO_UNLOCK_KEY = 'study-desktop-auto-unlock-v1';
+const UNLOCK_HANDOFF_KEY = 'study-desktop-unlock-handoff-v1';
+
+function setAutoUnlockHandoff(targetMode: AuthMode | null): void {
+  try { sessionStorage.setItem(AUTO_UNLOCK_KEY, '1'); } catch { /* ignore */ }
+  if (targetMode) {
+    setAuthMode(targetMode);
+    try {
+      localStorage.setItem(
+        UNLOCK_HANDOFF_KEY,
+        JSON.stringify({ mode: targetMode, exp: Date.now() + 120_000 })
+      );
+    } catch { /* ignore */ }
+  }
+}
+
+function consumeInitialUnlock(): { mode: AuthMode | null; bootReady: boolean } {
+  const sessionMode = getAuthMode();
+  let autoFlag = false;
+  try {
+    if (sessionStorage.getItem(AUTO_UNLOCK_KEY) === '1') {
+      sessionStorage.removeItem(AUTO_UNLOCK_KEY);
+      autoFlag = true;
+    }
+  } catch { /* ignore */ }
+  let handoffMode: AuthMode | null = null;
+  try {
+    const raw = localStorage.getItem(UNLOCK_HANDOFF_KEY);
+    if (raw) {
+      localStorage.removeItem(UNLOCK_HANDOFF_KEY);
+      const parsed = JSON.parse(raw) as { mode?: string; exp?: number };
+      if (
+        typeof parsed?.exp === 'number' &&
+        parsed.exp > Date.now() &&
+        (parsed.mode === 'google' || parsed.mode === 'local' || parsed.mode === 'guest')
+      ) {
+        handoffMode = parsed.mode;
+        setAuthMode(handoffMode);
+      }
+    }
+  } catch { /* ignore */ }
+  const resolvedMode = sessionMode ?? handoffMode;
+  return { mode: resolvedMode, bootReady: autoFlag || handoffMode !== null || resolvedMode !== null };
+}
 
 function InfoTip({ text, place = 'top' }: { text: string; place?: 'top' | 'bottom' }) {
   const [open, setOpen] = useState(false);
@@ -169,20 +213,13 @@ function MacLoginGateInner({
   children: React.ReactNode;
 }) {
   const clientId = getSavedClientId(defaultClientId);
-  const [mode, setMode] = useState<AuthMode | null>(() => getAuthMode());
+  const [initialUnlock] = useState(() => consumeInitialUnlock());
+  const [mode, setMode] = useState<AuthMode | null>(initialUnlock.mode);
   const [user, setUser] = useState<GoogleUser | null>(() => getCachedGoogleUser());
   const [rememberedProfile, setRememberedProfile] = useState<PersistentAuthProfile>(() => readRememberedProfileSync());
   const [promptingBrowserName, setPromptingBrowserName] = useState(false);
   const [browserNameInput, setBrowserNameInput] = useState('');
-  const [bootReady, setBootReady] = useState<boolean>(() => {
-    try {
-      if (sessionStorage.getItem(AUTO_UNLOCK_KEY) === '1') {
-        sessionStorage.removeItem(AUTO_UNLOCK_KEY);
-        return true;
-      }
-    } catch { /* ignore */ }
-    return getAuthMode() !== null;
-  });
+  const [bootReady, setBootReady] = useState<boolean>(initialUnlock.bootReady);
   const [powerState, setPowerState] = useState<'on' | 'restarting' | 'shutdown'>('on');
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -246,10 +283,12 @@ function MacLoginGateInner({
   }, [bootReady, mode, clientId]);
 
   // Clean up any orphaned Guest Mode DB on lock screen (e.g. after closing a Guest tab)
+  // and preload GIS so mobile taps open Google OAuth synchronously inside the gesture.
   useEffect(() => {
     if (bootReady || mode === 'guest') return;
     void cleanupOrphanedGuestWorkspace();
-  }, [bootReady, mode]);
+    if (clientId.trim()) preloadGoogleSignIn();
+  }, [bootReady, mode, clientId]);
 
   // Live macOS clock on lock screen (minute-aligned tick reduces unnecessary redraws)
   useEffect(() => {
@@ -338,8 +377,7 @@ function MacLoginGateInner({
       const targetDesktop = targetDb === localDesktop.dbName ? localDesktop : { ...localDesktop, dbName: targetDb };
       if (targetDb !== prevDb) {
         await activateDesktopBeforeBoot(targetDesktop);
-        try { sessionStorage.setItem(AUTO_UNLOCK_KEY, '1'); } catch { /* ignore */ }
-        setAuthMode('local');
+        setAutoUnlockHandoff('local');
         window.location.reload();
         return;
       }
@@ -361,7 +399,7 @@ function MacLoginGateInner({
     setBusySync(true);
     try {
       await startGuestWorkspace();
-      try { sessionStorage.setItem(AUTO_UNLOCK_KEY, '1'); } catch { /* ignore */ }
+      setAutoUnlockHandoff('guest');
       window.location.reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not open Guest Mode.');
@@ -403,25 +441,40 @@ function MacLoginGateInner({
       return;
     }
     setBusySync(true);
+    setProgress({ stage: 'downloading', percent: 10, message: 'Connecting to Google…' });
     try {
       const tok = await signInWithGoogle(clientId);
       setUser(tok.user);
+      setProgress({ stage: 'downloading', percent: 20, message: 'Checking Google Drive…' });
       const cloudEntries = await listCloudDesktops(tok.accessToken);
       const latestEntry = cloudEntries[0];
 
       if (latestEntry) {
+        const savedProf = await saveRememberedProfile({
+          lastLoginMethod: 'google',
+          googleProfile: tok.user,
+        }).catch(() => null);
+        if (savedProf) setRememberedProfile(savedProf);
+
+        const localDesk = getActiveDesktop(tok.user.sub);
+        const alreadySynced =
+          localDesk.dbName === activeDbName() &&
+          localDesk.driveFolderId === latestEntry.folderId &&
+          localDesk.lastCloudSyncAt === latestEntry.manifest.updatedAt;
+        if (alreadySynced) {
+          await enterGoogleDesktop(tok.user);
+          return;
+        }
         await pullDesktopFromCloud(latestEntry, tok.user.sub, tok.accessToken, setProgress);
         setMode('google');
-        setAuthMode('google');
         setLastSavedAt(latestEntry.manifest.updatedAt);
         setHasUnsavedChanges(false);
-        try { sessionStorage.setItem(AUTO_UNLOCK_KEY, '1'); } catch { /* ignore */ }
+        setAutoUnlockHandoff('google');
         window.location.reload();
         return;
       }
 
       await enterGoogleDesktop(tok.user);
-      // Persist Google profile for future lock-screen display
       const savedProf = await saveRememberedProfile({
         lastLoginMethod: 'google',
         googleProfile: tok.user,
@@ -439,7 +492,7 @@ function MacLoginGateInner({
     } catch (err) {
       setError(
         err instanceof Error
-          ? `${err.message} You can still click "Use in Browser" to access your local desktop.`
+          ? `${err.message} You can still tap "Continue with Browser" to open your local desktop.`
           : 'Google Sign-In failed. You can still use your browser desktop.'
       );
     } finally {
@@ -456,12 +509,13 @@ function MacLoginGateInner({
       await pullDesktopFromCloud(entry, pendingCloudChoices.user.sub, pendingCloudChoices.token, setProgress);
       setUser(pendingCloudChoices.user);
       setMode('google');
-      setAuthMode('google');
       setLastSavedAt(entry.manifest.updatedAt);
       setHasUnsavedChanges(false);
-      try {
-        sessionStorage.setItem(AUTO_UNLOCK_KEY, '1');
-      } catch { /* ignore */ }
+      await saveRememberedProfile({
+        lastLoginMethod: 'google',
+        googleProfile: pendingCloudChoices.user,
+      }).catch(() => {});
+      setAutoUnlockHandoff('google');
       window.location.reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load desktop from Drive.');
@@ -489,7 +543,7 @@ function MacLoginGateInner({
       setHasUnsavedChanges(false);
       if (res.mergedFromCloud) {
         setStatusNote('Merged Browser + Google Drive — reloading...');
-        try { sessionStorage.setItem(AUTO_UNLOCK_KEY, '1'); } catch { /* ignore */ }
+        setAutoUnlockHandoff('google');
         scheduleTimer(() => location.reload(), 600);
       } else {
         setStatusNote('Saved to Google Drive');
@@ -522,7 +576,7 @@ function MacLoginGateInner({
         setLastSavedAt(res.updatedAt);
         setHasUnsavedChanges(false);
         setStatusNote(`Synced from ${res.deviceLabel} — reloading...`);
-        try { sessionStorage.setItem(AUTO_UNLOCK_KEY, '1'); } catch { /* ignore */ }
+        setAutoUnlockHandoff('google');
         scheduleTimer(() => location.reload(), 600);
       } else {
         setLastSavedAt(res.updatedAt);
@@ -711,21 +765,23 @@ function MacLoginGateInner({
           flexDirection: 'column',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '56px 24px 36px',
+          padding: 'max(48px, calc(env(safe-area-inset-top) + 40px)) 24px max(88px, calc(env(safe-area-inset-bottom) + 76px))',
           backgroundImage: 'linear-gradient(180deg, rgba(10, 15, 28, 0.34) 0%, rgba(10, 15, 28, 0.18) 50%, rgba(6, 10, 20, 0.58) 100%), url(./lake.svg)',
           backgroundSize: 'cover',
           backgroundPosition: 'center',
           color: '#ffffff',
           fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif',
           userSelect: 'none',
+          overflowY: 'auto',
+          boxSizing: 'border-box',
         }}
       >
         <div style={{ textAlign: 'center', textShadow: '0 4px 24px rgba(0, 0, 0, 0.32)' }}>
-          <div style={{ fontSize: '20px', fontWeight: 500, opacity: 0.92, letterSpacing: '-0.2px' }}>{dateStr}</div>
-          <div style={{ fontSize: '88px', fontWeight: 600, letterSpacing: '-3px', lineHeight: 1.02, opacity: 0.94 }}>{timeStr}</div>
+          <div style={{ fontSize: 'clamp(16px, 2.5vh, 20px)', fontWeight: 500, opacity: 0.92, letterSpacing: '-0.2px' }}>{dateStr}</div>
+          <div style={{ fontSize: 'clamp(52px, 11vh, 88px)', fontWeight: 600, letterSpacing: '-3px', lineHeight: 1.02, opacity: 0.94 }}>{timeStr}</div>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', maxWidth: '280px', marginBottom: '8px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', maxWidth: '280px', marginBottom: '0px' }}>
           <div
             style={{
               width: '56px',
@@ -750,9 +806,23 @@ function MacLoginGateInner({
             )}
           </div>
 
-          <div style={{ fontSize: '15px', fontWeight: 600, marginBottom: '14px', textShadow: '0 2px 10px rgba(0,0,0,0.4)' }}>
+          <div style={{ fontSize: '15px', fontWeight: 600, marginBottom: '12px', textShadow: '0 2px 10px rgba(0,0,0,0.4)' }}>
             {user ? user.name : 'Study Desktop'}
           </div>
+
+          {progress && (
+            <div role="status" style={{ marginBottom: '10px', padding: '5px 12px', borderRadius: '999px', background: 'rgba(15, 23, 42, 0.62)', border: '1px solid rgba(255,255,255,0.2)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', fontSize: '12px', color: '#f8fafc', textAlign: 'center', maxWidth: '300px' }}>
+              {progress.message} ({progress.percent}%)
+            </div>
+          )}
+          {error && (
+            <div role="alert" style={{ marginBottom: '10px', display: 'inline-flex', alignItems: 'center', gap: '8px', maxWidth: '300px', padding: '6px 10px', borderRadius: '10px', background: 'rgba(127, 29, 29, 0.84)', border: '1px solid rgba(254, 202, 202, 0.35)', fontSize: '12px', color: '#fecaca', textAlign: 'center', textShadow: '0 1px 4px rgba(0,0,0,0.5)' }}>
+              <span>{error}</span>
+              <button type="button" aria-label="Dismiss error" onClick={() => setError(null)} style={{ background: 'none', border: 'none', color: '#fecaca', padding: 0, cursor: 'pointer', display: 'inline-flex', flexShrink: 0 }}>
+                <X size={13} />
+              </button>
+            </div>
+          )}
 
           {pendingCloudChoices ? (
             <div
@@ -918,10 +988,10 @@ whiteSpace: 'nowrap',
                       >
                         <Globe size={16} style={{ flexShrink: 0 }} />
                         <span
-                          title={`Continue with Browser — ${rememberedProfile.browserProfile.name}`}
+                          title={rememberedProfile.browserProfile.name ? `Continue with Browser — ${rememberedProfile.browserProfile.name}` : 'Continue with Browser'}
                           style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
                         >
-                          {`Continue with Browser — ${rememberedProfile.browserProfile.name}`}
+                          Continue with Browser
                         </span>
                       </button>
                       <button
@@ -954,9 +1024,7 @@ whiteSpace: 'nowrap',
                           title={rememberedProfile.googleProfile?.name ? `Continue with Google — ${rememberedProfile.googleProfile.name}` : 'Continue with Google'}
                           style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
                         >
-                          {rememberedProfile.googleProfile?.name
-                            ? `Continue with Google — ${rememberedProfile.googleProfile.name}`
-                            : 'Continue with Google'}
+                          Continue with Google
                         </span>
                       </button>
                     </>
@@ -992,9 +1060,7 @@ whiteSpace: 'nowrap',
                           title={rememberedProfile.googleProfile?.name ? `Continue with Google — ${rememberedProfile.googleProfile.name}` : 'Continue with Google'}
                           style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
                         >
-                          {rememberedProfile.googleProfile?.name
-                            ? `Continue with Google — ${rememberedProfile.googleProfile.name}`
-                            : 'Continue with Google'}
+                          Continue with Google
                         </span>
                       </button>
                       <button
@@ -1024,14 +1090,11 @@ whiteSpace: 'nowrap',
                       >
                         <Globe size={16} style={{ flexShrink: 0 }} />
                         <span
-                          title={rememberedProfile.browserProfile?.name ? `Continue with Browser — ${rememberedProfile.browserProfile.name}` : 'Use in Browser'}
+                          title={rememberedProfile.browserProfile?.name ? `Continue with Browser — ${rememberedProfile.browserProfile.name}` : 'Continue with Browser'}
                           style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
                         >
-                          {rememberedProfile.browserProfile?.name
-                            ? `Continue with Browser — ${rememberedProfile.browserProfile.name}`
-                            : 'Use in Browser'}
+                          Continue with Browser
                         </span>
-                        <InfoTip text="Use Study Desktop offline in this browser without signing in. Your existing browser data opens safely." />
                       </button>
                     </>
                   )}
@@ -1042,17 +1105,6 @@ whiteSpace: 'nowrap',
 
           
 
-          {progress && <div style={{ marginTop: '10px', fontSize: '12px', textShadow: '0 1px 6px rgba(0,0,0,0.5)' }}>{progress.message} ({progress.percent}%)</div>}
-          {error && (
-            <div style={{ marginTop: '10px', display: 'inline-flex', alignItems: 'center', gap: '8px', maxWidth: '300px', padding: '6px 10px', borderRadius: '10px', background: 'rgba(127, 29, 29, 0.72)', border: '1px solid rgba(254, 202, 202, 0.35)', fontSize: '12px', color: '#fecaca', textAlign: 'center', textShadow: '0 1px 4px rgba(0,0,0,0.5)' }}>
-              <span>{error}</span>
-              <button type="button" aria-label="Dismiss error" onClick={() => setError(null)} style={{ background: 'none', border: 'none', color: '#fecaca', padding: 0, cursor: 'pointer', display: 'inline-flex', flexShrink: 0 }}>
-                <X size={13} />
-              </button>
-            </div>
-          )}
-
-          
         </div>
 
         <button
@@ -1129,7 +1181,7 @@ whiteSpace: 'nowrap',
                 setBusy(true);
                 void restoreFromLocalDcFile(file, setProgress)
                   .then(() => {
-                    try { sessionStorage.setItem(AUTO_UNLOCK_KEY, '1'); } catch {}
+                    setAutoUnlockHandoff('local');
                     window.location.reload();
                   })
                   .catch((err) => {
