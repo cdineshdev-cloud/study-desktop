@@ -2,6 +2,7 @@ import { pushIslandNotification, dismissIslandNotification, notifySavedSuccess, 
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { CloudDownload, CloudUpload, Globe, Lock, LogOut, Power, RefreshCw, RotateCcw, User, X } from 'lucide-react';
 import { checkOfflineUpdate, offlinePreparation } from '../pwa/pwa';
+import { init as initStore, items as storeItems, prefs as storePrefs, progress as storeProgress } from '../storage/store';
 import { openRestartPrompt } from '../pwa/restart-review';
 
 export interface AccountMenuApi {
@@ -73,6 +74,91 @@ function GoogleLogoIcon({ size = 16 }: { size?: number }) {
       <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
     </svg>
   );
+}
+function normalizeTrackerAnswerForSync(raw: string | undefined): string {
+  if (!raw) return '';
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return raw;
+    const meta = parsed.meta && typeof parsed.meta === 'object'
+      ? { ...(parsed.meta as Record<string, unknown>), updatedAt: undefined }
+      : parsed.meta;
+    const logs: Record<string, string[]> = {};
+    if (parsed.logs && typeof parsed.logs === 'object') {
+      for (const key of Object.keys(parsed.logs as Record<string, unknown>).sort()) {
+        const entry = (parsed.logs as Record<string, { completedIds?: unknown }>)[key];
+        const ids = Array.isArray(entry?.completedIds)
+          ? [...new Set(entry.completedIds.filter((x): x is string => typeof x === 'string'))].sort()
+          : [];
+        if (ids.length > 0) logs[key] = ids;
+      }
+    }
+    const reflections: Record<string, string> = {};
+    if (parsed.reflections && typeof parsed.reflections === 'object') {
+      for (const key of Object.keys(parsed.reflections as Record<string, unknown>).sort()) {
+        const val = (parsed.reflections as Record<string, unknown>)[key];
+        if (typeof val === 'string' && val.trim().length > 0) reflections[key] = val;
+      }
+    }
+    return JSON.stringify({
+      schemaVersion: parsed.schemaVersion,
+      meta,
+      habits: parsed.habits,
+      logs,
+      reflections,
+      graceDates: parsed.graceDates,
+      preferences: parsed.preferences,
+    });
+  } catch {
+    return raw;
+  }
+}
+
+function computeWorkspaceSyncFingerprint(): string {
+  const parts: string[] = [];
+  const entries = Array.from(storeItems.values()).sort((a, b) => a.id.localeCompare(b.id));
+  for (const e of entries) {
+    const normalizedAnswer = e.type === 'tracker' ? normalizeTrackerAnswerForSync(e.answer) : (e.answer ?? '');
+    parts.push(
+      JSON.stringify([
+        e.id,
+        e.parentId,
+        e.type,
+        e.name,
+        e.order,
+        e.trash ?? 0,
+        e.star ? 1 : 0,
+        e.label ?? '',
+        e.color ?? '',
+        e.html ?? '',
+        normalizedAnswer,
+        e.trick ?? '',
+        e.mode ?? '',
+        e.slot ?? '',
+      ])
+    );
+  }
+  const prog = Array.from(storeProgress.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  for (const [id, pr] of prog) {
+    parts.push(JSON.stringify(['p', id, pr.level, pr.wrong ? 1 : 0, pr.due]));
+  }
+  parts.push(
+    JSON.stringify([
+      'prefs',
+      storePrefs.theme ?? '',
+      storePrefs.wall ?? '',
+      storePrefs.custom ?? '',
+    ])
+  );
+  const payload = parts.join('\n');
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < payload.length; i++) {
+    const c = payload.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+  }
+  return `${payload.length}:${(h1 >>> 0).toString(16)}:${(h2 >>> 0).toString(16)}`;
 }
 
 const AUTO_UNLOCK_KEY = 'study-desktop-auto-unlock-v1';
@@ -248,6 +334,7 @@ function MacLoginGateInner({
   });
 
   const hasUnsavedRef = useRef(hasUnsavedChanges);
+  const syncedFingerprintRef = useRef<string | null>(null);
   hasUnsavedRef.current = hasUnsavedChanges;
   const busyRef = useRef(false);
   const lastAutoRef = useRef<number>(0);
@@ -335,32 +422,52 @@ function MacLoginGateInner({
     }
   }, [bootReady, mode, hasUnsavedChanges, publishSyncPendingAlert]);
 
-  // Mark workspace dirty on ANY IndexedDB store mutation ('study-change') as well as DOM edits
+  // Capture clean synced workspace fingerprint once IndexedDB is hydrated or after a successful Drive sync
   useEffect(() => {
     if (!bootReady || mode !== 'google') return;
-    const isIgnoredInputTarget = (target: EventTarget | null): boolean => {
-      if (!(target instanceof Element)) return false;
-      if (target.closest('.finder-search, [data-search-input], .island-panel, .mac-account-menu')) return true;
-      if (target instanceof HTMLInputElement) {
-        if (target.type === 'search' || target.readOnly || target.disabled) return true;
-      }
-      if (target instanceof HTMLTextAreaElement && (target.readOnly || target.disabled)) return true;
-      return false;
+    if (hasUnsavedChanges || readDriveSyncPending()) return;
+    let cancelled = false;
+    void initStore()
+      .then(() => {
+        if (!cancelled && !hasUnsavedRef.current && !readDriveSyncPending()) {
+          syncedFingerprintRef.current = computeWorkspaceSyncFingerprint();
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
     };
-    const markDirty = (ev: Event) => {
+  }, [bootReady, mode, hasUnsavedChanges]);
+
+  // Mark workspace dirty ONLY on real persisted cloud-data mutations ('study-change').
+  // Pure UI interactions (Flashcard toggle, opening/closing files, unsaved typing, or toggling
+  // a widget checkbox on and right back off) will never falsely trigger Sync pending.
+  useEffect(() => {
+    if (!bootReady || mode !== 'google') return;
+    const markDirty = () => {
       if (isCloudSyncInFlight() || busyRef.current) return;
-      if (ev.type === 'input' && isIgnoredInputTarget(ev.target)) return;
+      const currentFp = computeWorkspaceSyncFingerprint();
+      if (syncedFingerprintRef.current === null && !hasUnsavedRef.current && !readDriveSyncPending()) {
+        syncedFingerprintRef.current = currentFp;
+        return;
+      }
+      if (syncedFingerprintRef.current !== null && currentFp === syncedFingerprintRef.current) {
+        if (hasUnsavedRef.current || readDriveSyncPending()) {
+          setHasUnsavedChanges(false);
+          setDriveSyncPending(false);
+          if (getCloudSyncStatus()?.kind === 'sync-pending') {
+            publishCloudSyncStatus(null);
+          }
+        }
+        return;
+      }
       setHasUnsavedChanges(true);
       setDriveSyncPending(true);
       publishSyncPendingAlert();
     };
     window.addEventListener('study-change', markDirty);
-    window.addEventListener('input', markDirty, true);
-    window.addEventListener('drop', markDirty, true);
     return () => {
       window.removeEventListener('study-change', markDirty);
-      window.removeEventListener('input', markDirty, true);
-      window.removeEventListener('drop', markDirty, true);
     };
   }, [bootReady, mode, publishSyncPendingAlert]);
 
