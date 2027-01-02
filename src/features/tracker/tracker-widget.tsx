@@ -47,10 +47,16 @@ function TrackerStickyWidget({
 
  useEffect(() => {
   if (!ctx) return
-  const close = () => setCtx(null)
-  window.addEventListener('pointerdown', close)
-  window.addEventListener('keydown', close)
-  return () => { window.removeEventListener('pointerdown', close); window.removeEventListener('keydown', close) }
+const onPointer = (e: PointerEvent) => {
+ if (e.target instanceof Element && e.target.closest('.tracker-widget-menu')) return
+ setCtx(null)
+}
+  const onKey = (e: KeyboardEvent) => {
+   if (e.key === 'Escape') setCtx(null)
+  }
+  window.addEventListener('pointerdown', onPointer)
+  window.addEventListener('keydown', onKey)
+  return () => { window.removeEventListener('pointerdown', onPointer); window.removeEventListener('keydown', onKey) }
  }, [ctx])
 
  const habits = useMemo(() => activeHabits(doc), [doc])
@@ -174,7 +180,7 @@ function TrackerStickyWidget({
     <div
      className="finder-menu tracker-widget-menu"
      role="menu"
-     style={{ position: 'fixed', left: ctx.x, top: ctx.y, zIndex: 20050 }}
+     style={{ position: 'fixed', left: ctx.x, top: ctx.y, zIndex: 20050, pointerEvents: 'auto' }}
      onPointerDown={e => e.stopPropagation()}
     >
      <button type="button" role="menuitem" onClick={() => { setCtx(null); onOpen(entry.id) }}>
