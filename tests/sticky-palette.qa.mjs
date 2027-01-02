@@ -83,7 +83,7 @@ try{
  }
  console.log('PASS actual Add/Save and persisted card rendering for all 15 colors; zero implicit writes before Save')
  const edited=s.kids(owner.id).find(x=>x.color==='cream')
- await click(root,'Edit sticky: '+edited.name);assert.equal(root.querySelector('[data-colour=cream]').getAttribute('aria-pressed'),'true')
+ await click(root,'Edit sticky: '+edited.name);assert.equal(root.querySelector('button[data-colour=cream]').getAttribute('aria-pressed'),'true')
  await click(root,'peach sticky colour');await click(root,'Cancel sticky');await until(()=>root.querySelector('[aria-label="Add sticky"]'),'cancel')
  assert.equal((await s.db.entries.get(edited.id)).color,'cream')
  const before=await s.db.entries.toArray()
