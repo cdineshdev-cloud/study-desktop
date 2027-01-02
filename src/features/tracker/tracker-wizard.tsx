@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Check, ClipboardPaste, Copy, Download, Eye, EyeOff, Plus, Sparkles, Upload, X } from 'lucide-react'
+import { Check, ClipboardPaste, Copy, Download, Eye, EyeOff, FileDown, Plus, Sparkles, Upload, X } from 'lucide-react'
 import {
  TRACKER_ACCENT_PRESETS,
  TRACKER_CATEGORIES,
@@ -410,18 +410,35 @@ function TrackerWizardForm({
 
  return (
   <form className="tracker-wizard" data-theme-mode={themeMode} onSubmit={e => void handleSubmit(e)}>
-   <header className="tracker-wizard-header">
-    <div>
-     <span className="tracker-wizard-eyebrow"><Sparkles size={13} aria-hidden="true" /> {isEdit ? 'Edit Tracker' : 'New Daily Tracker'}</span>
-     <h2>{isEdit ? `Edit ${existingDoc?.meta.title}` : 'Create a .tracker Habit App'}</h2>
-     <p>Saved in your browser, synced to Google Drive, and backed up inside every .dc file.</p>
-    </div>
-    <button type="button" className="tracker-icon-btn" aria-label="Close wizard" onClick={onClose}>
+   <header className="tracker-wizard-topbar">
+    <button type="button" className="tracker-icon-btn tracker-mobile-close-btn" aria-label="Close wizard" onClick={onClose}>
      <X size={18} />
     </button>
+    <span className="tracker-wizard-eyebrow">
+     <Sparkles size={15} aria-hidden="true" />
+     <span>{isEdit ? 'Edit Tracker' : 'New Daily Tracker'}</span>
+    </span>
+    <div className="tracker-topbar-right">
+     <button
+      type="button"
+      className="tracker-icon-btn tracker-mobile-export-btn"
+      aria-label="Download tracker JSON"
+      title="Download .tracker JSON"
+      onClick={handleDownloadDraft}
+     >
+      <FileDown size={17} />
+     </button>
+     <button type="button" className="tracker-icon-btn tracker-desktop-close-btn" aria-label="Close wizard" onClick={onClose}>
+      <X size={18} />
+     </button>
+    </div>
    </header>
 
    <div className="tracker-wizard-body">
+    <div className="tracker-wizard-hero">
+     <h2>{isEdit ? `Edit ${existingDoc?.meta.title}` : 'Create a .tracker Habit App'}</h2>
+     <p>Saved in your browser, synced to Google Drive, and backed up inside every .dc file.</p>
+    </div>
     {/* Transfer bar: Upload & Download always available; Paste JSON Code ONLY in Create mode! */}
     <div className="tracker-transfer-bar" role="group" aria-label="Import and export tracker JSON">
      <input
@@ -525,10 +542,11 @@ function TrackerWizardForm({
        <div className="tracker-mode-dots" aria-hidden="true">
         <i className="dot-red" /><i className="dot-empty" /><i className="dot-white" /><i className="dot-empty" />
        </div>
-       <div>
+       <div className="tracker-mode-copy">
         <strong>Minimal</strong>
         <small>Nothing dot-matrix + blurred pattern</small>
        </div>
+       {themeMode === 'minimal' && <Check size={16} className="tracker-mode-check" aria-hidden="true" />}
       </button>
 
       <button
@@ -542,10 +560,11 @@ function TrackerWizardForm({
        <div className="tracker-mode-squares" aria-hidden="true">
         {activeAccent.levels.slice(1).map((c, idx) => <i key={idx} style={{ background: c }} />)}
        </div>
-       <div>
+       <div className="tracker-mode-copy">
         <strong>Color</strong>
         <small>Energetic motivational theme</small>
        </div>
+       {themeMode === 'color' && <Check size={16} className="tracker-mode-check" aria-hidden="true" />}
       </button>
      </div>
 
