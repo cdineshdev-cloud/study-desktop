@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises'
 import {resolve,join,extname} from 'node:path'
 import {createRequire} from 'node:module'
 const require=createRequire(import.meta.url),{chromium}=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
-const dist=resolve(process.argv[2]||'dist'),parent='https://project-8bwkj.vercel.app'
+const dist=resolve(process.argv[2]||'dist'),parent='https://study-desktop-dc.vercel.app'
 const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css','.json':'application/json','.webmanifest':'application/manifest+json','.wasm':'application/wasm','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2'}
 const browser=await chromium.launch({headless:true})
 try{
