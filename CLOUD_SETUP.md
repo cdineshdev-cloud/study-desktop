@@ -20,7 +20,7 @@ Create a `src/cloud/` folder in `cdineshdev-cloud/study-desktop` and drop in the
    - Add **Authorized JavaScript origins**:
      - `http://localhost:3000` (or whatever port your local dev server uses)
      - `https://cdineshdev-cloud.github.io`
-     - `https://project-8bwkj.vercel.app`
+     - `https://study-desktop-dc.vercel.app`
    - Copy the generated **Client ID** (`xxxxxxxx.apps.googleusercontent.com`).
 
 ## 3. Wire Into Study Desktop (3 Small Edits)

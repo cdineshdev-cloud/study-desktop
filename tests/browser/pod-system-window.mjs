@@ -5,7 +5,7 @@ import {resolve,join,extname} from 'node:path'
 import {createRequire} from 'node:module'
 import {openDesktopActions} from '../desktop-actions-helper.mjs'
 const require=createRequire(import.meta.url),{chromium}=require(process.env.STUDY_PLAYWRIGHT_MODULE||'playwright')
-const dist=resolve(process.argv[2]||'dist'),parent='https://project-8bwkj.vercel.app',pod='https://dc-podcast-streaming-app-hygu.vercel.app',oldPod='https://dc-podcast-streaming-app.vercel.app',pages='https://cdineshdev-cloud.github.io',path='/embed/study-desktop'
+const dist=resolve(process.argv[2]||'dist'),parent='https://study-desktop-dc.vercel.app',pod='https://dc-podcast-streaming-app-hygu.vercel.app',oldPod='https://dc-podcast-streaming-app.vercel.app',pages='https://cdineshdev-cloud.github.io',path='/embed/study-desktop'
 const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.wasm':'application/wasm','.woff2':'font/woff2','.json':'application/json'}
 const child=`<!doctype html><html><body><button id="play">Play synthetic fixture</button><button id="fullscreen" onclick="document.getElementById(\'nested-video\').requestFullscreen().catch(e=>window.fullscreenError=e.name)">Full screen fixture</button><nav style="position:fixed;bottom:0;left:0;right:0;height:64px;display:flex;align-items:center;justify-content:flex-end"><button id="library" style="width:33%;height:44px">Library</button></nav><script>
 document.getElementById('library').onclick=()=>{window.libraryOpened=true};
@@ -58,7 +58,7 @@ try{
   assert.equal(await iframe.getAttribute('src'),pod+path);assert.equal(await iframe.getAttribute('sandbox'),'allow-scripts allow-same-origin');assert.equal(await iframe.getAttribute('referrerpolicy'),'no-referrer')
   const frame=await (await iframe.elementHandle()).contentFrame();await frame.waitForFunction(()=>typeof window.hellos==='number'&&window.hellos>0)
   await page.evaluate(({origin,oldOrigin})=>{const f=document.querySelector('iframe');for(const refused of ['https://wrong.example',oldOrigin])window.dispatchEvent(new MessageEvent('message',{origin:refused,source:f.contentWindow,data:{type:'study-desktop-pod-ready',v:1}}));window.dispatchEvent(new MessageEvent('message',{origin,source:window,data:{type:'study-desktop-pod-ready',v:1}}))},{origin:pod,oldOrigin:oldPod})
-  await frame.evaluate(()=>{parent.postMessage({type:'study-desktop-pod-ready',v:2},'https://project-8bwkj.vercel.app');parent.postMessage({type:'study-desktop-pod-ready',v:1,url:'https://evil.example'},'https://project-8bwkj.vercel.app')})
+  await frame.evaluate(()=>{parent.postMessage({type:'study-desktop-pod-ready',v:2},'https://study-desktop-dc.vercel.app');parent.postMessage({type:'study-desktop-pod-ready',v:1,url:'https://evil.example'},'https://study-desktop-dc.vercel.app')})
   await page.waitForTimeout(200);assert.equal(await shell.getAttribute('data-connected'),'false')
   await frame.evaluate(()=>{window.allowReady=true});await shell.locator('iframe').waitFor({state:'visible'});assert.equal(await shell.getAttribute('data-connected'),'true');assert.equal(requests,before+1);assert.equal(oldRequests,0,'Retired Pod origin must not receive a request')
   const podColor=touch?'#ffffff':'#090c0a'

@@ -1,7 +1,7 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {getPodPlayback,setPodCommandSender,setPodPlaybackState,type PodPlaybackCommand,type PodPlaybackState} from './pod-playback'
 
-export const STUDY_POD_PARENT='https://project-8bwkj.vercel.app'
+export const STUDY_POD_PARENT='https://study-desktop-dc.vercel.app'
 export const POD_ORIGIN='https://dc-podcast-streaming-app-hygu.vercel.app'
 export const POD_URL=POD_ORIGIN+'/embed/study-desktop'
 export const POD_DOWNLOADS_URL=POD_ORIGIN+'/?view=downloads'
