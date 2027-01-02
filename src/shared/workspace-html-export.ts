@@ -118,7 +118,7 @@ async function snapshotWorkspace(check:()=>void,groupScope:string):Promise<Snaps
   const path=hidden?[]:ancestor.map(displayFileName)
   pathUnits+=path.reduce((n,s)=>n+s.length+1,0)
   if(pathUnits>MAX_PATH_UNITS)throw failure('The saved folder hierarchy is too large for a standalone HTML document.')
-  if(!hidden){
+  if(!hidden&&entry.type!=='tracker'){
    live.add(entry.id)
    if(entry.type==='folder'){locations.push(location(entry,path));folderPaths.set(entry.id,[...path,displayFileName(entry)])}
    else if(isCollection(entry.type))locations.push(location(entry,path))
@@ -143,10 +143,11 @@ async function snapshotWorkspace(check:()=>void,groupScope:string):Promise<Snaps
  // Their active names and valid targets appear separately; never export settings.
  for(const group of readAppGroups(groupScope)){
   const path=folderPaths.get(group.parentId);if(!path)continue // group is not part of the active visible workspace
-  const shortcuts=group.shortcuts.map(key=>{
-   if(key.startsWith('system:'))return {label:key.slice(7)}
+  const shortcuts=group.shortcuts.flatMap(key=>{
+   if(key.startsWith('system:'))return [{label:key.slice(7)}]
    const id=key.slice(5),target=all.get(id)
-   return target&&live.has(id)?{label:displayFileName(target),targetId:id}:{label:'Unavailable file shortcut'}
+   if(target?.type==='tracker')return []
+   return [target&&live.has(id)?{label:displayFileName(target),targetId:id}:{label:'Unavailable file shortcut'}]
   })
   locations.push({id:'app-group:'+group.id,kind:'app-group',name:group.name,path,shortcuts})
  }
