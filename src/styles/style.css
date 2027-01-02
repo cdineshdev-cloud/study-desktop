@@ -5507,7 +5507,7 @@ dialog.app-group-clean-modal .dialog-header{display:none}
 .tracker-quote-text{margin:5px 0 8px;font-size:.98rem;line-height:1.42;color:#ffffff;font-weight:500}
 .tracker-next-step{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:.78rem;color:rgba(245,245,245,.78)}
 
-.tracker-main-grid{display:grid;grid-template-columns:minmax(240px,.85fr) minmax(0,1.75fr);gap:10px}
+.tracker-main-grid{display:grid;grid-template-columns:minmax(240px,.85fr) minmax(0,1.75fr);gap:10px;align-items:start}.tracker-right-col{display:flex;flex-direction:column;gap:10px;min-width:0;max-width:100%}
 .tracker-panel-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap}
 .tracker-panel-head h3{margin:0;font-size:.94rem;display:inline-flex;align-items:center;gap:6px;color:#fff;overflow-wrap:anywhere;word-break:break-word}
 .tracker-panel-head small{color:rgba(245,245,245,.68);font-size:.73rem}
@@ -5576,7 +5576,7 @@ dialog.app-group-clean-modal .dialog-header{display:none}
 .tracker-year-btn.active{background:var(--trk-accent);color:#06090d}
 .tracker-heat-tooltip{position:fixed;transform:translate(-50%,-100%);pointer-events:none;background:#11151d;border:1px solid rgba(255,255,255,.22);color:#fff;padding:5px 9px;border-radius:8px;font-size:.74rem;font-weight:600;white-space:nowrap;box-shadow:0 8px 24px rgba(0,0,0,.55);z-index:20060}
 
-.tracker-milestone-strip{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}
+.tracker-milestone-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:8px}
 .tracker-milestone-badge{padding:9px 8px;border-radius:12px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);text-align:center;opacity:.6}
 .tracker-milestone-badge strong{display:block;font-size:.82rem;color:#fff}
 .tracker-milestone-badge small{display:block;font-size:.66rem;color:rgba(245,245,245,.72);margin-top:2px}
@@ -6319,36 +6319,10 @@ dialog.tracker-wizard-dialog .tracker-mode-card:hover:not(.selected){
 }
 
 /* === Restore Clean Original Minimal Tracker UI & Full-Window Create/Edit Tracker === */
-.window:has(>.panel>.tracker-app)>header{
- background:rgba(8,10,14,.92)!important;
- background-image:none!important;
- border-bottom:1px solid rgba(255,255,255,.12)!important;
-}
-.window:has(>.panel>.tracker-app)>header>strong{
- display:block!important;
- padding:0!important;
- border-radius:0!important;
- background:transparent!important;
- backdrop-filter:none!important;
- -webkit-backdrop-filter:none!important;
- border:0!important;
- box-shadow:none!important;
- color:#f5f5f5!important;
- max-width:none!important;
-}
-.tracker-bg-pattern.readable{
- filter:blur(.65px)!important;
- opacity:.44!important;
-}
-.tracker-bg-pattern.subtle{
- filter:blur(1.2px)!important;
- opacity:.18!important;
-}
-.tracker-backdrop-scrim{
- background:radial-gradient(circle at 50% 0%,rgba(12,12,16,.58),rgba(0,0,0,.78))!important;
-}
+.window:has(>.panel>.tracker-app)>header{ background-color:#05060a!important; background-image:linear-gradient(rgba(5,6,10,.46),rgba(5,6,10,.46)),url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%221280%22%20height%3D%22108%22%20viewBox%3D%220%200%201280%20108%22%3E%3Crect%20width%3D%221280%22%20height%3D%22108%22%20fill%3D%22%2305060a%22/%3E%3Ctext%20x%3D%2250%22%20y%3D%2240%22%20fill%3D%22%23ffffff%22%20font-family%3D%22ui-sans-serif%2Csystem-ui%2C-apple-system%2Csans-serif%22%20font-size%3D%2224%22%20font-weight%3D%22700%22%20letter-spacing%3D%222.4%22%20textLength%3D%221180%22%20lengthAdjust%3D%22spacing%22%3EBREAK%20THE%20PATTERN%20TODAY%20OR%20THE%20LOOP%20WILL%20REPEAT%20NEXT%20YEAR%20%20%C2%B7%3C/text%3E%3Ctext%20x%3D%22-590%22%20y%3D%2294%22%20fill%3D%22%23ffffff%22%20font-family%3D%22ui-sans-serif%2Csystem-ui%2C-apple-system%2Csans-serif%22%20font-size%3D%2224%22%20font-weight%3D%22700%22%20letter-spacing%3D%222.4%22%20textLength%3D%221180%22%20lengthAdjust%3D%22spacing%22%3EBREAK%20THE%20PATTERN%20TODAY%20OR%20THE%20LOOP%20WILL%20REPEAT%20NEXT%20YEAR%20%20%C2%B7%3C/text%3E%3Ctext%20x%3D%22690%22%20y%3D%2294%22%20fill%3D%22%23ffffff%22%20font-family%3D%22ui-sans-serif%2Csystem-ui%2C-apple-system%2Csans-serif%22%20font-size%3D%2224%22%20font-weight%3D%22700%22%20letter-spacing%3D%222.4%22%20textLength%3D%221180%22%20lengthAdjust%3D%22spacing%22%3EBREAK%20THE%20PATTERN%20TODAY%20OR%20THE%20LOOP%20WILL%20REPEAT%20NEXT%20YEAR%20%20%C2%B7%3C/text%3E%3C/svg%3E")!important; background-size:auto,1080px 92px!important; background-repeat:no-repeat,repeat!important; background-position:0 0,top left!important; border-bottom:1px solid rgba(255,255,255,.12)!important; }
+.window:has(>.panel>.tracker-app)>header>strong{ display:inline-flex!important; align-items:center; justify-content:center; padding:3px 14px!important; border-radius:999px!important; background:rgba(8,10,14,.62)!important; backdrop-filter:blur(10px)!important; -webkit-backdrop-filter:blur(10px)!important; border:1px solid rgba(255,255,255,.14)!important; box-shadow:0 2px 8px rgba(0,0,0,.35)!important; color:#f5f5f5!important; max-width:min(70%,420px)!important; margin:0 auto!important; }
+.tracker-bg-pattern.readable{ filter:none!important; opacity:.62!important; } .tracker-bg-pattern.subtle{ filter:none!important; opacity:.32!important; } .tracker-backdrop-scrim{ background:radial-gradient(circle at 50% 0%,rgba(8,10,14,.32),rgba(4,5,8,.56))!important; }
 .tracker-app.mode-color .tracker-backdrop-scrim{
- background:radial-gradient(circle at 18% 0%,color-mix(in srgb,var(--trk-accent) 22%,transparent),rgba(7,10,16,.9) 62%)!important;
 }
 
 /* Open Create/Edit Tracker as a Full Native Window (not a floating popup) */
