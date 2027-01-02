@@ -189,4 +189,31 @@ test('Universal AI prompt builder and full AI-reply JSON extraction round-trip',
  assert.equal(m.parseTrackerLiveDraft('{ "schemaVersion": 1, "meta": {'), null)
 })
 
+test('Today-only marking rule blocks yesterday and tomorrow while allowing today', () => {
+ const today = '2027-01-02'
+ const yesterday = m.addDays(today, -1)
+ const tomorrow = m.addDays(today, 1)
+ assert.equal(m.canMarkDate(today, today), true)
+ assert.equal(m.canMarkDate(yesterday, today), false)
+ assert.equal(m.canMarkDate(tomorrow, today), false)
+
+ let doc = m.createTrackerDocument({
+  title: 'Today Only Rule',
+  description: 'Only allow marking habits for today',
+  icon: '🎯',
+  habits: [{ name: 'Study 2 modules', category: 'Learning' }]
+ })
+ const h1 = doc.habits[0].id
+ const afterYesterday = m.toggleHabitForDate(doc, yesterday, h1, undefined, today)
+ assert.equal(afterYesterday, doc)
+ assert.equal(afterYesterday.logs[yesterday], undefined)
+
+ const afterTomorrow = m.toggleHabitForDate(doc, tomorrow, h1, undefined, today)
+ assert.equal(afterTomorrow, doc)
+ assert.equal(afterTomorrow.logs[tomorrow], undefined)
+
+ const afterToday = m.toggleHabitForDate(doc, today, h1, undefined, today)
+ assert.deepEqual(afterToday.logs[today]?.completedIds, [h1])
+})
+
 console.log(`ALL_TRACKER_QA_PASS ${passed}/${passed}`)
