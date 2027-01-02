@@ -76,7 +76,7 @@ try{
   click(shortcut(name));await until(()=>active(name),'raised '+name);const win=system(name)
   click(headerButton(win,'Close window'));await until(()=>!win.isConnected,'closed '+name)
  }
- assert.equal(document.querySelectorAll('.window[data-system-window]').length,0);assert.equal(document.querySelector('#dock-shell'),null)
+ assert.equal(document.querySelectorAll('.window[data-system-window]').length,0);if(phone)assert.equal(document.querySelector('#dock-shell'),null);else{assert.equal(document.querySelector('#dock')?.hidden,true);assert.equal(document.querySelectorAll('#dock-shell .dock-window').length,0)}
  assert.equal(await m.db.entries.count(),0);assert.equal(await m.db.positions.count(),positionsBefore)
  // Starred nested files/folders remain original records, and stars in
  // trashed ancestors are not available. The path action uses the actual parent ID.

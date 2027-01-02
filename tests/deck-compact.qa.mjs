@@ -73,7 +73,7 @@ try{
  let folder,note,deck,card
  await test('Empty desktop has create action and no dock',async()=>{
   await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'desktop ready')
-  assert.equal(document.querySelector('#dock'),null)
+  assert.equal(document.querySelector('#dock')?.hidden,true)
   assert.equal(module.items.size,0)
  })
  await test('Actual menu, modal, folder creation and desktop double-click open',async()=>{
@@ -201,7 +201,7 @@ try{
   menu=await right(newCopy);await action(menu,'Move term to Trash');await submit('Move to Trash');await until(()=>!!module.get(newCopy.id).trash,'exact copy trashed')
   assert.deepEqual(module.get(card.id),original);assert.equal(module.kids(deck.id).length,2)
 
-  await closeActive();await closeActive();assert.equal(document.querySelector('#dock'),null)
+  await closeActive();await closeActive();assert.equal(document.querySelector('#dock')?.hidden,true)
  })
 }finally{
  module?.db.close();dom.window.close();await rm(bundleDir,{recursive:true,force:true})

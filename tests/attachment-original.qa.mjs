@@ -92,7 +92,7 @@ try{
  let folder,note,deck,card
  await test('Empty desktop has create action and no dock',async()=>{
   await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'desktop ready')
-  assert.equal(document.querySelector('#dock'),null)
+  assert.equal(document.querySelector('#dock')?.hidden,true)
   assert.equal(module.items.size,0)
  })
  await test('Actual menu, modal, folder creation and desktop double-click open',async()=>{
@@ -271,7 +271,7 @@ const win=active(),original=module.db.entries.put
   await click('Flip to text for QA Question',dw)
   assert.doesNotMatch(dw.querySelector('.term-paper').textContent,/QA Answer|QA Trick/)
   await closeActive();await closeActive()
-  assert.equal(document.querySelector('#dock'),null)
+  assert.equal(document.querySelector('#dock')?.hidden,true)
  })
  await test('Custom wallpaper asset and preference included in exact JSON backup receipt',async()=>{
   // Seed a local synthetic wallpaper binary to test record/backup transport, not image compression.

@@ -117,7 +117,7 @@ try{
   await win.waitFor({state:'detached'})
   await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Settings')
   assert.equal(await desktop.locator('[data-file-id]').count(),0)
-  assert.equal(await page.locator('#dock-shell').count(),0)
+  if(touch||width<900)assert.equal(await page.locator('#dock-shell:visible').count(),0);else assert.equal(await page.locator('#dock-shell .dock-window').count(),0)
   console.log('SETTINGS_NATIVE '+JSON.stringify({width,height,baseline,window:first,grid:gridBounds,rows:rows.length,tiles:tileBoxes,label:labelGeometry,touch,resize:!touch,drag:!touch,maxRestore:!touch,minDockFocus:true}))
   await context.close();context=null
  }

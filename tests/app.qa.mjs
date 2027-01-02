@@ -80,7 +80,7 @@ try{
  let folder,note,deck,card
  await test('Clean desktop with system Trash, grouped context actions, shortcuts and no dock',async()=>{
   await until(()=>document.querySelector('#desktop .finder-desktop[role="region"]'),'desktop ready')
-  assert.equal(document.querySelector('#dock'),null)
+  assert.equal(document.querySelector('#dock')?.hidden,true)
   assert.equal(module.items.size,0);assert.equal(document.querySelector('main#root h1.sr-only')?.textContent,'Study Desktop')
   assert.equal(button('Create or manage desktop'),null);assert.equal(button('New sticky file'),null)
   const root=document.querySelector('#desktop .finder-desktop[role="region"]');assert.ok(root);assert.equal(root.getAttribute('aria-describedby'),'desktop-creation-help')
@@ -178,7 +178,7 @@ try{
   await click('Flip to text for QA Question',dw)
   assert.doesNotMatch(dw.querySelector('.term-paper').textContent,/QA Answer|QA Trick/)
   await closeActive();await closeActive()
-  assert.equal(document.querySelector('#dock'),null)
+  assert.equal(document.querySelector('#dock')?.hidden,true)
  })
  await test('Custom wallpaper asset and preference included in exact JSON backup receipt',async()=>{
   // Seed a local synthetic wallpaper binary to test record/backup transport, not image compression.
