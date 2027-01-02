@@ -552,6 +552,14 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
   if(!updates.length){if(keyboard)toast('Icon is already at that cell.');return}
   await positionDesktopSlotsManual(current,plan);toast(keyboard?'Icon moved to row '+(Math.floor(slot/keyboard.columns)+1)+', column '+(slot%keyboard.columns+1)+'.':'Icon moved')
  }
+ function nearestDesktopSlot(shape:NonNullable<ReturnType<typeof desktopGridShape>>,x:number,y:number){
+  const direct=desktopSlotAt(shape,x,y)
+  if(direct!==null)return direct
+  if(x<shape.rect.left||x>=shape.rect.right||y<shape.rect.top||y>=shape.rect.bottom)return null
+  const clampedX=Math.min(Math.max(x,shape.left),Math.max(shape.left,shape.right-1))
+  const clampedY=Math.min(Math.max(y,shape.top),Math.max(shape.top,shape.rect.bottom-1))
+  return desktopSlotAt(shape,clampedX,clampedY)
+ }
  function desktopDropAt(x:number,y:number,entryId:string):{group:string}|{folder:string}|{slot:number}|null{
   const surface=scrollRef.current,hit=document.elementFromPoint(x,y)
   if(!hit)return null
@@ -561,7 +569,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
   const targetId=hit.closest<HTMLElement>('[data-file-id]')?.dataset.fileId,target=targetId?get(targetId):undefined,entry=get(entryId)
   if(target?.type==='folder'&&target.id!==entryId&&entry&&validParent(entry,target.id))return {folder:target.id}
   // The source icon itself can be dropped on its own cell; that is a no-op.
-  const shape=desktopGridShape(surface),slot=shape?desktopSlotAt(shape,x,y):null
+  const shape=desktopGridShape(surface),slot=shape?nearestDesktopSlot(shape,x,y):null
   return slotMode&&slot!==null?{slot}:null
  }
  // Grouping is a deliberate touch-only hover over a second direct
@@ -676,7 +684,7 @@ function Finder({id,onOpen,onOpenTab,folderTabPanel,onBack,onForward,canBack,can
    if(ids.length!==1)throw Error('Move one desktop icon at a time.')
    if(sort!=='Manual')throw Error('Choose Sort by → Manual on Desktop to move icons.')
    if(!slotMode)throw Error('Show all desktop items to position icons.')
-   const shape=scrollRef.current&&desktopGridShape(scrollRef.current),slot=shape?desktopSlotAt(shape,cx,cy):null
+   const shape=scrollRef.current&&desktopGridShape(scrollRef.current),slot=shape?nearestDesktopSlot(shape,cx,cy):null
    if(slot===null)throw Error('No available desktop cell here. Move to a visible empty cell.')
    await positionDesktopIcon(ids[0],slot);return
   }
