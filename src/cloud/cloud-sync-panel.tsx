@@ -119,7 +119,7 @@ export function CloudSyncPanel({ defaultClientId = '' }: { defaultClientId?: str
     }
   };
 
-  const match = cloudList.find((c) => c.manifest.desktopId === active.id);
+  const match = cloudList.find((c) => c.manifest.desktopId === active.id) ?? cloudList[0];
   const newerInCloud =
     match != null && (!active.lastCloudSyncAt || match.manifest.updatedAt > active.lastCloudSyncAt);
 

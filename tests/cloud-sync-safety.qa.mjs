@@ -562,6 +562,122 @@ try {
       /SHA-256 integrity check/i
     );
   });
+
+  await test('Single-backup rule: listCloudDesktops returns only newest backup and saveDesktopToCloud updates in place', async () => {
+    // 1. listCloudDesktops must return only 1 entry (the newest updatedAt) even when 2 folders exist
+    globalThis.fetch = async (url) => {
+      const s = String(url);
+      if (s.includes('Study%20Desktop%20Backups')) {
+        return new Response(JSON.stringify({ files: [{ id: 'root-single' }] }), { status: 200 });
+      }
+      if (s.includes('root-single') && s.includes('application%2Fvnd.google-apps.folder')) {
+        return new Response(JSON.stringify({ files: [{ id: 'folder-old' }, { id: 'folder-new' }] }), { status: 200 });
+      }
+      if (s.includes('folder-old') && s.includes('manifest.json')) {
+        return new Response(JSON.stringify({ files: [{ id: 'm-old' }] }), { status: 200 });
+      }
+      if (s.includes('folder-old') && s.includes('backup-latest.dc')) {
+        return new Response(JSON.stringify({ files: [{ id: 'b-old' }] }), { status: 200 });
+      }
+      if (s.includes('folder-new') && s.includes('manifest.json')) {
+        return new Response(JSON.stringify({ files: [{ id: 'm-new' }] }), { status: 200 });
+      }
+      if (s.includes('folder-new') && s.includes('backup-latest.dc')) {
+        return new Response(JSON.stringify({ files: [{ id: 'b-new' }] }), { status: 200 });
+      }
+      if (s.includes('m-old?alt=media')) {
+        return new Response(JSON.stringify({ desktopId: 'old-id', desktopName: 'Old', updatedAt: '2027-01-01T01:00:00.000Z', deviceLabel: 'Phone', byteSize: 4 }), { status: 200 });
+      }
+      if (s.includes('m-new?alt=media')) {
+        return new Response(JSON.stringify({ desktopId: 'new-id', desktopName: 'New', updatedAt: '2027-01-01T05:00:00.000Z', deviceLabel: 'Mac', byteSize: 4 }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ files: [] }), { status: 200 });
+    };
+    const listed = await cloud.listCloudDesktops('tok-1');
+    assert.equal(listed.length, 1, 'listCloudDesktops must return only ONE backup');
+    assert.equal(listed[0].folderId, 'folder-new', 'must pick the newest backup folder');
+    assert.equal(listed[0].manifest.desktopId, 'new-id');
+
+    // 2. saveDesktopToCloud with a different desktop.id must reuse the single existing folder,
+    //    PATCH backup-latest.dc in place (no backup-staging-*), and trash leftover duplicates.
+    const uploadInits = [];
+    const trashedIds = [];
+    const desktop = {
+      id: 'device-2-new-uuid',
+      ownerId: 'sub-alice',
+      name: 'Device 2',
+      dbName: 'study-desktop-v1',
+      driveFolderId: null,
+      createdAt: '2027-01-01T00:00:00.000Z',
+      updatedAt: '2027-01-01T06:00:00.000Z',
+      lastCloudSyncAt: '2027-01-01T06:00:00.000Z',
+    };
+    globalThis.__QA_MOCK_STATE__.exportChunks = [new Uint8Array([10, 20, 30, 40])];
+    globalThis.fetch = async (url, init = {}) => {
+      const s = String(url);
+      const method = String(init.method || 'GET').toUpperCase();
+      if (s.includes('/upload/drive/v3/files/')) {
+        const body = init.body ? JSON.parse(String(init.body)) : {};
+        uploadInits.push({ url: s, method, name: body.name });
+        const id = s.includes('b-existing') ? 'b-existing' : s.includes('h-existing') ? 'h-existing' : 'm-existing';
+        return new Response(null, { status: 200, headers: { Location: `https://upload.example/${id}` } });
+      }
+      if (s.startsWith('https://upload.example/')) {
+        const id = s.split('/').pop();
+        return new Response(JSON.stringify({ id }), { status: 200 });
+      }
+      if (method === 'PATCH' && s.includes('/drive/v3/files/')) {
+        const body = init.body ? JSON.parse(String(init.body)) : {};
+        if (body.trashed === true) trashedIds.push(s.match(/\/files\/([^?]+)/)?.[1]);
+        return new Response(JSON.stringify({ id: 'ok' }), { status: 200 });
+      }
+      if (s.includes('Study%20Desktop%20Backups')) {
+        return new Response(JSON.stringify({ files: [{ id: 'root-single' }] }), { status: 200 });
+      }
+      if (s.includes('studyDesktopId')) {
+        return new Response(JSON.stringify({ files: [] }), { status: 200 });
+      }
+      if (s.includes('root-single') && s.includes('application%2Fvnd.google-apps.folder')) {
+        return new Response(JSON.stringify({ files: [{ id: 'folder-existing' }] }), { status: 200 });
+      }
+      if (s.includes('backup-staging-')) {
+        return new Response(JSON.stringify({ files: [{ id: 'b-existing' }, { id: 'b-stale-staging' }] }), { status: 200 });
+      }
+      if (s.includes('backup-latest.dc')) {
+        return new Response(JSON.stringify({ files: [{ id: 'b-existing' }] }), { status: 200 });
+      }
+      if (s.includes('study-content.html')) {
+        return new Response(JSON.stringify({ files: [{ id: 'h-existing' }] }), { status: 200 });
+      }
+      if (s.includes('manifest.json')) {
+        return new Response(JSON.stringify({ files: [{ id: 'm-existing' }] }), { status: 200 });
+      }
+      if (s.includes('m-existing?alt=media')) {
+        return new Response(JSON.stringify({ desktopId: 'old-id', desktopName: 'Old', updatedAt: '2027-01-01T05:00:00.000Z', deviceLabel: 'Mac', byteSize: 4 }), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch in single-backup test: ${method} ${s}`);
+    };
+
+    await cloud.saveDesktopToCloud(desktop, 'tok-1');
+    assert.equal(uploadInits.length, 3, 'must only update backup-latest.dc, study-content.html, and manifest.json in place');
+    assert.equal(uploadInits.every((u) => u.method === 'PATCH'), true, 'all Drive files must be updated in place with PATCH');
+    assert.equal(uploadInits[0].name, 'backup-latest.dc');
+    assert.equal(uploadInits[0].url.includes('/files/b-existing'), true, 'must patch existing backup-latest.dc ID');
+    assert.equal(uploadInits[1].name, 'study-content.html');
+    assert.equal(uploadInits[1].url.includes('/files/h-existing'), true, 'must patch existing study-content.html ID');
+    assert.equal(uploadInits[2].name, 'manifest.json');
+    assert.equal(uploadInits[2].url.includes('/files/m-existing'), true, 'must patch existing manifest.json ID');
+    assert.equal(uploadInits.some((u) => String(u.name || '').includes('backup-staging-')), false, 'must never upload backup-staging-*');
+    assert.deepEqual(trashedIds, ['b-stale-staging'], 'must trash leftover staging/duplicate backup files');
+
+    // 3. Source contracts: checkAndSyncWithDrive, CloudSyncPanel, and MacLoginGate use single backup
+    const syncSrc = readFileSync(join(ROOT, 'src/cloud/google-drive-sync.ts'), 'utf8');
+    const panelSrc = readFileSync(join(ROOT, 'src/cloud/cloud-sync-panel.tsx'), 'utf8');
+    const gateSrc = readFileSync(join(ROOT, 'src/cloud/mac-login-gate.tsx'), 'utf8');
+    assert.match(syncSrc, /cloudList\.find\(\(c\) => c\.manifest\.desktopId === active\.id\) \?\? cloudList\[0\]/);
+    assert.match(panelSrc, /cloudList\.find\(\(c\) => c\.manifest\.desktopId === active\.id\) \?\? cloudList\[0\]/);
+    assert.match(gateSrc, /const latestEntry = cloudEntries\[0\];\s*if \(latestEntry\)/);
+  });
 } finally {
   try { unlinkSync(outFile); } catch {}
 }

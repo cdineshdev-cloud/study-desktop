@@ -534,7 +534,7 @@ const esc = (v: string) => v.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
 async function ensureRootFolder(token: string): Promise<string> {
   const q = `name = '${esc(ROOT_FOLDER)}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
-  const s = await driveJson<{ files?: { id: string }[] }>(`${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id)&pageSize=1`, token);
+  const s = await driveJson<{ files?: { id: string }[] }>(`${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id)&orderBy=modifiedTime%20desc&pageSize=10`, token);
   if (s.files?.[0]) return s.files[0].id;
   const c = await driveJson<{ id: string }>(`${DRIVE_API}/files?fields=id`, token, {
     method: 'POST',
@@ -546,8 +546,13 @@ async function ensureRootFolder(token: string): Promise<string> {
 
 async function ensureDesktopFolder(token: string, rootId: string, desktop: DesktopRecord): Promise<string> {
   const q = `'${esc(rootId)}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false and appProperties has { key='studyDesktopId' and value='${esc(desktop.id)}' }`;
-  const s = await driveJson<{ files?: { id: string }[] }>(`${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id)&pageSize=1`, token);
+  const s = await driveJson<{ files?: { id: string }[] }>(`${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id)&orderBy=modifiedTime%20desc&pageSize=1`, token);
   if (s.files?.[0]) return s.files[0].id;
+  // Single-backup rule: if a backup folder already exists in Study Desktop Backups (e.g. from another device),
+  // reuse that folder so syncing always updates ONE backup instead of creating duplicates.
+  const anyQ = `'${esc(rootId)}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
+  const existingAny = await driveJson<{ files?: { id: string }[] }>(`${DRIVE_API}/files?q=${encodeURIComponent(anyQ)}&fields=files(id)&orderBy=modifiedTime%20desc&pageSize=10`, token);
+  if (existingAny.files?.[0]) return existingAny.files[0].id;
   const c = await driveJson<{ id: string }>(`${DRIVE_API}/files?fields=id`, token, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -689,16 +694,15 @@ async function saveDesktopToCloudInternal(
       htmlBlob = null;
     }
 
-    // Upload to a staged file first so existing backup-latest.dc + manifest.json remain consistent on mid-upload failure
+    // Single-backup rule: always update the ONE backup-latest.dc file in place (never leave duplicate staging backups)
     const existingBackup = await findInFolder(token, folderId, BACKUP_FILE);
-    const stagedName = `backup-staging-${Date.now()}.dc`;
-    const uploadedBackupId = await uploadBlob(token, folderId, stagedName, 'application/octet-stream', blob, null, (pct) =>
-      onProgress?.({ stage: 'uploading', percent: 30 + Math.round(pct * 0.5), message: `Uploading .dc backup (${pct}%)...` })
+    const uploadedBackupId = await uploadBlob(token, folderId, BACKUP_FILE, 'application/octet-stream', blob, existingBackup?.id ?? null, (pct) =>
+      onProgress?.({ stage: 'uploading', percent: 30 + Math.round(pct * 0.5), message: `Updating .dc backup (${pct}%)...` })
     );
 
     let htmlUploaded = false;
     if (htmlBlob && htmlBlob.size > 0) {
-      onProgress?.({ stage: 'uploading', percent: 85, message: 'Saving study content HTML to Drive...' });
+      onProgress?.({ stage: 'uploading', percent: 85, message: 'Updating study content HTML on Drive...' });
       const existingHtml = await findInFolder(token, folderId, HTML_SNAPSHOT_FILE);
       await uploadBlob(token, folderId, HTML_SNAPSHOT_FILE, 'text/html', htmlBlob, existingHtml?.id ?? null);
       htmlUploaded = true;
@@ -719,22 +723,21 @@ async function saveDesktopToCloudInternal(
     const existingManifest = await findInFolder(token, folderId, MANIFEST_FILE);
     await uploadBlob(token, folderId, MANIFEST_FILE, 'application/json', new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' }), existingManifest?.id ?? null);
 
-    // Promote staged backup to backup-latest.dc and trash the superseded file (best-effort; manifest already points to uploadedBackupId)
+    // Best-effort hygiene: trash any leftover staging or duplicate backup-latest.dc files inside this folder
     try {
-      await driveJson(`${DRIVE_API}/files/${uploadedBackupId}?fields=id`, token, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: BACKUP_FILE }),
-      });
-      if (existingBackup && existingBackup.id !== uploadedBackupId) {
-        await driveJson(`${DRIVE_API}/files/${existingBackup.id}?fields=id`, token, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ trashed: true }),
-        });
+      const dupQ = `'${esc(folderId)}' in parents and trashed = false and (name contains 'backup-staging-' or name = '${esc(BACKUP_FILE)}')`;
+      const dupRes = await driveJson<{ files?: { id: string }[] }>(`${DRIVE_API}/files?q=${encodeURIComponent(dupQ)}&fields=files(id)&pageSize=50`, token);
+      for (const f of dupRes.files ?? []) {
+        if (f.id && f.id !== uploadedBackupId) {
+          await driveJson(`${DRIVE_API}/files/${f.id}?fields=id`, token, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ trashed: true }),
+          });
+        }
       }
     } catch {
-      // Non-fatal: manifest.backupFileId already references the verified uploaded file
+      // Non-fatal cleanup; primary backup-latest.dc and manifest.json are already updated in place
     }
 
     writeRegistry(readRegistry().map((d) => (d.id === desktop.id && d.ownerId === desktop.ownerId ? { ...d, lastCloudSyncAt: manifest.updatedAt, driveFolderId: folderId, updatedAt: manifest.updatedAt } : d)));
@@ -885,7 +888,9 @@ export async function listCloudDesktops(token: string): Promise<CloudDesktopEntr
     if (!backupFileId) continue;
     out.push({ folderId: f.id, backupFileId, manifest });
   }
-  return out.sort((a, b) => b.manifest.updatedAt.localeCompare(a.manifest.updatedAt));
+  const sorted = out.sort((a, b) => b.manifest.updatedAt.localeCompare(a.manifest.updatedAt));
+  // Single-backup rule: always expose only the one latest backup across the entire app
+  return sorted.length > 0 ? [sorted[0]] : [];
 }
 
 function withBrowserSuffix(name: string, existingKeys: Set<string>, parentKey: string): string {
@@ -1166,7 +1171,6 @@ async function pullDesktopFromCloudInternal(entry: CloudDesktopEntry, ownerId: s
   await cleanupEmptyRetainedWorkspaces(newDb);
 
   const all = readRegistry();
-  const exists = all.some((d) => d.id === entry.manifest.desktopId && d.ownerId === ownerId);
   const now = entry.manifest.updatedAt;
   const updatedRecord: DesktopRecord = {
     id: entry.manifest.desktopId,
@@ -1178,11 +1182,10 @@ async function pullDesktopFromCloudInternal(entry: CloudDesktopEntry, ownerId: s
     lastCloudSyncAt: now,
     driveFolderId: entry.folderId,
   };
-  writeRegistry(
-    exists
-      ? all.map((d) => (d.id === entry.manifest.desktopId && d.ownerId === ownerId ? { ...d, name: entry.manifest.desktopName, dbName: newDb, lastCloudSyncAt: now, driveFolderId: entry.folderId, updatedAt: now } : d))
-      : [...all, updatedRecord]
+  const others = all.filter(
+    (d) => !(d.ownerId === ownerId && (d.id === entry.manifest.desktopId || d.dbName === newDb))
   );
+  writeRegistry([...others, updatedRecord]);
 
   if (mergedNewItems > 0) {
     onProgress?.({ stage: 'uploading', percent: 92, message: 'Uploading merged workspace to Google Drive...' });
@@ -1316,7 +1319,7 @@ export async function checkAndSyncWithDrive(
     const tok = await ensureAccessToken(clientId);
     const active = getActiveDesktop(tok.user.sub);
     const cloudList = await listCloudDesktops(tok.accessToken);
-    const match = cloudList.find((c) => c.manifest.desktopId === active.id);
+    const match = cloudList.find((c) => c.manifest.desktopId === active.id) ?? cloudList[0];
     if (match && (!active.lastCloudSyncAt || match.manifest.updatedAt > active.lastCloudSyncAt)) {
       await pullDesktopFromCloudInternal(match, tok.user.sub, tok.accessToken, onProgress);
       return { status: 'pulled', updatedAt: match.manifest.updatedAt, deviceLabel: match.manifest.deviceLabel };

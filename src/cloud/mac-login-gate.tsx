@@ -394,22 +394,16 @@ function MacLoginGateInner({
       const tok = await signInWithGoogle(clientId);
       setUser(tok.user);
       const cloudEntries = await listCloudDesktops(tok.accessToken);
-      const activeDesk = getActiveDesktop(tok.user.sub);
-      const exactMatch = cloudEntries.find((c) => c.manifest.desktopId === activeDesk.id);
+      const latestEntry = cloudEntries[0];
 
-      if (exactMatch && cloudEntries.length === 1) {
-        await pullDesktopFromCloud(exactMatch, tok.user.sub, tok.accessToken, setProgress);
+      if (latestEntry) {
+        await pullDesktopFromCloud(latestEntry, tok.user.sub, tok.accessToken, setProgress);
         setMode('google');
         setAuthMode('google');
-        setLastSavedAt(exactMatch.manifest.updatedAt);
+        setLastSavedAt(latestEntry.manifest.updatedAt);
         setHasUnsavedChanges(false);
         try { sessionStorage.setItem(AUTO_UNLOCK_KEY, '1'); } catch { /* ignore */ }
         window.location.reload();
-        return;
-      }
-
-      if (cloudEntries.length > 0) {
-        setPendingCloudChoices({ token: tok.accessToken, user: tok.user, entries: cloudEntries });
         return;
       }
 
